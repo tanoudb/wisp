@@ -156,6 +156,53 @@ def test_sitemap_annonce_est_compte_sans_etre_parcouru(site):
     assert site.requetes == ["/robots.txt", "/profil/texte", "/sitemap.xml"] and profil.requetes == 3
 
 
+def profil_borne(site: SiteFactice, chemin: str) -> Profil:
+    """Comme la commande : le sitemap est lu en octets bruts (`lire_borne`), compressé ou non."""
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur.ouvrir()
+    try:
+        return profiler(f"{site.racine}{chemin}", moteur.lire, lire_borne=moteur.lire_borne)
+    finally:
+        moteur.fermer()
+
+
+def test_sitemap_simple_dit_la_part_des_adresses_avec_lastmod(site):
+    site.sitemaps_annonces = ["/sm/tout.xml"]
+    site.lastmods[4] = None
+    profil = profil_borne(site, "/profil/texte")
+    s = profil.sitemap
+    assert s is not None and s.forme == "urlset" and s.fichiers is None
+    assert (s.locs, s.adresses, s.avec_lastmod) == (
+        15,
+        13,
+        11,
+    )  # 12 fiches + la liste ; un autre hôte et une adresse ftp écartés
+    assert "85 % avec lastmod (11 sur 13)" in texte(profil) and profil.requetes == 3
+
+
+def test_index_de_sitemaps_compte_ses_fichiers_et_lit_le_premier_seulement(site):
+    site.sitemaps_annonces = ["/sm/index.xml"]
+    profil = profil_borne(site, "/profil/texte")
+    s = profil.sitemap
+    assert s is not None and s.forme == "sitemapindex" and s.fichiers == 2 and s.requetes == 2
+    assert (s.adresses, s.avec_lastmod, s.fichier_lu) == (6, 6, f"{site.racine}/sm/a.xml")
+    assert "index de 2 fichier(s)" in texte(profil) and "100 % avec lastmod" in texte(profil)
+    assert site.requetes == ["/robots.txt", "/profil/texte", "/sm/index.xml", "/sm/a.xml"]  # pas le second enfant
+    assert profil.requetes == 4
+
+
+def test_sitemap_compresse_et_sitemap_illisible_dans_le_profil(site):
+    site.sitemaps_annonces = ["/sm/ce.xml"]
+    s = profil_borne(site, "/profil/texte").sitemap
+    assert s is not None and s.locs == 12 and s.forme == "urlset"
+    site.sitemaps_annonces = ["/sm/casse.xml"]
+    s = profil_borne(site, "/profil/texte").sitemap
+    assert s is not None and s.locs is None and "illisible" in s.erreur
+    site.sitemaps_annonces = ["/sm/bombe.xml.gz"]
+    s = profil_borne(site, "/profil/texte").sitemap
+    assert s is not None and s.locs is None and "50 Mo" in s.erreur
+
+
 def test_jamais_plus_de_trois_requetes_sans_navigateur(site):
     site.robots = "User-agent: *\nAllow: /\n" + "".join(f"Sitemap: {site.racine}/sitemap{i}.xml\n" for i in range(5))
     profil = profil_de(site, "/profil/texte")
