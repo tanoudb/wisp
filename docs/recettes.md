@@ -85,7 +85,8 @@ enregistrements:
 |---|---|
 | `css` | Sélecteur CSS de l'élément. |
 | `attribut` | Lire cet attribut (`href`, `src`…) au lieu du texte. |
-| `adresse` | Lire le chemin et les paramètres de l'adresse de la page, par un motif à groupe (le groupe 1 est la valeur). Ne se combine avec rien d'autre. |
+| `adresse` | Lire le chemin et les paramètres de l'adresse de la page, par un motif à groupe (le groupe 1 est la valeur), sans hôte (pour l'adresse complète : `adresse_page`). Ne se combine avec rien d'autre. |
+| `adresse_page` | `true` : l'adresse absolue de la page (schéma, hôte, chemin, paramètres, sans `#fragment`). S'écrit seul : `{adresse_page: true}`. |
 | `colonne` | Dans un enregistrement à `lignes` : la cellule (nom d'en-tête ou rang). |
 | `motif` | Expression régulière appliquée au texte lu ; le **groupe 1** est la valeur gardée. Sans correspondance : valeur vide **et** alerte de lecture. |
 | `format` | `texte` (défaut), `entier` (`« 401 500 € »` → `401500`), `nombre` (convention française par défaut : virgule décimale), `duree_ms` (`9:58.7` → `598700`). Un symbole ou des lettres collés avant ou après le nombre (`£51.77`, `12 €`, `EUR 12`) sont ignorés. Une valeur illisible donne une valeur vide et une alerte, jamais une valeur devinée. |

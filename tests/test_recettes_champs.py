@@ -153,3 +153,23 @@ def test_correspondance_vide_ou_a_valeur_composee_refusee():
         lire_texte(MODELE.format(champ="{css: '.v', correspondance: {}}"))
     with pytest.raises(RecetteInvalide, match="correspondance : la valeur de"):
         lire_texte(MODELE.format(champ="{css: '.v', correspondance: {A: [1, 2]}}"))
+
+
+# --- Point 3 : adresse complète de la page -------------------------------------------------------
+
+
+def test_adresse_page_rend_l_adresse_absolue_sans_fragment():
+    valeur, alertes = lire_champ("{adresse_page: true}")
+    assert valeur == "http://127.0.0.1:8765/fiche/12?a=1&b=2"
+    assert alertes == []
+
+
+def test_adresse_page_garde_adresse_inchange_chemin_seul():
+    valeur, _ = lire_champ("{adresse: '^(.*)$'}")
+    assert valeur == "/fiche/12?a=1&b=2"
+
+
+@pytest.mark.parametrize("autre", ["css: '.v'", "adresse: '^(.*)$'", "format: texte", "motif: '(.*)'", "tous: true"])
+def test_adresse_page_exclusive_de_toute_autre_cle(autre):
+    with pytest.raises(RecetteInvalide, match="adresse_page ne se combine pas"):
+        lire_texte(MODELE.format(champ=f"{{adresse_page: true, {autre}}}"))
