@@ -11,9 +11,11 @@ import math
 import random
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from datetime import UTC
+from email.utils import parsedate_to_datetime
+from typing import Any, NamedTuple
 
 from .recettes import CLES_RYTHME, Recette, RecetteInvalide, _est_local
 
@@ -88,6 +90,166 @@ def tirer_lognormal(bornes: tuple[float, float, float], alea: random.Random) -> 
     return min(max(valeur, minimum), maximum)
 
 
+# ── Débit adaptatif par hôte ─────────────────────────────────────────────────────────────────────────────────────────
+BASE_BACKOFF_S = 2.0  # attente après le premier blocage ; double à chaque blocage consécutif
+PLAFOND_BACKOFF_S = 300.0  # plafond de la part exponentielle (jamais celui d'un `Retry-After` du serveur)
+ATTENTE_MAX_S = 600.0  # au-delà, une passe n'attend pas dans la même requête : elle rend la main (voir `trop_longue`)
+GIGUE_MAX = 0.25  # fraction ajoutée à l'attente, jamais retirée
+STATUTS_LIMITE = frozenset({429, 503})
+LISSAGE_LATENCE = 0.3
+
+
+def lire_retry_after(valeur: str | None, maintenant: float | None = None) -> float | None:
+    """`Retry-After` en secondes : un nombre de secondes, ou une date HTTP (temps qui reste jusqu'à elle). Jamais
+    négatif ; une date sans fuseau est lue en UTC ; une valeur illisible rend None. `maintenant` : l'heure murale
+    (secondes depuis 1970), injectable pour les tests."""
+    if valeur is None or not valeur.strip():
+        return None
+    texte = valeur.strip()
+    try:
+        secondes = float(texte)
+    except ValueError:
+        pass
+    else:
+        return max(0.0, secondes) if math.isfinite(secondes) else None
+    try:
+        date = parsedate_to_datetime(texte)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if date is None:
+        return None
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=UTC)
+    reference = time.time() if maintenant is None else maintenant
+    return max(0.0, date.timestamp() - reference)
+
+
+def delai_backoff(
+    consecutifs: int,
+    retry_after_s: float | None = None,
+    base_s: float = BASE_BACKOFF_S,
+    plafond_s: float = PLAFOND_BACKOFF_S,
+    alea: random.Random | None = None,
+) -> float:
+    """`max(retry_after, base × 2^n)` : `n` = blocages consécutifs AVANT celui-ci (0 au premier), la part exponentielle
+    plafonnée ; une gigue s'AJOUTE (jusqu'à 25 %), elle ne retire jamais rien : on ne revient pas avant l'échéance du
+    serveur. Un `Retry-After` plus grand que le plafond est obéi en entier."""
+    exponentiel = min(plafond_s, base_s * 2 ** max(0, consecutifs))
+    attente = max(retry_after_s or 0.0, exponentiel)
+    return attente * (1 + (alea or random).uniform(0, GIGUE_MAX))
+
+
+@dataclass
+class EtatHote:
+    """Ce que le moteur sait d'un hôte : latence glissante, blocages de suite, échéance du serveur, espacement."""
+
+    latence_s: float | None = None
+    blocages: int = 0  # blocages consécutifs (remis à 0 par un succès)
+    blocages_total: int = 0
+    retry_after_s: float | None = None  # dernier `Retry-After` lu
+    echeance: float = 0.0  # instant (horloge monotone) avant lequel aucune requête ne part
+    ecart_s: float = 0.0  # espacement de prudence après un blocage ; il se résorbe à chaque succès
+    derniere_fin: float | None = None
+
+
+class Penalite(NamedTuple):
+    """Ce qu'un blocage impose : attente, `Retry-After` lu, rang du blocage, et `trop_longue` si l'attente dépasse ce
+    qu'une passe veut attendre (l'appelant rend alors la main au lieu de dormir)."""
+
+    attente_s: float
+    retry_after_s: float | None
+    consecutifs: int
+    trop_longue: bool
+
+
+class DebitHote:
+    """État de débit par hôte (Scrapling `spiders/throttle.py`, Scrapy AutoThrottle : mécanisme réécrit, voir
+    `PROVENANCE.md`). Sans signal de blocage, aucune attente : le rythme reste celui de `Cadence`. Après un blocage
+    (429, 503, verdict `limite` ou `bloque`), la prochaine requête vers l'hôte attend `max(Retry-After, base × 2^n)`,
+    puis un espacement de prudence qui se résorbe de moitié à chaque succès."""
+
+    def __init__(
+        self,
+        *,
+        base_s: float = BASE_BACKOFF_S,
+        plafond_s: float = PLAFOND_BACKOFF_S,
+        attente_max_s: float = ATTENTE_MAX_S,
+        horloge: Callable[[], float] = time.monotonic,
+        horloge_murale: Callable[[], float] = time.time,
+        alea: random.Random | None = None,
+    ) -> None:
+        self.base_s, self.plafond_s, self.attente_max_s = base_s, plafond_s, attente_max_s
+        self._horloge, self._murale = horloge, horloge_murale
+        self._alea = alea or random.Random()
+        self._hotes: dict[str, EtatHote] = {}
+
+    def etat(self, hote: str) -> EtatHote:
+        return self._hotes.setdefault(hote.lower(), EtatHote())
+
+    def attente(self, hote: str) -> float:
+        """Le temps qu'il reste à attendre avant la prochaine requête vers `hote` (0 si rien ne s'y oppose)."""
+        e = self._hotes.get(hote.lower())
+        if e is None:
+            return 0.0
+        maintenant = self._horloge()
+        reste = max(0.0, e.echeance - maintenant)
+        if e.ecart_s > 0 and e.derniere_fin is not None:
+            ecart = max(e.ecart_s, e.latence_s or 0.0)  # jamais plus vite que le serveur ne répond (AutoThrottle)
+            reste = max(reste, e.derniere_fin + ecart - maintenant)
+        return reste
+
+    def attendre(self, hote: str, dormir: Callable[[float], None] = time.sleep) -> float:
+        """Dort ce qu'il faut ; rend la durée dormie."""
+        duree = self.attente(hote)
+        if duree > 0:
+            dormir(duree)
+        return duree
+
+    def noter(
+        self,
+        hote: str,
+        statut: int | None,
+        entetes: Mapping[str, object] | None,
+        duree_s: float | None,
+        verdict: str | None = None,
+    ) -> Penalite | None:
+        """Note une réponse reçue. Rend la pénalité si c'est un blocage de débit, sinon None."""
+        e = self.etat(hote)
+        maintenant = self._horloge()
+        e.derniere_fin = maintenant
+        if duree_s is not None:
+            e.latence_s = duree_s if e.latence_s is None else e.latence_s + LISSAGE_LATENCE * (duree_s - e.latence_s)
+        etat_verdict = getattr(verdict, "etat", verdict)
+        if statut in STATUTS_LIMITE or etat_verdict in ("limite", "bloque"):
+            brut = next((str(v) for k, v in (entetes or {}).items() if str(k).lower() == "retry-after"), None)
+            retry_after = lire_retry_after(brut, self._murale())
+            attente = delai_backoff(e.blocages, retry_after, self.base_s, self.plafond_s, self._alea)
+            e.blocages += 1
+            e.blocages_total += 1
+            e.retry_after_s = retry_after
+            e.echeance = maintenant + attente
+            e.ecart_s = min(self.plafond_s, self.base_s * 2 ** (e.blocages - 1))
+            return Penalite(attente, retry_after, e.blocages, attente > self.attente_max_s)
+        if statut is not None and (statut < 400 or statut in (404, 410)):  # un succès (les 5xx ne disent rien du débit)
+            e.blocages = 0
+            e.retry_after_s = None
+            e.ecart_s = 0.0 if e.ecart_s < self.base_s / 8 else e.ecart_s / 2
+        return None
+
+    def bilan(self) -> dict[str, dict[str, Any]]:
+        """L'état de chaque hôte, pour le compte rendu de la passe."""
+        return {
+            hote: {
+                "blocages_consecutifs": e.blocages,
+                "blocages_total": e.blocages_total,
+                "retry_after_s": e.retry_after_s,
+                "latence_ms": None if e.latence_s is None else round(e.latence_s * 1000, 1),
+                "ecart_s": round(e.ecart_s, 2),
+            }
+            for hote, e in sorted(self._hotes.items())
+        }
+
+
 class Cadence:
     """Fait attendre ce qu'il faut avant chaque page. Horloge et sommeil sont injectables (tests)."""
 
@@ -97,11 +259,14 @@ class Cadence:
         alea: random.Random | None = None,
         horloge: Callable[[], float] = time.monotonic,
         dormir: Callable[[float], None] = time.sleep,
+        murale: Callable[[], float] = time.time,
     ) -> None:
         self.rythme = rythme
         self._alea = alea or random.Random()
         self._horloge = horloge
         self._dormir = dormir
+        # Débit adaptatif par hôte : sans blocage reçu, il n'ajoute aucune attente (le plancher reste le rythme).
+        self.debit = DebitHote(horloge=horloge, horloge_murale=murale, alea=self._alea)
         self._debut_precedent: float | None = None
         self._debuts: deque[float] = deque(maxlen=rythme.pages_par_heure_max or 1)
         self._depuis_pause = 0
@@ -113,8 +278,9 @@ class Cadence:
     def _tirer_delai(self) -> float:
         return tirer_lognormal(self.rythme.delai_s, self._alea)
 
-    def attendre(self, crawl_delay: float | None = None) -> float:
-        """Dort le temps voulu avant la prochaine page ; rend la durée dormie."""
+    def attendre(self, crawl_delay: float | None = None, hote: str | None = None) -> float:
+        """Dort le temps voulu avant la prochaine page ; rend la durée dormie. `hote` : l'attente imposée par un blocage
+        récent de cet hôte (`debit`) s'ajoute au rythme sans jamais le raccourcir (le plus long des deux)."""
         maintenant = self._horloge()
         attente = 0.0
         if self._debut_precedent is not None:
@@ -123,6 +289,8 @@ class Cadence:
             plafond = self.rythme.pages_par_heure_max
             if plafond and len(self._debuts) >= plafond:
                 attente = max(attente, 3600 - (maintenant - self._debuts[0]))
+        if hote is not None:
+            attente = max(attente, self.debit.attente(hote))
         if self._prochaine_pause is not None and self._depuis_pause >= self._prochaine_pause:
             attente += self._alea.uniform(*self.rythme.pause_minutes) * 60  # type: ignore[misc]
             self._depuis_pause = 0

@@ -230,14 +230,16 @@ def test_sans_blocage_la_cadence_est_exactement_celle_d_avant():
 
 
 def test_apres_un_blocage_on_ne_descend_jamais_sous_le_plancher_du_rythme_furtif():
-    h_adaptatif, h_normal = Horloge(), Horloge()
-    c1 = Cadence(PRUDENT, random.Random(7), h_adaptatif, h_adaptatif.dormir, murale=h_adaptatif.murale)
-    c2 = Cadence(PRUDENT, random.Random(7), h_normal, h_normal.dormir)
+    h = Horloge()
+    c = Cadence(PRUDENT, random.Random(7), h, h.dormir, murale=h.murale)
+    departs = []
     for i in range(80):
-        a1 = c1.attendre(hote="exemple.fr")
-        a2 = c2.attendre()
-        assert a1 >= a2 - 1e-9
-        c1.debit.noter("exemple.fr", 429 if i % 9 == 0 else 200, {}, 0.3)
+        c.attendre(hote="exemple.fr")
+        departs.append(h.t)
+        c.debit.noter("exemple.fr", 429 if i % 9 == 0 else 200, {}, 0.3)
+    ecarts = [b - a for a, b in zip(departs, departs[1:], strict=False)]
+    assert min(ecarts) >= PRUDENT.delai_s[0] - 1e-9  # jamais sous le minimum du rythme furtif
+    assert max(ecarts) > 3 * PRUDENT.delai_s[1]  # et les blocages ont bien rallongé certains écarts
 
 
 def test_retour_au_rythme_normal_dans_la_cadence():
