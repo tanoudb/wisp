@@ -14,11 +14,12 @@ Réglages d'essai : `delai_fiche` (secondes d'attente avant de servir une fiche 
 au lieu de la fiche).
 
 Bannissement (`bannir_apres=K`) : le site reconnaît un visiteur à son cookie `visiteur` (il en donne un au premier
-passage ; une identité de test le présente sous son nom). Au-delà de K pages lues (liste ou fiche) par un même visiteur,
-il le bannit : la (K+1)-ième page, puis toute requête de ce visiteur, reçoit un 403 portant l'en-tête de refus connu de la
-sentinelle (`X-Wisp-Refus: bannissement`). `visiteurs_bannis` : qui est banni ; `requetes_apres_bannissement(v)` : ce que
-`v` a encore demandé APRÈS son bannissement (une identité bannie ne doit plus rien demander : la liste reste vide) ;
-`pages_lues_par(v)` : les pages servies à `v` ; `journal_visiteurs` : (visiteur, chemin, statut) de chaque requête.
+passage ; une identité de test le présente sous son nom). Au-delà de K pages lues (liste ou fiche) par un même
+visiteur, il le bannit : la (K+1)-ième page, puis toute requête de ce visiteur, reçoit un 403 portant l'en-tête de
+refus connu de la sentinelle (`X-Wisp-Refus: bannissement`). `visiteurs_bannis` : qui est banni ;
+`requetes_apres_bannissement(v)` : ce que `v` a encore demandé APRÈS son bannissement (une identité bannie ne doit plus
+rien demander : la liste reste vide) ; `pages_lues_par(v)` : les pages servies à `v` ; `journal_visiteurs` :
+(visiteur, chemin, statut) de chaque requête.
 
 Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (port 8765) :
 `uv run python tests/site_factice.py` (Ctrl-C pour l'arrêter).
