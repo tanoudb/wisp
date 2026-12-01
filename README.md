@@ -293,8 +293,8 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
   plusieurs affectations, ni bloc rempli par une requête ultérieure de la page. Essayé sur un seul site réel
   (`quotes.toscrape.com/js/`, forme `var`). La lecture d'une page est bornée : un budget de caractères commun à tous les
   découpages d'une même page (pas plus de lecture qu'il n'y a de page).
-- Un type `reponse: json` se lit avec le moteur `http` (ou `auto`) : Chrome affiche un JSON dans une page HTML, que ce
-  type ne lit pas (non essayé ici ; seul un refus ou un défi fait monter `auto`). Essayé sur un seul site réel (`scrapethissite.com`, appel `GET` sans en-tête ni
+- Un type `reponse: json` se lit avec le moteur `http`, ou avec le navigateur (le corps brut de la réponse est lu,
+  vérifié avec un vrai Chromium contre le faux site, pas sur un site réel ; seul un refus ou un défi fait monter `auto`). Essayé sur un seul site réel (`scrapethissite.com`, appel `GET` sans en-tête ni
   authentification) ; une API qui demande un jeton, un `POST` ou des en-têtes propres n'est pas couverte.
 - Un départ par sitemap n'est essayé en réel que sur `web-scraping.dev` (un `urlset` de 37 adresses, toutes avec
   `lastmod`) : jamais sur un index réel, un fichier compressé réel, un sitemap qui dépasse les bornes ni un site qui
