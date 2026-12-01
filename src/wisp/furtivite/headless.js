@@ -7,19 +7,18 @@
   const natif = window.__WISP_NATIF__ || (fn => fn);
 
 
-  // ─── navigator.webdriver : suppression complète ───
-  // fpCollect vérifie `'webdriver' in navigator` (présence, pas valeur).
-  // Même avec value=false, `in` retourne true → fpscanner.WEBDRIVER FAIL.
-  // Supprimer du prototype : navigator.webdriver → undefined (falsy, passe tous les tests).
+  // ─── navigator.webdriver → false, comme un vrai Chrome ───
+  // Un vrai Chrome a `navigator.webdriver === false` (getter natif sur le prototype, présent). Le supprimer
+  // (→ undefined) est lui-même un signal : rebrowser `navigatorWebdriver` le marque en rouge (« shouldn't be
+  // undefined »). `--disable-blink-features=AutomationControlled` met déjà la valeur à false ; on garantit le getter
+  // natif présent sur le prototype au cas où (et pour le relever comme un vrai Chrome).
   try {
-    delete Navigator.prototype.webdriver;
-    if ('webdriver' in navigator) {
-      Object.defineProperty(Navigator.prototype, 'webdriver', {
-        get: natif(() => undefined, 'get webdriver', Navigator),
-        configurable: true,
-      });
-      delete Navigator.prototype.webdriver;
-    }
+    Object.defineProperty(Navigator.prototype, 'webdriver', {
+      get: natif(() => false, 'get webdriver', Navigator),
+      set: undefined,
+      enumerable: true,
+      configurable: true,
+    });
   } catch(e) {}
 
   // ─── document.hasFocus() → true (headless renvoie false) ───
@@ -217,7 +216,7 @@
           }
         };
         return new OrigPO(wrappedCb);
-      }, 'PerformanceObserver');
+      }, 'PerformanceObserver', null, true);
       PatchedPO.prototype = OrigPO.prototype;
       PatchedPO.supportedEntryTypes = OrigPO.supportedEntryTypes;
       window.PerformanceObserver = PatchedPO;

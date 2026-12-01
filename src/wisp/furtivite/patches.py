@@ -55,7 +55,6 @@ def scripts_furtivite(
     audio: bool = True,
     navigateur: bool = True,
     environnement: bool = True,
-    iframes: bool = True,
     codecs: bool = True,
     polices: bool = True,
     headless: bool = True,
@@ -73,8 +72,9 @@ def scripts_furtivite(
     if navigateur:
         scripts.append(_charger_script("navigateur.js"))
 
-    if iframes:
-        scripts.append(_charger_script("iframes.js"))
+    # iframes.js (évasion iframe.contentWindow de puppeteer-extra-stealth) n'est plus injecté : add_init_script de
+    # Patchright s'applique déjà aux iframes srcdoc (vérifié), et l'évasion est détectée par rebrowser
+    # (`nativeTampering` : « returned the parent window from contentWindow »). Le fichier devient mort.
 
     if environnement:
         scripts.append(_charger_script("environnement.js"))
