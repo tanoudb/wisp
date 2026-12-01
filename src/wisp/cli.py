@@ -1,4 +1,4 @@
-"""La commande `wisp` : `wisp recolte lancer | reprendre | etat | essayer | noter`.
+"""La commande `wisp` : `wisp recolte lancer | reprendre | etat | essayer | noter`, et `wisp profiler <url>`.
 
 Un branchement fin sur `parcours.py` (le travail) : lecture de la recette, choix du moteur, affichage, codes de sortie.
 
@@ -25,9 +25,10 @@ import os
 import random
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import __version__, gestionnaire
 from .escalade import moteur_auto_de
@@ -48,6 +49,8 @@ from .parcours import (
     nettoyer,
     pages_faites,
 )
+from .profil import profiler
+from .profil import texte as profil_texte
 from .rapide import MoteurRapide
 from .recettes import Recette, RecetteInvalide, _est_local, lire_texte
 from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
@@ -185,7 +188,55 @@ def _defis_de_la_ligne(args: argparse.Namespace, recette: Recette) -> ReglageDef
 # ═══ Actions ═══════════════════════════════════════════════════════════════════════════════════
 
 
+def _recette_de_profil(adresse: str) -> Recette:
+    """Une recette de passage, sans enregistrement, pour construire les moteurs sur l'hôte de l'adresse."""
+    hote = (urlsplit(adresse).hostname or "").lower()
+    return lire_texte(
+        f"recette: 1\nnom: profil\nautorisation: profil en lecture seule\nhotes: ['{hote}']\n"
+        f"depart: [{{url: '{adresse}', type: page}}]\npages: {{page: {{url: '.*'}}}}\n"
+    )
+
+
+def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
+    adresse = args.adresse
+    morceaux = urlsplit(adresse)
+    if morceaux.scheme not in ("http", "https") or not morceaux.hostname or "'" in adresse or "\n" in adresse:
+        _err(f"Refus : adresse http(s) complète attendue, reçu « {nettoyer(adresse)} »")
+        return USAGE
+    recette = _recette_de_profil(adresse)
+    local = _est_local(recette.hotes[0])
+    http = MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
+    navigateur = (
+        MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False)  # jamais de clic sur un défi
+        if args.navigateur
+        else None
+    )
+    http.ouvrir()
+    try:
+        if navigateur is not None:
+            navigateur.ouvrir()
+        try:
+            profil = profiler(adresse, http.lire, navigateur.lire if navigateur is not None else None)
+        finally:
+            if navigateur is not None:
+                navigateur.fermer()
+    finally:
+        http.fermer()
+    if args.json:
+        print(json.dumps(profil.en_dict(), ensure_ascii=False, indent=2))
+    else:
+        for ligne in profil_texte(profil).splitlines():  # `nettoyer` : une ligne à la fois (texte venu du site)
+            print(nettoyer(ligne))
+    return OK
+
+
 def executer(args: argparse.Namespace, reglages: Reglages) -> int:
+    if args.groupe == "profiler":
+        return _executer_protege(lambda: _profiler(args, reglages))
+    return _executer_protege(lambda: _action_de_recolte(args, reglages))
+
+
+def _action_de_recolte(args: argparse.Namespace, reglages: Reglages) -> int:
     actions = {
         "lancer": _lancer,
         "reprendre": _reprendre,
@@ -193,8 +244,12 @@ def executer(args: argparse.Namespace, reglages: Reglages) -> int:
         "essayer": _essayer,
         "noter": _noter,
     }
+    return actions[args.action](args, reglages)
+
+
+def _executer_protege(faire: Callable[[], int]) -> int:
     try:
-        return actions[args.action](args, reglages)
+        return faire()
     except IdentiteRefusee as erreur:  # bannie, en alerte depuis moins d'une heure, ou prise : un refus
         _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
         return USAGE
@@ -850,6 +905,24 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"wisp {__version__}")
     groupes = parser.add_subparsers(dest="groupe", metavar="<groupe>", required=True)
+    profil = groupes.add_parser(
+        "profiler",
+        formatter_class=_formatter,
+        help="le profil d'un site avant de le récolter",
+        description="Lit UNE adresse en lecture seule (au plus 3 requêtes : robots.txt, la page, un sitemap annoncé) "
+        "et dit à quoi on a affaire : robots.txt, fournisseur, verdict du détecteur, JSON embarqué, signes de JS, "
+        "puis une recommandation : http, json, navigateur ou arret. Jamais de contournement : aucun clic, aucun "
+        "nouvel essai après un refus ; si robots.txt interdit l'adresse, la page n'est pas demandée. Rend toujours 0 "
+        "quand le profil est établi (la recommandation est dans la sortie).",
+        epilog=EPILOGUE,
+    )
+    profil.add_argument("adresse", metavar="URL", help="l'adresse à profiler")
+    profil.add_argument("--json", action="store_true", help="écrire le profil en JSON")
+    profil.add_argument(
+        "--navigateur",
+        action="store_true",
+        help="lire aussi la page rendue par le navigateur (une requête de plus) et la comparer à la lecture HTTP",
+    )
     recolte = groupes.add_parser(
         "recolte",
         formatter_class=_formatter,
