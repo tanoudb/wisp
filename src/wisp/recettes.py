@@ -16,6 +16,7 @@ Format : `docs/recherche/recolte-generale-2026-11-12.md` § 4. Rappels qui compt
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -705,6 +706,17 @@ class Resultat:
         return sum(len(e.relocalises) for e in self.enregistrements)
 
 
+def _nombre_hors_limites(brut: Any) -> bool:
+    """Un nombre d'un bloc JSON que la page peut rendre hostile : `1e400` (lu comme `inf`), `NaN`, ou un entier qu'un
+    `float` ne peut pas porter (`float()` lève alors `OverflowError`). Il n'est jamais lu ni exporté."""
+    if isinstance(brut, bool) or not isinstance(brut, (int, float)):
+        return False
+    try:
+        return not math.isfinite(float(brut))
+    except OverflowError:
+        return True
+
+
 def _nettoyer(texte: str) -> str:
     return " ".join(texte.split())
 
@@ -1009,6 +1021,9 @@ class _Lecteur:
         lien, il est converti directement (un nombre reste un nombre) ; sinon on le lit par son texte JSON.
         """
         natif = not isinstance(brut, str)
+        if natif and _nombre_hors_limites(brut):
+            self.alerter(f"champ « {nom} » : nombre non fini ou trop grand, ignoré")
+            return None
         valeur = _nettoyer(json.dumps(brut) if natif else brut)
         if not valeur or valeur in {_nettoyer(v) for v in champ.vide_si}:
             return None
