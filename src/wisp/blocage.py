@@ -27,7 +27,7 @@ import html as _html
 import json
 import logging
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from parsel import Selector
@@ -304,11 +304,20 @@ def _contenu_attendu(html: str, attendu: list[str]) -> bool | None:
     return False if utilisables else None
 
 
-def contenu_attendu_present(statut: int | None, html: str | None, requis: str | None) -> bool:
-    """La page de succès (2xx) porte-t-elle le contenu attendu `requis` de son type ? (même lecture que `juger`)"""
-    if not requis or statut is None or not 200 <= statut < 300:
+def contenu_attendu_present(
+    statut: int | None,
+    html: str | None,
+    requis: str | None,
+    contenu_json: Callable[[str], bool] | None = None,
+) -> bool:
+    """La page de succès (2xx) porte-t-elle le contenu attendu de son type ? (même lecture que `juger`) : le `requis`,
+    ou, pour un type dont les enregistrements se lisent en JSON, le bloc JSON (`contenu_json`)."""
+    if (not requis and contenu_json is None) or statut is None or not 200 <= statut < 300:
         return False
-    return _contenu_attendu((html or "")[:TAILLE_SELECTEURS_MAX], _selecteurs_valides(requis)) is True
+    texte = (html or "")[:TAILLE_SELECTEURS_MAX]
+    return _contenu_attendu(texte, _selecteurs_valides(requis)) is True or (
+        contenu_json is not None and contenu_json(texte)
+    )
 
 
 # Signatures portées par une balise (formulaire, titre, conteneur) : cherchées à partir d'un littéral rare, puis la
@@ -398,13 +407,16 @@ def juger(
     *,
     attendu: Iterable[str] | str | None = None,
     integrite: bool = True,
+    contenu_json: Callable[[str], bool] | None = None,
 ) -> Verdict:
     """Le verdict sur une réponse. `attendu` : les sélecteurs CSS dont l'un au moins doit se trouver dans une vraie page
-    (le `requis` de la recette) ; `integrite=False` : ne pas juger le vide (robots.txt). Ne lève jamais : une erreur
+    (le `requis` de la recette) ; `contenu_json` : pour un type de page lu en JSON, dit si le bloc JSON attendu est
+    dans le texte de la page (il vaut contenu attendu, et son absence est un contenu attendu absent) ;
+    `integrite=False` : ne pas juger le vide (robots.txt). Ne lève jamais : une erreur
     interne du détecteur est journalisée et rendue comme un refus (un faux positif est bon marché, une exception
     ferait redemander la page)."""
     try:
-        return _juger(statut, entetes, html, attendu=attendu, integrite=integrite)
+        return _juger(statut, entetes, html, attendu=attendu, integrite=integrite, contenu_json=contenu_json)
     except Exception:  # noqa: BLE001 — filet de sécurité : ce module tourne sur chaque réponse de chaque moteur
         _JOURNAL.exception("juger : erreur interne, la réponse est traitée comme un refus")
         return Verdict("bloque", "page illisible par le détecteur (erreur interne)")
@@ -417,9 +429,9 @@ def _juger(
     *,
     attendu: Iterable[str] | str | None = None,
     integrite: bool = True,
+    contenu_json: Callable[[str], bool] | None = None,
 ) -> Verdict:
-    """Le verdict sur une réponse. `attendu` : les sélecteurs CSS dont l'un au moins doit se trouver dans une vraie page
-    (le `requis` de la recette) ; `integrite=False` : ne pas juger le vide (robots.txt)."""
+    """Voir `juger`."""
     en = _entetes(entetes)
     corps = html or ""
     taille = len(corps)
@@ -469,6 +481,8 @@ def _juger(
     succes = statut is not None and 200 <= statut < 300
     en_erreur = statut is not None and statut >= 400
     contenu = _contenu_attendu(corps[:TAILLE_SELECTEURS_MAX], _selecteurs_valides(attendu)) if succes else None
+    if succes and contenu_json is not None:  # type lu en JSON : le bloc est un contenu attendu, son absence aussi
+        contenu = contenu is True or contenu_json(corps[:TAILLE_SELECTEURS_MAX])
     sans_contenu_attendu = contenu is False
 
     nature = detecter_defi(borne, en) if corps else None
@@ -514,7 +528,8 @@ def _juger(
     if contenu is True:
         return Verdict("ok", "contenu attendu présent")
     if contenu is False:
-        return Verdict("vide", "contenu attendu absent : " + ", ".join(_selecteurs_valides(attendu)))
+        absent = _selecteurs_valides(attendu) + (["bloc JSON"] if contenu_json is not None else [])
+        return Verdict("vide", "contenu attendu absent : " + ", ".join(absent))
     if integrite and taille < TAILLE_INTEGRITE_MAX:
         motif = _structure(corps, taille)
         if motif is not None:

@@ -34,7 +34,7 @@ from .extraction import Signatures
 from .identite import IdentiteRefusee, lire_etat
 from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
-from .recettes import Recette, Resultat, _est_local, chemin_et_parametres, extraire
+from .recettes import Recette, Resultat, _est_local, chemin_et_parametres, contenu_json, extraire
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
 from .robots import Robots
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
@@ -1236,7 +1236,10 @@ class Parcours:
             html=reponse.html,
             entetes=reponse.entetes,
             contenu_attendu=contenu_attendu_present(
-                reponse.statut, reponse.html, self.recette.pages[cible.type].requis
+                reponse.statut,
+                reponse.html,
+                self.recette.pages[cible.type].requis,
+                contenu_json(self.recette.pages[cible.type]),
             ),
         )
         if alerte is not None:
@@ -1377,7 +1380,9 @@ class Parcours:
                 dans_le_motif=dans_le_motif,
                 html=rep.html,
                 entetes=rep.entetes,
-                contenu_attendu=contenu_attendu_present(rep.statut, rep.html, recette.pages[page.type].requis),
+                contenu_attendu=contenu_attendu_present(
+                    rep.statut, rep.html, recette.pages[page.type].requis, contenu_json(recette.pages[page.type])
+                ),
             ) or self._alerte_escalade(page, rep)
 
         alerte = juger_la_reponse(reponse)
@@ -1428,7 +1433,12 @@ class Parcours:
         type de page (`requis`) distingue le widget d'un formulaire d'une page de défi."""
         requis = self.recette.pages[page.type].requis
         verdict = juger(
-            reponse.statut, reponse.entetes, reponse.html, attendu=[requis] if requis else None, integrite=False
+            reponse.statut,
+            reponse.entetes,
+            reponse.html,
+            attendu=[requis] if requis else None,
+            integrite=False,
+            contenu_json=contenu_json(self.recette.pages[page.type]),
         )
         if verdict.etat != "defi":
             return None
