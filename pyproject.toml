@@ -3,16 +3,20 @@ name = "wisp"
 version = "0.0.1"
 description = "Moteur d'acquisition de données furtif et adaptatif"
 requires-python = ">=3.12"
-# Dépendances finalisées pendant l'extraction du cœur (patchright pour le navigateur,
-# httpx + parsel pour l'extraction sans recette).
+# Tirées des imports réels du cœur : patchright (navigateur, version épinglée pour partager le cache de
+# navigateurs), parsel (extraction), pyyaml + pydantic (recettes), httpx (extraction sans recette),
+# curl-cffi (récupération HTTP à empreinte TLS de navigateur).
 dependencies = [
-    "patchright",
-    "httpx",
-    "parsel",
+    "patchright==1.64.4",
+    "httpx>=0.28",
+    "parsel>=1.12",
+    "pyyaml>=6.0.3",
+    "pydantic>=2.14",
+    "curl-cffi>=0.17",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest>=9.2", "ruff>=0.17"]
 
 [build-system]
 requires = ["hatchling"]
@@ -23,3 +27,11 @@ packages = ["src/wisp"]
 
 [tool.ruff]
 line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: tests réels avec navigateurs et site local (plus lents)"]
