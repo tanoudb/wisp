@@ -48,7 +48,7 @@ from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectif
 from .robots import Robots
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
-from .sitemap import OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
+from .sitemap import ADRESSES_TOTAL_MAX, OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
 
 NOUVEAUX_ESSAIS = 2  # sur panne réseau, 500, 502, 504 (après le premier essai), attente croissante
 STATUTS_A_RETENTER = frozenset({500, 502, 504})
@@ -203,21 +203,29 @@ class MoteurDriver:
         self.driver.verifier(adresse)
         navigation = self.driver.navigate(adresse)
         etat_page = getattr(self.driver, "etat_page", None)
+        entetes = dict(etat_page()[2]) if etat_page is not None else {}
         return Reponse(
             navigation.status,
             navigation.url,
-            self.driver.dom(),
+            self._corps_de_page(entetes),
             navigation.duration_ms,
             getattr(self.driver, "location", None),
-            dict(etat_page()[2]) if etat_page is not None else {},
+            entetes,
         )
+
+    def _corps_de_page(self, entetes: dict[str, str]) -> str:
+        """Le texte de la page : son DOM rendu, sauf pour une réponse JSON, que le navigateur enveloppe dans du HTML
+        (`<pre>`) et échappe : le corps brut de la réponse de navigation est alors rendu (`Driver.content`)."""
+        if "json" in entetes.get("content-type", "").lower():
+            return self.driver.content()
+        return self.driver.dom()
 
     def relire(self) -> Reponse | None:
         etat_page = getattr(self.driver, "etat_page", None)
         if etat_page is None or not self.driver.executes_javascript:
             return None
         statut, adresse, entetes = etat_page()
-        return Reponse(statut, adresse, self.driver.dom(), 0.0, None, dict(entetes))
+        return Reponse(statut, adresse, self._corps_de_page(dict(entetes)), 0.0, None, dict(entetes))
 
     def regler_lecture(self, legere: bool) -> None:
         """Dit au pilote comment lire la prochaine page : vite (interaction légère) ou en entier. Sans effet pour un
@@ -923,13 +931,15 @@ class Parcours:
         entrees, fichiers, hors_hotes, invalides = [], [], 0, 0
         for adresse in sitemaps:
             restant = depart.fichiers_max - len(fichiers)
-            if restant <= 0:
+            budget = ADRESSES_TOTAL_MAX - len(entrees)  # le budget d'adresses est celui de toute la boucle
+            if restant <= 0 or budget <= 0:
                 break
             lu = lire_sitemap(
                 adresse,
                 self._lire_fichier_sitemap,
                 self._hotes,
                 fichiers_max=restant,
+                adresses_total_max=budget,
                 arret=lambda: self._alerte_sitemap is not None,
             )
             entrees += lu.entrees

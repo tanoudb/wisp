@@ -92,7 +92,7 @@ enregistrements:
 | `colonne` | Dans un enregistrement à `lignes` : la cellule (nom d'en-tête ou rang). |
 | `json` | Dans un enregistrement lu en JSON (voir plus bas) : le chemin de la valeur dans l'élément (`author.name`, `tags[*]`). Ne se combine pas avec `css`, `attribut`, `colonne`, `adresse`, `adaptatif`, `adresse_page`. |
 | `motif` | Expression régulière appliquée au texte lu ; le **groupe 1** est la valeur gardée. Sans correspondance : valeur vide **et** alerte de lecture. |
-| `format` | `texte` (défaut), `entier` (`« 401 500 € »` → `401500`), `nombre` (convention française par défaut : virgule décimale), `duree_ms` (`9:58.7` → `598700`). Un symbole ou des lettres collés avant ou après le nombre (`£51.77`, `12 €`, `EUR 12`) sont ignorés. Une valeur illisible donne une valeur vide et une alerte, jamais une valeur devinée. |
+| `format` | `texte` (défaut), `entier` (`« 401 500 € »` → `401500`), `nombre` (convention française par défaut : virgule décimale), `duree_ms` (`9:58.7` → `598700`). Un symbole monétaire ou un code de 3 majuscules avant le nombre (`£51.77`, `EUR 12`) et une unité après (`12 €`) sont ignorés ; tout autre texte devant (`Page 3`, `x12`) donne une valeur vide et une alerte. Le signe moins typographique (`−12`, `–12`) vaut `-12`. Au-delà de 30 chiffres, le champ est vide, avec une alerte. Une valeur illisible donne une valeur vide et une alerte, jamais une valeur devinée. |
 | `decimale` | Avec `format: entier` ou `nombre` : `virgule` (défaut : `1 234,5` et `1.234,5` → `1234.5`, `1.234` → `1234`) ou `point` (le point est la virgule décimale, la virgule sépare les milliers : `1,234.56` → `1234.56`, `£51.77` → `51.77`). Refusé sans format numérique. |
 | `correspondance` | Table `{texte lu: valeur}` (`{One: 1, Two: 2}`), appliquée après `motif` et avant `format`. Sans `format`, la valeur de la table est rendue telle quelle (`1` reste un nombre) ; avec un `format`, elle est prise en texte et lue par lui. Un texte absent de la table donne une valeur vide et une alerte. Refusée avec `tous`, `present`, `adresse`. |
 | `vide_si` | Textes qui valent « pas de valeur ». |
@@ -207,8 +207,10 @@ pages:
 - **Contenu attendu** : un JSON valide qui donne au moins un élément (au chemin `elements` de chaque enregistrement, ou un
   JSON lisible si le type ne fait que suivre des liens). Sinon le verdict est `vide` (« JSON attendu absent, illisible ou
   sans élément ») et la page est « anormale » : rien n'est lu. Le moteur `auto` **ne monte pas** au navigateur sur ce
-  `vide` (un navigateur ne rend pas plus de JSON, et Chrome l'affiche dans une page HTML que ce type ne lit pas) ; il monte
-  toujours sur un refus ou un défi. Un corps vide, coupé, de HTML, avec `NaN`, ou de plus de 20 000 000 caractères
+  `vide` (un navigateur ne rend pas plus de JSON) ; il monte toujours sur un refus ou un défi. Avec le moteur
+  `navigateur` (ou `auto` après une montée), une réponse dont le `Content-Type` est du JSON est lue par son **corps
+  brut**, pas par le HTML que Chrome fabrique autour (`<pre>`, texte échappé). Un lien JSON est lu au plus 10 000 fois
+  par page (les suivants sont ignorés, avec une alerte). Un corps vide, coupé, de HTML, avec `NaN`, ou de plus de 20 000 000 caractères
   est `vide`.
 - **`requis` et `attendre` sont refusés** pour ce type : ils décrivent un élément d'une page HTML. Un type sans `reponse`
   refuse le bloc `reponse`, et un type `reponse: json` refuse tout autre bloc, tout champ `css` ou `colonne`, tout
