@@ -94,6 +94,7 @@ def tirer_lognormal(bornes: tuple[float, float, float], alea: random.Random) -> 
 BASE_BACKOFF_S = 2.0  # attente après le premier blocage ; double à chaque blocage consécutif
 PLAFOND_BACKOFF_S = 300.0  # plafond de la part exponentielle (jamais celui d'un `Retry-After` du serveur)
 ATTENTE_MAX_S = 600.0  # au-delà, une passe n'attend pas dans la même requête : elle rend la main (voir `trop_longue`)
+RETRY_AFTER_MAX_S = 86400.0  # un `Retry-After` au-delà d'un jour n'est pas une échéance crédible : il est ignoré
 GIGUE_MAX = 0.25  # fraction ajoutée à l'attente, jamais retirée
 STATUTS_LIMITE = frozenset({429, 503})
 LISSAGE_LATENCE = 0.3
@@ -101,8 +102,8 @@ LISSAGE_LATENCE = 0.3
 
 def lire_retry_after(valeur: str | None, maintenant: float | None = None) -> float | None:
     """`Retry-After` en secondes : un nombre de secondes, ou une date HTTP (temps qui reste jusqu'à elle). Jamais
-    négatif ; une date sans fuseau est lue en UTC ; une valeur illisible rend None. `maintenant` : l'heure murale
-    (secondes depuis 1970), injectable pour les tests."""
+    négatif ; une date sans fuseau est lue en UTC ; une valeur illisible ou au-delà d'un jour rend None. `maintenant` :
+    l'heure murale (secondes depuis 1970), injectable pour les tests."""
     if valeur is None or not valeur.strip():
         return None
     texte = valeur.strip()
@@ -111,7 +112,7 @@ def lire_retry_after(valeur: str | None, maintenant: float | None = None) -> flo
     except ValueError:
         pass
     else:
-        return max(0.0, secondes) if math.isfinite(secondes) else None
+        return max(0.0, secondes) if math.isfinite(secondes) and secondes <= RETRY_AFTER_MAX_S else None
     try:
         date = parsedate_to_datetime(texte)
     except (TypeError, ValueError, IndexError, OverflowError):
@@ -121,7 +122,8 @@ def lire_retry_after(valeur: str | None, maintenant: float | None = None) -> flo
     if date.tzinfo is None:
         date = date.replace(tzinfo=UTC)
     reference = time.time() if maintenant is None else maintenant
-    return max(0.0, date.timestamp() - reference)
+    reste = max(0.0, date.timestamp() - reference)
+    return reste if reste <= RETRY_AFTER_MAX_S else None
 
 
 def delai_backoff(
@@ -196,7 +198,7 @@ class DebitHote:
         if e.ecart_s > 0 and e.derniere_fin is not None:
             ecart = max(e.ecart_s, e.latence_s or 0.0)  # jamais plus vite que le serveur ne répond (AutoThrottle)
             reste = max(reste, e.derniere_fin + ecart - maintenant)
-        return reste
+        return min(reste, self.attente_max_s)  # au-delà, l'appelant rend la main (`Penalite.trop_longue`)
 
     def attendre(self, hote: str, dormir: Callable[[float], None] = time.sleep) -> float:
         """Dort ce qu'il faut ; rend la durée dormie."""

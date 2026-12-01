@@ -50,7 +50,7 @@ from .parcours import (
 )
 from .rapide import MoteurRapide
 from .recettes import Recette, RecetteInvalide, _est_local, lire_texte
-from .reglage_defis import ReglageDefis, defis_effectifs
+from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
 from .reglages import RACINE, Reglages, charger
 
 MOTEURS = ("http", "navigateur", "auto")
@@ -171,8 +171,11 @@ def _defis_de_la_ligne(args: argparse.Namespace, recette: Recette) -> ReglageDef
     resoudre = False if args.sans_defis else None if args.defis is None else args.defis == "oui"
     humain = getattr(args, "humain", False)  # `essayer` n'a pas de pause humaine
     attente = getattr(args, "attente_humain", None)
-    if attente is not None and attente <= 0:
-        raise RefusParcours("--attente-humain : un nombre de secondes positif")
+    if attente is not None:
+        try:
+            controler_attente_humain(attente, "--attente-humain")
+        except ValueError as erreur:
+            raise RefusParcours(str(erreur)) from erreur
     reglage = defis_effectifs(recette, resoudre=resoudre, humain=True if humain else None, attente_s=attente)
     if (humain or attente is not None) and reglage.resoudre:
         _err("Avertissement : --humain et --attente-humain ne servent que sans clic automatique (--defis non).")

@@ -1219,6 +1219,34 @@ def test_adresse_demarrer_et_contexte(px, amont):
         socket.create_connection(("127.0.0.1", port_de(autre)), timeout=1)
 
 
+def test_une_connexion_muette_sans_premier_en_tete_est_coupee_apres_l_echeance(px, amont):
+    avant = set(threading.enumerate())
+    with relais_vers(px, amont, ("127.0.0.1",)) as relais:
+        relais._delai_entete_s = 0.3  # 120 s par défaut : réduit pour le test
+        muet = ouvrir_connexion(port_de(relais), 5, sans_jeton=True)
+        try:
+            assert muet.recv(1) == b""  # le relais a coupé : fin de fichier côté client, bien avant les 5 s
+        finally:
+            muet.close()
+        clients = lambda: [f for f in set(threading.enumerate()) - avant if f.is_alive() and f.name == "relais-client"]  # noqa: E731
+        assert attendre(lambda: not clients()), "le fil de la connexion muette doit finir"
+
+
+def test_l_echeance_du_premier_en_tete_est_de_120_s_par_defaut(px, amont):
+    with relais_vers(px, amont, ("127.0.0.1",)) as relais:
+        assert relais._delai_entete_s == 120.0
+
+
+def test_une_requete_qui_arrive_dans_l_echeance_est_servie_normalement(px, cible, amont):
+    with relais_vers(px, amont, ("127.0.0.1",)) as relais:
+        relais._delai_entete_s = 5.0
+        sock = ouvrir_connexion(port_de(relais), 5)
+        time.sleep(0.5)  # un navigateur qui a ouvert la connexion d'avance, puis s'en sert
+        sock.sendall(f"CONNECT 127.0.0.1:{cible.port} HTTP/1.1\r\nHost: 127.0.0.1:{cible.port}\r\n\r\n".encode())
+        assert sock.recv(64).startswith(b"HTTP/1.1 200")
+        sock.close()
+
+
 def test_le_relais_s_arrete_sans_laisser_de_fil_vivant_et_ferme_son_port(px, cible, amont):
     avant = set(threading.enumerate())  # les aides sont déjà démarrées
     relais = relais_vers(px, amont, ("127.0.0.1",))
