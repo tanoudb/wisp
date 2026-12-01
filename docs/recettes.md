@@ -100,6 +100,23 @@ enregistrements:
 
 Un texte vide est une valeur absente (`null` en JSON Lines, cellule vide en CSV).
 
+Trois cas courants, tirés de [`exemples/books-toscrape.yaml`](../exemples/books-toscrape.yaml) :
+
+```yaml
+champs:
+  # « £51.77 » → 51.77 : point décimal, symbole ignoré
+  prix: {css: ".price_color", format: nombre, decimale: point}
+  # classe CSS « star-rating Three » → 3 : le mot est lu par le motif, traduit, puis lu comme entier
+  note:
+    css: ".star-rating"
+    attribut: class
+    motif: 'star-rating (\w+)'
+    correspondance: {One: 1, Two: 2, Three: 3, Four: 4, Five: 5}
+    format: entier
+  # adresse complète de la page, sans #fragment (`adresse` ne rend que le chemin)
+  lien: {adresse_page: true}
+```
+
 ## Liens à suivre
 
 ```yaml
