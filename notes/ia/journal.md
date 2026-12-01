@@ -26,3 +26,10 @@ type: note
 - Des docstrings renvoient à des documents de recherche du labo (`docs/recherche/…`) qui ne sont pas dans ce dépôt : à réécrire ou retirer.
 
 **Reste** : interface interchangeable ; CLI `wisp` (les messages de reprise citent `uv run wisp recolte reprendre`, commande pas encore écrite) ; les tests qui exigent le site du labo (parcours, sentinelle, identités en campagne…) restent côté labo ; sortir les hooks du labo.
+
+## 2026-12-01 — Deux failles de sécurité corrigées (revue automatique)
+
+**Fait.** (1) `parcours.py`, `_lire` : une redirection suivie par le navigateur vers un hôte absent de la recette passait sans alerte, l'adresse finale rendue par le moteur étant écrasée par l'adresse demandée. Elle lève maintenant l'alerte `hors_site` (hôte hors recette ou schéma non http/https), comme une redirection explicite ; l'adresse finale du moteur est gardée, on ne retombe sur l'adresse demandée que si le moteur n'en donne pas. Moteur `http` inchangé. (2) `proxy_identite.py` : le relais local exige un jeton aléatoire par lancement (`Proxy-Authorization`, comparaison en temps constant), sinon 407 et rien n'est relayé ; `moteur.py` le donne à Chrome par l'option `proxy` (`username`, `password`), en mémoire seulement (ni disque, ni journal, jamais transmis au proxy amont).
+**Tests.** `tests/test_parcours_redirection.py` (faux moteur : autre hôte, schéma ftp, hôte voisin, même hôte, sans adresse finale), `tests/test_proxy_identite.py` (sans jeton, mauvais jeton, bon jeton, jeton jamais transmis à l'amont, jetons distincts) ; vus rouges avant correctif. Aides : `outils_proxy.avec_jeton`, `ouvrir_connexion(sans_jeton=)`, fixture automatique de `conftest.py`.
+**Fichiers.** `src/wisp/{parcours,proxy_identite,moteur}.py` et les tests ci-dessus.
+**Reste.** Le jeton avec un vrai Chrome n'est pas essayé dans ce dépôt (les tests Chrome de proxy n'y sont pas portés).
