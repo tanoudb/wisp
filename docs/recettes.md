@@ -57,6 +57,7 @@ Chaque entrée de `pages` porte le nom du type (minuscules, chiffres, `_`) et :
 | Clé | Rôle |
 |---|---|
 | `url` | Motif (expression régulière) appliqué au **chemin et aux paramètres** de l'adresse, sans l'hôte. Une page dont l'adresse n'y correspond pas est une alerte `hors_motif`. Les quantificateurs imbriqués évidents (`(a+)+`) sont refusés. |
+| `reponse` | `html` (défaut) ou `json` : le corps de la réponse est du JSON (une API), pas une page. Voir « Réponses JSON d'une API ». |
 | `requis` | Sélecteur CSS qui doit se trouver dans une vraie page de ce type. Absent : page « anormale ». Il sert aussi au détecteur de blocage du moteur `auto` : une page sans lui peut être une coquille vide. Pour un type dont les enregistrements se lisent en JSON, le bloc JSON vaut contenu attendu (voir « Enregistrements lus en JSON ») : n'y mettre `requis` que si ce sélecteur est vraiment dans la page reçue, car une page sans lui est « anormale ». |
 | `enregistrements` | Les enregistrements à lire dans la page (voir plus bas). |
 | `suivre` | Les liens à suivre (voir plus bas). |
@@ -142,7 +143,7 @@ enregistrements:
 
 | Clé | Rôle |
 |---|---|
-| `bloc` | Où est le JSON : `ld+json` (les `<script type="application/ld+json">`, un tableau racine est aplati : la valeur est la liste de leurs contenus), `next_data` (`<script id="__NEXT_DATA__">`), `etat:NOM` (`window.NOM = {…}`) ou `variable:NOM` (`var`, `let` ou `const NOM = […]`). |
+| `bloc` | Où est le JSON : `ld+json` (les `<script type="application/ld+json">`, un tableau racine est aplati : la valeur est la liste de leurs contenus), `next_data` (`<script id="__NEXT_DATA__">`), `etat:NOM` (`window.NOM = {…}`), `variable:NOM` (`var`, `let` ou `const NOM = […]`) ou `reponse` (le corps tout entier de la réponse : réservé au type `reponse: json`, voir plus bas). |
 | `elements` | Chemin des éléments du bloc : un enregistrement par valeur désignée (`[*]` : chaque élément d'un tableau ; `props.items[*]`). Sans lui, le bloc entier est l'enregistrement (un par page). |
 
 Un **chemin** est une suite de clés séparées par des points, d'indices `[n]` (à partir de 0) et de `[*]` (tous les
@@ -160,8 +161,10 @@ booléen JSON reste un nombre ou un booléen quand rien ne le transforme (`forma
 ambiguïté : apostrophes, clés sans guillemets, virgule finale, `\xHH`. Tout ce qui n'est pas un littéral (`undefined`,
 `NaN`, un appel de fonction, un opérateur, un commentaire, un gabarit entre accents graves) est **écarté avec un
 motif** : alerte de lecture « bloc JSON écarté : … ». Limites de lecture (page hostile) : les 5 000 000 premiers
-caractères de la page, 100 niveaux d'imbrication, 20 affectations d'un même nom essayées. Un bloc `JSON.parse('…')` ou
-rempli après coup par la page n'est pas lu.
+caractères de la page, 100 niveaux d'imbrication, 20 affectations d'un même nom essayées, et un **budget de caractères
+commun** à tous les découpages d'une même page (autant que la page en compte : 200 `var aN = [` jamais fermés ne font
+pas balayer 200 fois la page ; le motif « budget de lecture épuisé » le dit). Un bloc `JSON.parse('…')` ou rempli après
+coup par la page n'est pas lu.
 
 **Contenu attendu et moteur `auto`.** Pour un type de page dont des enregistrements se lisent en JSON, le contenu
 attendu est le bloc JSON, avec au moins un élément (en plus de `requis` s'il est donné : l'un des deux suffit). S'il
@@ -174,6 +177,51 @@ même recette (`var data` reste dans le HTML rendu).
 
 Exemple réel : [`exemples/quotes-toscrape-json.yaml`](../exemples/quotes-toscrape-json.yaml).
 
+## Réponses JSON d'une API
+
+Une page remplit souvent ses données par un appel `fetch` ou XHR dont la réponse est du JSON. `wisp profiler <url>
+--navigateur [--cliquer <sélecteur>]` trouve l'adresse de l'appel (voir le README) ; la recette lit alors cette adresse
+directement, sans navigateur et sans page HTML :
+
+```yaml
+depart: [{url: 'https://exemple.test/api/citations?page=1', type: api}]
+pages:
+  api:
+    url: '^/api/citations'
+    reponse: json
+    enregistrements:
+      - collection: citations
+        cle: id
+        json: {bloc: "reponse", elements: "results[*]"}
+        champs:
+          id: {json: "id", format: entier}
+          texte: {json: "texte"}
+    suivre:
+      - {json: "next", vers: api}
+```
+
+- **`reponse: json`** : le corps de la réponse est décodé comme JSON (jamais comme HTML). Ses enregistrements se lisent
+  par `json: {bloc: "reponse", elements: "…"}` (`elements: "[*]"` pour un tableau à la racine, `results[*]` pour une clé),
+  avec les mêmes champs `{json: "chemin"}` et les mêmes règles de nombres que pour un bloc de page.
+- **Contenu attendu** : un JSON valide qui donne au moins un élément (au chemin `elements` de chaque enregistrement, ou un
+  JSON lisible si le type ne fait que suivre des liens). Sinon le verdict est `vide` (« JSON attendu absent, illisible ou
+  sans élément ») et la page est « anormale » : rien n'est lu. Le moteur `auto` **ne monte pas** au navigateur sur ce
+  `vide` (un navigateur ne rend pas plus de JSON, et Chrome l'affiche dans une page HTML que ce type ne lit pas) ; il monte
+  toujours sur un refus ou un défi. Un corps vide, coupé, de HTML, avec `NaN`, ou de plus de 20 000 000 caractères
+  est `vide`.
+- **`requis` et `attendre` sont refusés** pour ce type : ils décrivent un élément d'une page HTML. Un type sans `reponse`
+  refuse le bloc `reponse`, et un type `reponse: json` refuse tout autre bloc, tout champ `css` ou `colonne`, tout
+  enregistrement sans `json`, et `suivre` par `liens`.
+- **Liens à suivre** : `suivre: [{json: "chemin", vers: type}]` lit une ou plusieurs adresses dans la réponse
+  (`next`, `pages[*]`). Une valeur relative se résout contre l'adresse de la page ; le fragment est retiré ; seuls `http`
+  et `https` sont suivis ; une adresse d'un autre hôte que `hotes` est écartée et comptée (`hors_site`), comme un lien
+  HTML. Une valeur absente, `null` ou vide est la fin de la liste ; une valeur qui n'est pas un texte donne une alerte.
+  `garder_si` ne se combine pas avec `json`. Une règle `suivre` a `liens` (page HTML) **ou** `json`, jamais les deux.
+- Le moteur `http` suffit (les moteurs `navigateur` et `auto` ne conviennent qu'aux pages ; voir le README).
+
+Exemple réel : [`exemples/oscars-scrapethissite.yaml`](../exemples/oscars-scrapethissite.yaml) (six adresses de départ,
+une par année, pas de pagination).
+
 ## Liens à suivre
 
 ```yaml
@@ -184,7 +232,8 @@ suivre:
     garder_si: {contient: "{ville}", contexte: "tr"}
 ```
 
-`liens` est un sélecteur CSS, `vers` le type de page de la cible. Les liens vers un autre hôte que ceux de `hotes`
+`liens` est un sélecteur CSS (ou `json`, le chemin de l'adresse dans une réponse JSON : voir « Réponses JSON d'une
+API »), `vers` le type de page de la cible. Les liens vers un autre hôte que ceux de `hotes`
 sont écartés. `garder_si` ne garde que les liens dont le texte (ou celui de leur `contexte`, ex. leur ligne) contient la
 valeur d'une variable de la recette ; une variable vaut `*` pour tout garder. On la règle à la ligne de commande :
 `--tranche ville=Lyon`.

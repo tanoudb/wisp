@@ -31,6 +31,7 @@ import shutil
 import subprocess
 from typing import Any
 
+from .api_json import Releve
 from .moteur import DriverWisp
 from .parcours import MoteurDriver, RefusParcours
 from .recettes import Recette, _est_local
@@ -134,6 +135,15 @@ class MoteurNavigateur(MoteurDriver):
         if self._veille is not None:
             self._veille.terminate()
             self._veille = None
+
+    # ── Pour le profil d'un site (`profil.Observateur`) ────────────────
+    def releve_json(self, hote: str) -> Releve:
+        """Les réponses JSON que la page a reçues depuis le dernier relevé (voir `DriverWisp.releve_json`)."""
+        return self.driver.releve_json(hote)
+
+    def cliquer_une_fois(self, selecteur: str) -> None:
+        """UN clic sur un élément de la page elle-même (voir `DriverWisp.cliquer_une_fois`) ; `ValueError` si refusé."""
+        self.driver.cliquer_une_fois(selecteur)
 
     def description(self) -> dict[str, Any]:
         description = super().description()
