@@ -1,0 +1,30 @@
+# Recette d'essai réel : quotes.toscrape.com (version sans JavaScript), site bac à sable publié pour le scraping.
+#   uv run wisp recolte lancer exemples/quotes-toscrape.yaml
+# 100 citations sur 10 pages ; chaque citation est un bloc répété de la page (`similaires`). Moteur `http`.
+
+recette: 1
+nom: quotes-toscrape
+autorisation: "toscrape.com : sites bac à sable publiés pour l'entraînement au scraping"
+moteur: http
+hotes: [quotes.toscrape.com]
+depart:
+  - {url: 'https://quotes.toscrape.com/', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+  pages_par_heure_max: 2000
+
+pages:
+  liste:
+    url: '^/(page/\d+/)?$'
+    requis: ".quote"
+    suivre:
+      - {liens: "li.next a", vers: liste}
+    enregistrements:
+      - collection: citations
+        similaires: ".quote"
+        cle: texte
+        champs:
+          texte: "span.text"
+          auteur: "small.author"
+          etiquettes: {css: "a.tag", tous: true}
