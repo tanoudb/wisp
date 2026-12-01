@@ -31,10 +31,15 @@ pages:
         champs:
           upc: "table.table-striped tr:nth-child(1) td"
           titre: ".product_main h1"
-          # Texte « 51.77 » : `format: nombre` lit la virgule comme séparateur décimal et refuse le point (voir docs/essais).
-          prix: {css: ".product_main p.price_color", motif: '([\d.]+)'}
+          # Prix « £51.77 » : le point est la virgule décimale, le symbole collé devant est ignoré.
+          prix: {css: ".product_main p.price_color", format: nombre, decimale: point}
           stock: {css: ".product_main p.availability", motif: '\((\d+) available\)', format: entier}
-          # Mot anglais de la classe (One à Five) : la recette ne sait pas le traduire en 1 à 5.
-          note: {css: ".product_main p.star-rating", attribut: class, motif: 'star-rating (\w+)'}
+          # La note n'existe que dans la classe CSS (« star-rating Three ») : le mot devient un entier de 1 à 5.
+          note:
+            css: ".product_main p.star-rating"
+            attribut: class
+            motif: 'star-rating (\w+)'
+            correspondance: {One: 1, Two: 2, Three: 3, Four: 4, Five: 5}
+            format: entier
           categorie: "ul.breadcrumb li:nth-child(3) a"
-          adresse: {adresse: '^(.*)$'}
+          adresse: {adresse_page: true}
