@@ -20,11 +20,13 @@ Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (po
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import re
 import threading
 import time
 import zlib
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -72,6 +74,16 @@ class SiteFactice:
         # deux passes ; les chemins que `/robots.txt` annonce par des lignes `Sitemap:`.
         self.lastmods: dict[int, str | None] = {i: "2026-11-01" for i in range(1, annonces + 1)}
         self.sitemaps_annonces: list[str] = []
+        # Cache conditionnel : le validateur que sert chaque page `/annonces…` (chemin avec requête -> "etag",
+        # "modifiee" (Last-Modified), "les_deux" ; absent : aucun validateur) ; `validateur_par_defaut` pour les autres.
+        # Le site répond 304 à `If-None-Match` / `If-Modified-Since` qui correspondent. `modifier_fiche` change une
+        # fiche (nouveau prix, nouvelle révision : l'ETag et le Last-Modified changent).
+        self.validateurs: dict[str, str] = {}
+        self.validateur_par_defaut: str | None = None
+        self.revisions: dict[int, int] = {}
+        self.prix_modifies: dict[int, int] = {}
+        self.conditionnelles: list[str] = []  # chemins demandés avec un en-tête conditionnel
+        self.reponses_304: list[str] = []
         self._fiches = 0
         self._verrou = threading.Lock()
         self._serveur: ThreadingHTTPServer | None = None
@@ -141,6 +153,8 @@ pages:
         if not 1 <= rang <= self.annonces:
             return None
         a = annonce(rang)
+        if rang in self.prix_modifies:
+            a = {**a, "prix": self.prix_modifies[rang]}
         return (
             '<html><body><article class="annonce">'
             f'<h1 class="titre">{a["titre"]}</h1><p class="ref">{a["reference"]}</p>'
@@ -148,6 +162,37 @@ pages:
             f'<span class="prix">{_milliers(a["prix"])} €</span><span class="surface">{a["surface_m2"]} m²</span>'
             "</article></body></html>"
         )
+
+    def modifier_fiche(self, rang: int, prix: int) -> None:
+        """Change le prix d'une fiche : son contenu, son ETag et son Last-Modified ne sont plus les mêmes."""
+        self.prix_modifies[rang] = prix
+        self.revisions[rang] = self.revisions.get(rang, 0) + 1
+
+    def _validateurs_de(self, chemin_complet: str, corps: str) -> dict[str, str]:
+        """Les en-têtes `ETag` / `Last-Modified` de cette page, selon le réglage (`validateurs`)."""
+        mode = self.validateurs.get(chemin_complet, self.validateur_par_defaut)
+        if mode is None:
+            return {}
+        trouve = re.fullmatch(r"/annonces/REF-(\d+)", urlsplit(chemin_complet).path)
+        revision = self.revisions.get(int(trouve.group(1)), 0) if trouve else 0
+        entetes: dict[str, str] = {}
+        if mode in ("etag", "les_deux"):
+            entetes["ETag"] = '"' + hashlib.sha256(corps.encode("utf-8")).hexdigest()[:16] + '"'
+        if mode in ("modifiee", "les_deux"):
+            entetes["Last-Modified"] = formatdate(1_700_000_000 + 86_400 * revision, usegmt=True)
+        return entetes
+
+    @staticmethod
+    def _inchangee(entetes_requete: Any, validateurs: dict[str, str]) -> bool:
+        """Les en-têtes conditionnels de la requête disent-ils que le client a déjà cette version ? `If-None-Match`
+        prime sur `If-Modified-Since` (RFC 9110)."""
+        etiquette = entetes_requete.get("If-None-Match")
+        if etiquette is not None:
+            return "ETag" in validateurs and etiquette == validateurs["ETag"]
+        depuis = entetes_requete.get("If-Modified-Since")
+        if depuis is not None and "Last-Modified" in validateurs:
+            return validateurs["Last-Modified"] == depuis
+        return False
 
     # ── Pages à données JSON embarquées (`/json/<forme>`) ────────────────
     @staticmethod
@@ -368,7 +413,7 @@ pages:
 
     # ── Serveur ─────────────────────────────────────────────────────────
     def _repondre(
-        self, chemin_complet: str
+        self, chemin_complet: str, entetes_requete: Any = None
     ) -> tuple[int, str, str | bytes] | tuple[int, str, str | bytes, dict[str, str]]:
         morceaux = urlsplit(chemin_complet)
         with self._verrou:
@@ -417,14 +462,24 @@ pages:
             page = None
         if page is None:
             return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
-        return 200, "text/html; charset=utf-8", page
+        validateurs = self._validateurs_de(chemin_complet, page)
+        if entetes_requete is not None and (
+            entetes_requete.get("If-None-Match") is not None or entetes_requete.get("If-Modified-Since") is not None
+        ):
+            with self._verrou:
+                self.conditionnelles.append(chemin_complet)
+            if self._inchangee(entetes_requete, validateurs):
+                with self._verrou:
+                    self.reponses_304.append(chemin_complet)
+                return 304, "text/html; charset=utf-8", b"", validateurs
+        return 200, "text/html; charset=utf-8", page, validateurs
 
     def demarrer(self) -> SiteFactice:
         site = self
 
         class Gestionnaire(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 — nom imposé par http.server
-                statut, genre, corps, *plus = site._repondre(self.path)
+                statut, genre, corps, *plus = site._repondre(self.path, self.headers)
                 donnees = corps if isinstance(corps, bytes) else corps.encode("utf-8")
                 self.send_response(statut)
                 for nom, valeur in (plus[0] if plus else {}).items():

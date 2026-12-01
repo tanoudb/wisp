@@ -291,6 +291,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         sans=_types_exclus(args.sans),
         tout_refaire=args.tout_refaire,
         ignorer_robots=args.ignorer_robots,
+        sans_cache=args.sans_cache,
         defis=defis,
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
@@ -361,6 +362,7 @@ def _lancer_partage(
         sans=_types_exclus(args.sans),
         tout_refaire=args.tout_refaire,
         ignorer_robots=args.ignorer_robots,
+        sans_cache=args.sans_cache,
         lecture=LECTURE_PARTAGEE,
         defis=defis,
     )
@@ -403,6 +405,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         tranche=dict(gardees.get("tranche", {})),
         sans=tuple(gardees.get("sans", ())),
         ignorer_robots=bool(gardees.get("ignorer_robots", False)),
+        sans_cache=bool(gardees.get("sans_cache", False)),
         tout_refaire=bool(gardees.get("tout_refaire", False)),
         lecture=LECTURE_PARTAGEE,
         defis=defis,
@@ -600,6 +603,8 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
                 "relues": relues,
                 "neuves": lues - relues,
                 "evitees": donnees["pages"]["evitees"],
+                "non_modifiees": etat.pages_non_modifiees(numero)[0],
+                "octets_evites": etat.pages_non_modifiees(numero)[1],
             }
         if (passe["options"] or {}).get("partagee"):
             pages = etat.pages_par_identite(numero)
@@ -655,6 +660,7 @@ def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
             f"  incrémentale : {i['lues']} lue(s) ({i['relues']} relue(s), {i['neuves']} neuve(s)), "
             f"{i['evitees']} évitée(s) car déjà lues"
         )
+        print(f"  cache : {i['non_modifiees']} page(s) non modifiée(s) (304), ~{i['octets_evites']} octet(s) évité(s)")
     print(f"  enregistrements : {enregistrements}")
     if d["defis"]:
         g = d["defis"]
@@ -979,6 +985,11 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     lancer.add_argument(
         "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (à réserver à ses propres sites)"
+    )
+    lancer.add_argument(
+        "--sans-cache",
+        action="store_true",
+        help="ne pas demander « inchangée ? » au serveur (ETag, Last-Modified) : toute page relue est retéléchargée",
     )
     _ajouter_sortie(lancer)
 

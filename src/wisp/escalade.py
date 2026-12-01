@@ -23,7 +23,7 @@ mécanisme : `PROVENANCE.md`.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -48,6 +48,7 @@ class MoteurAuto:
 
     nom = "auto"
     reessaie_les_limites = False  # c'est le parcours qui possède la reprise sur 429 (voir `Parcours._lire_une`)
+    accepte_conditionnel = True  # transmis au cran `rapide` seulement
 
     def __init__(
         self,
@@ -96,7 +97,9 @@ class MoteurAuto:
         if erreur is not None:
             raise erreur
 
-    def lire(self, adresse: str) -> Reponse:
+    def lire(self, adresse: str, conditionnel: Mapping[str, str] | None = None) -> Reponse:
+        """`conditionnel` n'est envoyé que par un cran qui le sait (le cran `rapide`) ; un cran navigateur lit comme
+        toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il ne fait jamais monter."""
         morceaux = urlsplit(adresse)
         hote = (morceaux.hostname or "").lower()
         robots = morceaux.path == "/robots.txt"  # robots.txt vide ou texte n'est pas un blocage silencieux
@@ -109,7 +112,10 @@ class MoteurAuto:
             cran = self._actif()
             if self._debit is not None:
                 self._debit.attendre(hote, self._dormir)  # même état de débit pour tous les crans
-            reponse = cran.lire(adresse)
+            if conditionnel and getattr(cran, "accepte_conditionnel", False):
+                reponse = cran.lire(adresse, conditionnel)
+            else:
+                reponse = cran.lire(adresse)
             if not robots:
                 self._lectures[self._noms[self._niveau]] += 1
             verdict = juger(
