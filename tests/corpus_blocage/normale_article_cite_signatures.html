@@ -1,0 +1,7 @@
+<!doctype html><html><head><title>Reconnaître une page de défi</title></head><body><article><h1>Reconnaître une page de défi</h1>
+<p>Une page de refus Cloudflare contient un formulaire dont l'adresse porte le paramètre suivant :</p>
+<pre><code>&lt;form id="challenge-form" action="/?__cf_chl_f_tk=abc"&gt;</code></pre>
+<p>Le code d'erreur apparaît dans <code>&lt;span class="cf-error-code"&gt;1020&lt;/span&gt;</code>, et le script charge <code>/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1</code>.</p>
+<p>Chez Akamai, la page d'erreur donne une référence de la forme <code>Reference #18.2d351ab8.1557333295.a4e16ab</code>. DataDome sert son captcha depuis <code>geo.captcha-delivery.com</code>, et Incapsula charge <code>/_Incapsula_Resource</code>.</p>
+<p>Ces marqueurs, cités ici en exemple, ne font pas de cette page une page de refus : elle est un article ordinaire, long et lisible, qui décrit le fonctionnement des protections contre les robots et la manière de les respecter sans les contourner.</p>
+</article><footer><a href="/blog">Blog</a></footer></body></html>
