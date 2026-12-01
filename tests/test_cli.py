@@ -215,6 +215,8 @@ def test_le_moteur_navigateur_recoit_l_option_choisie_sans_rien_lancer(tmp_path,
         ["--attente-humain", "0"],
         ["--pages-max", "0"],
         ["--pages-visite", "3"],
+        ["--moteur", "http", "--identites", "a,b"],
+        ["--moteur", "navigateur", "--identite", "x", "--identites", "a,b"],
         ["--tranche", "sansegal"],
         ["--sans", "inconnu"],
     ],
@@ -322,3 +324,19 @@ def test_l_aide_de_lancer_nomme_les_options_des_defis(capsys):
     for option in ("--defis", "--sans-defis", "--humain", "--attente-humain", "--identite", "--identites", "--moteur"):
         assert option in aide
     assert "codes de sortie" in aide
+
+
+# --- L'exemple fourni ---------------------------------------------------------------------------------------------
+
+
+def test_l_exemple_de_recette_est_valide_et_recolte_le_site_de_demonstration(tmp_path):
+    from wisp.recettes import lire
+
+    exemple = Path(__file__).parent.parent / "exemples" / "annonces.yaml"
+    assert lire(exemple).nom == "annonces"  # valide tel quel
+    with SiteFactice() as demo:
+        recette = tmp_path / "annonces.yaml"
+        recette.write_text(exemple.read_text(encoding="utf-8").replace("8765", str(demo.port)), encoding="utf-8")
+        sortie = tmp_path / "sortie"
+        assert cli.main(["recolte", "lancer", str(recette), "--sortie", str(sortie)]) == 0
+        assert lire_jsonl(sortie / "passe-001" / "annonces.jsonl") == attendu(demo)

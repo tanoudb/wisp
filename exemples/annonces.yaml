@@ -1,0 +1,47 @@
+# Recette d'exemple : récolter les annonces du site de démonstration fourni avec les tests.
+#
+#   terminal 1 :  uv run python tests/site_factice.py          (sert http://127.0.0.1:8765)
+#   terminal 2 :  uv run wisp recolte lancer exemples/annonces.yaml
+#
+# Chaque clé est expliquée dans docs/recettes.md.
+
+recette: 1                    # version du format (toujours 1)
+nom: annonces                 # nom court : il sert de dossier de sortie (outputs/recoltes/annonces)
+
+# `autorisation` : obligatoire dès qu'un hôte n'est pas local (127.0.0.1, localhost, *.localhost, *.test).
+# Ici le site est sur cette machine, donc rien à écrire. Pour un vrai site, par exemple :
+# autorisation: accord écrit de Exemple SA du 01/01/2026
+
+hotes: [127.0.0.1]            # les seuls hôtes que Wisp demande ; un lien vers un autre hôte est écarté
+depart:                       # où commencer, et de quel type est chaque page de départ
+  - {url: 'http://127.0.0.1:8765/annonces?page=1', type: liste}
+
+rythme: libre                 # libre | prudent | détail ; par défaut : libre en local, prudent ailleurs
+
+# Défis (voir README) : le clic sur la case d'un défi est vrai par défaut. Pour ne jamais cliquer :
+# resoudre_defis: false
+# intervention_humaine: true  # avec une fenêtre visible : une personne résout le défi, la récolte reprend
+# attente_humain_s: 300       # durée maximale de cette pause
+
+# bornes: {pages_max: 100}    # s'arrêter après 100 pages lues
+
+pages:
+  liste:                      # type de page : la liste paginée
+    url: '^/annonces\?page=\d+$'   # motif (regex) sur chemin + paramètres : une page qui n'y correspond pas est une alerte
+    requis: ".fiche"          # sélecteur CSS qui doit être présent dans une vraie page de ce type
+    suivre:                   # les liens à suivre, et le type de page de leur cible
+      - {liens: "a.fiche", vers: fiche}
+      - {liens: "a.suivante", vers: liste}
+
+  fiche:                      # type de page : une annonce
+    url: '^/annonces/REF-\d+$'
+    requis: ".annonce"
+    enregistrements:
+      - collection: annonces  # nom de la collection : un fichier annonces.jsonl et annonces.csv
+        cle: reference        # champ (ou liste de champs) qui identifie un enregistrement
+        champs:
+          reference: ".ref"                         # un sélecteur seul : le texte de l'élément
+          titre: ".titre"
+          ville: ".ville"
+          prix: {css: ".prix", format: entier}      # « 107 500 € » devient 107500
+          surface_m2: {css: ".surface", format: entier}
