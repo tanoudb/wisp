@@ -887,6 +887,9 @@ class Parcours:
         self._repassages: list[dict[str, Any]] = []
         self._dernier_passage = ""
         self._rafale: tuple[str, int] | None = None
+        brancher = getattr(self.moteur, "brancher_debit", None)
+        if brancher is not None:  # moteur `auto` : ses montées passent par le même état de débit par hôte
+            brancher(self._cadence.debit, self._dormir)
         self._plan = PlanDeLecture(self.options.lecture, self._alea) if self.options.lecture is not None else None
         self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
         # Une visite qui reprend la passe entre par la dernière liste lue (D-103), puis y revient.
@@ -1328,6 +1331,7 @@ class Parcours:
             self._evenement(etat, self._passe, "echec", {"adresse": page.adresse, "erreur": str(erreur)})
             return self._sentinelle.noter(page.type, "echec", page.adresse), 1
 
+        self._noter_montees()
         reponse, alerte = self._garder_la_porte(page, reponse)
         if alerte is not None:
             etat.rendre(page)
@@ -1345,7 +1349,7 @@ class Parcours:
             dans_le_motif=dans_le_motif,
             html=reponse.html,
             entetes=reponse.entetes,
-        )
+        ) or self._alerte_escalade(page, reponse)
         if alerte is not None:
             etat.rendre(page)  # la page n'a pas été lue : elle reste à faire
             return alerte, 0
@@ -1366,6 +1370,28 @@ class Parcours:
         else:
             decision = self._lire_la_page(page, reponse, total_ms)
         return self._sentinelle.noter(page.type, decision, page.adresse), 1
+
+    def _noter_montees(self) -> None:
+        """Moteur `auto` : chaque montée de cran est écrite dans l'état de la passe (événement `escalade`)."""
+        for montee in getattr(self.moteur, "montees_a_noter", lambda: [])():
+            self._evenement(self._etat, self._passe, "escalade", montee)
+
+    def _alerte_escalade(self, page: Page, reponse: Reponse) -> Alerte | None:
+        """Moteur `auto` : un défi ou un refus encore là au DERNIER cran arrête la passe, avec une alerte (jamais un
+        clic, jamais un nouvel essai). Seulement si la réponse est celle que le moteur vient de juger (la porte
+        d'entrée a pu la remplacer par la page validée)."""
+        verdict = getattr(self.moteur, "dernier_verdict", None)
+        if (
+            verdict is None
+            or verdict.etat not in ("defi", "bloque")
+            or not getattr(self.moteur, "au_dernier_cran", False)
+            or reponse is not getattr(self.moteur, "derniere_reponse", None)
+        ):
+            return None
+        dernier = self.moteur.description()["niveau"]
+        nom = f"{verdict.motif}" + (f" [{verdict.fournisseur}]" if verdict.fournisseur else "")
+        detail = f"{nom} : dernier cran de l'escalade ({dernier}), rien de plus à tenter"
+        return Alerte("defi" if verdict.etat == "defi" else "blocage", detail, page.adresse, reponse.statut)
 
     def _a_revisiter(self, page: Page) -> bool:
         """Vrai si la page doit être demandée dans cette passe : jamais lue (réussie) avant, ou `revisiter` de son
@@ -1729,7 +1755,10 @@ class Parcours:
                 if essai >= NOUVEAUX_ESSAIS:
                     raise
             else:
-                penalite = self._noter_debit(hote, reponse)
+                if getattr(self.moteur, "note_son_debit", False):
+                    penalite = self.moteur.derniere_penalite  # le moteur `auto` a déjà noté chacune de ses requêtes
+                else:
+                    penalite = self._noter_debit(hote, reponse)
                 if limites < NOUVEAUX_ESSAIS and self._reprendre_apres_limite(reponse, penalite):
                     limites += 1
                     self._cadence.debit.attendre(hote, self._dormir)
@@ -1848,6 +1877,9 @@ class Parcours:
                 "relectures": len(self._relectures),
             },
         }
+        bilan_escalade = getattr(self.moteur, "bilan_escalade", None)
+        if bilan_escalade is not None:  # moteur `auto` : le cran atteint, les montées et leur motif
+            resume["escalade"] = bilan_escalade()
         if self._plan is not None:
             resume["lecture_humaine"] = {
                 "relectures": len(self._relectures),
