@@ -17,6 +17,8 @@ import logging
 import os
 import platform
 import random
+import re
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -51,6 +53,17 @@ from .reglages import RACINE
 from .sentinelle import MOTIF_NON_LU, RefusRessource, detecter_defi_ressource, motif_de_refus
 
 log = logging.getLogger(__name__)
+
+_VERSION_CHROMIUM = re.compile(r"(\d+)\.\d+\.\d+\.\d+")
+
+
+def version_chromium_depuis_sortie(texte: str) -> tuple[str, str] | None:
+    """(major, build complet) depuis la sortie de `chromium --version` (« … 156.0.8078.4 »), ou None."""
+    m = _VERSION_CHROMIUM.search(texte or "")
+    if not m:
+        return None
+    return m.group(1), m.group(0)
+
 
 # Le corps d'un refus (403 d'une ressource) n'est lu qu'une fois sa requête finie : Playwright attend sans limite le
 # corps d'une requête qui ne finit pas (un refus `no-store` dont la page ne lit pas le corps, course I9, D-103). Le
@@ -284,6 +297,24 @@ class DriverWisp(Driver):
             return CANAL_SANS_INTERFACE
         return cfg.channel
 
+    def _aligner_profil_sur_chromium(self) -> None:
+        """Lit la version du Chromium embarqué (`--version`) et aligne l'UA / les client hints du profil dessus.
+        Si la lecture échoue, l'UA du profil est gardée (journalisée) : on ne fabrique jamais une fausse version."""
+        if self._profil is None:
+            return
+        try:
+            exe = self._pw.chromium.executable_path
+            sortie = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15).stdout
+        except Exception as exc:  # noqa: BLE001 — étape best-effort : ne doit jamais empêcher le lancement
+            log.warning("Version du Chromium embarqué non lue (%s) : UA du profil gardée", exc)
+            return
+        version = version_chromium_depuis_sortie(sortie)
+        if version is None:
+            log.warning("Version du Chromium embarqué illisible (%r) : UA du profil gardée", sortie.strip()[:80])
+            return
+        self._profil.reconcilier_chrome(*version)
+        log.info("Profil aligné sur le Chromium lancé : Chrome/%s", version[0])
+
     def configuration(self) -> dict[str, Any]:
         reecrite = not self._config.identite_native  # en identité native, aucun réglage d'empreinte ne s'applique
         conf: dict[str, Any] = {
@@ -406,6 +437,9 @@ class DriverWisp(Driver):
 
         # Démarrer Patchright avec verrou réseau
         self._pw = sync_playwright().start()
+        # Aligner la version Chrome annoncée sur le Chromium réellement lancé (UA figé/réduit comme un vrai Chrome).
+        if self._profil is not None and self._canal_de_lancement() in (None, CANAL_SANS_INTERFACE):
+            self._aligner_profil_sur_chromium()
         tous_hotes = tuple(self.hotes_autorises) + HOTES_CHALLENGES
         verrou = self._proxy_navigateur(tous_hotes)
         args = [
