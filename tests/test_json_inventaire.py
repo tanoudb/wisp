@@ -1,5 +1,7 @@
 """Inventaire des blocs JSON d'une page (`json_embarque.inventaire`) : forme, premières clés, types, blocs écartés."""
 
+import time
+
 from wisp.json_embarque import inventaire
 
 
@@ -30,3 +32,25 @@ def test_inventaire_ecarte_un_ld_json_invalide_et_garde_les_autres():
 
 def test_inventaire_d_une_page_sans_bloc_est_vide():
     assert inventaire("<html><body><p>Rien</p></body></html>").blocs == ()
+
+
+def test_inventaire_d_une_page_hostile_reste_borne():
+    """200 `var aN = [` jamais fermés devant 4 Mo de jetons : le travail total ne vaut pas 200 fois la page."""
+    ouvertures = "".join(f"var a{i} = [1,\n" for i in range(200))
+    html = "<script>" + ouvertures + '"abcdefgh",' * 360_000 + "</script>"
+    assert len(html) > 3_900_000
+    debut = time.perf_counter()
+    trouve = inventaire(html)
+    assert time.perf_counter() - debut < 0.2
+    assert trouve.blocs == ()
+
+
+def test_lire_bloc_d_une_page_hostile_reste_borne_et_le_dit():
+    from wisp.json_embarque import MOTIF_BUDGET, lire_bloc
+
+    ouvertures = "".join("var a = [1,\n" for _ in range(20))
+    html = "<script>" + ouvertures + '"abcdefgh",' * 360_000 + "</script>"
+    debut = time.perf_counter()
+    lecture = lire_bloc(html, "variable:a")
+    assert time.perf_counter() - debut < 0.2
+    assert not lecture.trouve and any(MOTIF_BUDGET in m for m in lecture.ecartes)
