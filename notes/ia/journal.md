@@ -249,3 +249,20 @@ type: note
 **Fichiers.** `src/wisp/{recettes,json_embarque,sitemap,profil,moteur,parcours}.py` ; `tests/{test_liens_json_bornes,test_reponse_json_navigateur,test_releve_json_hotes,test_recettes_champs,test_json_embarque,test_profil,test_sitemap,test_sitemap_site}.py` ; `docs/recettes.md`, `README.md`.
 
 **Reste.** Le budget d'adresses ne filtre pas encore pendant la lecture (`filtre`, bornes par type) : les adresses écartées restent en mémoire jusqu'au filtrage. `lire_reponse` décode encore un gros corps (plus de 1 Mo) à chaque lecture. JSON au navigateur : non essayé sur un site réel.
+
+## 2026-12-02 — Renouvellement des identités bannies ou usées (branche `renouvellement`)
+
+**Fait.** Quatre commits, tests d'abord.
+1. **Score d'usure** (`src/wisp/usure.py`) : `10 × défis + 25 × alertes + 5 × refus de ressource + 0,1 × pages + 0,5 × jours d'âge`, compteurs dans `identite.json` (clé `usure`, écrits par `Identite.marquer`, `compter`, `fin_visite`). Seuil par défaut 100, réglable (`--seuil-usure`, `renouvellement.seuil_usure`). Entre deux visites (`vie_d_une_identite`), une identité qui l'atteint passe `retiree` : refusée pour toujours comme une bannie, jamais effacée. Poids = estimations, pas des mesures.
+2. **Renouvellement** : `--renouveler N` / clé `renouvellement: {max, prefixe, proxys, seuil_usure}`. Le superviseur seul (`gestionnaire.superviser(remplacer=…)`, `Renouveleur`) crée l'identité neuve (`<prefixe>-<n>` jamais pris, profil Chrome neuf, graine du système, rien copié) et compte le budget (événements `renouvellement` de la passe, une seule transaction avec l'entrée de l'identité). Budget épuisé ou plus de proxy : arrêt propre, motif dans `arret.detail`. Réserve de proxys `<identités>/proxys/<fichier>` (0600) : premier proxy dont le serveur/utilisateur n'est celui d'aucune identité de la récolte, tombées comprises. La politique est gardée dans les options de la passe ; la reprise la retrouve et crée la remplaçante manquante d'une identité tombée avant la coupure.
+3. **État** : `resume.json` (`identites`, `renouvellement`) et `wisp recolte etat` : état, score, compteurs, origine, remplaçante ; créées, retirées, bannies, refus.
+4. **Faux site** : `bannir_apres=K` (cookie durable `visiteur`, 403 avec `X-Wisp-Refus: bannissement`, trace de ce qu'un banni redemande).
+5. **Bug trouvé et corrigé** : `wisp recolte reprendre` d'une récolte partagée plantait (`args.identite` absent de `reprendre`) ; jamais essayé de bout en bout avant.
+
+**Fichiers.** `src/wisp/{usure,identite,gestionnaire,parcours,etat,recettes,cli}.py` ; `tests/{test_usure,test_renouvellement,test_renouvellement_navigateur,test_site_bannissement,site_factice}.py` ; `README.md`, `docs/recettes.md`.
+
+**Décisions.** Retrait entre deux visites seulement (pas en cours de visite). Budget et proxys comptés à un seul endroit (le superviseur), pas par les processus des identités. Une réserve de proxys épuisée arrête le renouvellement au lieu de créer une identité sans proxy sur un site non local. Le proxy d'une bannie reste « utilisé ». Les cas chiffrés passent par un client HTTP (moteur rapide) qui joue le navigateur ; un seul test avec un vrai Chrome.
+
+**Chiffres.** 60 tests nouveaux (usure 19, faux site 4, renouvellement 36, vrai Chrome 1). Suite : 1251 passés.
+
+**Reste / non vérifié.** Aucune vraie protection. Même empreinte machine (écran, GPU, polices) pour toutes les identités. Poids du score non mesurés. Une visite longue peut dépasser le seuil avant d'être jugée. Une neuve démarre sa première visite tout de suite (pas de délai d'arrivée).
