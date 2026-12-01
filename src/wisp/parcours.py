@@ -27,6 +27,7 @@ from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 from .base import Driver
+from .blocage import juger
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
@@ -35,11 +36,14 @@ from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
 from .recettes import Recette, Resultat, _est_local, chemin_et_parametres, extraire
 from .robots import Robots
-from .rythme import Cadence, rythme_de
+from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
 
 NOUVEAUX_ESSAIS = 2  # sur panne réseau, 500, 502, 504 (après le premier essai), attente croissante
 STATUTS_A_RETENTER = frozenset({500, 502, 504})
+# 429 et 503 portant `Retry-After` : on attend l'échéance du serveur (`DebitHote`) et on relit, au plus NOUVEAUX_ESSAIS
+# fois ; au-delà de cette attente, ou sans `Retry-After`, la réponse est rendue à la sentinelle (arrêt, comme avant).
+ATTENTE_RETRY_MAX_S = ATTENTE_MAX_S
 ATTENTE_APRES_ALERTE_S = 3600  # « reprendre » conseille d'attendre 1 h (choix du document, § 5)
 PAS_AFFICHAGE = 25
 PAS_ATTENTE_PORTE_S = 1.0  # la porte d'entrée relit la page toutes les secondes, sans rien faire d'autre
@@ -212,6 +216,11 @@ class MoteurDriver:
         return list(relever()) if relever is not None else []
 
     @property
+    def reessaie_les_limites(self) -> bool:
+        """Le pilote retente-t-il lui-même un 429 ou 503 (`nb_essais` > 1) ? Alors le parcours ne le refait pas."""
+        return getattr(self.driver, "_nb_essais", 1) > 1
+
+    @property
     def identite(self):
         """L'identité persistante du pilote (moteur `wisp` en mode `identite`), ou None."""
         return getattr(self.driver, "identite_courante", None)
@@ -331,6 +340,7 @@ class Parcours:
         alea: random.Random | None = None,
         horodatage: Callable[[], str] = _maintenant,
         options_reprise: str = "",
+        murale: Callable[[], float] = time.time,
     ) -> None:
         """`options_reprise` : les options (`--sortie …`) à rappeler dans la commande `reprendre` conseillée."""
         self.recette = recette
@@ -343,6 +353,7 @@ class Parcours:
         self._ecran = lambda message: ecran(nettoyer(message))
         self._horloge = horloge
         self._dormir = dormir
+        self._murale = murale  # l'heure murale (date d'un `Retry-After`)
         self._alea = alea or random.Random()
         self._horodatage = horodatage
         self._robots: dict[str, Robots] = {}
@@ -840,7 +851,7 @@ class Parcours:
         self._sentinelle = Sentinelle(recette.hotes)
         # Récolte partagée : la sentinelle d'une identité ne rejoue que ses propres pages (pas les échecs des autres).
         self._sentinelle.rejouer(etat.dernieres_lues(passe, FENETRE, identite=partage))
-        self._cadence = Cadence(rythme_de(recette), self._alea, self._horloge, self._dormir)
+        self._cadence = Cadence(rythme_de(recette), self._alea, self._horloge, self._dormir, self._murale)
         self._signatures = Signatures(self.dossier / "signatures.json")
         self._plafonds = recette.bornes.par_type
         self._ignores = recette.parametres_ignores
@@ -1171,7 +1182,7 @@ class Parcours:
             crawl_delay = robots.crawl_delay
         self._alerte_en_premiere = False
         self._regler_lecture()
-        self._cadence.attendre(crawl_delay)
+        self._cadence.attendre(crawl_delay, hote=_hote(cible.adresse))
         debut = self._horloge()
         try:
             reponse = self._lire(cible.adresse)
@@ -1299,7 +1310,7 @@ class Parcours:
         # La durée de lecture se tire ici, pour une page vraiment demandée : une fiche évitée (passe incrémentale) ne
         # prend rien au plan, sinon les blocs de trois de D-94 ne valent plus pour les pages lues (D-103).
         self._regler_lecture()
-        self._cadence.attendre(crawl_delay)
+        self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
         try:
             reponse = self._lire(page.adresse)
@@ -1686,9 +1697,29 @@ class Parcours:
             raise _SautRefuse(None)
         return cible
 
+    def _noter_debit(self, hote: str, reponse: Reponse):
+        """Note la réponse dans l'état de débit de l'hôte (statut, `Retry-After`, latence, verdict limite ou bloque)."""
+        verdict = juger(reponse.statut, reponse.entetes, reponse.html).etat
+        return self._cadence.debit.noter(hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict)
+
+    def _reprendre_apres_limite(self, reponse: Reponse, penalite) -> bool:
+        """Faut-il attendre l'échéance du serveur et relire ? Seulement pour un 429 ou 503 qui dit quand revenir
+        (`Retry-After`), une attente raisonnable, un moteur qui ne retente pas lui-même (une seule couche possède les
+        429) et qui n'est pas une identité qui revient (elle ne réessaie jamais : un 429 n'est pas relancé)."""
+        return (
+            penalite is not None
+            and reponse.statut in STATUTS_LIMITE
+            and any(str(k).lower() == "retry-after" for k in reponse.entetes)
+            and not penalite.trop_longue
+            and getattr(self.moteur, "identite", None) is None
+            and not getattr(self.moteur, "reessaie_les_limites", False)
+        )
+
     def _lire_une(self, adresse: str) -> Reponse:
-        """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504."""
-        essai = 0
+        """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504, et 2 sur un 429
+        ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
+        essai = limites = 0
+        hote = _hote(adresse)
         while True:
             try:
                 reponse = self.moteur.lire(adresse)
@@ -1698,6 +1729,11 @@ class Parcours:
                 if essai >= NOUVEAUX_ESSAIS:
                     raise
             else:
+                penalite = self._noter_debit(hote, reponse)
+                if limites < NOUVEAUX_ESSAIS and self._reprendre_apres_limite(reponse, penalite):
+                    limites += 1
+                    self._cadence.debit.attendre(hote, self._dormir)
+                    continue
                 if reponse.statut not in STATUTS_A_RETENTER or essai >= NOUVEAUX_ESSAIS:
                     return reponse
             self._dormir(min(0.5 * 2**essai, 8.0) + self._alea.uniform(0, 0.3))
@@ -1801,6 +1837,7 @@ class Parcours:
             "relocalisations": c["relocalisations"],
             "porte_entree": self._porte,
             "porte_repassages": self._bilan_repassages(),
+            "debit": self._cadence.debit.bilan(),
             "alertes_lecture": etat.alertes_lecture(passe),
             "arret": arret,
             # Ce que CE lancement a demandé (une visite d'une récolte qui dure) : pages de la passe lues (échecs
