@@ -13,8 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from wisp.escalade import MoteurAuto, moteur_auto_de
+from wisp.identite import IdentiteRefusee
 from wisp.navigateur import MoteurNavigateur, options_navigateur
-from wisp.parcours import Options, Parcours, Reponse
+from wisp.parcours import Options, Parcours, RefusParcours, Reponse
 from wisp.recettes import RecetteInvalide, lire_texte
 from wisp.reglages import Reglages
 from wisp.rythme import DebitHote
@@ -293,3 +294,71 @@ def test_les_crans_navigateur_de_auto_suivent_l_option_des_defis():
     assert "identite" not in moteur.creer("navigateur").driver.options
     sans_identite = moteur_auto_de(recette(), Reglages(hotes_autorises=("*",)))
     assert sans_identite.description()["crans"] == ["rapide", "navigateur"]
+
+
+@pytest.mark.parametrize("retry_after", ["3600", "86400"])
+def test_un_retry_after_trop_long_ne_fait_ni_monter_ni_dormir(retry_after):
+    horloge, dormi = [1000.0], []
+
+    def dormir(secondes):
+        dormi.append(secondes)
+        horloge[0] += secondes
+
+    rapide = Cran("rapide", [(403, "<html><body>Forbidden</body></html>", {"retry-after": retry_after})])
+    nav = Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    moteur.brancher_debit(DebitHote(horloge=lambda: horloge[0]), dormir)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.statut == 403 and not nav.ouvert and moteur.bilan_escalade()["montees"] == []  # fmt: skip
+    assert dormi == [] and moteur.derniere_penalite.trop_longue  # fmt: skip
+
+
+WIDGETS = {
+    "recaptcha": '<div class="g-recaptcha" data-sitekey="x"></div><script src="https://www.google.com/recaptcha/api.js"></script>',
+    "hcaptcha": '<div class="h-captcha" data-sitekey="x"></div><script src="https://js.hcaptcha.com/1/api.js"></script>',
+    "turnstile": '<div class="cf-turnstile" data-sitekey="x"></div>',
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("widget", WIDGETS)
+def test_le_widget_d_un_formulaire_devant_le_contenu_attendu_n_arrete_pas_la_passe(tmp_path, widget):
+    fiche = '<ul><li class="annonce">T2 Lyon</li></ul><p>Une annonce.</p>'
+    page = f"<html><body>{fiche}<form>{WIDGETS[widget]}</form></body></html>"
+    moteur = auto(Cran("rapide", [(200, page)]), Cran("navigateur", [(200, page)]))
+    bilan = parcours(tmp_path, moteur).lancer()
+    assert bilan.code == 0 and bilan.arret is None and bilan.resume["pages"]["faites"] == 1  # fmt: skip
+
+
+@pytest.mark.parametrize("widget", WIDGETS)
+def test_une_vraie_page_de_defi_sans_le_contenu_attendu_arrete_toujours_la_passe(tmp_path, widget):
+    page = f"<html><body><p>Vérification en cours.</p><form>{WIDGETS[widget]}</form></body></html>"
+    moteur = auto(Cran("rapide", [(200, page)]), Cran("navigateur", [(200, page)]))
+    bilan = parcours(tmp_path, moteur).lancer()
+    assert bilan.code == 3 and bilan.arret["signe"] == "defi"  # fmt: skip
+
+
+REFUS_A_LA_MONTEE = [
+    IdentiteRefusee("identité 'x' bannie : elle ne sert plus jamais"),
+    RefusParcours("moteur navigateur indisponible"),
+]
+
+
+@pytest.mark.parametrize("refus", REFUS_A_LA_MONTEE, ids=["identite-bannie", "navigateur-indisponible"])
+def test_un_refus_a_l_ouverture_d_un_cran_remonte_au_lieu_d_etre_pris_pour_une_panne(tmp_path, refus):
+    ouvertures = []
+
+    class Refuse(Cran):
+        def ouvrir(self):
+            ouvertures.append(self.nom)
+            raise refus
+
+    interdit = (403, "<html><body>Forbidden</body></html>")
+    rapide, nav = Cran("rapide", [interdit]), Cran("navigateur", [interdit])
+    ident = Refuse("navigateur-identite", [(200, BONNE)])
+    usines = [(c.nom, (lambda c=c: c)) for c in (rapide, nav, ident)]
+    moteur = MoteurAuto(usines, attendu_de=lambda _a: [".annonce"], identite="x")
+    with pytest.raises(type(refus)):
+        parcours(tmp_path, moteur).lancer()
+    assert ouvertures == ["navigateur-identite"]  # une seule ouverture, pas trois essais
+    assert moteur.bilan_escalade()["niveau_atteint"] == "navigateur"  # le niveau n'avance que cran ouvert
+    assert [m["vers"] for m in moteur.bilan_escalade()["montees"]] == ["navigateur"]  # pas de montée vers l'identité

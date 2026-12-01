@@ -27,11 +27,11 @@ from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 from .base import Driver
-from .blocage import juger
+from .blocage import contenu_attendu_present, juger
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
-from .identite import lire_etat
+from .identite import IdentiteRefusee, lire_etat
 from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
 from .recettes import Recette, Resultat, _est_local, chemin_et_parametres, extraire
@@ -1212,6 +1212,8 @@ class Parcours:
             return Alerte("hors_site", f"hors périmètre : {erreur}", cible.adresse), debut, True
         except _SautRefuse as refus:
             return refus.alerte, debut, True
+        except (IdentiteRefusee, RefusParcours):
+            raise  # refus du moteur : la passe s'arrête visiblement, ce n'est pas un échec de page
         except Exception as erreur:  # noqa: BLE001 — panne réseau qui dure : échec noté, la passe continue
             self._evenement(self._etat, self._passe, "echec", {"adresse": cible.adresse, "erreur": str(erreur)})
             return self._sentinelle.noter(cible.type, "echec", cible.adresse), debut, True
@@ -1233,6 +1235,9 @@ class Parcours:
             dans_le_motif=dans_le_motif,
             html=reponse.html,
             entetes=reponse.entetes,
+            contenu_attendu=contenu_attendu_present(
+                reponse.statut, reponse.html, self.recette.pages[cible.type].requis
+            ),
         )
         if alerte is not None:
             return alerte, debut, True
@@ -1345,6 +1350,9 @@ class Parcours:
                 return refus.alerte, 0
             etat.terminer_page(page, etat="interdite", decision="interdite", quand=quand())
             return None, 0
+        except (IdentiteRefusee, RefusParcours):
+            etat.rendre(page)  # rien n'a été lu : la page reste à faire pour la reprise
+            raise
         except Exception as erreur:  # noqa: BLE001 — panne réseau qui dure : échec noté, la passe continue
             etat.terminer_page(page, etat="echec", decision="echec", quand=quand())
             self._evenement(etat, self._passe, "echec", {"adresse": page.adresse, "erreur": str(erreur)})
@@ -1369,6 +1377,7 @@ class Parcours:
                 dans_le_motif=dans_le_motif,
                 html=rep.html,
                 entetes=rep.entetes,
+                contenu_attendu=contenu_attendu_present(rep.statut, rep.html, recette.pages[page.type].requis),
             ) or self._alerte_escalade(page, rep)
 
         alerte = juger_la_reponse(reponse)
@@ -1876,8 +1885,8 @@ class Parcours:
         while True:
             try:
                 reponse = self.moteur.lire(adresse)
-            except DestinationRefusee:
-                raise
+            except (DestinationRefusee, IdentiteRefusee, RefusParcours):
+                raise  # un refus (adresse, identité, moteur absent) n'est pas une panne réseau : on ne le rejoue pas
             except Exception:
                 if essai >= NOUVEAUX_ESSAIS:
                     raise

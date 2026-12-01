@@ -63,6 +63,7 @@ def _normaliser_adresse(texte: str) -> str | None:
 
 
 UTILISATEUR_RELAIS = "relais"  # nom d'utilisateur de l'authentification Basic du relais ; le secret est le jeton
+DELAI_PREMIER_ENTETE_S = 120.0  # un client qui n'a rien envoyé au bout de ce délai est coupé (Chrome ouvre d'avance)
 TAILLE_MAX_ENTETE = 64 * 1024  # un en-tête plus gros n'est pas une requête de navigateur : refusé
 _HOTE_SUR = re.compile(r"[A-Za-z0-9_.:-]{1,253}")  # nom ou adresse ; rien qui puisse casser une ligne de requête
 _CIBLE_SURE = re.compile(r"[\x21-\x7e]+")  # ni espace ni caractère de contrôle dans la cible d'une requête
@@ -403,6 +404,7 @@ class RelaisProxy:
         self._illimite = ILLIMITE in {h.strip() for h in hotes_autorises}
         self._hotes = frozenset(h.lower().strip("[]") for h in (*hotes_autorises, *hotes_supplementaires))
         self._delai_s = delai_s
+        self._delai_entete_s = DELAI_PREMIER_ENTETE_S
         self._jeton = secrets.token_urlsafe(32)  # un par lancement, en mémoire seulement
         self._attendu = "Basic " + base64.b64encode(f"{UTILISATEUR_RELAIS}:{self._jeton}".encode()).decode("ascii")
         self._demandes: list[Demande] = []
@@ -553,7 +555,10 @@ class RelaisProxy:
         return False
 
     def _servir(self, client: socket.socket) -> None:
-        lu = _lire_tete(client)
+        # Échéance sur le premier en-tête seulement (avant le jeton) : un client muet ne garde pas un fil pour toujours.
+        # Une fois la requête lue et autorisée, la recopie n'a plus d'échéance (tunnels longs). `TimeoutError` est une
+        # `OSError` : `_client` ferme la connexion sans rien dire.
+        lu = _lire_tete(client, time.monotonic() + self._delai_entete_s)
         if lu is None:
             return
         tete, deja_lu = lu

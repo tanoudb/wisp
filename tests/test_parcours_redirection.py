@@ -49,11 +49,13 @@ class MoteurFactice:
         return Reponse(200, "" if finale is None else finale, "<html><body><p>ok</p></body></html>", 1.0)
 
 
-def lancer(tmp_path, atterrit):
+def lancer(tmp_path, atterrit, motif="^/a"):
+    """`motif` : l'adresse de la page (`^/a` admet une requête ; `^/a$` la refuse)."""
+    texte = TEXTE.replace("'^/a$'", f"'{motif}'")
     moteur = MoteurFactice(atterrit)
     parcours = Parcours(
-        lire_texte(TEXTE),
-        TEXTE,
+        lire_texte(texte),
+        texte,
         "essai.yaml",
         moteur,
         tmp_path / "recolte",
@@ -77,12 +79,17 @@ def test_une_redirection_suivie_vers_un_autre_hote_alerte(tmp_path, finale):
 
 def test_une_adresse_finale_dans_le_meme_hote_passe(tmp_path):
     bilan, _ = lancer(tmp_path, lambda adresse: adresse + "?v=1#haut")
-    assert bilan.arret is None or bilan.arret["signe"] != "hors_site"
+    assert bilan.code == 0 and bilan.arret is None
+
+
+def test_une_adresse_finale_du_meme_hote_hors_du_motif_arrete_sur_le_motif_et_non_sur_l_hote(tmp_path):
+    bilan, _ = lancer(tmp_path, lambda adresse: adresse + "?v=1#haut", motif="^/a$")
+    assert bilan.code == 3 and bilan.arret["signe"] == "hors_motif"
 
 
 def test_sans_adresse_finale_du_moteur_on_garde_l_adresse_demandee(tmp_path):
     bilan, moteur = lancer(tmp_path, lambda adresse: None)
-    assert bilan.arret is None or bilan.arret["signe"] != "hors_site"
+    assert bilan.code == 0 and bilan.arret is None
     assert moteur.demandees == ["http://exemple.test/a"]
 
 
