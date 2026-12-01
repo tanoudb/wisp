@@ -13,8 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from wisp.escalade import MoteurAuto, moteur_auto_de
+from wisp.identite import IdentiteRefusee
 from wisp.navigateur import MoteurNavigateur, options_navigateur
-from wisp.parcours import Options, Parcours, Reponse
+from wisp.parcours import Options, Parcours, RefusParcours, Reponse
 from wisp.recettes import RecetteInvalide, lire_texte
 from wisp.reglages import Reglages
 from wisp.rythme import DebitHote
@@ -310,3 +311,30 @@ def test_un_retry_after_trop_long_ne_fait_ni_monter_ni_dormir(retry_after):
     [reponse] = lire(moteur, "http://exemple.test/a")
     assert reponse.statut == 403 and not nav.ouvert and moteur.bilan_escalade()["montees"] == []  # fmt: skip
     assert dormi == [] and moteur.derniere_penalite.trop_longue  # fmt: skip
+
+
+REFUS_A_LA_MONTEE = [
+    IdentiteRefusee("identité 'x' bannie : elle ne sert plus jamais"),
+    RefusParcours("moteur navigateur indisponible"),
+]
+
+
+@pytest.mark.parametrize("refus", REFUS_A_LA_MONTEE, ids=["identite-bannie", "navigateur-indisponible"])
+def test_un_refus_a_l_ouverture_d_un_cran_remonte_au_lieu_d_etre_pris_pour_une_panne(tmp_path, refus):
+    ouvertures = []
+
+    class Refuse(Cran):
+        def ouvrir(self):
+            ouvertures.append(self.nom)
+            raise refus
+
+    interdit = (403, "<html><body>Forbidden</body></html>")
+    rapide, nav = Cran("rapide", [interdit]), Cran("navigateur", [interdit])
+    ident = Refuse("navigateur-identite", [(200, BONNE)])
+    usines = [(c.nom, (lambda c=c: c)) for c in (rapide, nav, ident)]
+    moteur = MoteurAuto(usines, attendu_de=lambda _a: [".annonce"], identite="x")
+    with pytest.raises(type(refus)):
+        parcours(tmp_path, moteur).lancer()
+    assert ouvertures == ["navigateur-identite"]  # une seule ouverture, pas trois essais
+    assert moteur.bilan_escalade()["niveau_atteint"] == "navigateur"  # le niveau n'avance que cran ouvert
+    assert [m["vers"] for m in moteur.bilan_escalade()["montees"]] == ["navigateur"]  # pas de montée vers l'identité
