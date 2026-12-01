@@ -15,6 +15,9 @@ dependencies = [
     "curl-cffi>=0.17",
 ]
 
+[project.scripts]
+wisp = "wisp.cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest>=9.2", "ruff>=0.17", "psutil>=7.2"]
 
