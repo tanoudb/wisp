@@ -482,7 +482,12 @@ class DriverWisp(Driver):
         # Identité native, toujours avec interface : stockage tiers partitionné (D-101), WebGL sans carte (D-102).
         arguments = arguments_natifs(headless=False, hote_os=_HOTE_OS, sans_gpu=sans_carte_graphique())
         if self._relais is not None:
-            proxy = {"server": self._relais.adresse}
+            # Le jeton du relais (en mémoire, propre à ce lancement) : Playwright répond au 407 du relais avec lui.
+            proxy = {
+                "server": self._relais.adresse,
+                "username": self._relais.utilisateur,
+                "password": self._relais.jeton,
+            }
             arguments += ARGUMENTS_PROXY_IDENTITE
         else:
             proxy = self._proxy_navigateur(tuple(self.hotes_autorises) + HOTES_CHALLENGES)

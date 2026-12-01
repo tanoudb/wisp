@@ -42,6 +42,7 @@ from outils_proxy import (
     ProxyHttpDeTest,
     ProxySocks5DeTest,
     attendre,
+    avec_jeton,
     echanger,
     ecrire_proxy,
     get_absolu,
@@ -604,6 +605,82 @@ def attendre_demandes(relais, nombre: int) -> None:
     assert attendre(lambda: len(relais.demandes) >= nombre), f"{len(relais.demandes)} demande(s) notée(s) sur {nombre}"
 
 
+# ── Le relais exige son jeton (un par lancement) : un autre processus du poste ne peut pas s'en servir ──
+
+
+def _basic(jeton: str, utilisateur: str = "relais") -> str:
+    return "Basic " + base64.b64encode(f"{utilisateur}:{jeton}".encode()).decode("ascii")
+
+
+@pytest.mark.parametrize("forme", ["connect", "simple"])
+def test_sans_jeton_407_et_rien_n_arrive_ni_a_la_cible_ni_au_proxy(px, cible, amont, forme):
+    with relais_vers(px, amont, ("127.0.0.1",)) as relais:
+        port = port_de(relais)
+        if forme == "connect":
+            statut, tete, sock = ouvrir_tunnel(port, "127.0.0.1", cible.port, sans_jeton=True)
+            sock.close()
+        else:
+            tete = get_absolu(port, f"http://127.0.0.1:{cible.port}/page?id=S", sans_jeton=True)
+            statut = statut_de(tete)
+        assert statut == 407 and b"proxy-authenticate: basic" in tete.lower()
+        assert relais.demandes == []  # rien de noté : la requête n'a pas été lue
+        time.sleep(0.2)
+        assert cible.connexions_recues == [] and amont.contacts == 0
+
+
+@pytest.mark.parametrize("mauvais", ["faux-jeton", "", "relais-user"])
+def test_un_mauvais_jeton_407_et_rien_n_est_relaye(px, cible, amont, mauvais):
+    with relais_vers(px, amont, ("127.0.0.1",)) as relais:
+        port = port_de(relais)
+        bon = relais.jeton
+        assert mauvais != bon
+        for autorisation in (_basic(mauvais), _basic(bon, "autre"), "Basic !!pas-du-base64", "Bearer " + bon, bon):
+            entete = f"Proxy-Authorization: {autorisation}\r\n"
+            statut, _, sock = ouvrir_tunnel(port, "127.0.0.1", cible.port, entetes=entete, sans_jeton=True)
+            sock.close()
+            assert statut == 407, autorisation
+        entete = f"Proxy-Authorization: {_basic(mauvais)}\r\n"
+        reponse = get_absolu(port, f"http://127.0.0.1:{cible.port}/p", entetes=entete, sans_jeton=True)
+        assert statut_de(reponse) == 407
+        time.sleep(0.2)
+        assert relais.demandes == [] and cible.connexions_recues == [] and amont.contacts == 0
+
+
+def test_le_bon_jeton_est_relaye(px, cible, amont):
+    with relais_vers(px, amont, ("127.0.0.1",)) as relais:
+        port = port_de(relais)
+        entete = f"Proxy-Authorization: {_basic(relais.jeton)}\r\n"
+        reponse = get_absolu(port, f"http://127.0.0.1:{cible.port}/page?id=J", entetes=entete, sans_jeton=True)
+        assert statut_de(reponse) == 200
+        statut, _, sock = ouvrir_tunnel(port, "127.0.0.1", cible.port, entetes=entete, sans_jeton=True)
+        assert statut == 200
+        sock.close()
+        assert [d.decision for d in relais.demandes] == ["transmise", "transmise"]
+
+
+def test_le_jeton_du_relais_ne_part_jamais_vers_le_proxy_de_l_identite(px):
+    with AmontEnregistreur() as enregistreur:
+        amont = px.analyser(enregistreur.adresse, "u", "p")
+        with px.RelaisProxy(amont, ("*",), delai_s=5) as relais, ouvrir_connexion(port_de(relais)) as sock:
+            sock.sendall(
+                b"GET http://exemple.test/x HTTP/1.1\r\nHost: exemple.test\r\n\r\n"
+            )  # jeton ajouté par le client
+            assert attendre(lambda: b"\r\n\r\n" in enregistreur.octets_recus), enregistreur.octets_recus
+            jeton = relais.jeton
+        envoye = enregistreur.octets_recus
+    assert jeton.encode() not in envoye and _basic(jeton).encode() not in envoye
+    autorisations = [v for n, v in entetes_de(envoye) if n.lower() == "proxy-authorization"]
+    assert autorisations == ["Basic " + base64.b64encode(b"u:p").decode()], (
+        "seuls les identifiants de l'identité partent"
+    )
+
+
+def test_chaque_relais_a_son_propre_jeton_aleatoire(px, amont):
+    with relais_vers(px, amont, ("127.0.0.1",)) as a, relais_vers(px, amont, ("127.0.0.1",)) as b:
+        assert a.jeton != b.jeton and len(a.jeton) >= 32
+        assert a.utilisateur == b.utilisateur == "relais"
+
+
 def test_demande_a_les_quatre_champs_du_document(px):
     assert px.Demande._fields == ("methode", "hote", "port", "decision")
 
@@ -951,6 +1028,7 @@ def test_un_gros_corps_arrive_en_entier_dans_les_deux_formes(px, cible, amont):
 def test_une_demande_envoyee_en_morceaux_est_comprise(px, cible, amont):
     with relais_vers(px, amont, ("127.0.0.1",)) as relais:
         demande = f"CONNECT 127.0.0.1:{cible.port} HTTP/1.1\r\nHost: 127.0.0.1:{cible.port}\r\n\r\n".encode()
+        demande = avec_jeton(port_de(relais), demande)  # le jeton part avec la requête, avant son découpage
         with ouvrir_connexion(port_de(relais)) as sock:
             for debut in range(0, len(demande), 17):
                 sock.sendall(demande[debut : debut + 17])
