@@ -19,10 +19,12 @@ Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (po
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -66,6 +68,10 @@ class SiteFactice:
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
         self.requetes: list[str] = []
         self.api_externe: str | None = None  # l'adresse d'un autre hôte que `/spa/chargement` appelle aussi
+        # Sitemaps (`/sm/…`) : la date de modification de chaque fiche (None : sans `lastmod`), qu'un test change entre
+        # deux passes ; les chemins que `/robots.txt` annonce par des lignes `Sitemap:`.
+        self.lastmods: dict[int, str | None] = {i: "2026-11-01" for i in range(1, annonces + 1)}
+        self.sitemaps_annonces: list[str] = []
         self._fiches = 0
         self._verrou = threading.Lock()
         self._serveur: ThreadingHTTPServer | None = None
@@ -261,17 +267,120 @@ pages:
             return 302, "", {"Location": "/profil/texte"}
         return None
 
+    # ── Sitemaps (`/sm/<nom>`) ───────────────────────────────────────────
+    @staticmethod
+    def _urlset(entrees: list[tuple[str, str | None]]) -> str:
+        blocs = "".join(
+            f"<url><loc>{adresse}</loc>" + (f"<lastmod>{date}</lastmod>" if date else "") + "</url>"
+            for adresse, date in entrees
+        )
+        espace = "http://www.sitemaps.org/schemas/sitemap/0.9"
+        return f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="{espace}">{blocs}</urlset>'
+
+    def _index(self, *chemins: str) -> str:
+        blocs = "".join(f"<sitemap><loc>{self.racine}{c}</loc></sitemap>" for c in chemins)
+        espace = "http://www.sitemaps.org/schemas/sitemap/0.9"
+        return f'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="{espace}">{blocs}</sitemapindex>'
+
+    def _fiches_sitemap(self, debut: int = 1, fin: int | None = None) -> list[tuple[str, str | None]]:
+        fin = self.annonces if fin is None else fin
+        return [(f"{self.racine}/annonces/REF-{i:03d}", self.lastmods.get(i)) for i in range(debut, fin + 1)]
+
+    def sitemap_de(self, nom: str) -> tuple[int, str, str | bytes, dict[str, str]] | None:
+        """(statut, genre, corps, en-têtes) du sitemap `/sm/<nom>`, ou None. `tout.xml` : les fiches, une page de liste,
+        une adresse d'un autre hôte et une adresse ftp ; `index.xml` > `a.xml` et `niveau2.xml` (un index) >
+        `b.xml.gz` (gzip) ; `ce.xml` : tout, gzip par `Content-Encoding` ; `bombe.xml.gz` : un gzip de 2 Go de zéros
+        (2 Mo) ; `enorme.xml` : 50 001 adresses ; `casse.xml` : pas un sitemap ; `refus.xml` : 403 ; `interdit.xml` :
+        défendu par `robots` quand un test le demande."""
+        moitie = self.annonces // 2
+        if nom == "tout.xml":
+            entrees = [*self._fiches_sitemap(), (f"{self.racine}/annonces?page=1", None)]
+            entrees += [
+                ("https://autre.test/annonces/REF-001", "2026-11-01"),
+                ("ftp://127.0.0.1/pas-une-page-web", None),
+            ]
+            return 200, "application/xml", self._urlset(entrees), {}
+        if nom == "index.xml":
+            return 200, "application/xml", self._index("/sm/a.xml", "/sm/niveau2.xml"), {}
+        if nom == "niveau2.xml":
+            return 200, "application/xml", self._index("/sm/b.xml.gz"), {}
+        if nom == "a.xml":
+            return 200, "application/xml", self._urlset(self._fiches_sitemap(1, moitie)), {}
+        if nom == "b.xml.gz":
+            corps = gzip.compress(self._urlset(self._fiches_sitemap(moitie + 1)).encode())
+            return 200, "application/gzip", corps, {}
+        if nom == "ce.xml":
+            corps = gzip.compress(self._urlset(self._fiches_sitemap()).encode())
+            return 200, "application/xml", corps, {"Content-Encoding": "gzip"}
+        if nom == "bombe.xml.gz":
+            return 200, "application/gzip", self.bombe_gzip(), {}
+        if nom == "bombe-ce.xml":  # la même bombe, annoncée par `Content-Encoding` : le client la décompresse au vol
+            return 200, "application/xml", self.bombe_gzip(), {"Content-Encoding": "gzip"}
+        if nom == "enorme.xml":
+            entrees = [(f"{self.racine}/annonces/REF-{i:03d}", "2026-11-01") for i in range(1, 50_002)]
+            return 200, "application/xml", self._urlset(entrees), {}
+        if nom == "casse.xml":
+            return 200, "text/html", "<html><body>pas un sitemap</body></html>", {}
+        if nom == "refus.xml":
+            return 403, "text/html", "<html><body>Interdit</body></html>", {}
+        if nom == "interdit.xml":
+            return 200, "application/xml", self._urlset(self._fiches_sitemap(1, 1)), {}
+        return None
+
+    _BOMBE: bytes | None = None
+
+    @classmethod
+    def bombe_gzip(cls) -> bytes:
+        """Un gzip qui contient 2 Go de zéros (environ 2 Mo compressés)."""
+        if cls._BOMBE is None:
+            compresseur = zlib.compressobj(9, zlib.DEFLATED, 31)
+            zeros = b"\0" * (1024 * 1024)
+            cls._BOMBE = b"".join([compresseur.compress(zeros) for _ in range(2000)] + [compresseur.flush()])
+        return cls._BOMBE
+
+    def recette_sitemap(self, depart: str, nom: str = "annonces-sitemap", extra: str = "") -> str:
+        """Une recette qui lit les fiches du faux site, dont la liste `depart` est donnée en texte YAML (par exemple
+        `{sitemap: '…/sm/tout.xml', type: fiche}`)."""
+        return f"""recette: 1
+nom: {nom}
+hotes: [127.0.0.1]
+depart: [{depart}]
+rythme: libre
+{extra}
+pages:
+  fiche:
+    url: '^/annonces/REF-\\d+$'
+    requis: ".annonce"
+    enregistrements:
+      - collection: annonces
+        cle: reference
+        champs:
+          reference: ".ref"
+          titre: ".titre"
+          ville: ".ville"
+          prix: {{css: ".prix", format: entier}}
+          surface_m2: {{css: ".surface", format: entier}}
+"""
+
     def sitemap(self) -> str:
         urls = "".join(f"<url><loc>{self.racine}/profil/texte?n={i}</loc></url>" for i in range(4))
         return f'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
 
     # ── Serveur ─────────────────────────────────────────────────────────
-    def _repondre(self, chemin_complet: str) -> tuple[int, str, str] | tuple[int, str, str, dict[str, str]]:
+    def _repondre(
+        self, chemin_complet: str
+    ) -> tuple[int, str, str | bytes] | tuple[int, str, str | bytes, dict[str, str]]:
         morceaux = urlsplit(chemin_complet)
         with self._verrou:
             self.requetes.append(morceaux.path + (f"?{morceaux.query}" if morceaux.query else ""))
         if morceaux.path == "/robots.txt":
-            return 200, "text/plain; charset=utf-8", self.robots
+            annonces = "".join(f"Sitemap: {self.racine}{chemin}\n" for chemin in self.sitemaps_annonces)
+            return 200, "text/plain; charset=utf-8", self.robots + annonces
+        if morceaux.path.startswith("/sm/"):
+            trouve_sitemap = self.sitemap_de(morceaux.path.removeprefix("/sm/"))
+            if trouve_sitemap is None:
+                return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
+            return trouve_sitemap
         if morceaux.path == "/sitemap.xml":
             return 200, "application/xml", self.sitemap()
         if morceaux.path.startswith("/api/"):
@@ -316,7 +425,7 @@ pages:
         class Gestionnaire(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 — nom imposé par http.server
                 statut, genre, corps, *plus = site._repondre(self.path)
-                donnees = corps.encode("utf-8")
+                donnees = corps if isinstance(corps, bytes) else corps.encode("utf-8")
                 self.send_response(statut)
                 for nom, valeur in (plus[0] if plus else {}).items():
                     self.send_header(nom, valeur)
