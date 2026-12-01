@@ -1,22 +1,198 @@
 # Wisp
 
-**Moteur d'acquisition de données furtif et adaptatif.** Wisp récolte des données sur le web en
-choisissant lui-même la meilleure méthode d'extraction, pour réduire au maximum l'intervention
-humaine, le coût et le temps.
+**Moteur de récolte de données pour le web.** Wisp lit une *recette* (un fichier YAML qui décrit un site), parcourt le
+site page par page, en extrait des enregistrements et les écrit en JSON Lines et en CSV. Il garde son avancement dans une
+base SQLite : une récolte coupée reprend où elle s'est arrêtée.
 
-> **En construction.** Le cœur du moteur est en cours d'extraction vers ce dépôt autonome.
+Ce que Wisp fait aujourd'hui :
 
-## Ce qu'il vise
-- **S'adapter à chaque site** : reconnaître les protections, choisir un régime rapide ou furtif.
-- **Tenir dans la durée** : plusieurs identités, rythme humain, reprise — un long travail sans se faire bannir.
-- **Extraire sans recette écrite** : découverte des champs, auto-réparation quand le site change.
-- **Se mesurer en continu** contre les meilleurs moteurs du marché.
+- trois moteurs de lecture : un client HTTP (`http`), le vrai Chrome (`navigateur`) et un moteur qui choisit tout seul
+  (`auto`), voir plus bas ;
+- une commande, `wisp`, pour lancer, reprendre, décrire, essayer et noter une récolte ;
+- un détecteur de blocage (refus, défi, page vide) qui alimente le moteur `auto` ;
+- un rythme réglable par recette, et un débit qui ralentit quand le site répond 429 ou 503 ;
+- des identités persistantes (un profil Chrome par visiteur, avec son proxy) qui peuvent se partager une récolte ;
+- des garde-fous : `robots.txt` respecté, aucune redirection suivie vers un autre hôte, arrêt au premier signe d'alerte.
 
-## État
-Squelette initial. Avancement dans `notes/ia/journal.md`.
+Ce que Wisp ne fait pas : il n'a aucun solveur de CAPTCHA tiers et ne fabrique aucun jeton de validation ; il n'a jamais
+été essayé sur un site tiers dans ce dépôt (les tests visent un faux site local). Voir « Ce qui n'est pas vérifié ».
 
-## Développement
+## Installation
+
+Prérequis : Python 3.12 et [`uv`](https://docs.astral.sh/uv/).
+
 ```bash
-uv sync            # installer l'environnement Python
-uv run pytest      # tests
+uv sync --extra dev                  # l'environnement Python (et pytest, ruff pour les tests)
+uv run patchright install chromium   # le Chromium de Patchright
 ```
+
+Le moteur `navigateur` lance le **Google Chrome installé sur la machine** (`channel: chrome`) : il doit s'y trouver
+(`uv run patchright install chrome` en installe un si besoin ; non essayé ici). Le moteur `http` n'a besoin d'aucun
+navigateur.
+
+Les fichiers écrits (récoltes, identités) vont sous `outputs/` à la racine du dépôt, dossier ignoré par git.
+
+## Démarrage en 5 minutes
+
+Le dépôt fournit un faux site d'annonces (12 annonces, 3 pages de liste) et une recette qui le lit.
+
+```bash
+# terminal 1 : le site de démonstration, sur http://127.0.0.1:8765
+uv run python tests/site_factice.py
+
+# terminal 2 : lancer la récolte, regarder, lire le résultat
+uv run wisp recolte lancer exemples/annonces.yaml
+uv run wisp recolte etat annonces
+head -n 2 outputs/recoltes/annonces/passe-001/annonces.jsonl
+```
+
+Résultat attendu : `Terminée : 15 pages (12 fiche, 3 liste), 12 annonces`, et dans
+`outputs/recoltes/annonces/passe-001/` : `annonces.jsonl`, `annonces.csv` (UTF-8 avec BOM, séparateur `;`, pour Excel
+en France), `nouveautes.*` et `resume.json` (le compte rendu complet de la passe).
+
+Pour comparer à une vérité connue, écrire un fichier JSON Lines (une ligne par enregistrement attendu, par exemple
+`{"collection": "annonces", "reference": "REF-001", "prix": 107500}`) et lancer
+`wisp recolte noter annonces --verite verite.jsonl`.
+
+Pour récolter votre propre site : copier `exemples/annonces.yaml`, l'adapter (format dans
+[`docs/recettes.md`](docs/recettes.md)), l'essayer page par page avec
+`wisp recolte essayer ma-recette.yaml <adresse d'une page>`, puis lancer. Un site qui n'est pas local exige une ligne
+`autorisation` dans la recette.
+
+## La commande `wisp`
+
+```text
+wisp recolte lancer <recette.yaml>     lancer une passe neuve
+wisp recolte reprendre <nom>           continuer la dernière passe (coupée, arrêtée ou limitée)
+wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
+wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
+wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
+```
+
+`wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
+`--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
+`--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
+`--ignorer-robots`, `--sortie DOSSIER`.
+
+**Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
+interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erreur d'usage, refusée avant toute requête
+(option, recette invalide, autorisation absente, `robots.txt`, verrou pris, récolte inconnue).
+
+## Les trois moteurs
+
+| Moteur | Ce que c'est | Quand le choisir |
+|---|---|---|
+| `http` (défaut) | Client HTTP qui imite la pile TLS d'un navigateur (`curl_cffi`), sans JavaScript, sans navigateur. | Le site sert son contenu dans le HTML et ne s'oppose pas à un client HTTP. C'est le plus rapide et le moins cher. |
+| `navigateur` | Le vrai Chrome, avec fenêtre, sans réglage d'empreinte, avec des gestes humains (souris, défilement, pauses). | Le contenu dépend de JavaScript, ou le site refuse un client HTTP. Plus lent (plusieurs secondes par page). |
+| `auto` | Commence en `http`, **monte d'un cran** quand une page est un refus, un défi ou une coquille vide : `http`, puis `navigateur`, puis `navigateur` avec une identité si `--identite` est donné. | Quand on ne sait pas d'avance. Il garde le cran atteint pour la suite de la passe et ne monte jamais sur un 429 (un moteur plus lourd ne change pas le débit toléré). |
+
+Le choix se fait par la clé `moteur:` de la recette ou par `--moteur` (qui l'emporte). Avec `auto`, `resume.json` porte
+une clé `escalade` : cran atteint, chaque montée (adresse, verdict, motif, fournisseur reconnu) et pages lues par cran ;
+`wisp recolte etat` les affiche aussi. Sur un site sans protection, `auto` reste au cran `http` (nommé `rapide` dans
+les comptes rendus).
+
+## Les défis
+
+Un *défi* est une page de vérification (case Turnstile, contrôle JavaScript…) servie à la place de la page demandée.
+L'option `resoudre_defis` règle ce que fait Wisp :
+
+- **`true` (par défaut, sur toute cible)** : le moteur à navigateur clique la case du défi quand elle se présente,
+  comme le font les outils du marché. Il n'y a aucun solveur tiers et aucun jeton fabriqué ; ce que vaut le clic dépend
+  du navigateur. Le moteur `auto` suit la même option pour ses crans navigateur.
+- **`false`** : le moteur ne clique **jamais**. Un défi détecté a alors l'un de deux effets :
+  - fenêtre visible et `intervention_humaine` actif (`--humain` ou la recette) : **pause**. Wisp écrit une alerte
+    claire dans le terminal et dans l'état (événement `defi_attente_humaine`), regarde la page sans rien cliquer, et
+    reprend dès que la page n'est plus un défi. L'attente est bornée par `--attente-humain` (300 s par défaut) ; au-delà,
+    arrêt propre avec alerte ;
+  - sinon : arrêt propre, alerte `defi`, motif « défi non résolu (option désactivée) ».
+
+Où la régler : dans la recette (`resoudre_defis`, `intervention_humaine`, `attente_humain_s`), ou en ligne de commande
+(`--defis oui|non`, `--sans-defis`, `--humain`, `--attente-humain S`), qui l'emporte. La valeur est enregistrée dans
+l'état de la passe, dans `resume.json` (clé `defis`, avec chaque pause humaine) et dans la configuration du pilote ; une
+reprise garde la valeur de la passe.
+
+Limites : la pause humaine ne marche qu'avec un moteur à fenêtre (`navigateur`, ou `auto` une fois monté au navigateur) ;
+avec `http` ou une fenêtre cachée, un défi arrête la récolte. Seuls les défis servis à la place d'une *page* sont traités
+ainsi.
+
+## Identités et proxy par identité
+
+Une **identité** est un visiteur persistant : un dossier avec son propre profil Chrome (cookies, stockage), son état
+(`ok`, `alerte`, `banni`) et le journal de ses visites, sous `outputs/identites/<nom>/` (ou `WISP_IDENTITES`).
+`--identite NOM` donne le même visiteur d'une passe à l'autre (moteurs `navigateur` et `auto`) ; une reprise garde
+l'identité de la passe. Après un signe d'alerte, l'identité est refusée pendant une heure ; bannie, elle ne resservira
+jamais.
+
+`--identites a,b,c` (moteur `navigateur`) fait partager une récolte à plusieurs identités : une file commune, une page à
+une seule identité à la fois, chaque identité dans son processus à son rythme (`--pages-visite`, `--ecart`, `--plage`
+pour le fixer). Une identité tombée s'arrête net et sa page retourne en file ; deux identités ne peuvent partager ni
+profil, ni graine, ni proxy.
+
+Le **proxy d'une identité** se déclare dans son dossier, jamais en option de commande :
+
+```python
+from wisp.identite import declarer_proxy
+declarer_proxy("ident-a", "http://proxy.exemple:3128", "utilisateur", "mot-de-passe")  # ou socks5://…
+```
+
+Le fichier `proxy.json` est écrit en droits 0600. Chrome ne parle qu'à un relais local qui tient les identifiants, exige
+un jeton aléatoire par lancement et sert de verrou réseau : il n'y a aucun repli sur une connexion directe.
+
+## Recettes, reprise et état
+
+Le format d'une recette est décrit dans [`docs/recettes.md`](docs/recettes.md).
+
+Chaque récolte a son dossier (`outputs/recoltes/<nom>/`) avec `etat.sqlite3` (l'avancement : pages à faire, lues,
+enregistrements, événements) et un dossier `passe-NNN/` par passe (exports et `resume.json`). L'état fait foi ; les
+exports sont réécrits en entier à chaque arrêt.
+
+- **Une coupure** (Ctrl-C, plantage, extinction) laisse l'état intact : `wisp recolte reprendre <nom>` va jusqu'au
+  bout, avec le moteur, l'identité et les options de départ. Les pages qui étaient en cours reviennent en file.
+- **Une alerte** arrête la passe (aucun nouvel essai). La reprise est conseillée après une heure
+  (`--maintenant` pour passer outre) ; la commande à taper est écrite dans le message d'arrêt.
+- **Une limite** (`--pages-max N`) arrête sans alerte (code 0) ; `reprendre` continue sans limite, ou `--pages-max N`
+  lit N pages de plus.
+- **Les passes suivantes** sont incrémentales : une page déjà lue n'est relue que si son type l'exige (`revisiter`) ;
+  `--tout-refaire` repart de zéro.
+- `wisp recolte etat <nom>` décrit tout cela ; `--json` en donne la forme lisible par un programme, `--pages` ajoute le
+  journal page par page.
+
+## Garde-fous
+
+- **`robots.txt` est respecté par défaut.** Une page qu'il interdit n'est pas demandée ; un `robots.txt` illisible ou
+  qui répond une erreur serveur interdit tout. `--ignorer-robots` le désactive (à réserver à ses propres sites).
+- **Aucune redirection n'est suivie vers un autre hôte.** Chaque saut est contrôlé avant d'être demandé (moteur
+  `http`) ; avec Chrome, l'adresse d'arrivée est contrôlée ensuite et la passe s'arrête sur une alerte `hors_site`.
+- **Un site qui n'est pas local exige une `autorisation`** dans la recette.
+- **Arrêt au premier signe d'alerte** : statut de refus, défi, page hors motif, échecs en série. Aucun nouvel essai.
+- **Périmètre** : `WISP_HOTES_AUTORISES` (liste d'hôtes séparés par des virgules) restreint les destinations
+  joignables ; par défaut `*` (illimité), à durcir pour la production.
+- **Rien n'est cliqué sur un défi si `resoudre_defis` est `false`**, et Wisp n'a aucun solveur de CAPTCHA.
+
+## Tests
+
+```bash
+uv run pytest -q                       # toute la suite (756 tests, environ 2 minutes)
+uv run pytest -q -m "not integration"  # sans les tests qui lancent un vrai navigateur
+uv run ruff check src tests && uv run ruff format --check src tests
+```
+
+Le test de bout en bout de la commande (`tests/test_cli.py`) lit un faux site local, `tests/site_factice.py` (un serveur
+sur 127.0.0.1, une liste paginée puis des fiches, contenu connu d'avance) : il compare l'export à ce contenu, décrit la
+récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Aucun test ne visite un site tiers.
+
+## Ce qui n'est pas vérifié
+
+- Aucune récolte d'un site réel, aucune mesure contre un vrai système de protection : le détecteur de blocage est testé
+  sur un corpus écrit à la main d'après les signatures documentées des fournisseurs.
+- Le clic automatique sur un défi et la pause humaine sont testés avec de faux moteurs (et le détecteur de défis sur des
+  pages écrites à la main), pas avec un vrai Chrome devant un vrai défi.
+- La récolte partagée entre identités (`--identites`) n'est pas essayée de bout en bout dans ce dépôt (elle demande
+  Chrome) ; ses refus d'usage sont testés.
+- La clé `attendre` d'un type de page est lue mais ne fait rien pour l'instant.
+
+## Provenance
+
+Wisp réimplémente des **mécanismes** étudiés chez de grands projets open source, sans reprendre leur code ; les projets
+sous licence AGPL ou GPL sont étudiés, jamais repris. Ce qui a été lu, ce qui a été réécrit et ce qui ne l'a pas été :
+[`PROVENANCE.md`](PROVENANCE.md).
