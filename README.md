@@ -67,7 +67,7 @@ wisp recolte reprendre <nom>           continuer la dernière passe (coupée, ar
 wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
 wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
-wisp profiler <url> [--json] [--navigateur]   le profil d'un site avant de le récolter (lecture seule)
+wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d'un site avant de le récolter
 ```
 
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
@@ -91,17 +91,39 @@ interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erre
 - le JSON embarqué : chaque bloc trouvé (`ld+json` avec ses `@type`, `next_data`, `etat:NOM`, `variable:NOM`), sa taille
   et ses premières clés, et les blocs écartés avec leur motif ;
 - les signes d'une page écrite par JavaScript (texte presque absent, `#root` ou `#app` vide, nombre de scripts) ;
-- une **recommandation** et sa raison : `http` (contenu lisible en HTTP), `json` (données dans un bloc : le bloc est
-  nommé, prêt à copier dans la recette), `navigateur` (page vide sans bloc JSON, ou page de défi), `arret` (refus,
-  limite de débit, redirection, page absente, `robots.txt` interdit ou inaccessible).
+- une **recommandation** et sa raison : `api` (la page lit ses données par un appel JSON : l'adresse est donnée, voir
+  plus bas), `http` (contenu lisible en HTTP), `json` (données dans un bloc : le bloc est nommé, prêt à copier dans la
+  recette), `navigateur` (page vide sans bloc JSON, ou page de défi), `arret` (refus, limite de débit, redirection,
+  page absente, `robots.txt` interdit ou inaccessible).
 
 `--navigateur` ajoute une lecture : la même page rendue par Chrome, comparée à la lecture HTTP (taille, texte visible,
-liens, le contenu apparaît-il ?). `--json` écrit le profil pour un programme. Jamais de contournement : aucun clic, aucune
-résolution de défi, aucun nouvel essai après un refus ; si `robots.txt` interdit l'adresse, la page n'est pas demandée ;
-après un refus, ni sitemap ni navigateur. La commande rend `0` dès que le profil est établi (c'est la recommandation qui
-décide) et `2` pour une adresse qui n'en est pas une. Limite : le profil ne voit que ce que la page livre ; un contenu
-chargé après un clic ou un défilement (appel de données déclenché par la personne) n'apparaît ni dans le HTML ni dans un
-bloc JSON, et la recommandation reste `http`. Exemples réels : `docs/essais/profiler-2026-12-01.md`.
+liens, le contenu apparaît-il ?), et le **relevé des réponses JSON** que la page reçoit pendant son rendu (voir
+« Trouver l'API JSON d'une page »). `--json` écrit le profil pour un programme, en ASCII échappé : un texte hostile venu
+de la page (caractère de contrôle C1, de direction) n'arrive jamais brut dans le terminal. Jamais de contournement :
+aucune résolution de défi, aucun nouvel essai après un refus ; le seul clic possible est celui que la personne demande
+(`--cliquer`, un seul) ; si `robots.txt` interdit l'adresse, la page n'est pas demandée ; après un refus, ni sitemap ni
+navigateur. La commande rend `0` dès que le profil est établi (c'est la recommandation qui décide) et `2` pour une
+adresse qui n'en est pas une, ou pour `--cliquer` sans `--navigateur`. Limite : sans `--cliquer`, un contenu chargé après
+un clic ou un défilement n'apparaît ni dans le HTML ni dans un bloc JSON, et la recommandation reste `http`. Exemples
+réels : `docs/essais/profiler-2026-12-01.md`, `docs/essais/api-json-2026-12-01.md`.
+
+### Trouver l'API JSON d'une page
+
+Beaucoup de pages remplissent leurs données par un appel `fetch` ou XHR qui rend du JSON : le lire directement est le
+plus rapide et le plus exact.
+
+```bash
+wisp profiler https://www.scrapethissite.com/pages/ajax-javascript/ --navigateur --cliquer "a.year-link"
+```
+
+Avec `--navigateur`, le profil liste les réponses JSON que la page a reçues au chargement : adresse, méthode, statut,
+`Content-Type`, taille, premières clés, et le nombre d'éléments de la liste principale avec son chemin (`[*]`,
+`results[*]`). Seules les réponses **du même hôte que la page** sont listées ; celles d'un autre hôte sont comptées, jamais
+listées ni lues. Si la page n'en fait aucune au chargement, le profil le dit. `--cliquer <sélecteur>` ajoute **un seul clic**
+sur un élément de la page elle-même (lien, bouton), puis relève les réponses JSON qui suivent. Il n'a jamais lieu sur une
+page qui est un défi, un refus ou une limite ; l'élément doit exister, être visible et ne pas être un cadre
+(`iframe`) : un cadre d'un autre site n'est jamais cliqué. Quand une réponse porte des données (succès, au moins
+100 octets, une liste non vide), la recommandation devient `api`, avec l'adresse et le chemin des éléments.
 
 ## Les trois moteurs
 
@@ -134,6 +156,17 @@ n'est pas « vide » et `auto` ne monte pas ; s'il manque ou ne se décode pas, 
 avant. Exemple réel, [`exemples/quotes-toscrape-json.yaml`](exemples/quotes-toscrape-json.yaml) : les 100 citations de
 `quotes.toscrape.com/js/` en 10 pages, `lectures_par_niveau` navigateur 0, en 9,8 s (la version qui lit le DOM monte au
 navigateur : 70 s). Chaque enregistrement exporté porte `_source` : `json` ou `dom`.
+
+### Lire directement une API JSON
+
+Un type de page peut déclarer `reponse: json` : le corps de la réponse est du JSON et non une page. Ses enregistrements se
+lisent par `json: {bloc: "reponse", elements: "…"}` et les liens à suivre par `suivre: [{json: "next", vers: …}]`
+(adresse relative ou absolue, mêmes règles d'hôte que les liens HTML : un autre hôte est compté et jamais suivi). Le
+moteur `http` suffit ; le contenu attendu est un JSON valide qui donne au moins un élément, sinon le verdict est `vide` et
+le moteur `auto` ne monte **pas** au navigateur (il ne rendrait pas plus de JSON), contrairement à un refus ou un défi.
+Exemple réel, [`exemples/oscars-scrapethissite.yaml`](exemples/oscars-scrapethissite.yaml) : les 87 films primés de
+`scrapethissite.com/pages/ajax-javascript/` (six années) en 6 requêtes et 7,4 s, sans navigateur. Voir
+[`docs/recettes.md`](docs/recettes.md).
 
 ## Les défis
 
@@ -238,7 +271,13 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
 - La clé `attendre` d'un type de page est lue mais ne fait rien pour l'instant.
 - Le JSON embarqué n'est lu que dans les `<script>` du HTML reçu : ni `JSON.parse('…')`, ni données réparties sur
   plusieurs affectations, ni bloc rempli par une requête ultérieure de la page. Essayé sur un seul site réel
-  (`quotes.toscrape.com/js/`, forme `var`).
+  (`quotes.toscrape.com/js/`, forme `var`). La lecture d'une page est bornée : un budget de caractères commun à tous les
+  découpages d'une même page (pas plus de lecture qu'il n'y a de page).
+- Un type `reponse: json` se lit avec le moteur `http` (ou `auto`) : Chrome affiche un JSON dans une page HTML, que ce
+  type ne lit pas (non essayé ici ; seul un refus ou un défi fait monter `auto`). Essayé sur un seul site réel (`scrapethissite.com`, appel `GET` sans en-tête ni
+  authentification) ; une API qui demande un jeton, un `POST` ou des en-têtes propres n'est pas couverte.
+- La découverte d'API ne relève que les appels `fetch` et XHR de la page (même hôte) : pas les WebSocket, pas les
+  requêtes d'un autre hôte, pas une réponse de plus de 20 Mo. Un seul clic par profil.
 
 ## Provenance
 
