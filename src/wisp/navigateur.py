@@ -17,8 +17,11 @@ Ce qui est contrôlé, ce qui ne l'est pas (à lire avant de viser un site) :
 - Les sous-ressources (images, feuilles de style, scripts, polices, CDN, mesures, widgets) sont chargées par Chrome
   comme pour n'importe quelle page : la règle « hôte de la recette » ne les couvre pas, et le périmètre non plus
   s'il est illimité (défaut de la phase interne). Les bloquer changerait la page et l'empreinte (document § 3).
-- `resoudre_defis` est actif partout : sur le labo (défis Arena) et sur les sites tiers (défis Cloudflare managed
-  et interactif). Le moteur clique la case Turnstile si elle se présente ; la vérification dépend du navigateur.
+- `resoudre_defis` est une option, vraie par défaut et sur toute cible (recette `resoudre_defis`, ligne de commande
+  `--defis`) : le moteur clique la case du défi (Turnstile) si elle se présente, comme le font les outils du marché,
+  sans solveur tiers ni jeton fabriqué ; la vérification dépend du navigateur. Fausse : aucun clic, jamais ; un défi
+  met alors la récolte en pause pour une personne (fenêtre visible et `intervention_humaine`) ou l'arrête avec une
+  alerte (`reglage_defis.py`, `Parcours._defi_non_resolu`).
 """
 
 from __future__ import annotations
@@ -42,10 +45,10 @@ CHARGE_DE_LUI_MEME = (
 
 
 def options_navigateur(recette: Recette, identite: str | None = None, *, resoudre_defis: bool = True) -> dict[str, Any]:
-    """Les options du moteur : identité native, comportement humain gardé, TLS et défis selon que le site est local.
-    `identite` : le nom d'une identité persistante (palier 2, § 5.6) : le même profil Chrome, donc le même visiteur,
-    d'une passe à l'autre. `resoudre_defis` : faux pour le moteur `auto` (`escalade.py`), qui ne clique jamais sur un
-    défi ; vrai (inchangé) pour le moteur `navigateur`."""
+    """Les options du moteur : identité native, comportement humain gardé, TLS selon que le site est local.
+    `identite` : le nom d'une identité persistante : le même profil Chrome, donc le même visiteur, d'une passe à
+    l'autre. `resoudre_defis` : l'option des défis (vraie par défaut) ; fausse, le pilote ne clique jamais sur un défi.
+    Les moteurs `navigateur` et `auto` la reçoivent de la même façon."""
     local = all(_est_local(h) for h in recette.hotes)
     options = {
         "headless": False,
@@ -82,13 +85,21 @@ class MoteurNavigateur(MoteurDriver):
         *,
         empecher_veille: bool = True,
         identite: str | None = None,
-        resoudre_defis: bool = True,
+        resoudre_defis: bool | None = None,
     ) -> MoteurNavigateur:
-        """Construit le moteur (aucun navigateur lancé) avec le périmètre du labo (`WISP_HOTES_AUTORISES`)."""
+        """Construit le moteur (aucun navigateur lancé) avec le périmètre `WISP_HOTES_AUTORISES`. `resoudre_defis` :
+        l'option des défis ; sans valeur, celle de la recette (vraie par défaut)."""
+        if resoudre_defis is None:
+            resoudre_defis = recette.resoudre_defis
         pilote = DriverWisp(
             reglages.hotes_autorises, options_navigateur(recette, identite, resoudre_defis=resoudre_defis)
         )
         return cls(pilote, tuple(recette.hotes), empecher_veille=empecher_veille)
+
+    @property
+    def fenetre_visible(self) -> bool:
+        """Une personne peut-elle voir la page et agir dessus ? Vrai si le navigateur a une fenêtre (pas `headless`)."""
+        return not self.driver.options.get("headless", True)
 
     def ouvrir(self) -> None:
         manque = DriverWisp.manque()

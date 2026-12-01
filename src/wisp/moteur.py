@@ -337,6 +337,7 @@ class DriverWisp(Driver):
             "furtivite_navigateur": reecrite and self._config.furtivite.navigator_patches,
             "eviter_pieges": self._config.eviter_pieges,
             "interaction_post_page": self._config.interaction_post_page,
+            "resoudre_defis": bool(self.options.get("resoudre_defis", True)),
             "bloquer_ressources": self._bloquer_ressources,
             "verifier_tls": self._verifier_tls,
         }

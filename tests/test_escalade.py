@@ -276,19 +276,19 @@ def test_les_valeurs_de_moteur_de_la_recette():
         lire_texte(TEXTE.replace("{porte}", "").replace("moteur: auto", "moteur: magique"))
 
 
-def test_options_navigateur_ne_change_pas_pour_la_valeur_existante_et_auto_ne_clique_jamais():
+def test_options_navigateur_suit_l_option_des_defis_vraie_par_defaut():
     r = recette()
-    assert options_navigateur(r)["resoudre_defis"] is True  # la valeur `navigateur` garde son comportement
+    assert options_navigateur(r)["resoudre_defis"] is True
     assert options_navigateur(r, resoudre_defis=False)["resoudre_defis"] is False
 
 
-def test_les_crans_navigateur_de_auto_ne_resolvent_aucun_defi():
+def test_les_crans_navigateur_de_auto_suivent_l_option_des_defis():
     moteur = moteur_auto_de(recette(), Reglages(hotes_autorises=("*",)), identite="ident-a")
     assert moteur.description()["crans"] == ["rapide", "navigateur", "navigateur-identite"]
     for nom in ("navigateur", "navigateur-identite"):
         cran = moteur.creer(nom)
         assert isinstance(cran, MoteurNavigateur)
-        assert cran.driver.options["resoudre_defis"] is False
+        assert cran.driver.options["resoudre_defis"] is True  # vrai par défaut : le moteur `auto` suit l'option
     assert moteur.creer("navigateur-identite").driver.options["identite"] == "ident-a"
     assert "identite" not in moteur.creer("navigateur").driver.options
     sans_identite = moteur_auto_de(recette(), Reglages(hotes_autorises=("*",)))

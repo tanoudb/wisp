@@ -35,6 +35,7 @@ from .identite import lire_etat
 from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
 from .recettes import Recette, Resultat, _est_local, chemin_et_parametres, extraire
+from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
 from .robots import Robots
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
@@ -47,6 +48,7 @@ ATTENTE_RETRY_MAX_S = ATTENTE_MAX_S
 ATTENTE_APRES_ALERTE_S = 3600  # « reprendre » conseille d'attendre 1 h (choix du document, § 5)
 PAS_AFFICHAGE = 25
 PAS_ATTENTE_PORTE_S = 1.0  # la porte d'entrée relit la page toutes les secondes, sans rien faire d'autre
+PAS_ATTENTE_HUMAIN_S = 1.0  # la pause d'un défi laissé à une personne relit la page toutes les secondes
 # Repasser la porte en cours de passe : une protection pose parfois plusieurs laissez-passer à quelques secondes d'écart
 # (l'Arena : défi, Turnstile, reCAPTCHA, CAPTCHA), qui expirent de même. Les défis vus moins de RAFALE_PORTE_S après le
 # premier passage d'une porte, RAFALE_PORTE_MAX au plus ce premier compris, font partie de ce passage : ils ne comptent
@@ -221,6 +223,11 @@ class MoteurDriver:
         return getattr(self.driver, "_nb_essais", 1) > 1
 
     @property
+    def fenetre_visible(self) -> bool:
+        """Une personne peut-elle voir la page et agir dessus ? Faux pour un client HTTP ou un navigateur sans fenêtre."""
+        return False
+
+    @property
     def identite(self):
         """L'identité persistante du pilote (moteur `wisp` en mode `identite`), ou None."""
         return getattr(self.driver, "identite_courante", None)
@@ -251,6 +258,9 @@ class Options:
     # durable, I9) : sa première page passe par la porte d'entrée (attente sans action, porte revenue trop tôt), et un
     # 403 y vaut bannissement, comme à la première page d'une passe. Éteinte par défaut : une reprise reste une reprise.
     entree_a_chaque_lancement: bool = False
+    # Défis (`reglage_defis.py`) : None = ce que dit la recette (clic vrai par défaut). Posé, la valeur est gardée dans
+    # l'état de la passe : une reprise garde le même réglage.
+    defis: ReglageDefis | None = None
 
 
 @dataclass
@@ -374,6 +384,12 @@ class Parcours:
         self._reservee: Page | None = None
         self._debut_visite = ""
         self._lues_identite_debut = (0, 0)
+        self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
+
+    @property
+    def reglage_defis(self) -> ReglageDefis:
+        """L'option des défis de CETTE récolte : celle des options, sinon celle de la recette."""
+        return self.options.defis or defis_effectifs(self.recette)
 
     def _commande_reprendre(self, *options: str) -> str:
         """La commande qui retrouve CETTE récolte (`--sortie` compris s'il a servi), avec les `options` en plus."""
@@ -438,6 +454,8 @@ class Parcours:
                 # la façon de lire et la porte à chaque lancement sont celles de CE lancement (non gardées dans l'état)
                 lecture=self.options.lecture,
                 entree_a_chaque_lancement=self.options.entree_a_chaque_lancement,
+                # le réglage des défis est celui de la passe (même s'il vient d'une autre ligne de commande)
+                defis=ReglageDefis.depuis_dict(gardees["defis"]) if "defis" in gardees else self.options.defis,
             )
             self._controles(reprise=True)
             self.moteur.ouvrir()
@@ -770,6 +788,7 @@ class Parcours:
             "sans": list(o.sans),
             "ignorer_robots": o.ignorer_robots,
             "tout_refaire": o.tout_refaire,
+            "defis": self.reglage_defis.en_dict(),
         }
 
     def _pages_max(self) -> int | None:
@@ -1336,23 +1355,29 @@ class Parcours:
         if alerte is not None:
             etat.rendre(page)
             return alerte, 0
-        reussie = reponse.statut is not None and 200 <= reponse.statut < 300
-        dans_le_motif = True
-        if reussie:
-            cible = chemin_et_parametres(reponse.adresse_finale, self._ignores)
-            dans_le_motif = re.search(recette.pages[page.type].url, cible) is not None  # regex-recette
-        alerte = self._sentinelle.examiner(
-            type_page=page.type,
-            adresse=page.adresse,
-            statut=reponse.statut,
-            adresse_finale=reponse.adresse_finale,
-            dans_le_motif=dans_le_motif,
-            html=reponse.html,
-            entetes=reponse.entetes,
-        ) or self._alerte_escalade(page, reponse)
+
+        def juger_la_reponse(rep: Reponse) -> Alerte | None:
+            dans_le_motif = True
+            if rep.statut is not None and 200 <= rep.statut < 300:
+                cible = chemin_et_parametres(rep.adresse_finale, self._ignores)
+                dans_le_motif = re.search(recette.pages[page.type].url, cible) is not None  # regex-recette
+            return self._sentinelle.examiner(
+                type_page=page.type,
+                adresse=page.adresse,
+                statut=rep.statut,
+                adresse_finale=rep.adresse_finale,
+                dans_le_motif=dans_le_motif,
+                html=rep.html,
+                entetes=rep.entetes,
+            ) or self._alerte_escalade(page, rep)
+
+        alerte = juger_la_reponse(reponse)
+        if alerte is not None and not self.reglage_defis.resoudre and self._est_un_defi(reponse, alerte):
+            reponse, alerte = self._defi_non_resolu(page, reponse, alerte, juger_la_reponse)
         if alerte is not None:
             etat.rendre(page)  # la page n'a pas été lue : elle reste à faire
             return alerte, 0
+        reussie = reponse.statut is not None and 200 <= reponse.statut < 300
 
         total_ms = lambda: (self._horloge() - debut) * 1000  # noqa: E731
         if reponse.statut in (404, 410):
@@ -1370,6 +1395,92 @@ class Parcours:
         else:
             decision = self._lire_la_page(page, reponse, total_ms)
         return self._sentinelle.noter(page.type, decision, page.adresse), 1
+
+    # ── Défi non résolu (option `resoudre_defis` fausse) ────────────────
+    @staticmethod
+    def _est_un_defi(reponse: Reponse, alerte: Alerte) -> bool:
+        """La réponse refusée est-elle un défi (et pas un refus franc) ? L'alerte `defi` de la sentinelle, ou un statut
+        d'alerte dont la page est un défi (un 403 de Cloudflare en est un), par la sentinelle ou par le détecteur de
+        blocage."""
+        if alerte.signe == "defi":
+            return True
+        if alerte.signe != "statut":
+            return False
+        if detecter_defi(reponse.html, reponse.entetes) is not None:
+            return True
+        return juger(reponse.statut, reponse.entetes, reponse.html, integrite=False).etat == "defi"
+
+    def _defi_non_resolu(
+        self, page: Page, reponse: Reponse, alerte: Alerte, juger_la_reponse: Callable[[Reponse], Alerte | None]
+    ) -> tuple[Reponse, Alerte | None]:
+        """Un défi, alors que le moteur ne clique rien. Fenêtre visible et `intervention_humaine` : pause, une personne
+        le résout, la récolte reprend sur la page qui apparaît (jugée comme toute page). Sinon, ou si l'attente est
+        épuisée : arrêt propre, alerte `defi` au motif « défi non résolu (option désactivée) »."""
+        reglage = self.reglage_defis
+        if reglage.attend_l_humain and getattr(self.moteur, "fenetre_visible", False):
+            levee, arret = self._attendre_l_humain(page, reponse, alerte)
+            if levee is not None:
+                return levee, juger_la_reponse(levee)
+            return reponse, arret
+        return reponse, Alerte(
+            "defi", f"{MOTIF_OPTION_DESACTIVEE} : {alerte.detail}", alerte.adresse, alerte.statut, defi=alerte.defi
+        )
+
+    def _attendre_l_humain(self, page: Page, reponse: Reponse, alerte: Alerte) -> tuple[Reponse | None, Alerte | None]:
+        """Pause : regarde la page sur place, puis après chaque seconde, `attente_humain_s` au plus, SANS AUCUNE action
+        (ni clic, ni rechargement). Rend la page apparue une fois le défi levé (et l'alerte None), ou None et l'alerte
+        d'arrêt (le défi est toujours là, ou le moteur ne sait pas relire la page)."""
+        attente = self.reglage_defis.attente_humain_s
+        sans_regard = Alerte(
+            "defi", f"{MOTIF_OPTION_DESACTIVEE} : {alerte.detail}", alerte.adresse, alerte.statut, defi=alerte.defi
+        )
+        courante = self.moteur.relire()
+        if courante is None:  # un moteur qui ne sait pas regarder la page ne saura pas quand la personne a fini
+            return None, sans_regard
+        trace: dict[str, Any] = {
+            "adresse": page.adresse,
+            "defi": alerte.detail,
+            "attente_max_s": attente,
+            "attente_s": 0.0,
+            "levee": False,
+        }
+        self._pauses_humaines.append(trace)
+        self._evenement(self._etat, self._passe, "defi_attente_humaine", {**trace, "phase": "debut"})
+        self._ecran(
+            f"PAUSE : défi sur {page.adresse} ({alerte.detail}). Résolvez-le vous-même dans la fenêtre du navigateur : "
+            f"Wisp ne clique rien. Attente de {attente:g} s au plus, puis arrêt."
+        )
+        ecoule = 0.0
+        while courante is not None:
+            if self._page_sans_defi(courante):
+                break
+            if ecoule >= attente:
+                courante = None
+                break
+            pas = min(PAS_ATTENTE_HUMAIN_S, attente - ecoule)
+            self._dormir(pas)
+            ecoule += pas
+            courante = self.moteur.relire()
+        trace["attente_s"] = ecoule
+        trace["levee"] = courante is not None
+        self._evenement(self._etat, self._passe, "defi_attente_humaine", {**trace, "phase": "fin"})
+        if courante is None:
+            self._ecran(f"ARRÊT : le défi sur {page.adresse} n'a pas été résolu en {ecoule:g} s.")
+            detail = (
+                f"{MOTIF_OPTION_DESACTIVEE} après {ecoule:g} s d'attente d'une intervention humaine ({alerte.detail})"
+            )
+            return None, Alerte("defi", detail, alerte.adresse, alerte.statut, defi=alerte.defi)
+        self._ecran(f"Défi levé après {ecoule:g} s : la récolte reprend.")
+        courante.duree_ms = reponse.duree_ms
+        return courante, None
+
+    @staticmethod
+    def _page_sans_defi(reponse: Reponse) -> bool:
+        """La vraie page est-elle apparue ? En 2xx, sans défi reconnu par la sentinelle ni par le détecteur de blocage."""
+        return (
+            _page_ordinaire(reponse)
+            and juger(reponse.statut, reponse.entetes, reponse.html, integrite=False).etat != "defi"
+        )
 
     def _noter_montees(self) -> None:
         """Moteur `auto` : chaque montée de cran est écrite dans l'état de la passe (événement `escalade`)."""
@@ -1864,6 +1975,14 @@ class Parcours:
             "enregistrements": etat.nb_enregistrements(),
             "incrementale": self._bilan_incremental(etat, passe, c["lues"]),
             "relocalisations": c["relocalisations"],
+            "defis": {
+                **{
+                    "resoudre": self.reglage_defis.resoudre,
+                    "intervention_humaine": self.reglage_defis.humain,
+                    "attente_humain_s": self.reglage_defis.attente_humain_s,
+                },
+                "pauses_humaines": list(self._pauses_humaines),
+            },
             "porte_entree": self._porte,
             "porte_repassages": self._bilan_repassages(),
             "debit": self._cadence.debit.bilan(),

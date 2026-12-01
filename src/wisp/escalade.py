@@ -6,10 +6,14 @@ c'est `rythme.DebitHote` qui répond). La page refusée est alors relue, à la m
 atteint est gardé pour les pages suivantes de la passe (monter coûte un navigateur ; redescendre rejouerait le refus
 à chaque page).
 
-Ce que ce moteur ne fait jamais : cliquer sur un défi ou le résoudre. Les crans navigateur sont construits sans
-`resoudre_defis` ; un `defi` (ou un `bloque`) au dernier cran n'est pas escaladé : `parcours.py` l'arrête proprement
-avec une alerte. Si la recette déclare une `porte_entree` (un défi qui se valide seul, attendu sans action), un `defi`
-rendu par un cran navigateur n'est pas escaladé non plus : c'est la porte qui l'attend.
+Les défis suivent l'option `resoudre_defis` (vraie par défaut, `reglage_defis.py`) : les crans navigateur la
+reçoivent telle quelle, comme le moteur `navigateur`. Vraie, ils cliquent la case du défi (Turnstile) ; fausse, ils ne
+cliquent jamais. Un `defi` (ou un `bloque`) au dernier cran n'est pas escaladé : `parcours.py` l'arrête proprement
+avec une alerte (« défi non résolu (option désactivée) » quand l'option est fausse). Si la recette déclare une
+`porte_entree` (un défi qui se valide seul, attendu sans action), un `defi` rendu par un cran navigateur n'est pas
+escaladé non plus : c'est la porte qui l'attend. Il en va de même quand une personne doit prendre le défi
+(`attend_l_humain` : option fausse et `intervention_humaine`) : le cran navigateur, dont la fenêtre est visible, reste
+en place et le parcours met la récolte en pause.
 
 Le compte rendu (`bilan_escalade`, écrit dans `resume.json` sous `escalade`) nomme le cran atteint, les montées
 (adresse, cran quitté et gagné, verdict, motif, fournisseur) et le nombre de pages lues à chaque cran. Provenance du
@@ -28,6 +32,7 @@ from .navigateur import MoteurNavigateur
 from .parcours import Moteur, RefusParcours, Reponse, type_de_page
 from .rapide import MoteurRapide
 from .recettes import Recette, _est_local
+from .reglage_defis import ReglageDefis, defis_effectifs
 from .reglages import Reglages
 from .rythme import DebitHote, Penalite
 
@@ -50,6 +55,8 @@ class MoteurAuto:
         *,
         attendu_de: Callable[[str], list[str] | None] | None = None,
         porte_declaree: bool = False,
+        attend_l_humain: bool = False,
+        identite: str | None = None,
     ) -> None:
         if not crans:
             raise ValueError("au moins un cran")
@@ -57,6 +64,8 @@ class MoteurAuto:
         self._noms = [nom for nom, _ in self._usines]
         self._attendu_de = attendu_de or (lambda adresse: None)
         self._porte_declaree = porte_declaree
+        self._attend_l_humain = attend_l_humain
+        self._identite_demandee = identite  # gardée au compte rendu : une reprise doit être le même visiteur
         self._ouverts: dict[str, Moteur] = {}
         self._niveau = 0
         self._legere: bool | None = None
@@ -131,9 +140,16 @@ class MoteurAuto:
         """L'identité persistante du cran actif (seul le cran `navigateur-identite` en a une), ou None."""
         return getattr(self._ouverts.get(self._noms[self._niveau]), "identite", None)
 
+    @property
+    def fenetre_visible(self) -> bool:
+        """Le cran actif a-t-il une fenêtre qu'une personne peut voir ? (faux tant que le cran HTTP est actif)"""
+        return bool(getattr(self._ouverts.get(self._noms[self._niveau]), "fenetre_visible", False))
+
     def description(self) -> dict[str, Any]:
         actif = self._ouverts.get(self._noms[self._niveau])
         description: dict[str, Any] = {"nom": self.nom, "crans": list(self._noms), "niveau": self._noms[self._niveau]}
+        if self._identite_demandee is not None:
+            description["identite_demandee"] = self._identite_demandee
         if actif is not None:
             description["cran_actif"] = actif.description()
         return description
@@ -170,8 +186,10 @@ class MoteurAuto:
     def _doit_monter(self, verdict: Verdict) -> bool:
         if not verdict.escalade or self.au_dernier_cran:
             return False
-        # La porte d'entrée attend sans action un défi qui se valide seul : sur un cran navigateur, le laisser faire.
-        return not (self._porte_declaree and verdict.etat == "defi" and self._niveau >= 1)
+        # La porte d'entrée attend sans action un défi qui se valide seul, et une personne prend celui qu'on ne clique
+        # pas : sur un cran navigateur, les laisser faire.
+        laisse = self._porte_declaree or self._attend_l_humain
+        return not (laisse and verdict.etat == "defi" and self._niveau >= 1)
 
     def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict) -> None:
         quitte = self._noms[self._niveau]
@@ -207,9 +225,12 @@ class MoteurAuto:
         }
 
 
-def moteur_auto_de(recette: Recette, reglages: Reglages, identite: str | None = None) -> MoteurAuto:
+def moteur_auto_de(
+    recette: Recette, reglages: Reglages, identite: str | None = None, *, defis: ReglageDefis | None = None
+) -> MoteurAuto:
     """Le moteur `auto` d'une recette : `rapide`, `navigateur`, puis `navigateur-identite` si une identité est donnée.
-    Aucun cran ne résout de défi."""
+    Les crans navigateur suivent l'option des défis (`defis`, sinon celle de la recette : vraie par défaut)."""
+    defis = defis or defis_effectifs(recette)
     local = all(_est_local(h) for h in recette.hotes)
 
     def attendu(adresse: str) -> list[str] | None:
@@ -221,10 +242,19 @@ def moteur_auto_de(recette: Recette, reglages: Reglages, identite: str | None = 
 
     crans: list[Usine] = [
         (CRAN_RAPIDE, lambda: MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)),
-        (CRAN_NAVIGATEUR, lambda: MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False)),
+        (CRAN_NAVIGATEUR, lambda: MoteurNavigateur.depuis(recette, reglages, resoudre_defis=defis.resoudre)),
     ]
     if identite is not None:
         crans.append(
-            (CRAN_IDENTITE, lambda: MoteurNavigateur.depuis(recette, reglages, identite=identite, resoudre_defis=False))
+            (
+                CRAN_IDENTITE,
+                lambda: MoteurNavigateur.depuis(recette, reglages, identite=identite, resoudre_defis=defis.resoudre),
+            )
         )
-    return MoteurAuto(crans, attendu_de=attendu, porte_declaree=recette.porte_entree is not None)
+    return MoteurAuto(
+        crans,
+        attendu_de=attendu,
+        porte_declaree=recette.porte_entree is not None,
+        attend_l_humain=defis.attend_l_humain,
+        identite=identite,
+    )
