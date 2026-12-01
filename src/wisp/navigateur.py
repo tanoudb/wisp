@@ -10,7 +10,7 @@ Ce qui est contrôlé, ce qui ne l'est pas (à lire avant de viser un site) :
   recette : aucune adresse hors de ces hôtes n'est jamais demandée comme PAGE.
 - Une redirection, elle, est suivie par Chrome lui-même (pas saut par saut comme en HTTP). Garde : le cadre principal
   ne peut demander que les hôtes de la recette (`DriverWisp.hotes_navigation`), pour autant que `route` de Playwright
-  intercepte ce saut (D-07 : il n'intercepte pas toujours les redirections). Dans tous les cas l'adresse d'arrivée
+  intercepte ce saut (il n'intercepte pas toujours les redirections). Dans tous les cas l'adresse d'arrivée
   est contrôlée ensuite par la sentinelle (hôte et motif), et la passe s'arrête. Un premier saut vers un hôte étranger a
   donc pu partir si le périmètre est illimité (`WISP_HOTES_AUTORISES=*`) ; en périmètre strict, le verrou réseau le
   coupe.

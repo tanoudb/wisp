@@ -90,7 +90,7 @@ def test_aucune_requete_ne_porte_headlesschrome_apres_redirection_et_fermeture()
     try:
         pilote.open()
         pilote.start_session()
-        pilote.navigate(f"{base}/saut")  # redirection : le filtre `route` ne la voit pas (D-07)
+        pilote.navigate(f"{base}/saut")  # redirection : le filtre `route` ne la voit pas
         pilote.navigate(f"{base}/fin?autre=1")  # la page précédente se ferme et envoie sa balise
         pilote._page.wait_for_timeout(300)
         pilote.close_session()

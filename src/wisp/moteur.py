@@ -67,7 +67,7 @@ def version_chromium_depuis_sortie(texte: str) -> tuple[str, str] | None:
 
 
 # Le corps d'un refus (403 d'une ressource) n'est lu qu'une fois sa requête finie : Playwright attend sans limite le
-# corps d'une requête qui ne finit pas (un refus `no-store` dont la page ne lit pas le corps, course I9, D-103). Le
+# corps d'une requête qui ne finit pas (un refus `no-store` dont la page ne lit pas le corps, course I9). Le
 # moteur l'attend au plus ATTENTE_CORPS_MS, par pas de PAS_CORPS_MS, puis le rend « corps non lu ».
 ATTENTE_CORPS_MS = 2_000
 PAS_CORPS_MS = 100
@@ -99,11 +99,11 @@ ARGUMENT_WEBRTC_PROXY = "--webrtc-ip-handling-policy=disable_non_proxied_udp"
 # Sans proxy : l'adresse publique de WebRTC est celle de la sortie HTTP, il n'y a rien à cacher d'autre que les
 # adresses du réseau local ; `default_public_interface_only` ne publie que l'interface publique par défaut et laisse
 # WebRTC fonctionner (une page qui l'utilise marche toujours). Réglage d'argument de lancement, aucun shim JS : rien à
-# détecter dans `RTCPeerConnection`. Non mesuré sur les détecteurs de l'Arena (validation à faire, comme D-99).
+# détecter dans `RTCPeerConnection`. Non mesuré sur les détecteurs de l'Arena (validation à faire).
 ARGUMENT_WEBRTC_SANS_PROXY = "--webrtc-ip-handling-policy=default_public_interface_only"
 ARGUMENTS_PROXY_IDENTITE = (ARGUMENT_WEBRTC_PROXY,)  # tous les arguments de lancement imposés par un proxy d'identité
 
-# Identité native : le partitionnement du stockage tiers est rétabli (D-101). Playwright et Patchright le coupent par
+# Identité native : le partitionnement du stockage tiers est rétabli. Playwright et Patchright le coupent par
 # défaut : leur `--disable-features=…` liste `ThirdPartyStoragePartitioning` (« playwright/issues/32230 »), et une page
 # le lit (rebrowser-bot-detector, test `storagePartitioning`) : une iframe du site B dans une page du site A voit le
 # `localStorage` de B, ce qu'un vrai Chrome ne permet pas. Un `--enable-features` n'y change rien (mesuré : le
@@ -132,9 +132,9 @@ FONCTIONS_COUPEES_SANS_PARTITIONNEMENT = (
 )
 ARGUMENT_STOCKAGE_TIERS_PARTITIONNE = "--disable-features=" + ",".join(FONCTIONS_COUPEES_SANS_PARTITIONNEMENT)
 
-# Identité native avec interface sur Linux sans carte graphique : un WebGL présent (D-102, mesures du 17/11 dans
-# `docs/recherche/webgl-linux-sans-gpu-2026-11-17.md`). D-50 supposait que Chromium se replie sur SwiftShader sur
-# un serveur sans GPU : avec Chromium 156, Chrome 157 et 158 lancés par Patchright et une interface, il ne le fait
+# Identité native avec interface sur Linux sans carte graphique : un WebGL présent (mesures du 17/11 dans
+# `docs/recherche/webgl-linux-sans-gpu-2026-11-17.md`). On supposait que Chromium se replie sur SwiftShader sur un
+# serveur sans GPU : avec Chromium 156, Chrome 157 et 158 lancés par Patchright et une interface, il ne le fait
 # pas, WebGL est ABSENT (un Chrome lancé à la main : non essayé). Deux arguments : `--ignore-gpu-blocklist` lève le
 # refus du rendu logiciel Mesa (llvmpipe) et donne un moteur de rendu « ANGLE (Mesa, llvmpipe …, OpenGL 4.5) », au
 # format des cartes Linux réelles ; mais il active aussi le canvas 2D accéléré, dont la lecture devient instable
@@ -143,7 +143,7 @@ ARGUMENT_STOCKAGE_TIERS_PARTITIONNE = "--disable-features=" + ",".join(FONCTIONS
 # déjà (`webgl_logiciel`) et c'est le plus connu des rendus logiciels.
 ARGUMENTS_WEBGL_SANS_GPU = ("--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas")
 
-# La page peut-elle défiler ? Même calcul que `pageDefilable()` d'`observateur.js` (D-103) : sur une page plus courte
+# La page peut-elle défiler ? Même calcul que `pageDefilable()` d'`observateur.js` : sur une page plus courte
 # que la fenêtre, la molette ne donne aucun événement `scroll`, pour un humain comme pour le moteur.
 JS_PAGE_DEFILABLE = (
     "(() => { const r = document.scrollingElement || document.documentElement;"
@@ -165,8 +165,8 @@ def arguments_webrtc(*, avec_proxy: bool) -> list[str]:
 
 
 def arguments_natifs(*, headless: bool, hote_os: str, sans_gpu: bool) -> list[str]:
-    """Les arguments de lancement imposés en identité native : le partitionnement du stockage tiers (D-101) et,
-    seulement sur Linux sans carte graphique avec une interface, ceux de `ARGUMENTS_WEBGL_SANS_GPU` (D-102). Sans
+    """Les arguments de lancement imposés en identité native : le partitionnement du stockage tiers et,
+    seulement sur Linux sans carte graphique avec une interface, ceux de `ARGUMENTS_WEBGL_SANS_GPU`. Sans
     interface, Chrome a déjà un WebGL (le SwiftShader du « headless shell ») : rien n'est ajouté."""
     arguments = [ARGUMENT_STOCKAGE_TIERS_PARTITIONNE]
     if not headless and hote_os == "linux" and sans_gpu:
@@ -237,7 +237,7 @@ class DriverWisp(Driver):
         # l'interaction complète. Faux par défaut : aucun autre appelant ne change.
         self.lecture_legere = False
         # Une page défilable a-t-elle déjà été défilée pendant cette visite (`_nouvelle_visite`) ? Tant que non, la page
-        # défilable suivante l'est, même parcourue vite (D-103, `pas_de_scroll`).
+        # défilable suivante l'est, même parcourue vite (`pas_de_scroll`).
         self._defile_dans_la_visite = False
         # Réponses 403 reçues pour des ressources de la page (photo, appel de données) du même hôte, gardées jusqu'à
         # `refus_ressources`, qui lit leur corps ; et l'`id` des requêtes de ces réponses qui ont fini (corps arrivé).
@@ -322,7 +322,7 @@ class DriverWisp(Driver):
             "browser": "chromium-patchright",
             "channel": self._config.channel,
             "identite_native": self._config.identite_native,
-            # Réglage imposé en identité native (D-101) : le partitionnement du stockage tiers est rétabli ; l'identité
+            # Réglage imposé en identité native : le partitionnement du stockage tiers est rétabli ; l'identité
             # réécrite garde le réglage par défaut de Patchright (coupé).
             "stockage_tiers_partitionne": self._config.identite_native,
             "headless": self._config.headless,
@@ -341,7 +341,7 @@ class DriverWisp(Driver):
             "verifier_tls": self._verifier_tls,
         }
         if self._config.identite_native and not self._config.headless and sans_carte_graphique():
-            # Réglage imposé (D-102) : déclaré et enregistré ; la clé n'existe que là où il s'applique.
+            # Réglage imposé : déclaré et enregistré ; la clé n'existe que là où il s'applique.
             conf["webgl_sans_carte_graphique_arguments"] = list(ARGUMENTS_WEBGL_SANS_GPU)
         if reecrite and self._nom_identite is None:
             # Réglage imposé : politique WebRTC de l'identité réécrite (avec proxy ou verrou, ou sans).
@@ -366,7 +366,7 @@ class DriverWisp(Driver):
                     # Réglage imposé par le proxy : déclaré et enregistré avec les résultats.
                     conf["identite_proxy_arguments"] = list(ARGUMENTS_PROXY_IDENTITE)
                     if proxy.adresse_simulee is not None:
-                        # D-105 : l'adresse que l'identité déclare à notre Arena locale (en-tête PROXY), jamais ailleurs
+                        # l'adresse que l'identité déclare à notre Arena locale (en-tête PROXY), jamais ailleurs
                         conf["identite_adresse_simulee"] = proxy.adresse_simulee
         if self._profil:
             conf["profil"] = self._profil.nom
@@ -449,8 +449,8 @@ class DriverWisp(Driver):
         ]
         # ── GPU / backend graphique : cohérence avec le profil déclaré ──
         if natif:
-            # Aucun réglage de lancement ajouté, hors le partitionnement du stockage tiers (D-101) et, sur Linux sans
-            # carte graphique avec interface, les arguments WebGL (D-102).
+            # Aucun réglage de lancement ajouté, hors le partitionnement du stockage tiers et, sur Linux sans
+            # carte graphique avec interface, les arguments WebGL.
             args = arguments_natifs(headless=self._config.headless, hote_os=_HOTE_OS, sans_gpu=sans_carte_graphique())
         elif self._profil.os == "macos" and _HOTE_OS == "macos":
             # macOS + profil macOS : Metal réel, cohérent avec renderer Apple.
@@ -514,7 +514,7 @@ class DriverWisp(Driver):
 
         Avec un proxy d'identité, Chrome n'a pour proxy que le relais, sans bypass : Playwright y ajoute `<-loopback>`,
         le local passe donc aussi par le relais, qui est le verrou. Jamais `WISP_PROXY` ni un accès direct."""
-        # Identité native, toujours avec interface : stockage tiers partitionné (D-101), WebGL sans carte (D-102).
+        # Identité native, toujours avec interface : stockage tiers partitionné, WebGL sans carte.
         arguments = arguments_natifs(headless=False, hote_os=_HOTE_OS, sans_gpu=sans_carte_graphique())
         if self._relais is not None:
             # Le jeton du relais (en mémoire, propre à ce lancement) : Playwright répond au 407 du relais avec lui.
@@ -661,7 +661,7 @@ class DriverWisp(Driver):
     def _filtrer(self, route) -> None:
         url = route.request.url
         # Garde de la récolte : le cadre principal ne demande que les hôtes de la recette. Elle ne voit que ce que
-        # `route` intercepte (D-07 : pas les sauts d'une redirection) ; les sous-ressources (images, scripts, CDN)
+        # `route` intercepte (pas les sauts d'une redirection) ; les sous-ressources (images, scripts, CDN)
         # ne sont pas concernées. Le contrôle de l'adresse où l'on atterrit est refait par le parcours.
         if self.hotes_navigation is not None and route.request.is_navigation_request():
             cadre = route.request.frame
@@ -726,7 +726,7 @@ class DriverWisp(Driver):
         (adresse, 403, nature du défi servi à la place ou None, motif lu dans le corps).
 
         L'API synchrone de Playwright ne livre ses événements que pendant un appel : un appel léger les fait arriver
-        avant de lire la liste. Un corps pas encore arrivé est attendu au plus `ATTENTE_CORPS_MS` (D-103)."""
+        avant de lire la liste. Un corps pas encore arrivé est attendu au plus `ATTENTE_CORPS_MS`."""
         if self._page is not None:
             try:
                 self._page.evaluate("0")
@@ -835,7 +835,7 @@ class DriverWisp(Driver):
         if self.options.get("resoudre_defis", True):
             deja = len(self.mesures.details["defis_resolus"])
             self._resoudre_defis()
-            # D-79 : la page finale, arrivée après un défi, n'a encore reçu aucun geste.
+            # la page finale, arrivée après un défi, n'a encore reçu aucun geste.
             if self._config.interaction_post_page and len(self.mesures.details["defis_resolus"]) > deja:
                 self._interaction_selon_lecture()
 
@@ -890,7 +890,7 @@ class DriverWisp(Driver):
                     tempo.pause_reflexion()
                     self._souris.mouvement_aleatoire()
                 if self._config.defilement.actif and self._defilement:
-                    # D-103 : la première page défilable de la visite est défilée ; ensuite, une page sur 2,5 environ.
+                    # la première page défilable de la visite est défilée ; ensuite, une page sur 2,5 environ.
                     premiere = self._premiere_page_defilable()
                     if premiere or random.random() < 0.4:
                         self._defilement.defiler_bas()
@@ -902,7 +902,7 @@ class DriverWisp(Driver):
     def _premiere_page_defilable(self) -> bool:
         """Vrai si aucune page défilable de la visite n'a encore été défilée et que celle-ci peut défiler.
 
-        L'Arena (`pas_de_scroll`, D-103) relève une visite dont TOUTES les pages défilables ont été quittées sans un
+        L'Arena (`pas_de_scroll`) relève une visite dont TOUTES les pages défilables ont été quittées sans un
         seul `scroll` dès qu'elle en compte deux : avec deux pages parcourues vite au début d'une visite (une sur cinq)
         et un défilement sur 2,5 pages légères, une visite sur treize la levait. Un lecteur qui arrive sur une page
         plus haute que la fenêtre la fait défiler au moins une fois. La page n'est lue qu'au début de la visite : une
@@ -1066,7 +1066,7 @@ class DriverWisp(Driver):
             if self.options.get("resoudre_defis", True):
                 deja = len(self.mesures.details["defis_resolus"])
                 self._resoudre_defis()
-                # D-79 : la page finale, arrivée après un défi, n'a encore reçu aucun geste.
+                # la page finale, arrivée après un défi, n'a encore reçu aucun geste.
                 if self._config.interaction_post_page and len(self.mesures.details["defis_resolus"]) > deja:
                     self._interaction_post_clic_navigation()
         else:

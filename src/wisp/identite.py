@@ -180,7 +180,7 @@ class Identite:
         return _date(valeur) if valeur else None
 
     def noter_connexion(self, compte: str, quand: datetime | None = None) -> None:
-        """L'identité s'est connectée à `compte` (I10, D-104) : l'identifiant et la date, jamais le mot de passe. Le
+        """L'identité s'est connectée à `compte` (I10) : l'identifiant et la date, jamais le mot de passe. Le
         cookie de connexion vit dans le profil Chrome ; cette note dit au scénario de lire l'espace sans se reconnecter,
         et qu'un renvoi vers la connexion est un signe d'alerte."""
         donnees = self.etat()
@@ -270,7 +270,7 @@ def declarer_proxy(
         "serveur": serveur,
         "utilisateur": utilisateur,
         "mot_de_passe": mot_de_passe,
-        "adresse_simulee": amont.adresse_simulee,  # D-105 : sous sa forme normale, schéma `local` seulement
+        "adresse_simulee": amont.adresse_simulee,  # sous sa forme normale, schéma `local` seulement
     }
     fichier = dossier / FICHIER_PROXY
     temporaire = fichier.with_suffix(".tmp")

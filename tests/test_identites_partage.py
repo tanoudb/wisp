@@ -1,7 +1,7 @@
 """Étape 4.2 : rien de partagé entre les identités d'une récolte (`gestionnaire.controler_identites`).
 
 Refus au lancement, avant toute requête : deux identités au même profil Chrome (lien symbolique, profil copié), au même
-proxy (même serveur et même utilisateur dans `proxy.json`, D-99), ou à la même graine (identité copiée) ; plusieurs
+proxy (même serveur et même utilisateur dans `proxy.json`), ou à la même graine (identité copiée) ; plusieurs
 identités sans proxy sur un site qui n'est pas local (elles sortiraient par la même adresse) ; une identité bannie,
 prise par un autre lancement, ou dont le proxy est inutilisable. Chaque identité reçoit sa propre graine, tirée du
 hasard du système, jamais d'une graine commune. Les proxys sont ceux, locaux, de `tests/outils_proxy.py` : deux

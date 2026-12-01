@@ -1,7 +1,7 @@
 """En-têtes d'identité d'un profil : plus aucun « HeadlessChrome » sur le réseau, et `x-client-data` vers Google.
 
 Pourquoi ce module (PLAN.md § 2, « HeadlessChrome fuit sur 16 % des requêtes ») : le moteur ne réécrivait
-`User-Agent` / `sec-ch-ua` que dans son filtre réseau (`route`), qui ne voit ni les sauts d'une redirection (D-07) ni
+`User-Agent` / `sec-ch-ua` que dans son filtre réseau (`route`), qui ne voit ni les sauts d'une redirection ni
 les envois faits à la fermeture d'une page. On traite la cause en trois couches, la première suffit à elle seule :
 
 1. **Au lancement** : `--user-agent=<UA du profil>` (`argument_user_agent`), donc le navigateur ne connaît plus

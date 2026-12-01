@@ -1,4 +1,4 @@
-"""D-79 : la page obtenue après un défi reçoit l'interaction humaine (sans navigateur : doubles qui notent l'ordre)."""
+"""La page obtenue après un défi reçoit l'interaction humaine (sans navigateur : doubles qui notent l'ordre)."""
 
 from __future__ import annotations
 

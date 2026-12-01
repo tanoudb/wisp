@@ -3,7 +3,7 @@
 En mode test (site key 6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI), la checkbox
 "I'm not a robot" se valide au clic sans puzzle d'image.
 
-⚠️ Test keys uniquement. Résultat étiqueté captcha_test (D-16).
+⚠️ Test keys uniquement. Résultat étiqueté captcha_test.
 """
 
 from __future__ import annotations

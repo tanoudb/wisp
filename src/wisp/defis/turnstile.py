@@ -5,7 +5,7 @@ s'auto-valide. On attend que le token apparaisse (via le callback ou le champ
 hidden), puis on soumet le formulaire et on vérifie que la page de challenge
 a bien disparu.
 
-⚠️ Test keys uniquement. Résultat étiqueté captcha_test (D-16).
+⚠️ Test keys uniquement. Résultat étiqueté captcha_test.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def resoudre(page, souris=None, timeout: float = TIMEOUT_TURNSTILE_S) -> bool:
 
     Après soumission, attend la disparition de ``data-arena="turnstile"``
     sur le ``<body>`` — fonctionne que le challenge soit inline ou sur une page
-    dédiée (D-44).
+    dédiée.
 
     Args:
         page: Page Playwright/Patchright.
