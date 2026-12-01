@@ -13,6 +13,13 @@ Réglages d'essai : `delai_fiche` (secondes d'attente avant de servir une fiche 
 `robots` (texte de `/robots.txt`), `defi_apres` (à partir de la N-ième fiche demandée, le site sert une page de défi
 au lieu de la fiche).
 
+Bannissement (`bannir_apres=K`) : le site reconnaît un visiteur à son cookie `visiteur` (il en donne un au premier
+passage ; une identité de test le présente sous son nom). Au-delà de K pages lues (liste ou fiche) par un même visiteur,
+il le bannit : la (K+1)-ième page, puis toute requête de ce visiteur, reçoit un 403 portant l'en-tête de refus connu de la
+sentinelle (`X-Wisp-Refus: bannissement`). `visiteurs_bannis` : qui est banni ; `requetes_apres_bannissement(v)` : ce que
+`v` a encore demandé APRÈS son bannissement (une identité bannie ne doit plus rien demander : la liste reste vide) ;
+`pages_lues_par(v)` : les pages servies à `v` ; `journal_visiteurs` : (visiteur, chemin, statut) de chaque requête.
+
 Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (port 8765) :
 `uv run python tests/site_factice.py` (Ctrl-C pour l'arrêter).
 """
@@ -63,9 +70,16 @@ class SiteFactice:
         delai_fiche: float = 0.0,
         robots: str = "User-agent: *\nAllow: /\n",
         defi_apres: int | None = None,
+        bannir_apres: int | None = None,
         port: int = 0,
     ) -> None:
         self._port_voulu = port
+        self.bannir_apres = bannir_apres
+        self.visiteurs_bannis: set[str] = set()
+        self.journal_visiteurs: list[tuple[str, str, int]] = []
+        self._apres_bannissement: dict[str, list[str]] = {}
+        self._pages_par_visiteur: dict[str, int] = {}
+        self._nb_visiteurs = 0
         self.annonces, self.par_page = annonces, par_page
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
         self.requetes: list[str] = []
@@ -412,7 +426,61 @@ pages:
         return f'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
 
     # ── Serveur ─────────────────────────────────────────────────────────
+    def pages_lues_par(self, visiteur: str) -> int:
+        with self._verrou:
+            return self._pages_par_visiteur.get(visiteur, 0)
+
+    def requetes_apres_bannissement(self, visiteur: str) -> list[str]:
+        with self._verrou:
+            return list(self._apres_bannissement.get(visiteur, []))
+
     def _repondre(
+        self, chemin_complet: str, entetes_requete: Any = None
+    ) -> tuple[int, str, str | bytes] | tuple[int, str, str | bytes, dict[str, str]]:
+        if self.bannir_apres is None:
+            return self._repondre_page(chemin_complet, entetes_requete)
+        return self._repondre_surveillee(chemin_complet, entetes_requete)
+
+    def _repondre_surveillee(
+        self, chemin_complet: str, entetes_requete: Any
+    ) -> tuple[int, str, str | bytes, dict[str, str]]:
+        """Le mode `bannir_apres` : reconnaît le visiteur (cookie), compte ses pages, le bannit au-delà de K."""
+        cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
+        trouve = re.search(r"(?:^|;\s*)visiteur=([\w-]+)", cookie)
+        chemin = urlsplit(chemin_complet).path
+        refus = (403, "text/html; charset=utf-8", "<html><body><h1>Interdit</h1></body></html>")
+        with self._verrou:
+            nouveau = trouve is None
+            if trouve is None:
+                self._nb_visiteurs += 1
+                visiteur = f"v{self._nb_visiteurs}"
+            else:
+                visiteur = trouve.group(1)
+            interdit = visiteur in self.visiteurs_bannis
+            if interdit:
+                self._apres_bannissement.setdefault(visiteur, []).append(chemin_complet)
+            elif chemin.startswith("/annonces"):
+                lues = self._pages_par_visiteur.get(visiteur, 0)
+                if lues >= self.bannir_apres:
+                    self.visiteurs_bannis.add(visiteur)  # cette requête est celle du bannissement, pas une « après »
+                    interdit = True
+                else:
+                    self._pages_par_visiteur[visiteur] = lues + 1
+            if interdit:
+                self.requetes.append(chemin_complet)
+        if interdit:
+            statut, genre, corps = refus
+            entetes = {"X-Wisp-Refus": "bannissement"}
+        else:
+            statut, genre, corps, *plus = self._repondre_page(chemin_complet, entetes_requete)
+            entetes = dict(plus[0]) if plus else {}
+        if nouveau:
+            entetes["Set-Cookie"] = f"visiteur={visiteur}; Path=/"
+        with self._verrou:
+            self.journal_visiteurs.append((visiteur, chemin_complet, statut))
+        return statut, genre, corps, entetes
+
+    def _repondre_page(
         self, chemin_complet: str, entetes_requete: Any = None
     ) -> tuple[int, str, str | bytes] | tuple[int, str, str | bytes, dict[str, str]]:
         morceaux = urlsplit(chemin_complet)
