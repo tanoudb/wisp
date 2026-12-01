@@ -30,6 +30,7 @@ from functools import lru_cache
 from typing import Any
 
 TAILLE_MAX = 5_000_000  # caractères lus d'une page ; au-delà, le reste est ignoré (et le motif le dit)
+MEMOIRE_REPONSE_MAX = 1_000_000  # un corps JSON plus long n'est pas gardé en mémoire d'une lecture à l'autre
 NORMALISER_MAX = 1_000_000  # caractères d'un bloc qui n'est pas du JSON et qu'on accepte de normaliser (littéral JS)
 PROFONDEUR_MAX = 100  # imbrication de crochets et d'accolades acceptée
 TENTATIVES_MAX = 20  # affectations d'un même nom essayées dans une page
@@ -349,11 +350,22 @@ def _motif_affectation(bloc: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w$.])window\s*\.\s*{nom}(?![\w$])\s*=(?![=>])")
 
 
-@lru_cache(maxsize=4)
 def lire_reponse(corps: str) -> Lecture:
     """Le corps d'une réponse qui est du JSON (une API), lu en entier. Pur ; rien n'est exécuté. Un corps vide, coupé,
     qui n'est pas du JSON (une page HTML à la place), qui porte `NaN` ou une imbrication trop profonde est écarté avec
-    son motif. Mémorisé : le jugement, l'extraction et les liens d'une même page ne le décodent qu'une fois."""
+    son motif. Le dernier corps de moins de 1 Mo est mémorisé (le jugement, l'extraction et les liens d'une même page
+    ne le décodent qu'une fois) ; un plus gros est décodé à chaque lecture plutôt que gardé en mémoire."""
+    if len(corps) > MEMOIRE_REPONSE_MAX:
+        return _decoder_reponse(corps)
+    return _decoder_reponse_memorise(corps)
+
+
+@lru_cache(maxsize=1)
+def _decoder_reponse_memorise(corps: str) -> Lecture:
+    return _decoder_reponse(corps)
+
+
+def _decoder_reponse(corps: str) -> Lecture:
     if len(corps) > REPONSE_MAX:
         return Lecture(ecartes=(f"{BLOC_REPONSE} : réponse de plus de {REPONSE_MAX} caractères, non lue",))
     if not corps.strip():
