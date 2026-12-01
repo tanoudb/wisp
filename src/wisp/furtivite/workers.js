@@ -152,7 +152,7 @@
 
   window.Worker = natif(function Worker(scriptURL, options) {
     return _patchedWorker(scriptURL, options);
-  }, 'Worker');
+  }, 'Worker', null, true);
   window.Worker.prototype = OrigWorker.prototype;
 
   const OrigShared = window.SharedWorker;
@@ -172,7 +172,7 @@
       const blob = new Blob([importWrapper], {type: 'application/javascript'});
       const blobURL = URL.createObjectURL(blob);
       return new OrigShared(blobURL, options);
-    }, 'SharedWorker');
+    }, 'SharedWorker', null, true);
     window.SharedWorker.prototype = OrigShared.prototype;
   }
 })();

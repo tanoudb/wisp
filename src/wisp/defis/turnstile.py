@@ -39,7 +39,7 @@ def _token_pret(page) -> bool:
     return False
 
 
-def resoudre(page, souris=None, timeout: float = TIMEOUT_TURNSTILE_S) -> bool:
+def resoudre(page, souris=None, timeout: float = TIMEOUT_TURNSTILE_S, avant_envoi=None) -> bool:
     """Attend le widget Turnstile, laisse l'auto-validation se faire, soumet.
 
     Détection du token par deux signaux (le plus rapide gagne) :
@@ -55,6 +55,8 @@ def resoudre(page, souris=None, timeout: float = TIMEOUT_TURNSTILE_S) -> bool:
         page: Page Playwright/Patchright.
         souris: SimulateurSouris optionnel pour un mouvement réaliste vers le submit.
         timeout: Temps maximum d'attente pour le token (défaut 30 s).
+        avant_envoi: appelé une fois le token prêt, juste avant l'envoi (le moteur y règle la durée de la page,
+            `defis/duree.py`).
     """
     debut = time.monotonic()
 
@@ -67,6 +69,8 @@ def resoudre(page, souris=None, timeout: float = TIMEOUT_TURNSTILE_S) -> bool:
         log.warning("Token Turnstile non reçu en %.0fs", timeout)
         return False
 
+    if avant_envoi is not None:
+        avant_envoi()
     time.sleep(0.2 + __import__("random").uniform(0.1, 0.4))
     try:
         selecteur = "#turnstile-envoyer"

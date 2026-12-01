@@ -101,7 +101,7 @@
         });
       }
       return pc;
-    }, 'RTCPeerConnection');
+    }, 'RTCPeerConnection', null, true);
     PatchedRTC.prototype = OrigRTC.prototype;
     PatchedRTC.generateCertificate = OrigRTC.generateCertificate;
     window.RTCPeerConnection = PatchedRTC;
@@ -208,14 +208,14 @@
     Intl.DateTimeFormat = natif(function DateTimeFormat(locales, options) {
       const l = locales || localeTag;
       return new OrigDTF(l, options);
-    }, 'DateTimeFormat');
+    }, 'DateTimeFormat', null, true);
     Intl.DateTimeFormat.prototype = OrigDTF.prototype;
     Intl.DateTimeFormat.supportedLocalesOf = OrigDTF.supportedLocalesOf;
 
     Intl.NumberFormat = natif(function NumberFormat(locales, options) {
       const l = locales || localeTag;
       return new OrigNF(l, options);
-    }, 'NumberFormat');
+    }, 'NumberFormat', null, true);
     Intl.NumberFormat.prototype = OrigNF.prototype;
     Intl.NumberFormat.supportedLocalesOf = OrigNF.supportedLocalesOf;
   }
