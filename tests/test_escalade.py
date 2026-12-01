@@ -7,11 +7,13 @@ un défi au dernier cran.
 
 from __future__ import annotations
 
+import json
 import random
 from types import SimpleNamespace
 
 import pytest
 
+from wisp import cli
 from wisp.escalade import MoteurAuto, moteur_auto_de
 from wisp.identite import IdentiteRefusee
 from wisp.navigateur import MoteurNavigateur, options_navigateur
@@ -362,3 +364,38 @@ def test_un_refus_a_l_ouverture_d_un_cran_remonte_au_lieu_d_etre_pris_pour_une_p
     assert ouvertures == ["navigateur-identite"]  # une seule ouverture, pas trois essais
     assert moteur.bilan_escalade()["niveau_atteint"] == "navigateur"  # le niveau n'avance que cran ouvert
     assert [m["vers"] for m in moteur.bilan_escalade()["montees"]] == ["navigateur"]  # pas de montée vers l'identité
+
+
+# --- Compte par cran : pages rendues et lectures --------------------------------------------------
+
+
+def test_lectures_par_niveau_compte_aussi_la_lecture_qui_a_declenche_la_montee():
+    rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    lire(moteur, "http://exemple.test/a", "http://exemple.test/b", "http://exemple.test/c")
+    bilan = moteur.bilan_escalade()
+    assert bilan["pages_par_niveau"] == {"rapide": 0, "navigateur": 3}  # le cran qui a RENDU la page
+    assert bilan["lectures_par_niveau"] == {"rapide": 1, "navigateur": 3}  # chaque lecture, montée comprise
+    assert sum(bilan["lectures_par_niveau"].values()) == len(rapide.lectures) + len(nav.lectures)
+
+
+def test_lectures_par_niveau_sans_montee_egale_pages_par_niveau():
+    moteur = auto(Cran("rapide", [(200, BONNE)]), Cran("navigateur", [(200, BONNE)]))
+    lire(moteur, "http://exemple.test/a", "http://exemple.test/b")
+    bilan = moteur.bilan_escalade()
+    assert bilan["lectures_par_niveau"] == bilan["pages_par_niveau"] == {"rapide": 2, "navigateur": 0}
+
+
+def test_etat_montre_lectures_par_niveau_a_cote_de_pages_par_niveau(tmp_path, capsys):
+    rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
+    parcours(tmp_path, auto(rapide, nav)).lancer()
+    capsys.readouterr()
+    argv = ["recolte", "etat", "essai", "--sortie", str(tmp_path / "recolte")]
+    assert cli.main(argv) == 0
+    sortie = capsys.readouterr().out
+    assert "pages rendues par cran : rapide 0, navigateur 1" in sortie
+    assert "lectures par cran : rapide 1, navigateur 1" in sortie
+    assert cli.main([*argv, "--json"]) == 0
+    donnees = json.loads(capsys.readouterr().out)
+    assert donnees["pages_par_niveau"] == {"rapide": 0, "navigateur": 1}
+    assert donnees["lectures_par_niveau"] == {"rapide": 1, "navigateur": 1}

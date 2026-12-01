@@ -71,7 +71,8 @@ class MoteurAuto:
         self._legere: bool | None = None
         self._montees: list[dict[str, Any]] = []
         self._a_noter: list[dict[str, Any]] = []
-        self._pages = {nom: 0 for nom in self._noms}
+        self._pages = {nom: 0 for nom in self._noms}  # pages RENDUES par chaque cran
+        self._lectures = {nom: 0 for nom in self._noms}  # lectures FAITES par chaque cran, montées comprises
         self._debit: DebitHote | None = None
         self._dormir: Callable[[float], None] = time.sleep
         self.dernier_verdict: Verdict | None = None
@@ -106,6 +107,8 @@ class MoteurAuto:
             if self._debit is not None:
                 self._debit.attendre(hote, self._dormir)  # même état de débit pour tous les crans
             reponse = cran.lire(adresse)
+            if not robots:
+                self._lectures[self._noms[self._niveau]] += 1
             verdict = juger(reponse.statut, reponse.entetes, reponse.html, attendu=attendu, integrite=not robots)
             if self._debit is not None:
                 self.derniere_penalite = self._debit.noter(
@@ -224,7 +227,12 @@ class MoteurAuto:
             "crans": list(self._noms),
             "niveau_atteint": self._noms[self._niveau],
             "montees": list(self._montees),
+            # Deux comptes par cran, sur ce lancement : `pages_par_niveau` = les pages que le cran a rendues (une
+            # page qui fait monter est comptée au cran qui l'a finalement rendue) ; `lectures_par_niveau` = chaque
+            # lecture faite par le cran, y compris celle qui a déclenché une montée. robots.txt n'est compté ni
+            # dans l'un ni dans l'autre.
             "pages_par_niveau": dict(self._pages),
+            "lectures_par_niveau": dict(self._lectures),
             "dernier_verdict": None if verdict is None else {"etat": verdict.etat, "motif": verdict.motif},
         }
 

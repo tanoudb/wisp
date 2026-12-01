@@ -518,7 +518,15 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
             ],
             "passe_de_base": base,
             "incrementale": None,
+            "pages_par_niveau": None,
+            "lectures_par_niveau": None,
         }
+        # Moteur `auto` : les comptes par cran sont au compte rendu `resume.json` de la passe (écrit à sa fin).
+        fichier_resume = dossier / f"passe-{numero:03d}" / "resume.json"
+        if fichier_resume.is_file():
+            escalade = json.loads(fichier_resume.read_text(encoding="utf-8")).get("escalade") or {}
+            donnees["pages_par_niveau"] = escalade.get("pages_par_niveau")
+            donnees["lectures_par_niveau"] = escalade.get("lectures_par_niveau")
         if numero > base and not (passe["options"] or {}).get("tout_refaire"):
             relues = etat.pages_relues(numero, base)
             lues = donnees["pages"]["lues"]
@@ -589,6 +597,9 @@ def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
         print(f"  défis : clic automatique {'oui' if g['resoudre'] else 'non'}{suite}")
     for montee in d["escalade"]:
         print(nettoyer(f"  escalade : {montee['de']} → {montee['vers']} sur {montee['adresse']} ({montee['motif']})"))
+    for cle, libelle in (("pages_par_niveau", "pages rendues par cran"), ("lectures_par_niveau", "lectures par cran")):
+        if d[cle]:
+            print(f"  {libelle} : " + ", ".join(f"{cran} {n}" for cran, n in d[cle].items()))
     for pause in d["pauses_humaines"]:
         issue = "levée" if pause["levee"] else "non levée"
         print(nettoyer(f"  pause humaine sur {pause['adresse']} : {issue} après {pause['attente_s']:g} s"))

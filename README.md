@@ -87,9 +87,17 @@ interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erre
 | `auto` | Commence en `http`, **monte d'un cran** quand une page est un refus, un défi ou une coquille vide : `http`, puis `navigateur`, puis `navigateur` avec une identité si `--identite` est donné. | Quand on ne sait pas d'avance. Il garde le cran atteint pour la suite de la passe et ne monte jamais sur un 429 (un moteur plus lourd ne change pas le débit toléré). |
 
 Le choix se fait par la clé `moteur:` de la recette ou par `--moteur` (qui l'emporte). Avec `auto`, `resume.json` porte
-une clé `escalade` : cran atteint, chaque montée (adresse, verdict, motif, fournisseur reconnu) et pages lues par cran ;
-`wisp recolte etat` les affiche aussi. Sur un site sans protection, `auto` reste au cran `http` (nommé `rapide` dans
-les comptes rendus).
+une clé `escalade` : cran atteint, chaque montée (adresse, verdict, motif, fournisseur reconnu) et deux comptes par
+cran, sur le dernier lancement ; `wisp recolte etat` les affiche aussi. Sur un site sans protection, `auto` reste au
+cran `http` (nommé `rapide` dans les comptes rendus).
+
+- `pages_par_niveau` : les pages **rendues** par chaque cran. Une page qui fait monter est comptée au cran qui a fini
+  par la rendre.
+- `lectures_par_niveau` : **chaque lecture** faite par chaque cran, y compris celle qui a déclenché une montée. Sur
+  `quotes.toscrape.com/js/` (10 pages) : `pages_par_niveau` rapide 0, navigateur 10 ; `lectures_par_niveau` rapide 1,
+  navigateur 10.
+
+`robots.txt` n'entre dans aucun des deux.
 
 ## Les défis
 
