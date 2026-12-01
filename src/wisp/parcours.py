@@ -1,0 +1,1928 @@
+"""Parcours d'un site par requêtes HTTP : file, ordre, dédoublonnage, reprise, rythme, robots.txt, arrêt sur alerte.
+
+Ce que fait `Parcours` pour une recette : partir des adresses de départ, lire chaque page (le moteur), en tirer
+enregistrements et liens (`recettes.extraire`), mettre les liens neufs en file, écrire le tout page par page dans
+l'état (`etat.Etat`, SQLite). Profondeur d'abord : les fiches d'une liste avant la page suivante.
+
+Le moteur est derrière une interface simple (`Moteur.lire`) : l'étape 4 y branche le navigateur sans toucher au
+parcours. La décision d'arrêt est dans `sentinelle.Sentinelle`, que l'étape 4 complète.
+Format et déroulement : `docs/recherche/recolte-generale-2026-11-12.md` § 3 et § 5.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import logging
+import os
+import random
+import re
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.parse import urldefrag, urljoin, urlsplit
+
+from .base import Driver
+from .etat import Etat, Page, canonique
+from .export import FORMAT_CSV, ecrire_exports
+from .extraction import Signatures
+from .identite import lire_etat
+from .lecture import LectureHumaine, PlanDeLecture
+from .perimetre import DestinationRefusee
+from .recettes import Recette, Resultat, _est_local, chemin_et_parametres, extraire
+from .robots import Robots
+from .rythme import Cadence, rythme_de
+from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
+
+NOUVEAUX_ESSAIS = 2  # sur panne réseau, 500, 502, 504 (après le premier essai), attente croissante
+STATUTS_A_RETENTER = frozenset({500, 502, 504})
+ATTENTE_APRES_ALERTE_S = 3600  # « reprendre » conseille d'attendre 1 h (choix du document, § 5)
+PAS_AFFICHAGE = 25
+PAS_ATTENTE_PORTE_S = 1.0  # la porte d'entrée relit la page toutes les secondes, sans rien faire d'autre
+# Repasser la porte en cours de passe : une protection pose parfois plusieurs laissez-passer à quelques secondes d'écart
+# (l'Arena : défi, Turnstile, reCAPTCHA, CAPTCHA), qui expirent de même. Les défis vus moins de RAFALE_PORTE_S après le
+# premier passage d'une porte, RAFALE_PORTE_MAX au plus ce premier compris, font partie de ce passage : ils ne comptent
+# pas comme repassages et ne sont pas soumis à `ecart_min_s`.
+RAFALE_PORTE_S = 120.0
+RAFALE_PORTE_MAX = 4
+REDIRECTIONS = frozenset({301, 302, 303, 307, 308})
+REDIRECTIONS_MAX = 5  # sauts suivis un à un, chacun contrôlé avant d'être demandé
+PASSES_NON_FINIES = ("en_cours", "arretee", "interrompue", "limitee")
+# Porte déclarée avec sa durée (`porte_entree.duree_s`, identité persistante) : le défi revenu au plus TOLERANCE_PORTE_S
+# avant la fin de cette durée est encore attendu. L'heure du passage est notée par le moteur quelques secondes APRÈS la
+# pose du cookie par le site (défi validé, page rechargée, puis relue) : sans marge, un cookie de 24 h qui expire
+# pendant une visite, à l'heure exacte, serait pris pour un oubli du visiteur. Au-delà de la marge, c'est une alerte.
+TOLERANCE_PORTE_S = 60
+
+
+class _SautRefuse(Exception):
+    """Une redirection mène à un endroit qu'on ne demandera pas (alerte, ou interdit par robots.txt)."""
+
+    def __init__(self, alerte: Alerte | None) -> None:
+        super().__init__(alerte.detail if alerte else "interdit par robots.txt")
+        self.alerte = alerte
+
+
+class RefusParcours(Exception):
+    """Refus avant toute page lue (recette, autorisation, robots.txt, verrou, passe non finie) : code de sortie 2."""
+
+
+# ═══ Verrou ════════════════════════════════════════════════════════════════════════════════════
+
+
+class Verrou:
+    """Empêche deux passes en même temps sur la même recette (verrou de fichier : il disparaît avec le processus)."""
+
+    def __init__(self, chemin: Path) -> None:
+        self.chemin = chemin
+        self._fichier: Any = None
+
+    def prendre(self) -> None:
+        self.chemin.parent.mkdir(parents=True, exist_ok=True)
+        fichier = self.chemin.open("a+")
+        try:
+            fcntl.flock(fichier, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fichier.seek(0)
+            pid = fichier.read().strip()
+            fichier.close()
+            raise RefusParcours(
+                f"verrou pris : une passe tourne déjà sur cette recette{f' (processus {pid})' if pid else ''}"
+                f" ({self.chemin})"
+            ) from None
+        fichier.seek(0)
+        fichier.truncate()
+        fichier.write(str(os.getpid()))
+        fichier.flush()
+        self._fichier = fichier
+
+    def liberer(self) -> None:
+        if self._fichier is not None:
+            fcntl.flock(self._fichier, fcntl.LOCK_UN)
+            self._fichier.close()
+            self._fichier = None
+
+    def pris(self) -> bool:
+        """Vrai si quelqu'un d'autre tient le verrou (essai non bloquant, aussitôt relâché)."""
+        if not self.chemin.exists():
+            return False
+        with self.chemin.open("a+") as fichier:
+            try:
+                fcntl.flock(fichier, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(fichier, fcntl.LOCK_UN)
+            return False
+
+
+# ═══ Moteur ════════════════════════════════════════════════════════════════════════════════════
+
+
+@dataclass
+class Reponse:
+    statut: int | None
+    adresse_finale: str
+    html: str
+    duree_ms: float
+    location: str | None = None  # destination d'une redirection que le moteur n'a pas suivie
+    entetes: dict[str, str] = field(
+        default_factory=dict
+    )  # en-têtes de la réponse (clés en minuscules), si le moteur les donne
+
+
+class Moteur(Protocol):
+    """Ce que le parcours demande à un moteur : ouvrir, lire une adresse, fermer, se décrire."""
+
+    def ouvrir(self) -> None: ...
+
+    def fermer(self) -> None: ...
+
+    def lire(self, adresse: str) -> Reponse: ...
+
+    def relire(self) -> Reponse | None:
+        """La page courante telle qu'elle est maintenant, SANS nouvelle requête ; None si le moteur ne peut pas
+        (pas de JavaScript : la page ne change pas seule). Sert à la porte (entrée et repassages)."""
+        ...
+
+    def description(self) -> dict[str, Any]: ...
+
+    # Facultatifs (le parcours les cherche avec `getattr`) :
+    #   regler_lecture(legere: bool) : la prochaine page est parcourue vite (interaction légère) ou lue en entier ;
+    #   refus_ressources() -> list[(adresse, statut, nature du défi ou None, motif ou None)] : les 403 reçus depuis le
+    #   dernier appel pour des ressources de la page (photo, appel de données) du même hôte, que la sentinelle traite
+    #   comme un refus, ou comme un défi si leur corps en est un (`RefusRessource`) ; le motif `bannissement` bannit
+    #   l'identité (D-103) ; un couple (adresse, statut) vaut un refus franc.
+
+
+class MoteurDriver:
+    """Un `engines.base.Driver` vu comme un `Moteur`. `verifier` (périmètre) est appelé avant chaque requête."""
+
+    def __init__(self, driver: Driver, nom: str) -> None:
+        self.driver = driver
+        self.nom = nom
+        self._session = False
+
+    def ouvrir(self) -> None:
+        self.driver.open()
+        self.driver.start_session()  # une seule session : les cookies passent d'une page à l'autre
+        self._session = True
+
+    def fermer(self) -> None:
+        try:
+            if self._session:
+                self.driver.close_session()
+        finally:
+            self._session = False
+            self.driver.close()
+
+    def lire(self, adresse: str) -> Reponse:
+        self.driver.verifier(adresse)
+        navigation = self.driver.navigate(adresse)
+        etat_page = getattr(self.driver, "etat_page", None)
+        return Reponse(
+            navigation.status,
+            navigation.url,
+            self.driver.dom(),
+            navigation.duration_ms,
+            getattr(self.driver, "location", None),
+            dict(etat_page()[2]) if etat_page is not None else {},
+        )
+
+    def relire(self) -> Reponse | None:
+        etat_page = getattr(self.driver, "etat_page", None)
+        if etat_page is None or not self.driver.executes_javascript:
+            return None
+        statut, adresse, entetes = etat_page()
+        return Reponse(statut, adresse, self.driver.dom(), 0.0, None, dict(entetes))
+
+    def regler_lecture(self, legere: bool) -> None:
+        """Dit au pilote comment lire la prochaine page : vite (interaction légère) ou en entier. Sans effet pour un
+        pilote qui n'a pas ce réglage (`lecture_legere`)."""
+        if hasattr(self.driver, "lecture_legere"):
+            self.driver.lecture_legere = legere
+
+    def refus_ressources(self) -> list[tuple]:
+        """Les 403 reçus pour des ressources de la page depuis le dernier appel (rien si le pilote ne les relève) :
+        (adresse, statut, nature du défi ou None) pour le moteur `wisp`."""
+        relever = getattr(self.driver, "refus_ressources", None)
+        return list(relever()) if relever is not None else []
+
+    @property
+    def identite(self):
+        """L'identité persistante du pilote (moteur `wisp` en mode `identite`), ou None."""
+        return getattr(self.driver, "identite_courante", None)
+
+    def description(self) -> dict[str, Any]:
+        return {
+            "nom": self.nom,
+            "pilote": self.driver.name,
+            "configuration": self.driver.configuration(),
+            "versions": self.driver.versions(),
+        }
+
+
+# ═══ Parcours ══════════════════════════════════════════════════════════════════════════════════
+
+
+@dataclass
+class Options:
+    tranche: dict[str, str] = field(default_factory=dict)
+    pages_max: int | None = None
+    sans: tuple[str, ...] = ()
+    tout_refaire: bool = False
+    ignorer_robots: bool = False
+    # Lecture humaine (`lecture.py`) : durées de page dispersées et retours à la liste pris sur le budget de pages.
+    # Éteinte par défaut : seul le scénario `visite` l'allume ; la récolte générale ne change pas.
+    lecture: LectureHumaine | None = None
+    # Chaque lancement (`lancer` ou `reprendre`) est une visite neuve d'un navigateur relancé (scénario `visite` à état
+    # durable, I9) : sa première page passe par la porte d'entrée (attente sans action, porte revenue trop tôt), et un
+    # 403 y vaut bannissement, comme à la première page d'une passe. Éteinte par défaut : une reprise reste une reprise.
+    entree_a_chaque_lancement: bool = False
+
+
+@dataclass
+class Bilan:
+    code: int  # 0 terminée (ou limite atteinte) ; 3 arrêtée sur alerte ; 1 interrompue
+    statut: str  # terminee, limitee, arretee, interrompue
+    passe: int
+    arret: dict[str, Any] | None
+    resume: dict[str, Any]
+    dossier_passe: Path
+
+
+def _empreinte(texte: str) -> str:
+    return "sha256:" + hashlib.sha256(texte.encode("utf-8")).hexdigest()
+
+
+def pages_faites(n: int) -> str:
+    """« 0 page faite », « 1 page faite », « 2 pages faites » (le pluriel français commence à 2)."""
+    return f"{n} page faite" if n < 2 else f"{n} pages faites"
+
+
+def nettoyer(texte: str) -> str:
+    """Retire les caractères de contrôle (une adresse ou un texte du site ne doit pas piloter le terminal)."""
+    return "".join(c if c.isprintable() else "?" for c in str(texte))
+
+
+def _hote(adresse: str) -> str:
+    return (urlsplit(adresse).hostname or "").lower()
+
+
+def _origine(adresse: str) -> str:
+    morceaux = urlsplit(adresse)
+    return f"{morceaux.scheme.lower()}://{morceaux.netloc.lower()}"
+
+
+def _chemin_et_requete(adresse: str) -> str:
+    morceaux = urlsplit(adresse)
+    return (morceaux.path or "/") + (f"?{morceaux.query}" if morceaux.query else "")
+
+
+_JOURNAL = logging.getLogger("wisp.recolte")
+
+
+def lignes_alertes(alertes: Mapping[str, Any]) -> list[str]:
+    """Les alertes de lecture d'une passe, prêtes à afficher : le total, puis les plus fréquentes avec un exemple."""
+    total, groupes = alertes["total"], alertes["groupes"]
+    if not total:
+        return ["Alertes de lecture : aucune."]
+    lignes = [f"Alertes de lecture : {total} au total, {len(groupes)} sorte(s) parmi les plus fréquentes :"]
+    for g in groupes:
+        lignes.append(nettoyer(f"  {g['nb']} × {g['type']} · {g['exemple_message']} (ex. {g['exemple_adresse']})"))
+    return lignes
+
+
+def _maintenant() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _secondes(depuis: str, jusqu_a: str) -> float:
+    """Secondes entre deux horodatages ISO (l'horloge de la porte : elle survit à une reprise, comme l'état)."""
+    return (datetime.fromisoformat(jusqu_a) - datetime.fromisoformat(depuis)).total_seconds()
+
+
+def _page_ordinaire(reponse: Reponse | None) -> bool:
+    """Vrai si la page relue est en 2xx et sans défi : la vraie page est là."""
+    return (
+        reponse is not None
+        and reponse.statut is not None
+        and 200 <= reponse.statut < 300
+        and detecter_defi(reponse.html, reponse.entetes) is None
+    )
+
+
+class Parcours:
+    def __init__(
+        self,
+        recette: Recette,
+        texte_recette: str,
+        chemin_recette: str,
+        moteur: Moteur,
+        dossier: Path,
+        options: Options | None = None,
+        *,
+        ecran: Callable[[str], None] = print,
+        horloge: Callable[[], float] = time.monotonic,
+        dormir: Callable[[float], None] = time.sleep,
+        alea: random.Random | None = None,
+        horodatage: Callable[[], str] = _maintenant,
+        options_reprise: str = "",
+    ) -> None:
+        """`options_reprise` : les options (`--sortie …`) à rappeler dans la commande `reprendre` conseillée."""
+        self.recette = recette
+        self.texte_recette = texte_recette
+        self.chemin_recette = chemin_recette
+        self.empreinte = _empreinte(texte_recette)
+        self.moteur = moteur
+        self.dossier = dossier
+        self.options = options or Options()
+        self._ecran = lambda message: ecran(nettoyer(message))
+        self._horloge = horloge
+        self._dormir = dormir
+        self._alea = alea or random.Random()
+        self._horodatage = horodatage
+        self._robots: dict[str, Robots] = {}
+        self._robots_resume: dict[str, dict[str, Any]] = {}
+        self._courante: Page | None = None
+        self._options_reprise = options_reprise
+        self._decalage = 0  # pages déjà lues au début d'une reprise : `--pages-max N` en lit N de plus
+        # Lecture humaine (`Options.lecture`) : plan de la visite, pages revues, attente cumulée.
+        self._plan: PlanDeLecture | None = None
+        self._liste: Page | None = None  # la dernière page du type de départ (la liste) lue
+        self._feuilles: list[Page] = []  # les autres pages lues, dans l'ordre
+        self._relectures: list[dict[str, Any]] = []
+        self._pause_totale = 0.0
+        self._duree_voulue = 0.0
+        # Récolte partagée entre identités (`visiter_partage`, étape 4.2) : l'identité de la visite, la page prise avant
+        # d'ouvrir le navigateur, l'heure du début de la visite, ses pages lues et échecs au début de la visite.
+        self._identite_partage: str | None = None
+        self._reservee: Page | None = None
+        self._debut_visite = ""
+        self._lues_identite_debut = (0, 0)
+
+    def _commande_reprendre(self, *options: str) -> str:
+        """La commande qui retrouve CETTE récolte (`--sortie` compris s'il a servi), avec les `options` en plus."""
+        return " ".join(["uv run wisp recolte reprendre", self.recette.nom + self._options_reprise, *options]).strip()
+
+    # ── Entrées ─────────────────────────────────────────────────────────
+    def lancer(self) -> Bilan:
+        """Nouvelle passe. Refuse (`RefusParcours`) avant toute page si quelque chose ne va pas."""
+        self._controles()
+        verrou = Verrou(self.dossier / "verrou")
+        verrou.prendre()
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            derniere = self._refus_lancer(etat)
+            self.moteur.ouvrir()
+            self._verifier_le_depart()
+            if self.options.tout_refaire and derniere:
+                if derniere["statut"] in PASSES_NON_FINIES:
+                    etat.terminer_passe(derniere["numero"], "abandonnee", derniere["arret"], self._horodatage())
+                etat.effacer_enregistrements()
+            passe = etat.ouvrir_passe(
+                self.recette.nom,
+                self.empreinte,
+                self.texte_recette,
+                self.chemin_recette,
+                self.moteur.description(),
+                self._options_gardees(),
+                self._horodatage(),
+            )
+            etat.empiler(
+                passe,
+                [(d.url, d.type) for d in self.recette.depart],
+                self.recette.parametres_ignores,
+                self.recette.bornes.par_type,
+            )
+            self._evenement(etat, passe, "debut", {"moteur": self.moteur.description()["nom"]})
+            return self._executer(etat, passe, reprise=False)
+        finally:
+            etat.fermer()
+            self.moteur.fermer()
+            verrou.liberer()
+
+    def reprendre(
+        self, *, maintenant: bool = False, recette_modifiee: bool = False, pages_max: int | None = None
+    ) -> Bilan:
+        """Continue la dernière passe (coupée, arrêtée ou limitée), avec ses options de départ, sauf la limite de
+        pages : elle valait pour le lancement. Sans `pages_max`, la reprise va jusqu'au bout ; avec, elle lit
+        `pages_max` pages de plus."""
+        self._controles(reprise=True)
+        verrou = Verrou(self.dossier / "verrou")
+        verrou.prendre()
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            passe = self._refus_reprendre(etat, maintenant, recette_modifiee)
+            gardees = passe["options"]
+            self.options = Options(
+                tranche=dict(gardees.get("tranche", {})),
+                pages_max=pages_max,
+                sans=tuple(gardees.get("sans", ())),
+                ignorer_robots=bool(gardees.get("ignorer_robots", False)),
+                tout_refaire=bool(gardees.get("tout_refaire", False)),  # une passe « tout refaire » reste complète
+                # la façon de lire et la porte à chaque lancement sont celles de CE lancement (non gardées dans l'état)
+                lecture=self.options.lecture,
+                entree_a_chaque_lancement=self.options.entree_a_chaque_lancement,
+            )
+            self._controles(reprise=True)
+            self.moteur.ouvrir()
+            self._verifier_le_depart(reprise=True)
+            remises = etat.reprendre_passe(passe["numero"])
+            if recette_modifiee and passe["empreinte"] != self.empreinte:
+                etat.changer_recette(passe["numero"], self.empreinte, self.texte_recette)
+            self._evenement(etat, passe["numero"], "reprise", {"pages_remises_en_file": remises})
+            return self._executer(etat, passe["numero"], reprise=True)
+        finally:
+            etat.fermer()
+            self.moteur.fermer()
+            verrou.liberer()
+
+    def visiter(self, pages_max: int) -> Bilan:
+        """Une visite d'une récolte qui dure (scénario `visite` à état durable, I9) : au plus `pages_max` pages.
+
+        Aucune passe, ou la dernière finie : une nouvelle passe (incrémentale dès la deuxième, D-70). Sinon la dernière
+        passe reprend là où elle s'est arrêtée (`limitee` le plus souvent, `arretee` après une alerte : l'identité garde
+        sa propre attente d'une heure). Une reprise qui finit la passe sans rien lire (il ne restait que des pages déjà
+        lues, évitées) enchaîne une nouvelle passe dans la même visite, pour ne pas faire une visite vide."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            derniere = etat.derniere_passe()
+        finally:
+            etat.fermer()
+        if derniere is None or derniere["statut"] not in PASSES_NON_FINIES:
+            self.options.pages_max = pages_max
+            return self.lancer()
+        bilan = self.reprendre(maintenant=True, pages_max=pages_max)
+        lancement = bilan.resume["lancement"]
+        if bilan.statut == "terminee" and lancement["pages"] == 0 and lancement["relectures"] == 0:
+            self.options.pages_max = pages_max
+            self.options.tout_refaire = False
+            return self.lancer()
+        return bilan
+
+    def visiter_partage(self, identite: str, pages_max: int) -> Bilan:
+        """Une visite de l'identité `identite` sur une récolte partagée par plusieurs identités (étape 4.2) : au plus
+        `pages_max` pages de la file commune, chacune prise par une seule identité à la fois.
+
+        La passe est ouverte par la première visite, rejointe par les suivantes, jamais rouverte une fois finie
+        (`Etat.passe_partagee`). Avant toute requête : les pages que l'identité tenait encore (coupure) et celles des
+        identités qui ne travaillent plus (verrou de travail libre) reviennent en file ; puis la première page est
+        prise. Rien à prendre : aucun navigateur n'est ouvert (`attente` si d'autres identités tiennent encore des
+        pages, `terminee` si la récolte est finie). Chaque visite est un navigateur relancé : sa première page passe la
+        porte d'entrée, un refus y vaut bannissement.
+
+        Au premier signe de la sentinelle (`alerte` ou `banni`), l'identité s'arrête tout de suite : aucun nouvel
+        essai, aucune page de plus ; la page qu'elle tenait revient en file (événement `rendue`) et la passe continue
+        pour les autres identités (elle n'est jamais notée `arretee` par une identité). La visite qui finit la passe
+        écrit les exports et `resume.json` ; les autres ne les touchent pas (une seule écriture).
+        `resume.travail_fini` : plus rien à faire pour personne (passe finie, ou borne `pages_max` de la recette
+        atteinte pour la récolte entière)."""
+        from .gestionnaire import travailleur_vivant, verrou_travailleur  # le gestionnaire importe ce module
+
+        self._controles()
+        self._identite_partage = identite
+        self.options.pages_max = pages_max
+        self._debut_visite = self._horodatage()
+        travail = verrou_travailleur(self.dossier, identite)
+        etat = Etat(self.dossier / "etat.sqlite3")
+        passe: int | None = None
+        ouvert = False
+        try:
+            passe, sorte = etat.passe_partagee(
+                recette=self.recette.nom,
+                empreinte=self.empreinte,
+                texte_recette=self.texte_recette,
+                chemin_recette=self.chemin_recette,
+                moteur=self.moteur.description(),
+                options={**self._options_gardees(), "pages_max": None, "partagee": True},
+                quand=self._horodatage(),
+                departs=[(d.url, d.type) for d in self.recette.depart],
+                ignores=self.recette.parametres_ignores,
+                plafonds=self.recette.bornes.par_type,
+            )
+            if not (etat.passe(passe)["options"] or {}).get("partagee"):
+                raise RefusParcours(
+                    f"la passe {passe} de ce dossier a été lancée sans identités (`recolte lancer`) : une récolte "
+                    "partagée ne la rejoint jamais (sa reprise remettrait en file les pages des identités) ; autre "
+                    "dossier, ou la finir d'abord"
+                )
+            if etat.passe(passe)["empreinte"] != self.empreinte:
+                raise RefusParcours(
+                    f"la recette a changé depuis le début de la passe partagée {passe} : une récolte partagée garde "
+                    "la même recette jusqu'au bout"
+                )
+            etat.noter_identite(passe, identite, self._horodatage())
+            etat.rendre_de(passe, identite)
+            rendues = etat.liberer_orphelines(
+                passe, lambda nom: nom == identite or travailleur_vivant(self.dossier, nom)
+            )
+            if rendues:
+                etat.evenement(passe, "orphelines", {"identite": identite, "rendues": rendues}, self._horodatage())
+            reprise = sorte != "ouverte"
+            self._preparer(etat, passe, reprise)
+            if sorte == "finie":
+                return self._finir_visite_partagee(etat, passe, "finie", None)
+            self._reservee = None if self._borne_partagee_atteinte() else etat.prochaine(passe, identite=identite)
+            if self._reservee is None:
+                statut = "limitee" if self._borne_partagee_atteinte() else self._file_vide()
+                return self._finir_visite_partagee(etat, passe, statut, None)
+            ouvert = True
+            self.moteur.ouvrir()
+            self._verifier_le_depart(reprise=reprise)
+            self._annoncer(etat, passe, reprise)
+            statut, arret = self._boucle_gardee()
+            return self._finir_visite_partagee(etat, passe, statut, arret)
+        finally:
+            try:
+                if passe is not None:
+                    etat.rendre_de(passe, identite)  # rien ne reste tenu par une visite finie (ou coupée)
+                self._reservee = None
+                if ouvert:
+                    self.moteur.fermer()
+            finally:
+                etat.fermer()
+                travail.close()
+
+    def ouvrir_passe_partagee(self, identites: Mapping[str, str | None]) -> Verrou:
+        """Lancement d'une récolte partagée (`recolte lancer --identites`), sans aucune requête : les refus de `lancer`,
+        puis une passe neuve (ses départs en file, ses identités notées avec leur proxy masqué). Rend le verrou de la
+        récolte, PRIS : aucun autre lancement, seul ou partagé, tant que les identités travaillent. Chaque visite lit
+        robots.txt et passe la porte d'entrée elle-même."""
+        self._controles()
+        verrou = Verrou(self.dossier / "verrou")
+        verrou.prendre()
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            derniere = self._refus_lancer(etat)
+            if self.options.tout_refaire and derniere:
+                if derniere["statut"] in PASSES_NON_FINIES:
+                    etat.terminer_passe(derniere["numero"], "abandonnee", derniere["arret"], self._horodatage())
+                etat.effacer_enregistrements()
+            passe = etat.ouvrir_passe(
+                self.recette.nom,
+                self.empreinte,
+                self.texte_recette,
+                self.chemin_recette,
+                self.moteur.description(),
+                {**self._options_gardees(), "pages_max": None, "partagee": True},
+                self._horodatage(),
+            )
+            etat.empiler(
+                passe,
+                [(d.url, d.type) for d in self.recette.depart],
+                self.recette.parametres_ignores,
+                self.recette.bornes.par_type,
+            )
+            etat.enregistrer_identites(passe, identites, self._horodatage())
+            self._evenement(etat, passe, "debut", {"moteur": "navigateur", "identites": list(identites)})
+        except BaseException:
+            verrou.liberer()
+            raise
+        finally:
+            etat.fermer()
+        return verrou
+
+    def reprendre_passe_partagee(self, identites: Mapping[str, str | None]) -> Verrou:
+        """Reprise d'une récolte partagée (`recolte reprendre`) : verrou de la récolte pris ; refus si une identité de
+        la passe travaille encore (son verrou de travail est tenu : un processus resté en vie après une coupure) ; sinon
+        les pages « en cours » d'une coupure reviennent toutes en file, la passe est remise en cours et les nouvelles
+        identités sont notées. Rend le verrou, PRIS."""
+        from .gestionnaire import travailleur_vivant  # le gestionnaire importe ce module
+
+        verrou = Verrou(self.dossier / "verrou")
+        verrou.prendre()
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            passe = etat.derniere_passe()
+            if passe is None or not (passe["options"] or {}).get("partagee"):
+                raise RefusParcours("la dernière passe de cette récolte n'est pas partagée entre identités")
+            if passe["statut"] not in PASSES_NON_FINIES:
+                raise RefusParcours(f"la passe {passe['numero']} est {passe['statut']} : rien à reprendre")
+            if passe["empreinte"] != self.empreinte:
+                raise RefusParcours(
+                    f"la recette a changé depuis le début de la passe partagée {passe['numero']} : une récolte "
+                    "partagée garde la même recette jusqu'au bout"
+                )
+            noms = {i["nom"] for i in etat.identites(passe["numero"])} | set(
+                etat.en_cours_par_identite(passe["numero"])
+            )
+            vivantes = sorted(nom for nom in noms if travailleur_vivant(self.dossier, nom))
+            if vivantes:
+                raise RefusParcours(
+                    f"l'identité {', '.join(vivantes)} travaille encore sur cette récolte (verrou de travail tenu) : "
+                    "attendre la fin de son processus avant de reprendre"
+                )
+            remises = etat.reprendre_passe(passe["numero"])
+            etat.enregistrer_identites(passe["numero"], identites, self._horodatage())
+            detail = {"pages_remises_en_file": remises, "identites": list(identites)}
+            self._evenement(etat, passe["numero"], "reprise", detail)
+        except BaseException:
+            verrou.liberer()
+            raise
+        finally:
+            etat.fermer()
+        return verrou
+
+    def cloturer_partage(self, fins: Mapping[str, str]) -> Bilan:
+        """Après la dernière identité (`recolte lancer --identites`, `reprendre`) : les pages encore tenues reviennent
+        en file, la passe est notée (terminée ; `arretee` si toutes les identités sont tombées, bannies ; `interrompue`
+        sinon), puis les exports et `resume.json` sont écrits, comme à la fin d'une passe seule. Aucune requête."""
+        from .gestionnaire import travailleur_vivant  # le gestionnaire importe ce module
+
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            passe = etat.derniere_passe()
+            assert passe is not None
+            numero = passe["numero"]
+            etat.liberer_orphelines(numero, lambda nom: travailleur_vivant(self.dossier, nom))
+            self._identite_partage = None
+            self._preparer(etat, numero, reprise=True)
+            statut, arret = passe["statut"], passe["arret"]
+            if statut not in ("terminee", "limitee"):
+                if etat.terminer_si_finie(numero, self._horodatage()):
+                    statut, arret = "terminee", None
+                else:
+                    statut = "arretee" if fins and all(f == "bannie" for f in fins.values()) else "interrompue"
+                    if statut == "arretee":
+                        arret = {
+                            "signe": "identites",
+                            "detail": f"toutes les identités sont bannies ({', '.join(fins)})",
+                            "adresse": "",
+                            "statut": None,
+                            "quand": self._horodatage(),
+                        }
+                    etat.terminer_passe(numero, statut, arret, self._horodatage())
+                    if arret:
+                        self._evenement(etat, numero, "arret", arret)
+            for nom, fin in fins.items():
+                self._ecran(f"Identité {nom} : {fin}")
+            return self._conclure(etat, numero, statut, arret)
+        finally:
+            etat.fermer()
+
+    def _evenement(self, etat: Etat, passe: int, genre: str, detail: Mapping[str, Any]) -> None:
+        """Un événement de la passe : dans l'état, et dans le journal du labo (niveau DEBUG, fichier seulement). Dans
+        une récolte partagée, il porte le nom de l'identité de la visite."""
+        if self._identite_partage is not None and "identite" not in detail:
+            detail = {**detail, "identite": self._identite_partage}
+        etat.evenement(passe, genre, detail, self._horodatage())
+        _JOURNAL.debug(
+            "récolte %s passe %s : %s %s", self.recette.nom, passe, genre, json.dumps(detail, ensure_ascii=False)
+        )
+
+    # ── Refus qui ne demandent aucune requête ───────────────────────────
+    def _refus_lancer(self, etat: Etat) -> dict[str, Any] | None:
+        derniere = etat.derniere_passe()
+        if derniere and derniere["statut"] in PASSES_NON_FINIES and not self.options.tout_refaire:
+            raise RefusParcours(
+                f"la passe {derniere['numero']} n'est pas finie ({derniere['statut']}) : "
+                f"`{self._commande_reprendre()}`, ou `lancer … --tout-refaire` pour tout recommencer"
+            )
+        return derniere
+
+    def _refus_reprendre(self, etat: Etat, maintenant: bool, recette_modifiee: bool) -> dict[str, Any]:
+        passe = etat.derniere_passe()
+        if passe is None:
+            raise RefusParcours(f"aucune passe à reprendre pour « {self.recette.nom} »")
+        if passe["statut"] not in PASSES_NON_FINIES:
+            raise RefusParcours(f"la passe {passe['numero']} est {passe['statut']} : rien à reprendre")
+        if (passe["options"] or {}).get("partagee"):  # la reprendre seule remettrait en file les pages des identités
+            raise RefusParcours(
+                f"la passe {passe['numero']} est partagée entre identités : elle se reprend avec ses identités "
+                f"(`uv run wisp recolte reprendre {self.recette.nom}`), jamais seule"
+            )
+        if passe["empreinte"] != self.empreinte and not recette_modifiee:
+            raise RefusParcours(
+                f"la recette a changé depuis le début de la passe {passe['numero']} : "
+                f"`{self._commande_reprendre('--recette-modifiee')}` pour continuer avec la nouvelle"
+            )
+        if passe["statut"] == "arretee" and not maintenant and passe["fin"]:
+            ecoule = (datetime.fromisoformat(self._horodatage()) - datetime.fromisoformat(passe["fin"])).total_seconds()
+            if ecoule < ATTENTE_APRES_ALERTE_S:
+                raise RefusParcours(
+                    f"la passe {passe['numero']} s'est arrêtée sur alerte il y a {int(ecoule // 60)} min : "
+                    f"attendre {ATTENTE_APRES_ALERTE_S // 3600} h, ou `{self._commande_reprendre('--maintenant')}`"
+                )
+        return passe
+
+    def _avec_etat(self, controle: Callable[[Etat], object]) -> None:
+        verrou = Verrou(self.dossier / "verrou")
+        verrou.prendre()
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            controle(etat)
+        finally:
+            etat.fermer()
+            verrou.liberer()
+
+    def verifier_avant_lancer(self) -> None:
+        """Tous les refus de `lancer` qui ne demandent aucune requête (recette, autorisation, tranche, verrou, passe
+        non finie) : à appeler AVANT de démarrer quoi que ce soit (site du labo). Seul robots.txt, qu'il faut lire,
+        est contrôlé plus tard."""
+        self._controles()
+        self._avec_etat(self._refus_lancer)
+
+    def verifier_avant_reprendre(self, *, maintenant: bool = False, recette_modifiee: bool = False) -> None:
+        """Idem pour `reprendre` (rien à reprendre, recette changée, attente après alerte, verrou)."""
+        self._controles(reprise=True)
+        self._avec_etat(lambda etat: self._refus_reprendre(etat, maintenant, recette_modifiee))
+
+    # ── Contrôles de départ ─────────────────────────────────────────────
+    def _controles(self, reprise: bool = False) -> None:
+        recette = self.recette
+        if not recette.autorisation and not all(_est_local(h) for h in recette.hotes):
+            raise RefusParcours("autorisation obligatoire : la recette vise un site qui n'est pas local (D-30)")
+        for nom in self.options.tranche:
+            if nom not in recette.variables:
+                raise RefusParcours(
+                    f"variable inconnue : « {nom} » (déclarées : {', '.join(recette.variables) or 'aucune'})"
+                )
+        for type_page in self.options.sans:
+            if type_page not in recette.pages:
+                raise RefusParcours(
+                    f"--sans : type de page inconnu « {type_page} » (connus : {', '.join(recette.pages)})"
+                )
+        try:
+            rythme_de(recette)
+        except ValueError as erreur:
+            raise RefusParcours(str(erreur)) from erreur
+
+    def _options_gardees(self) -> dict[str, Any]:
+        o = self.options
+        return {
+            "tranche": o.tranche,
+            "pages_max": o.pages_max,
+            "sans": list(o.sans),
+            "ignorer_robots": o.ignorer_robots,
+            "tout_refaire": o.tout_refaire,
+        }
+
+    def _pages_max(self) -> int | None:
+        """Le nombre de pages lues (échecs compris) où la passe s'arrête, en comptant depuis le début de la passe.
+        Récolte partagée : la limite de la visite seule ; la borne de la recette vaut pour toute la récolte et se compte
+        à part (`_borne_partagee_atteinte`), les autres identités lisant en même temps."""
+        option = None if self.options.pages_max is None else self._decalage + self.options.pages_max
+        recette = None if self._identite_partage is not None else self.recette.bornes.pages_max
+        bornes = [b for b in (option, recette) if b is not None]
+        return min(bornes) if bornes else None
+
+    def _borne_partagee_atteinte(self) -> bool:
+        """Récolte partagée : la borne `pages_max` de la recette est-elle atteinte par les identités ensemble ?"""
+        borne = self.recette.bornes.pages_max
+        if self._identite_partage is None or borne is None:
+            return False
+        return self._etat.compteurs(self._passe)["lues"] >= borne
+
+    # ── robots.txt ──────────────────────────────────────────────────────
+    def _robots_de(self, adresse: str) -> Robots:
+        """robots.txt de l'origine de l'adresse, lu une fois par passe. Inaccessible = rien de permis."""
+        origine = _origine(adresse)
+        if origine not in self._robots:
+            url = f"{origine}/robots.txt"
+            agent = self.recette.robots.agent
+            try:
+                reponse = self.moteur.lire(url)
+                robots = Robots.depuis_reponse(reponse.statut or 0, reponse.html, agent)
+            except DestinationRefusee:
+                raise
+            except Exception:  # noqa: BLE001 — pas de réponse : rien n'est permis pour cette passe
+                robots = Robots.inaccessible(agent)
+            self._robots[origine] = robots
+            self._robots_resume[origine] = robots.resume(url)
+        return self._robots[origine]
+
+    def _verifier_le_depart(self, reprise: bool = False) -> None:
+        """Refuse avant toute page si robots.txt est inaccessible, ou (nouvelle passe) interdit le départ."""
+        if self.options.ignorer_robots:
+            return
+        for depart in self.recette.depart:
+            robots = self._robots_de(depart.url)
+            if robots.etat == "inaccessible":
+                raise RefusParcours(
+                    f"robots.txt inaccessible (statut {robots.statut}) pour {_origine(depart.url)} : "
+                    "rien n'est permis pour cette passe (`--ignorer-robots` pour passer outre)"
+                )
+            if not reprise and not robots.permis(_chemin_et_requete(depart.url)):
+                raise RefusParcours(f"robots.txt interdit le départ : {depart.url}")
+
+    # ── Boucle ──────────────────────────────────────────────────────────
+    def _executer(self, etat: Etat, passe: int, reprise: bool) -> Bilan:
+        self._preparer(etat, passe, reprise)
+        self._annoncer(etat, passe, reprise)
+        statut, arret = self._boucle_gardee()
+        etat.terminer_passe(passe, statut, arret, self._horodatage())
+        if arret:
+            self._evenement(etat, passe, "arret", arret)
+        return self._conclure(etat, passe, statut, arret)
+
+    def _boucle_gardee(self) -> tuple[str, dict[str, Any] | None]:
+        """La boucle ; un Ctrl-C rend la page en route à la file (« interrompue »)."""
+        try:
+            return self._boucle()
+        except KeyboardInterrupt:
+            if self._courante is not None:
+                self._etat.rendre(self._courante)
+                self._noter_rendue(self._courante, None)
+            self._ecran("INTERROMPU : état gardé, la passe peut être reprise.")
+            return "interrompue", None
+
+    def _preparer(self, etat: Etat, passe: int, reprise: bool) -> None:
+        """L'état de la boucle pour une passe, ou pour une visite d'une passe partagée. Aucune requête."""
+        recette = self.recette
+        partage = self._identite_partage
+        self._debut = self._horloge()
+        self._etat = etat
+        self._passe = passe
+        self._sentinelle = Sentinelle(recette.hotes)
+        # Récolte partagée : la sentinelle d'une identité ne rejoue que ses propres pages (pas les échecs des autres).
+        self._sentinelle.rejouer(etat.dernieres_lues(passe, FENETRE, identite=partage))
+        self._cadence = Cadence(rythme_de(recette), self._alea, self._horloge, self._dormir)
+        self._signatures = Signatures(self.dossier / "signatures.json")
+        self._plafonds = recette.bornes.par_type
+        self._ignores = recette.parametres_ignores
+        self._sans = set(self.options.sans)
+        self._hotes = set(recette.hotes)
+        # Récolte incrémentale : les pages lues par les passes d'avant (depuis le dernier --tout-refaire) ne sont
+        # redemandées que si la recette le dit (`revisiter`). Aucune passe d'avant, ou --tout-refaire : tout est lu.
+        self._base = etat.passe_de_base()
+        self._incrementale = not self.options.tout_refaire and passe > self._base
+        depart = etat.compteurs(passe)
+        # La limite de pages compte depuis le début de CE lancement (reprise, visite d'une passe partagée).
+        self._decalage = depart["lues"] if reprise or partage is not None else 0
+        self._lues_debut, self._echecs_debut = (
+            depart["lues"],
+            depart["echecs"],
+        )  # ce que CE lancement a lu (`lancement`)
+        if partage is not None:
+            a_moi = etat.pages_par_identite(passe).get(partage, {"lues": 0, "echecs": 0})
+            self._lues_identite_debut = (a_moi["lues"], a_moi["echecs"])
+        # La porte d'entrée : première page de la passe, ou de chaque lancement (`entree_a_chaque_lancement`), ou de
+        # chaque visite d'une passe partagée (un navigateur relancé).
+        self._premiere_page = (
+            partage is not None
+            or (not reprise and depart["lues"] == 0)
+            or (reprise and self.options.entree_a_chaque_lancement)
+        )
+        self._porte: dict[str, Any] | None = None
+        self._alerte_en_premiere = False  # la réponse examinée est celle de la première page de la passe
+        # Repasser la porte en cours de passe (option `porte_entree.repassages_max`) : passages tracés, heure du
+        # dernier passage franchi, rafale en cours (heure de son premier passage, nombre de défis).
+        porte = recette.porte_entree
+        self._repasser = porte is not None and porte.repassages_max > 0
+        self._repassages: list[dict[str, Any]] = []
+        self._dernier_passage = ""
+        self._rafale: tuple[str, int] | None = None
+        self._plan = PlanDeLecture(self.options.lecture, self._alea) if self.options.lecture is not None else None
+        self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
+        # Une visite qui reprend la passe entre par la dernière liste lue (D-103), puis y revient.
+        self._entree_par_la_liste = self._plan is not None and reprise
+        if self._entree_par_la_liste:
+            self._liste = self._derniere_liste(etat, passe)
+        if self._repasser and partage is None:
+            self._relire_les_passages(etat, passe)
+        elif self._repasser:
+            # Récolte partagée : chaque identité a son propre laissez-passer ; les repassages se comptent par visite,
+            # depuis son début (les événements de la passe sont ceux de toutes les identités).
+            self._dernier_passage = self._horodatage()
+
+    def _annoncer(self, etat: Etat, passe: int, reprise: bool) -> None:
+        recette = self.recette
+        moteur = self.moteur.description()["nom"]
+        autorisation = recette.autorisation or "aucune (hôtes locaux)"
+        self._ecran(f"Recette {recette.nom} · moteur {moteur} · autorisation : {autorisation}")
+        if self.options.ignorer_robots:
+            agent = recette.robots.agent
+            for depart in recette.depart:
+                self._robots_resume[_origine(depart.url)] = {
+                    "respecte": False,
+                    "agent": agent,
+                    "ignore_par": "--ignorer-robots",
+                }
+            self._ecran("ATTENTION : robots.txt IGNORÉ (--ignorer-robots), écrit dans resume.json.")
+        else:
+            for depart in recette.depart:
+                self._robots_de(depart.url)
+            for resume in self._robots_resume.values():
+                regles = {
+                    "absent": "aucune règle (tout est permis)",
+                    "lu": f"lu, groupe {resume['groupe'] or 'aucun'} (le reste est permis)",
+                    "inaccessible": "inaccessible (rien n'est permis)",
+                }[resume["etat"]]
+                self._ecran(f"robots.txt : {resume['adresse']} → {resume['statut']}, {regles}")
+        etat.enregistrer_robots(passe, self._robots_resume)
+        self._ecran(f"{'Reprise de la passe' if reprise else 'Passe'} {passe} · état : {etat.chemin}")
+
+    def _boucle(self) -> tuple[str, dict[str, Any] | None]:
+        etat = self._etat
+        limite = self._pages_max()
+        lues = self._lues_debut
+        while True:
+            alerte = self._controler_ressources()  # un refus reçu pendant la page, avant toute nouvelle navigation
+            if alerte is not None:
+                self._noter_alerte_identite(alerte)
+                return "arretee", self._arret(alerte)
+            if (limite is not None and lues >= limite) or self._borne_partagee_atteinte():
+                return self._limite_atteinte(), None
+            page = self._prendre()
+            if page is None:
+                return self._file_vide(), None
+            self._courante = page
+            if self._entree_due(page, limite, lues):
+                alerte, ajout = self._entrer_par_la_liste()
+                lues += ajout
+                if alerte is not None:
+                    etat.rendre(page)  # rien n'a été demandé pour elle : elle reste à faire
+                    self._noter_rendue(page, alerte)
+                    self._courante = None
+                    self._noter_alerte_identite(alerte)
+                    return "arretee", self._arret(alerte)
+            debut = self._horloge()
+            alerte, lue = self._traiter(page)
+            self._courante = None
+            lues += lue
+            if alerte is not None:
+                if not lue:  # `_traiter` a rendu la page à la file : rien n'en a été lu
+                    self._noter_rendue(page, alerte)
+                self._noter_alerte_identite(alerte)
+                return "arretee", self._arret(alerte)
+            if lue and self._plan is not None:
+                alerte, ajout = self._apres_la_page(page, debut, lues, limite)
+                lues += ajout
+                if alerte is not None:
+                    self._noter_alerte_identite(alerte)
+                    return "arretee", self._arret(alerte)
+            if lue and lues % PAS_AFFICHAGE == 0:
+                self._progression(lues)
+
+    # ── Récolte partagée entre identités (étape 4.2) ────────────────────
+    def _prendre(self) -> Page | None:
+        """La page suivante : celle prise avant d'ouvrir le navigateur (récolte partagée), sinon la file. Dans une
+        récolte partagée, la page est prise au nom de l'identité : aucune autre ne peut la prendre."""
+        if self._reservee is not None:
+            page, self._reservee = self._reservee, None
+            return page
+        return self._etat.prochaine(self._passe, identite=self._identite_partage)
+
+    def _file_vide(self) -> str:
+        """Plus rien à prendre. Seul : la passe est terminée. Récolte partagée : terminée si plus aucune page n'est à
+        faire ni en cours (cette visite la termine), `finie` si une autre identité vient de la terminer, `attente` si
+        d'autres identités tiennent encore des pages (elles peuvent revenir en file, ou en ajouter)."""
+        if self._identite_partage is None:
+            return "terminee"
+        if self._etat.terminer_si_finie(self._passe, self._horodatage()):
+            return "terminee"
+        return "finie" if self._etat.passe(self._passe)["statut"] == "terminee" else "attente"
+
+    def _limite_atteinte(self) -> str:
+        """Limite de pages atteinte. Récolte partagée : si plus rien n'est à faire, cette visite termine la passe ; si
+        c'est la borne de la recette (toute la récolte), la passe est notée `limitee` : aucune identité n'ira plus
+        loin."""
+        if self._identite_partage is None:
+            return "limitee"
+        if self._etat.terminer_si_finie(self._passe, self._horodatage()):
+            return "terminee"
+        if self._borne_partagee_atteinte() and self._etat.passe(self._passe)["statut"] != "limitee":
+            self._etat.terminer_passe(self._passe, "limitee", None, self._horodatage())
+        return "limitee"
+
+    def _noter_rendue(self, page: Page, alerte: Alerte | None) -> None:
+        """Récolte partagée : la page que tenait l'identité est revenue en file sans être lue (elle tombe, ou la visite
+        est interrompue) ; une autre identité la lira. Tracé (événement `rendue`)."""
+        if self._identite_partage is None:
+            return
+        detail = {"adresse": page.adresse, "type": page.type, "signe": alerte.signe if alerte else "interruption"}
+        self._evenement(self._etat, self._passe, "rendue", detail)
+
+    def _finir_visite_partagee(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> Bilan:
+        """Fin d'une visite d'une récolte partagée : la visite est notée (`visites_identites`), la passe n'est jamais
+        notée `arretee` par une identité ; seule la visite qui a fini la passe écrit les exports et `resume.json`."""
+        nom = self._identite_partage
+        assert nom is not None
+        etat.rendre_de(passe, nom)
+        if arret:
+            self._evenement(etat, passe, "arret", arret)
+        a_moi = etat.pages_par_identite(passe).get(nom, {"lues": 0, "echecs": 0})
+        lancement = {
+            "pages": a_moi["lues"] - self._lues_identite_debut[0],
+            "echecs": a_moi["echecs"] - self._lues_identite_debut[1],
+            "relectures": len(self._relectures),
+        }
+        etat.noter_visite(
+            passe, nom, debut=self._debut_visite, fin=self._horodatage(), pages=lancement["pages"], statut=statut,
+            arret=arret,
+        )  # fmt: skip
+        a_faire, en_cours = etat.pages_restantes(passe)
+        resume = self._resume(etat, passe, statut, arret)
+        resume.update(
+            identite=nom,
+            lancement=lancement,
+            passe_statut=etat.passe(passe)["statut"],
+            travail_fini=statut in ("terminee", "finie") or self._borne_partagee_atteinte(),
+            file={"a_faire": a_faire, "en_cours": en_cours, "en_cours_par_identite": etat.en_cours_par_identite(passe)},
+        )
+        dossier_passe = self.dossier / f"passe-{passe:03d}"
+        if arret:
+            self._ecran(
+                f"ARRÊT de l'identité {nom} : signe d'alerte ({arret['detail']}) sur {arret['adresse']}. Aucun nouvel "
+                "essai, aucune page de plus ; sa page revient en file, les autres identités continuent."
+            )
+        self._ecran(
+            f"Visite de {nom} : {pages_faites(lancement['pages'])} ({statut}) · file : {a_faire} à faire, "
+            f"{en_cours} en cours"
+        )
+        if statut == "terminee":
+            resume["fichiers"] = ecrire_exports(etat, dossier_passe, passe)
+            resume["csv"] = FORMAT_CSV
+            self._ecrire_sorties(dossier_passe, resume)
+            c = etat.compteurs(passe)
+            self._ecran(
+                f"Récolte terminée : {pages_faites(c['faites'])}, {c['echecs']} échec(s). Données : {dossier_passe}"
+            )
+        code = {"terminee": 0, "limitee": 0, "attente": 0, "finie": 0, "arretee": 3}.get(statut, 1)
+        return Bilan(code, statut, passe, arret, resume, dossier_passe)
+
+    # ── Sentinelle : ressources de la page ──────────────────────────────
+    def _controler_ressources(self) -> Alerte | None:
+        """Un 403 reçu pour une photo ou un appel de données du même hôte est un refus (au même titre que celui de la
+        page) : la passe s'arrête avant toute nouvelle navigation. Sur la première page de la passe, c'est un
+        bannissement (`verdict_identite`). Sauf si son corps est un défi : alerte `defi`, jamais un bannissement, et
+        rien du tout si c'est le défi de la porte qui peut être repassée (`_defi_de_porte_sur_ressource`)."""
+        relever = getattr(self.moteur, "refus_ressources", None)
+        if relever is None:
+            return None
+        alerte = self._sentinelle.examiner_ressources(relever())
+        if alerte is not None and alerte.defi == "arena":  # le moins grave en dernier : il n'y a que des défis de porte
+            return self._defi_de_porte_sur_ressource(alerte)
+        return alerte
+
+    def _defi_de_porte_sur_ressource(self, alerte: Alerte) -> Alerte | None:
+        """Le défi de la porte de l'Arena servi à la place d'une ressource (photo, appel de données) : le laissez-passer
+        a expiré pendant la page (répétition 2 de la course I9). Il est jugé comme le même défi servi en page à ce
+        moment (`_juger_le_retour`), SANS RIEN demander ni attendre : un humain ne recharge pas la page pour une photo
+        manquante. Acceptable : aucune alerte, la visite continue ; la prochaine page rencontre le défi et repasse la
+        porte par `_porte_en_cours` (comptée, tracée) ; si la visite finit avant, la suivante passe la porte d'entrée.
+        Sinon (porte non repassable, défi revenu trop tôt, repassages épuisés, écart trop court) : l'alerte (`defi`, ou
+        `porte_revenue`), jamais un bannissement. Tracé (événement `porte_ressource`) ; pas un passage de la porte."""
+        if not self._repasser:
+            return alerte
+        vu = self._horodatage()
+        en_rafale, trop_tot, refus = self._juger_le_retour(vu)
+        trace: dict[str, Any] = {
+            "adresse": alerte.adresse,
+            "defi": alerte.defi,
+            "ecart_s": _secondes(self._dernier_passage, vu),
+            "rafale": en_rafale,
+        }
+        if trop_tot is not None:
+            trace.update(refus="duree_s", revenue_apres_s=trop_tot)
+            self._evenement(self._etat, self._passe, "porte_ressource", trace)
+            detail = self._detail_porte_revenue("porte (sur une ressource de la page)", "arena", trop_tot)
+            return Alerte("porte_revenue", detail, alerte.adresse, alerte.statut)
+        if refus is not None:
+            trace["refus"], raison = refus
+            self._evenement(self._etat, self._passe, "porte_ressource", trace)
+            self._ecran(f"Porte : défi (arena) sur une ressource ({alerte.adresse}), pas de passage : {raison}.")
+            return alerte
+        self._evenement(self._etat, self._passe, "porte_ressource", trace)
+        self._ecran(
+            f"Porte : défi (arena) servi à la place d'une ressource ({alerte.adresse}), {trace['ecart_s']:g} s après "
+            "le passage précédent : la visite continue, la porte sera repassée à la page suivante, sans action."
+        )
+        return None
+
+    # ── Lecture humaine (`lecture.py`) ──────────────────────────────────
+    def _regler_lecture(self) -> None:
+        """Choisit la durée de la page qui va être lue et dit au moteur de la parcourir vite ou en entier."""
+        if self._plan is None:
+            return
+        self._duree_voulue = self._plan.duree_suivante()
+        regler = getattr(self.moteur, "regler_lecture", None)
+        if regler is not None:
+            regler(self._plan.legere(self._duree_voulue))
+
+    def _attendre_la_lecture(self, debut: float) -> None:
+        """Reste sur la page jusqu'à la durée choisie (le moteur en a déjà passé une partie à lire et à bouger)."""
+        reste = self._duree_voulue - (self._horloge() - debut)
+        if reste > 0:
+            self._pause_totale += reste
+            self._dormir(reste)
+
+    def _derniere_liste(self, etat: Etat, passe: int) -> Page | None:
+        """La dernière page du type de départ (la liste) lue avec succès dans la passe, ou None."""
+        type_liste = self.recette.depart[0].type
+        for ligne in reversed(etat.lignes_pages(passe)):
+            if ligne["type"] == type_liste and ligne["etat"] == "faite" and ligne["decision"] == "ok":
+                return Page(ligne["id"], ligne["passe"], ligne["adresse"], ligne["type"], ligne["canon"])
+        return None
+
+    def _apres_la_page(self, page: Page, debut: float, lues: int, limite: int | None) -> tuple[Alerte | None, int]:
+        """Attend la fin de la lecture, puis, parfois, revient à la liste ou revoit une fiche : une vraie requête, prise
+        sur le budget de pages. Rend (alerte éventuelle, nombre de pages demandées en plus : 0 ou 1).
+
+        Dans une passe incrémentale, les fiches déjà lues sont évitées : une visite ne lit presque que des listes.
+        Une page de liste (sauf la première) s'y lit alors comme une fiche, et le retour se fait à la page de liste
+        d'avant : sans cela, une suite de pages de liste toutes distinctes serait une navigation linéaire."""
+        assert self._plan is not None
+        self._attendre_la_lecture(debut)
+        retour = self._liste
+        if page.type == self.recette.depart[0].type:
+            precedente, self._liste = self._liste, page
+            if not self._incrementale or precedente is None or precedente.canon == page.canon:
+                return None, 0
+            retour = precedente
+        self._feuilles.append(page)
+        action = self._plan.action(len(self._feuilles), None if limite is None else limite - lues)
+        if action == "liste":
+            cible = retour
+        elif action == "revoir" and len(self._feuilles) >= 2:
+            cible = self._plan.feuille_a_revoir(self._feuilles)
+        else:
+            cible = None
+        if cible is None:
+            return None, 0
+        alerte = self._controler_ressources()
+        if alerte is not None:
+            return alerte, 0
+        alerte, debut, demandee = self._relire(cible)
+        if not demandee:
+            return None, 0  # interdite par robots.txt ou hors des hôtes : rien n'a été demandé, rien n'est compté
+        if alerte is None:
+            self._attendre_la_lecture(debut)
+        return alerte, 1
+
+    def _relire(self, cible: Page) -> tuple[Alerte | None, float, bool]:
+        """Demande une page déjà lue (retour à la liste, fiche revue). Même garde que `_traiter` (périmètre, sauts,
+        porte, sentinelle) ; rien n'est écrit dans l'état de la passe (une page n'y est qu'une fois). Comme `_traiter` :
+        jamais un hôte hors recette, robots.txt revérifié, son `Crawl-delay` respecté, et un défi revenu en cours de
+        passe traité par `_porte_en_cours` (répétition de la course I9 : la porte de 600 s expirait sur un retour à la
+        liste, l'Arena servait son défi en 403 et la sentinelle s'arrêtait sur le statut). Rend (alerte, début, page
+        demandée)."""
+        if _hote(cible.adresse) not in self._hotes:
+            return None, self._horloge(), False
+        crawl_delay = None
+        if not self.options.ignorer_robots:
+            robots = self._robots_de(cible.adresse)
+            if not robots.permis(_chemin_et_requete(cible.adresse)):
+                return None, self._horloge(), False
+            crawl_delay = robots.crawl_delay
+        self._alerte_en_premiere = False
+        self._regler_lecture()
+        self._cadence.attendre(crawl_delay)
+        debut = self._horloge()
+        try:
+            reponse = self._lire(cible.adresse)
+        except DestinationRefusee as erreur:
+            return Alerte("hors_site", f"hors périmètre : {erreur}", cible.adresse), debut, True
+        except _SautRefuse as refus:
+            return refus.alerte, debut, True
+        except Exception as erreur:  # noqa: BLE001 — panne réseau qui dure : échec noté, la passe continue
+            self._evenement(self._etat, self._passe, "echec", {"adresse": cible.adresse, "erreur": str(erreur)})
+            return self._sentinelle.noter(cible.type, "echec", cible.adresse), debut, True
+        # Une relecture n'est la première page que pour l'entrée par la liste d'une visite qui reprend la passe (porte
+        # d'entrée) ; sinon seule la porte en cours de passe s'applique.
+        reponse, alerte = self._garder_la_porte(cible, reponse, relecture=True)
+        if alerte is not None:
+            return alerte, debut, True
+        reussie = reponse.statut is not None and 200 <= reponse.statut < 300
+        dans_le_motif = True
+        if reussie:
+            cible_finale = chemin_et_parametres(reponse.adresse_finale, self._ignores)
+            dans_le_motif = re.search(self.recette.pages[cible.type].url, cible_finale) is not None  # regex-recette
+        alerte = self._sentinelle.examiner(
+            type_page=cible.type,
+            adresse=cible.adresse,
+            statut=reponse.statut,
+            adresse_finale=reponse.adresse_finale,
+            dans_le_motif=dans_le_motif,
+            html=reponse.html,
+            entetes=reponse.entetes,
+        )
+        if alerte is not None:
+            return alerte, debut, True
+        self._relectures.append({"adresse": cible.adresse, "type": cible.type, "statut": reponse.statut})
+        return self._sentinelle.noter(cible.type, "ok" if reussie else "echec", cible.adresse), debut, True
+
+    def _entree_due(self, page: Page, limite: int | None, lues: int) -> bool:
+        """Faut-il entrer par la liste avant `page` ? Seulement au début d'une visite qui reprend la passe avec la
+        lecture humaine, quand la première page de la file n'est pas une liste, qu'elle sera vraiment demandée (pas
+        évitée par une passe incrémentale) et que le budget laisse la liste ET elle."""
+        if not self._entree_par_la_liste:
+            return False
+        self._entree_par_la_liste = False  # une fois par visite, au plus
+        return (
+            self._liste is not None
+            and page.type != self.recette.depart[0].type
+            and (limite is None or limite - lues >= 2)
+            and (not self._incrementale or self._a_revisiter(page))
+        )
+
+    def _entrer_par_la_liste(self) -> tuple[Alerte | None, int]:
+        """Une visite qui reprend la passe commence par la dernière liste lue, comme un visiteur qui revient sur la
+        liste qu'il parcourait, puis lit la fiche suivante de la file (D-103). Sans cela, elle commençait sur cette
+        fiche, et la liste revue juste après (D-94) était un chemin neuf pour la session : dès la deuxième fiche, quatre
+        pages distinctes (`navigation_lineaire`). La liste est une relecture (rien n'est écrit dans l'état de la
+        passe), prise sur le budget ; c'est la première page de la visite : la porte d'entrée s'y applique, et un refus
+        y vaut bannissement, comme à la première page d'une passe. Rend (alerte éventuelle, pages demandées : 0 ou
+        1)."""
+        assert self._liste is not None
+        alerte, debut, demandee = self._relire(self._liste)
+        if not demandee:
+            return None, 0
+        if alerte is None:
+            self._attendre_la_lecture(debut)
+            alerte = self._controler_ressources()  # un refus reçu pendant la liste, avant la page suivante
+        return alerte, 1
+
+    def _garder_la_porte(
+        self, page: Page, reponse: Reponse, *, relecture: bool = False
+    ) -> tuple[Reponse, Alerte | None]:
+        """La porte, pour toute page demandée (lue ou relue) : à la première page de la passe ou du lancement, la porte
+        d'entrée (un refus y vaut bannissement : `_alerte_en_premiere`) ; ensuite, si la recette le permet, la porte en
+        cours de passe."""
+        self._alerte_en_premiere = self._premiere_page
+        if self._premiere_page:
+            self._premiere_page = False
+            reponse, alerte = self._porte_d_entree(page, reponse)
+            if alerte is None and self._repasser and self._porte is not None and self._porte["franchie"]:
+                self._dernier_passage = self._horodatage()  # l'entrée compte comme un passage de la porte
+                self._rafale = (self._dernier_passage, 1)
+            return reponse, alerte
+        if self._repasser:
+            return self._porte_en_cours(page, reponse, relecture=relecture)
+        return reponse, None
+
+    def _noter_alerte_identite(self, alerte: Alerte) -> None:
+        """Moteur en mode identité : l'alerte (ou le bannissement) est écrit dans l'état de l'identité. Rien d'autre :
+        aucune requête, aucune action, aucun nouvel essai."""
+        identite = getattr(self.moteur, "identite", None)
+        if identite is not None:
+            verdict = verdict_identite(alerte, self._alerte_en_premiere)
+            identite.marquer(verdict, f"{alerte.signe} : {alerte.detail}", datetime.fromisoformat(self._horodatage()))
+
+    def _noter_porte_identite(self) -> None:
+        identite = getattr(self.moteur, "identite", None)
+        if identite is not None:
+            identite.noter_porte(datetime.fromisoformat(self._horodatage()))
+
+    def _arret(self, alerte: Alerte) -> dict[str, Any]:
+        return {
+            "signe": alerte.signe,
+            "detail": alerte.detail,
+            "adresse": alerte.adresse,
+            "statut": alerte.statut,
+            "quand": self._horodatage(),
+        }
+
+    def _traiter(self, page: Page) -> tuple[Alerte | None, int]:
+        """Lit une page. Rend (alerte éventuelle, 1 si une requête a été faite et la page notée)."""
+        etat, recette = self._etat, self.recette
+        quand = self._horodatage
+        self._alerte_en_premiere = False
+        if _hote(page.adresse) not in self._hotes:  # défense en profondeur : jamais d'hôte hors recette
+            etat.terminer_page(page, etat="interdite", decision="hors_hotes", quand=quand())
+            return None, 0
+        if self._incrementale and not self._a_revisiter(page):
+            etat.terminer_page(page, etat="evitee", decision="deja_lue", quand=quand())
+            return None, 0
+        if not self.options.ignorer_robots:
+            robots = self._robots_de(page.adresse)
+            if not robots.permis(_chemin_et_requete(page.adresse)):
+                etat.terminer_page(page, etat="interdite", decision="interdite", quand=quand())
+                return None, 0
+            crawl_delay = robots.crawl_delay
+        else:
+            crawl_delay = None
+        # La durée de lecture se tire ici, pour une page vraiment demandée : une fiche évitée (passe incrémentale) ne
+        # prend rien au plan, sinon les blocs de trois de D-94 ne valent plus pour les pages lues (D-103).
+        self._regler_lecture()
+        self._cadence.attendre(crawl_delay)
+        debut = self._horloge()
+        try:
+            reponse = self._lire(page.adresse)
+        except DestinationRefusee as erreur:
+            etat.rendre(page)
+            return Alerte("hors_site", f"hors périmètre : {erreur}", page.adresse), 0
+        except _SautRefuse as refus:
+            if refus.alerte is not None:
+                etat.rendre(page)  # rien n'a été lu : la page reste à faire
+                return refus.alerte, 0
+            etat.terminer_page(page, etat="interdite", decision="interdite", quand=quand())
+            return None, 0
+        except Exception as erreur:  # noqa: BLE001 — panne réseau qui dure : échec noté, la passe continue
+            etat.terminer_page(page, etat="echec", decision="echec", quand=quand())
+            self._evenement(etat, self._passe, "echec", {"adresse": page.adresse, "erreur": str(erreur)})
+            return self._sentinelle.noter(page.type, "echec", page.adresse), 1
+
+        reponse, alerte = self._garder_la_porte(page, reponse)
+        if alerte is not None:
+            etat.rendre(page)
+            return alerte, 0
+        reussie = reponse.statut is not None and 200 <= reponse.statut < 300
+        dans_le_motif = True
+        if reussie:
+            cible = chemin_et_parametres(reponse.adresse_finale, self._ignores)
+            dans_le_motif = re.search(recette.pages[page.type].url, cible) is not None  # regex-recette
+        alerte = self._sentinelle.examiner(
+            type_page=page.type,
+            adresse=page.adresse,
+            statut=reponse.statut,
+            adresse_finale=reponse.adresse_finale,
+            dans_le_motif=dans_le_motif,
+            html=reponse.html,
+            entetes=reponse.entetes,
+        )
+        if alerte is not None:
+            etat.rendre(page)  # la page n'a pas été lue : elle reste à faire
+            return alerte, 0
+
+        total_ms = lambda: (self._horloge() - debut) * 1000  # noqa: E731
+        if reponse.statut in (404, 410):
+            decision = "introuvable"
+            etat.terminer_page(
+                page, etat="faite", statut=reponse.statut, decision=decision, quand=quand(),
+                duree_chargement_ms=reponse.duree_ms, duree_totale_ms=total_ms(),
+            )  # fmt: skip
+        elif not reussie:
+            decision = "echec"
+            etat.terminer_page(
+                page, etat="echec", statut=reponse.statut, decision=decision, quand=quand(),
+                duree_chargement_ms=reponse.duree_ms, duree_totale_ms=total_ms(),
+            )  # fmt: skip
+        else:
+            decision = self._lire_la_page(page, reponse, total_ms)
+        return self._sentinelle.noter(page.type, decision, page.adresse), 1
+
+    def _a_revisiter(self, page: Page) -> bool:
+        """Vrai si la page doit être demandée dans cette passe : jamais lue (réussie) avant, ou `revisiter` de son
+        type la rend due (`toujours`, ou `<n>j` : dernière lecture plus vieille que n jours)."""
+        derniere = self._etat.derniere_lecture(page.canon, self._base, self._passe)
+        if derniere is None:
+            return True
+        regle = self.recette.pages[page.type].revisiter
+        if regle == "toujours":
+            return True
+        if regle == "jamais":
+            return False
+        age = datetime.fromisoformat(self._horodatage()) - datetime.fromisoformat(derniere)
+        return age.total_seconds() >= int(regle[:-1]) * 86400
+
+    def _porte_d_entree(self, page: Page, reponse: Reponse) -> tuple[Reponse, Alerte | None]:
+        """Première page de la passe, `porte_entree` déclarée : un défi qui se valide seul est attendu SANS AUCUNE
+        action (ni clic, ni rechargement, ni résolution), `attendre_s` secondes au plus. Il passe : la page lue est
+        celle qui est apparue, la porte est comptée à part dans `resume.json`. Il ne passe pas : alerte, arrêt.
+        Un défi qui arrive plus tard dans la passe : `_porte_en_cours` si la recette permet de repasser la porte
+        (`repassages_max`), sinon `Sentinelle.examiner` l'arrête sans attendre."""
+        porte = self.recette.porte_entree
+        defi = detecter_defi(reponse.html, reponse.entetes)
+        if porte is not None and defi is None and reponse.statut in STATUTS_ALERTE:
+            franchie = self._porte_deja_franchie(reponse)
+            if self._porte is not None and self._porte["franchie"]:
+                self._noter_porte_identite()
+            return franchie, None
+        if porte is None or defi is None:
+            return reponse, None
+        revenue = self._porte_revenue_trop_tot(page, reponse, defi, porte)
+        if revenue is not None:
+            return reponse, revenue
+        courante, attendu = self._attendre_sans_action()
+        if courante is not None:
+            courante.duree_ms = reponse.duree_ms
+            self._porte = {"defi": defi, "franchie": True, "attente_s": attendu}
+            self._noter_porte_identite()
+            self._evenement(self._etat, self._passe, "porte_entree", self._porte)
+            self._ecran(f"Porte d'entrée : défi ({defi}) validé seul après {attendu:g} s, sans action.")
+            return courante, None
+        self._porte = {"defi": defi, "franchie": False, "attente_s": attendu}
+        self._evenement(self._etat, self._passe, "porte_entree", self._porte)
+        detail = f"page de défi ({defi}) toujours là après {attendu:g} s d'attente sans action"
+        return reponse, Alerte("defi", detail, page.adresse, reponse.statut)
+
+    def _porte_revenue_trop_tot(self, page: Page, reponse: Reponse, defi: str, porte: Any) -> Alerte | None:
+        """Identité persistante et `porte_entree.duree_s` déclarée : le défi revenu avant la fin de sa durée veut
+        dire que le site ne reconnaît plus le visiteur (§ 5.5). Alerte tout de suite,
+        SANS attendre ni agir sur le défi."""
+        ecoule = self._ecoule_depuis_la_porte()
+        if ecoule is None or not self._trop_tot(ecoule):
+            return None
+        self._porte = {"defi": defi, "franchie": False, "attente_s": 0.0, "revenue_apres_s": ecoule}
+        self._evenement(self._etat, self._passe, "porte_entree", self._porte)
+        return Alerte(
+            "porte_revenue", self._detail_porte_revenue("porte d'entrée", defi, ecoule), page.adresse, reponse.statut
+        )
+
+    def _ecoule_depuis_la_porte(self) -> float | None:
+        """Secondes depuis le dernier passage de la porte, lu dans l'identité persistante ; None sans identité, sans
+        durée déclarée (`porte_entree.duree_s`) ou sans passage connu : la règle de durée ne s'applique pas."""
+        identite = getattr(self.moteur, "identite", None)
+        porte = self.recette.porte_entree
+        if identite is None or porte is None or porte.duree_s is None:
+            return None
+        dernier = identite.porte_franchie_le()
+        if dernier is None:
+            return None
+        return (datetime.fromisoformat(self._horodatage()) - dernier).total_seconds()
+
+    def _trop_tot(self, ecoule: float) -> bool:
+        """La porte revient-elle avant sa durée déclarée, marge de `TOLERANCE_PORTE_S` comprise ?"""
+        porte = self.recette.porte_entree
+        assert porte is not None and porte.duree_s is not None
+        return ecoule < porte.duree_s - TOLERANCE_PORTE_S
+
+    def _detail_porte_revenue(self, quoi: str, defi: str, ecoule: float) -> str:
+        porte = self.recette.porte_entree
+        assert porte is not None and porte.duree_s is not None
+        return (
+            f"{quoi} revenue (défi {defi}) {ecoule / 3600:.1f} h ({ecoule:g} s) après le dernier passage, avant les "
+            f"{porte.duree_s / 3600:g} h déclarées ({porte.duree_s:g} s, marge {TOLERANCE_PORTE_S} s) : le site ne "
+            "reconnaît plus l'identité"
+        )
+
+    def _porte_deja_franchie(self, reponse: Reponse) -> Reponse:
+        """Statut d'alerte à la première page, aucun défi dans le DOM lu : le défi a pu se valider PENDANT la lecture
+        (le statut est alors celui de la page de défi, périmé). On regarde la page sur place, sans requête ni attente.
+        État actuel en 2xx et sans défi : la porte est franchie, la page lue est l'état actuel. Sinon la réponse
+        reste telle quelle et la sentinelle arrête sur le statut. La nature du défi n'est plus connue : `defi` porte
+        le statut périmé (« statut 403 »)."""
+        courante = self.moteur.relire()  # None : un moteur sans JavaScript, rien n'a pu changer
+        if courante is None or not _page_ordinaire(courante):
+            return reponse
+        courante.duree_ms = reponse.duree_ms
+        self._porte = {"defi": f"statut {reponse.statut}", "franchie": True, "attente_s": 0.0}
+        self._evenement(self._etat, self._passe, "porte_entree", self._porte)
+        self._ecran(
+            f"Porte d'entrée : déjà franchie pendant la lecture (premier statut {reponse.statut}), sans action."
+        )
+        return courante
+
+    def _attendre_sans_action(self, premiere: Reponse | None = None) -> tuple[Reponse | None, float]:
+        """Regarde la page sur place (`premiere`, sinon une relecture), puis après chaque seconde, `attendre_s` au plus,
+        SANS AUCUNE action (ni clic, ni rechargement, ni résolution). Rend la page apparue sans défi (None : le défi
+        est toujours là, ou le moteur ne sait pas relire) et le temps attendu."""
+        porte = self.recette.porte_entree
+        assert porte is not None
+        attendu = 0.0
+        courante = premiere if premiere is not None else self.moteur.relire()
+        while courante is not None:  # None : un moteur sans JavaScript, rien ne changera tout seul
+            if detecter_defi(courante.html, courante.entetes) is None:
+                return courante, attendu
+            if attendu >= porte.attendre_s:
+                break
+            pas = min(PAS_ATTENTE_PORTE_S, porte.attendre_s - attendu)
+            self._dormir(pas)
+            attendu += pas
+            courante = self.moteur.relire()
+        return None, attendu
+
+    # ── Repasser la porte en cours de passe (option `repassages_max`) ───
+    def _porte_en_cours(
+        self, page: Page, reponse: Reponse, *, relecture: bool = False
+    ) -> tuple[Reponse, Alerte | None]:
+        """En cours de passe, la recette permettant de repasser la porte : un défi qui revient (le laissez-passer a
+        expiré) est traité comme à l'entrée, SANS AUCUNE action : attente sur place (`attendre_s`), ou statut d'alerte
+        périmé d'un défi franchi pendant la lecture (aucun défi dans la page, page actuelle en 2xx et sans défi).
+        Borné : au plus `repassages_max` repassages, jamais moins de `ecart_min_s` après le passage précédent
+        (entrée comprise) ; les défis d'une même rafale (`RAFALE_PORTE_S`, `RAFALE_PORTE_MAX`) font un seul passage.
+        Hors des bornes, ou avec un moteur sans JavaScript, la réponse est rendue telle quelle : la sentinelle arrête
+        avec la même alerte que sans l'option. Un défi qui ne se lève pas : alerte, arrêt. Chaque défi vu ici est tracé
+        (événement `porte_repassage`, `resume.json`). `relecture` : la page est une relecture de la lecture humaine
+        (`_relire`) ; la trace le dit (`relecture: true`), son `rang` est celui de la prochaine page lue."""
+        defi = detecter_defi(reponse.html, reponse.entetes)
+        if defi is None and reponse.statut not in STATUTS_ALERTE:
+            return reponse, None  # une page ordinaire
+        courante = self.moteur.relire()
+        if courante is None:
+            return reponse, None  # un moteur sans JavaScript : rien ne changera tout seul
+        if defi is None and not _page_ordinaire(courante):
+            return reponse, None  # un vrai refus, pas une porte : la sentinelle arrête sur le statut
+        porte = self.recette.porte_entree
+        assert porte is not None
+        vu = self._horodatage()
+        rafale = self._rafale
+        en_rafale, trop_tot, refus = self._juger_le_retour(vu)
+        trace: dict[str, Any] = {
+            "adresse": page.adresse,
+            "rang": self._etat.compteurs(self._passe)["lues"] + 1,  # le rang de lecture qu'aura la page
+            "defi": defi or f"statut {reponse.statut}",
+            "franchie": False,
+            "attente_s": 0.0,
+            "ecart_s": _secondes(self._dernier_passage, vu),  # depuis le passage précédent, ou le début de la passe
+            "rafale": en_rafale,
+        }
+        if relecture:
+            trace["relecture"] = True
+        ou = f"en relecture ({page.adresse})" if relecture else f"en page {trace['rang']}"
+        if trop_tot is not None:
+            trace.update(refus="duree_s", revenue_apres_s=trop_tot)
+            self._tracer_repassage(trace)
+            detail = self._detail_porte_revenue("porte", trace["defi"], trop_tot)
+            return reponse, Alerte("porte_revenue", detail, page.adresse, reponse.statut)
+        if refus is not None:
+            trace["refus"], raison = refus
+            self._tracer_repassage(trace)
+            self._ecran(f"Porte : défi ({trace['defi']}) {ou}, pas de nouveau passage : {raison}.")
+            return reponse, None
+        if defi is not None:
+            apparue, attendu = self._attendre_sans_action(courante)
+            trace["attente_s"] = attendu
+            if apparue is None:
+                self._tracer_repassage(trace)
+                detail = f"page de défi ({defi}) toujours là après {attendu:g} s d'attente sans action"
+                return reponse, Alerte("defi", detail, page.adresse, reponse.statut)
+            if not _page_ordinaire(apparue):  # le défi a disparu sur un statut d'alerte : la sentinelle en juge
+                self._tracer_repassage(trace)
+                return reponse, None
+            courante = apparue
+        courante.duree_ms = reponse.duree_ms
+        trace["franchie"] = True
+        self._tracer_repassage(trace)
+        self._dernier_passage = self._horodatage()
+        self._noter_porte_identite()
+        self._rafale = (rafale[0], rafale[1] + 1) if en_rafale and rafale else (self._dernier_passage, 1)
+        quel = (
+            "même passage que le précédent"
+            if en_rafale
+            else f"repassage {self._nombre_repassages()} sur {porte.repassages_max} au plus"
+        )
+        self._ecran(
+            f"Porte repassée {ou} ({quel}) : défi ({trace['defi']}) levé seul après "
+            f"{trace['attente_s']:g} s, sans action, {trace['ecart_s']:g} s après le passage précédent."
+        )
+        return courante, None
+
+    def _juger_le_retour(self, vu: str) -> tuple[bool, float | None, tuple[str, str] | None]:
+        """Le jugement d'un défi revenu à `vu` en cours de passe, SANS rien demander ni attendre (commun à une page,
+        `_porte_en_cours`, et à une ressource, `_defi_de_porte_sur_ressource`). Rend (en rafale ; durée depuis le
+        dernier passage si le défi revient trop tôt, sinon None ; refus de repassage (borne, raison), sinon None).
+
+        Identité persistante et durée de porte déclarée : c'est la durée depuis le dernier passage (souvent la veille)
+        qui juge, pas l'écart depuis le début de la passe. Un cookie de 24 h peut expirer quelques minutes après le
+        début d'une visite : il se repasse sans alerte. Revenu bien avant : alerte tout de suite, sans attente."""
+        rafale = self._rafale
+        if rafale is not None and _secondes(rafale[0], vu) < RAFALE_PORTE_S and rafale[1] < RAFALE_PORTE_MAX:
+            return True, None, None
+        ecoule = self._ecoule_depuis_la_porte()
+        if ecoule is not None and self._trop_tot(ecoule):
+            return False, ecoule, None
+        return False, None, self._refus_repassage(_secondes(self._dernier_passage, vu), ecart=ecoule is None)
+
+    def _refus_repassage(self, ecart_s: float, *, ecart: bool = True) -> tuple[str, str] | None:
+        """(borne, raison) si la porte ne doit pas être repassée : maximum atteint, ou défi revenu trop tôt (`ecart` :
+        l'écart minimal s'applique ; faux quand la durée déclarée de la porte a déjà jugé)."""
+        porte = self.recette.porte_entree
+        assert porte is not None
+        faits = self._nombre_repassages()
+        if faits >= porte.repassages_max:
+            return "repassages_max", f"déjà {faits} repassage(s), le maximum de la recette ({porte.repassages_max})"
+        if ecart and ecart_s < porte.ecart_min_s:
+            return "ecart_min_s", (
+                f"défi revenu {ecart_s:g} s après le passage précédent, moins que les {porte.ecart_min_s:g} s exigées"
+            )
+        return None
+
+    def _tracer_repassage(self, trace: dict[str, Any]) -> None:
+        self._repassages.append(trace)
+        self._evenement(self._etat, self._passe, "porte_repassage", trace)
+
+    def _nombre_repassages(self) -> int:
+        """Repassages franchis ; un défi d'une rafale ne compte pas (il fait partie du passage en cours)."""
+        return sum(1 for p in self._repassages if p["franchie"] and not p["rafale"])
+
+    def _relire_les_passages(self, etat: Etat, passe: int) -> None:
+        """Compte et horloge de la porte d'après les événements de la passe (une reprise les retrouve) : les défis déjà
+        tracés en cours de passe, et l'heure du dernier passage franchi (entrée comprise), ou du début de la passe s'il
+        n'y en a pas eu. Une reprise ouvre une session neuve : aucune rafale ne se prolonge au-delà."""
+        self._dernier_passage = etat.passe(passe)["debut"]
+        for evenement in etat.evenements(passe):
+            if evenement["genre"] == "porte_repassage":
+                self._repassages.append(evenement["detail"])
+            if evenement["genre"] in ("porte_entree", "porte_repassage") and evenement["detail"].get("franchie"):
+                self._dernier_passage = evenement["quand"]
+
+    def _bilan_repassages(self) -> dict[str, Any] | None:
+        """Le bloc `porte_repassages` de `resume.json` (None : la recette ne permet pas de repasser la porte)."""
+        porte = self.recette.porte_entree
+        if not self._repasser or porte is None:
+            return None
+        return {
+            "repassages_max": porte.repassages_max,
+            "ecart_min_s": porte.ecart_min_s,
+            "nombre": self._nombre_repassages(),
+            "passages": list(self._repassages),
+        }
+
+    def _lire_la_page(self, page: Page, reponse: Reponse, total_ms: Callable[[], float]) -> str:
+        etat = self._etat
+        resultat = extraire(
+            self.recette, reponse.html, reponse.adresse_finale, page.type, self.options.tranche, self._signatures
+        )
+        if resultat.alertes:
+            self._evenement(etat, self._passe, "extraction", {"adresse": page.adresse, "alertes": resultat.alertes})
+        if not resultat.conforme:
+            etat.terminer_page(
+                page, etat="faite", statut=reponse.statut, decision="anormale", quand=self._horodatage(),
+                duree_chargement_ms=reponse.duree_ms, duree_totale_ms=total_ms(),
+            )  # fmt: skip
+            return "anormale"
+        if resultat.alertes:  # alertes de lecture d'une page conforme (une page anormale a déjà son compteur)
+            etat.noter_alertes(self._passe, page.type, reponse.adresse_finale, resultat.alertes)
+        liens: list[tuple[str, str]] = []
+        hors_site, exclus = resultat.hors_site, 0  # l'extraction écarte déjà les liens hors de `hotes` et les compte
+        for lien in resultat.liens:
+            if _hote(lien.adresse) not in self._hotes:  # défense en profondeur : un lien passé autrement
+                hors_site += 1
+            elif lien.type in self._sans:
+                exclus += 1
+            else:
+                liens.append((lien.adresse, lien.type))
+        etat.terminer_page(
+            page,
+            etat="faite",
+            statut=reponse.statut,
+            decision="ok",
+            quand=self._horodatage(),
+            duree_chargement_ms=reponse.duree_ms,
+            duree_totale_ms=total_ms(),
+            enregistrements=resultat.enregistrements,
+            liens=liens,
+            ignores=self._ignores,
+            plafonds=self._plafonds,
+            hors_site=hors_site,
+            exclus=exclus,
+        )
+        return "ok"
+
+    def _lire(self, adresse: str) -> Reponse:
+        """Lit une page. Les redirections sont suivies une à une, chacune contrôlée AVANT d'être demandée."""
+        courante = adresse
+        for saut in range(REDIRECTIONS_MAX + 1):
+            reponse = self._lire_une(courante)
+            if reponse.statut not in REDIRECTIONS or not reponse.location:
+                reponse.adresse_finale = courante
+                return reponse
+            if saut == REDIRECTIONS_MAX:
+                raise _SautRefuse(Alerte("hors_motif", f"plus de {REDIRECTIONS_MAX} redirections de suite", adresse))
+            courante = self._autoriser_saut(urldefrag(urljoin(courante, reponse.location))[0], adresse)
+        raise AssertionError("inatteignable")  # pragma: no cover
+
+    def _autoriser_saut(self, cible: str, adresse: str) -> str:
+        """Hôte dans la recette, puis robots.txt de l'origine ; le périmètre est vérifié par le moteur à la demande."""
+        morceaux = urlsplit(cible)
+        if morceaux.scheme not in ("http", "https") or _hote(cible) not in self._hotes:
+            hote = _hote(cible) or cible
+            raise _SautRefuse(Alerte("hors_site", f"redirection vers un autre hôte : {hote}", adresse))
+        if not self.options.ignorer_robots and not self._robots_de(cible).permis(_chemin_et_requete(cible)):
+            raise _SautRefuse(None)
+        return cible
+
+    def _lire_une(self, adresse: str) -> Reponse:
+        """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504."""
+        essai = 0
+        while True:
+            try:
+                reponse = self.moteur.lire(adresse)
+            except DestinationRefusee:
+                raise
+            except Exception:
+                if essai >= NOUVEAUX_ESSAIS:
+                    raise
+            else:
+                if reponse.statut not in STATUTS_A_RETENTER or essai >= NOUVEAUX_ESSAIS:
+                    return reponse
+            self._dormir(min(0.5 * 2**essai, 8.0) + self._alea.uniform(0, 0.3))
+            essai += 1
+
+    # ── Fin de passe ────────────────────────────────────────────────────
+    def _progression(self, lues: int) -> None:
+        c = self._etat.compteurs(self._passe)
+        enregistrements = ", ".join(f"{n} {nom}" for nom, n in self._etat.nb_enregistrements().items()) or "0"
+        alertes = self._etat.alertes_lecture(self._passe, 0)["total"]
+        self._ecran(
+            f"  pages lues {lues} · {enregistrements} · échecs {c['echecs']} · à faire {c['a_faire']}"
+            f" · alertes de lecture {alertes}"
+        )
+
+    def _conclure(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> Bilan:
+        c = etat.compteurs(passe)
+        enregistrements = etat.nb_enregistrements()
+        duree = self._horloge() - self._debut
+        dossier_passe = self.dossier / f"passe-{passe:03d}"
+        resume = self._resume(etat, passe, statut, arret)
+        resume["fichiers"] = ecrire_exports(etat, dossier_passe, passe)
+        resume["csv"] = FORMAT_CSV
+        self._ecrire_sorties(dossier_passe, resume)
+        par_type = ", ".join(f"{n} {t}" for t, n in etat.faites_par_type(passe).items())
+        lignes = ", ".join(f"{n} {nom}" for nom, n in enregistrements.items()) or "aucun enregistrement"
+        if statut == "terminee":
+            self._ecran(
+                f"Terminée : {c['faites']} page{'s' if c['faites'] > 1 else ''} ({par_type}), {lignes}, "
+                f"{c['echecs']} échec(s), "
+                f"{c['relocalisations']} relocalisation(s), {c['interdites_robots']} interdite(s) par robots.txt, "
+                f"durée {duree:.1f} s"
+            )
+        elif statut == "limitee":
+            limite = self._pages_max()
+            if self.recette.bornes.pages_max == limite:  # la limite est celle de la recette : seule elle la lève
+                relancer = self._commande_reprendre("--recette-modifiee")
+                suite = f"relever `bornes.pages_max` dans la recette, puis `{relancer}`"
+            else:
+                suite = (
+                    f"`{self._commande_reprendre()}` (sans limite) "
+                    f"ou `{self._commande_reprendre('--pages-max <N>')}` (N pages de plus)"
+                )
+            self._ecran(
+                f"Limite atteinte ({limite} pages lues, échecs compris) : {pages_faites(c['faites'])}, {lignes}, "
+                f"{c['a_faire']} à faire. Suite : {suite}"
+            )
+        elif statut == "arretee" and arret and arret.get("signe") == "identites":  # récolte partagée
+            self._ecran(f"ARRÊT : {arret['detail']}. État gardé : {pages_faites(c['faites'])}, {c['a_faire']} à faire.")
+            relancer = self._commande_reprendre("--identites <nouvelles>")
+            self._ecran(f"Suite : `{relancer}` (une identité bannie ne resservira jamais)")
+        elif statut == "arretee" and arret:
+            self._ecran(f"ARRÊT : signe d'alerte ({arret['detail']}) sur {arret['adresse']} à {arret['quand']}.")
+            self._ecran(f"Aucun nouvel essai. État gardé : {pages_faites(c['faites'])}, {c['a_faire']} à faire.")
+            self._ecran(f"Reprise conseillée après {ATTENTE_APRES_ALERTE_S // 3600} h : {self._commande_reprendre()}")
+        incr = resume["incrementale"]
+        if incr["active"]:
+            self._ecran(
+                f"Incrémental : {incr['pages_relues']} page(s) relue(s), {incr['pages_evitees']} évitée(s), "
+                f"{incr['pages_nouvelles']} page(s) neuve(s) · {incr['nouveautes']} nouveauté(s), "
+                f"{incr['modifies']} modifié(s)"
+            )
+        for ligne in lignes_alertes(resume["alertes_lecture"]):
+            self._ecran(ligne)
+        self._ecran(f"Données : {dossier_passe}")
+        code = {"terminee": 0, "limitee": 0, "arretee": 3}.get(statut, 1)
+        return Bilan(code, statut, passe, arret, resume, dossier_passe)
+
+    def _resume(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> dict[str, Any]:
+        ligne = etat.passe(passe)
+        c = etat.compteurs(passe)
+        origines = ligne["robots"] or {}
+        premiere = next(iter(origines.values()), None)
+        resume: dict[str, Any] = {
+            "recette": self.recette.nom,
+            "recette_empreinte": ligne["empreinte"],
+            "passe": passe,
+            "statut": statut,
+            "debut": ligne["debut"],
+            "fin": ligne["fin"],
+            "moteur": ligne["moteur"],
+            "autorisation": self.recette.autorisation or "aucune (hôtes locaux)",
+            "robots": premiere,
+            "tranche": self.options.tranche,
+            "bornes": {"pages_max": self._pages_max(), "par_type": self.recette.bornes.par_type},
+            "sans": list(self.options.sans),
+            "pages": {
+                "faites": c["faites"],
+                "echecs": c["echecs"],
+                "interdites_robots": c["interdites_robots"],
+                "hors_site": c["hors_site"],
+                "anormales": c["anormales"],
+                "introuvables": c["introuvables"],
+                "liens_exclus": c["liens_exclus"],
+                "evitees": c["evitees"],
+                "a_faire": c["a_faire"],
+                "par_type": etat.faites_par_type(passe),
+            },
+            "enregistrements": etat.nb_enregistrements(),
+            "incrementale": self._bilan_incremental(etat, passe, c["lues"]),
+            "relocalisations": c["relocalisations"],
+            "porte_entree": self._porte,
+            "porte_repassages": self._bilan_repassages(),
+            "alertes_lecture": etat.alertes_lecture(passe),
+            "arret": arret,
+            # Ce que CE lancement a demandé (une visite d'une récolte qui dure) : pages de la passe lues (échecs
+            # compris), échecs, relectures de la lecture humaine. Passe neuve : les compteurs de la passe.
+            "lancement": {
+                "pages": c["lues"] - self._lues_debut,
+                "echecs": c["echecs"] - self._echecs_debut,
+                "relectures": len(self._relectures),
+            },
+        }
+        if self._plan is not None:
+            resume["lecture_humaine"] = {
+                "relectures": len(self._relectures),
+                "pages": self._relectures,
+                "attente_s": round(self._pause_totale, 1),
+            }
+        if len(origines) > 1:
+            resume["robots_origines"] = origines
+        if (ligne["options"] or {}).get("partagee"):  # récolte partagée : chaque identité, son état et ses pages
+            pages = etat.pages_par_identite(passe)
+            resume["identites"] = {
+                i["nom"]: {
+                    "etat": (lire_etat(i["nom"]) or {}).get("etat"),
+                    "proxy": i["proxy"],
+                    "lues": pages.get(i["nom"], {}).get("lues", 0),
+                    "echecs": pages.get(i["nom"], {}).get("echecs", 0),
+                    "visites": i["visites"],
+                    "ajoutee_le": i["ajoutee_le"],
+                }
+                for i in etat.identites(passe)
+            }
+        return resume
+
+    def _bilan_incremental(self, etat: Etat, passe: int, lues: int) -> dict[str, Any]:
+        """Ce que la passe a relu, évité, trouvé de neuf ou de changé (`active` : la passe s'appuie sur les
+        précédentes ; faux à la première passe et avec --tout-refaire)."""
+        relues = etat.pages_relues(passe, self._base)
+        nouveautes = etat.nouveautes(passe)
+        return {
+            "active": self._incrementale,
+            "pages_relues": relues,
+            "pages_evitees": etat.compteurs(passe)["evitees"],
+            "pages_nouvelles": lues - relues,
+            "nouveautes": sum(1 for n in nouveautes if n["_changement"] == "nouveau"),
+            "modifies": sum(1 for n in nouveautes if n["_changement"] == "modifie"),
+        }
+
+    def _ecrire_sorties(self, dossier_passe: Path, resume: Mapping[str, Any]) -> None:
+        dossier_passe.mkdir(parents=True, exist_ok=True)
+        (dossier_passe / "resume.json").write_text(
+            json.dumps(resume, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+
+
+@dataclass
+class Essai:
+    """Une page lue pour voir : rien n'est écrit, aucune file."""
+
+    adresse: str
+    type: str
+    statut: int | None
+    adresse_finale: str
+    resultat: Resultat | None  # None : statut hors 2xx, rien n'a été lu
+
+
+def type_de_page(recette: Recette, adresse: str) -> str:
+    """Le premier type de page dont le motif `url` correspond à l'adresse."""
+    cible = chemin_et_parametres(adresse, recette.parametres_ignores)
+    for nom, page in recette.pages.items():
+        if re.search(page.url, cible):  # regex-recette
+            return nom
+    raise RefusParcours(
+        f"aucun type de page de la recette « {recette.nom} » ne correspond à {cible} (`--type` pour en imposer un)"
+    )
+
+
+def essayer(
+    recette: Recette,
+    moteur: Moteur | None,
+    adresse: str,
+    *,
+    type_page: str | None = None,
+    tranche: Mapping[str, str] | None = None,
+    ignorer_robots: bool = False,
+    html: str | None = None,
+) -> Essai:
+    """Lit UNE page (par le moteur, ou le `html` donné) et rend ce que la recette y trouve. N'écrit rien."""
+    type_page = type_page or type_de_page(recette, adresse)
+    if type_page not in recette.pages:
+        raise RefusParcours(f"type de page inconnu : « {type_page} » (connus : {', '.join(recette.pages)})")
+    if html is not None:
+        return Essai(adresse, type_page, None, adresse, extraire(recette, html, adresse, type_page, tranche))
+    assert moteur is not None
+    moteur.ouvrir()
+    try:
+        if not ignorer_robots:
+            url = f"{_origine(adresse)}/robots.txt"
+            try:
+                reponse = moteur.lire(url)
+                robots = Robots.depuis_reponse(reponse.statut or 0, reponse.html, recette.robots.agent)
+            except DestinationRefusee:
+                raise
+            except Exception:  # noqa: BLE001
+                robots = Robots.inaccessible(recette.robots.agent)
+            if robots.etat == "inaccessible" or not robots.permis(_chemin_et_requete(adresse)):
+                raise RefusParcours(
+                    f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
+                )
+        reponse = moteur.lire(adresse)
+    finally:
+        moteur.fermer()
+    if reponse.statut is None or not 200 <= reponse.statut < 300:
+        return Essai(adresse, type_page, reponse.statut, reponse.adresse_finale, None)
+    resultat = extraire(recette, reponse.html, reponse.adresse_finale, type_page, tranche)
+    return Essai(adresse, type_page, reponse.statut, reponse.adresse_finale, resultat)
+
+
+__all__ = [
+    "Bilan",
+    "Essai",
+    "Moteur",
+    "MoteurDriver",
+    "Options",
+    "Parcours",
+    "RefusParcours",
+    "Verrou",
+    "canonique",
+    "essayer",
+    "lignes_alertes",
+    "nettoyer",
+    "pages_faites",
+    "type_de_page",
+]
