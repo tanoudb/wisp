@@ -100,6 +100,7 @@ class Champ(_Modele):
     format: Literal["texte", "entier", "nombre", "duree_ms"] = "texte"
     decimale: Literal["virgule", "point"] = "virgule"
     correspondance: dict[str, Any] | None = None
+    adresse_page: bool = False
     vide_si: list[str] = []
     tous: bool = False
     lien: bool = False
@@ -160,8 +161,13 @@ class Champ(_Modele):
 
     @model_validator(mode="after")
     def coherent(self) -> Champ:
+        if self.adresse_page:
+            autres = sorted(self.model_fields_set - {"adresse_page"})
+            if autres:
+                raise ValueError(f"adresse_page ne se combine pas avec {', '.join(autres)}")
+            return self
         if self.css is None and self.adresse is None and self.colonne is None:
-            raise ValueError("champ sans moyen de le lire : donner css, adresse ou colonne")
+            raise ValueError("champ sans moyen de le lire : donner css, adresse, adresse_page ou colonne")
         if self.adresse is not None:
             autres = [n for n in ("css", "colonne", "attribut") if getattr(self, n) is not None]
             autres += [n for n in ("tous", "present", "adaptatif", "lien") if getattr(self, n)]
@@ -844,6 +850,8 @@ class _Lecteur:
 
     # ── Champs ──────────────────────────────────────────────────────────
     def _champ(self, champ: Champ, nom: str, regle: RegleEnregistrement, portee: _Portee) -> Any:
+        if champ.adresse_page:
+            return urldefrag(self.adresse)[0]
         if champ.adresse is not None:
             trouve = re.search(champ.adresse, self.borner(self.cible, "adresse de la page"))
             return self._finir(champ, nom, [trouve.group(1)] if trouve and trouve.group(1) else [])
