@@ -743,35 +743,74 @@ def lire_reponse(octets: bytes) -> tuple[int, dict[str, str], bytes]:
     return statut_de(octets), entetes, corps
 
 
-def ouvrir_connexion(port: int, delai_s: float = 10.0) -> socket.socket:
-    sock = socket.create_connection((HOTE, port), timeout=delai_s)
+# Jeton de chaque relais démarré par un test, par port (rempli par la fixture automatique de `conftest.py`) : le relais
+# exige son jeton à chaque connexion (`Proxy-Authorization`), les petits clients ci-dessous le présentent à sa place.
+JETONS: dict[int, str] = {}
+_REQUETES = (b"CONNECT ", b"GET ", b"POST ", b"PUT ", b"HEAD ", b"DELETE ")
+
+
+def avec_jeton(port: int, octets: bytes) -> bytes:
+    """`octets` (une requête) avec l'en-tête `Proxy-Authorization` du relais écouté sur `port`, glissé après la première
+    ligne ; inchangé si ce port n'est pas celui d'un relais, si l'en-tête y est déjà ou si ce n'est pas une requête."""
+    jeton = JETONS.get(port)
+    if jeton is None or not octets.startswith(_REQUETES) or b"\r\n" not in octets:
+        return octets
+    if b"proxy-authorization:" in octets.partition(b"\r\n\r\n")[0].lower():
+        return octets
+    identifiants = base64.b64encode(f"relais:{jeton}".encode()).decode("ascii")
+    premiere, _, reste = octets.partition(b"\r\n")
+    return premiere + f"\r\nProxy-Authorization: Basic {identifiants}\r\n".encode("ascii") + reste
+
+
+class _SocketJetonnee(socket.socket):
+    """Une connexion vers un relais : sa première requête part avec le jeton du relais (voir `avec_jeton`)."""
+
+    port_relais = 0
+    _vierge = True
+
+    def sendall(self, octets, *arguments):
+        if self._vierge:
+            self._vierge = False
+            octets = avec_jeton(self.port_relais, bytes(octets))
+        return super().sendall(octets, *arguments)
+
+
+def ouvrir_connexion(port: int, delai_s: float = 10.0, *, sans_jeton: bool = False) -> socket.socket:
+    """Connexion TCP vers `port`. Vers un relais, la première requête envoyée porte son jeton, sauf `sans_jeton`."""
+    sock = _SocketJetonnee(socket.AF_INET, socket.SOCK_STREAM)
+    sock.port_relais = 0 if sans_jeton else port
     sock.settimeout(delai_s)
+    try:
+        sock.connect((HOTE, port))
+    except BaseException:
+        sock.close()
+        raise
     return sock
 
 
 def ouvrir_tunnel(
-    port_relais: int, hote: str, port: int, delai_s: float = 10.0, entetes: str = ""
+    port_relais: int, hote: str, port: int, delai_s: float = 10.0, entetes: str = "", *, sans_jeton: bool = False
 ) -> tuple[int, bytes, socket.socket]:
     """Envoie `CONNECT hote:port` à un relais (ou à un proxy) et lit la réponse. Rend (statut, tête, socket) : la socket
     reste ouverte, prête à porter le trafic de la suite quand le statut est 200."""
-    sock = ouvrir_connexion(port_relais, delai_s)
+    sock = ouvrir_connexion(port_relais, delai_s, sans_jeton=sans_jeton)
     sock.sendall(f"CONNECT {hote}:{port} HTTP/1.1\r\nHost: {hote}:{port}\r\n{entetes}\r\n".encode("latin-1"))
     tete, _ = lire_tete(sock)
     return statut_de(tete), tete, sock
 
 
-def echanger(port: int, octets: bytes, delai_s: float = 10.0) -> bytes:
+def echanger(port: int, octets: bytes, delai_s: float = 10.0, *, sans_jeton: bool = False) -> bytes:
     """Ouvre une connexion, envoie `octets`, lit tout jusqu'à la fermeture, ferme."""
-    with ouvrir_connexion(port, delai_s) as sock:
+    with ouvrir_connexion(port, delai_s, sans_jeton=sans_jeton) as sock:
         sock.sendall(octets)
         return lire_jusqu_a_fin(sock, delai_s)
 
 
-def get_absolu(port: int, url: str, entetes: str = "", delai_s: float = 10.0) -> bytes:
+def get_absolu(port: int, url: str, entetes: str = "", delai_s: float = 10.0, *, sans_jeton: bool = False) -> bytes:
     """Une requête simple en forme absolue (`GET http://hote:port/chemin`), comme Chrome la pose à un proxy HTTP."""
     morceaux = urlsplit(url)
     requete = f"GET {url} HTTP/1.1\r\nHost: {morceaux.netloc}\r\n{entetes}\r\n"
-    return echanger(port, requete.encode("latin-1"), delai_s)
+    return echanger(port, requete.encode("latin-1"), delai_s, sans_jeton=sans_jeton)
 
 
 def get_direct(port: int, chemin: str, delai_s: float = 10.0) -> bytes:

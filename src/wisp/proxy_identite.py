@@ -2,8 +2,12 @@
 
 Conception : `docs/recherche/proxy-par-identite-2026-11-17.md`.
 
-Chrome n'a pour proxy que le `RelaisProxy`, sur 127.0.0.1, sans identifiant : rien de secret dans ses arguments ni
-dans la mémoire du pilote Playwright. Le relais tient les identifiants, joint le proxy de l'identité (HTTP ou SOCKS5) et
+Chrome n'a pour proxy que le `RelaisProxy`, sur 127.0.0.1 : aucun identifiant du proxy de l'identité dans ses
+arguments ni dans la mémoire du pilote Playwright. Le relais exige de chaque connexion un jeton aléatoire, propre à son
+lancement (`Proxy-Authorization: Basic`, comparé en temps constant) : sans lui, 407 et rien n'est relayé, de sorte
+qu'un autre processus du poste ne peut pas sortir par le proxy de l'identité. Le jeton n'existe qu'en mémoire (donné
+à Chrome par l'option `proxy` de Playwright, qui répond au 407), jamais sur disque, dans un journal ni une `Demande`.
+Le relais tient les identifiants, joint le proxy de l'identité (HTTP ou SOCKS5) et
 recopie les octets. Il est aussi le verrou réseau de l'identité : Chrome n'a aucun chemin direct, et tout hôte hors
 périmètre est refusé avant que le proxy soit contacté.
 
@@ -19,8 +23,10 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import hmac
 import ipaddress
 import re
+import secrets
 import selectors
 import socket
 import threading
@@ -56,6 +62,7 @@ def _normaliser_adresse(texte: str) -> str | None:
     return str(adresse)
 
 
+UTILISATEUR_RELAIS = "relais"  # nom d'utilisateur de l'authentification Basic du relais ; le secret est le jeton
 TAILLE_MAX_ENTETE = 64 * 1024  # un en-tête plus gros n'est pas une requête de navigateur : refusé
 _HOTE_SUR = re.compile(r"[A-Za-z0-9_.:-]{1,253}")  # nom ou adresse ; rien qui puisse casser une ligne de requête
 _CIBLE_SURE = re.compile(r"[\x21-\x7e]+")  # ni espace ni caractère de contrôle dans la cible d'une requête
@@ -342,15 +349,22 @@ def _entetes_sortants(requete: _Requete, *supplementaires: str) -> str:
     return "".join(f"{ligne}\r\n" for ligne in (*gardes, "Connection: close", *supplementaires)) + "\r\n"
 
 
-_RAISONS = {400: "Bad Request", 403: "Forbidden", 501: "Not Implemented", 502: "Bad Gateway"}
+_RAISONS = {
+    400: "Bad Request",
+    403: "Forbidden",
+    407: "Proxy Authentication Required",
+    501: "Not Implemented",
+    502: "Bad Gateway",
+}
 
 
-def _refuser(client: socket.socket, statut: int, explication: str) -> None:
-    """Refuse en une réponse complète. 502 et non 407 pour un refus du proxy : sur un 407 Chrome ouvre une demande
-    d'identifiants à l'écran, et ce n'est pas lui qui les tient."""
+def _refuser(client: socket.socket, statut: int, explication: str, supplementaires: str = "") -> None:
+    """Refuse en une réponse complète. 502 et non 407 pour un refus du proxy de l'identité : sur un 407 Chrome ouvre
+    une demande d'identifiants à l'écran, et ce n'est pas lui qui tient ceux-là. Le 407 est réservé au jeton du relais
+    lui-même, que Chrome tient (option `proxy` de Playwright) ; `supplementaires` porte alors `Proxy-Authenticate`."""
     corps = explication.encode()
     entete = (
-        f"HTTP/1.1 {statut} {_RAISONS[statut]}\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        f"HTTP/1.1 {statut} {_RAISONS[statut]}\r\nContent-Type: text/plain; charset=utf-8\r\n{supplementaires}"
         f"Content-Length: {len(corps)}\r\nConnection: close\r\n\r\n"
     )
     client.sendall(entete.encode("ascii") + corps)
@@ -389,6 +403,8 @@ class RelaisProxy:
         self._illimite = ILLIMITE in {h.strip() for h in hotes_autorises}
         self._hotes = frozenset(h.lower().strip("[]") for h in (*hotes_autorises, *hotes_supplementaires))
         self._delai_s = delai_s
+        self._jeton = secrets.token_urlsafe(32)  # un par lancement, en mémoire seulement
+        self._attendu = "Basic " + base64.b64encode(f"{UTILISATEUR_RELAIS}:{self._jeton}".encode()).decode("ascii")
         self._demandes: list[Demande] = []
         self._verrou = threading.Lock()
         self._arret = threading.Event()
@@ -401,6 +417,16 @@ class RelaisProxy:
     @property
     def amont(self) -> ProxyIdentite:
         return self._amont
+
+    @property
+    def utilisateur(self) -> str:
+        """Nom d'utilisateur que Chrome présente au relais (avec `jeton` comme mot de passe)."""
+        return UTILISATEUR_RELAIS
+
+    @property
+    def jeton(self) -> str:
+        """Le mot de passe du relais, pour l'option `proxy` du navigateur. À ne jamais écrire ni journaliser."""
+        return self._jeton
 
     @property
     def adresse(self) -> str:
@@ -517,11 +543,23 @@ class RelaisProxy:
         finally:
             self._liberer(client)
 
+    def _jeton_present(self, tete: bytes) -> bool:
+        """Le premier `Proxy-Authorization` de l'en-tête est celui du relais ? Comparaison en temps constant ; juge les
+        octets bruts, avant toute interprétation de la requête."""
+        for ligne in tete.decode("latin-1").split("\r\n")[1:]:
+            nom, _, valeur = ligne.partition(":")
+            if nom.strip().lower() == "proxy-authorization":
+                return hmac.compare_digest(valeur.strip().encode("latin-1"), self._attendu.encode("ascii"))
+        return False
+
     def _servir(self, client: socket.socket) -> None:
         lu = _lire_tete(client)
         if lu is None:
             return
         tete, deja_lu = lu
+        if not self._jeton_present(tete):
+            _refuser(client, 407, "Jeton du relais absent ou faux.", 'Proxy-Authenticate: Basic realm="relais"\r\n')
+            return
         try:
             requete = _lire_requete(tete)
         except _RequeteInvalide as erreur:
