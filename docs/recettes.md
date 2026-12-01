@@ -206,8 +206,10 @@ pages:
 - **Contenu attendu** : un JSON valide qui donne au moins un élément (au chemin `elements` de chaque enregistrement, ou un
   JSON lisible si le type ne fait que suivre des liens). Sinon le verdict est `vide` (« JSON attendu absent, illisible ou
   sans élément ») et la page est « anormale » : rien n'est lu. Le moteur `auto` **ne monte pas** au navigateur sur ce
-  `vide` (un navigateur ne rend pas plus de JSON, et Chrome l'affiche dans une page HTML que ce type ne lit pas) ; il monte
-  toujours sur un refus ou un défi. Un corps vide, coupé, de HTML, avec `NaN`, ou de plus de 20 000 000 caractères
+  `vide` (un navigateur ne rend pas plus de JSON) ; il monte toujours sur un refus ou un défi. Avec le moteur
+  `navigateur` (ou `auto` après une montée), une réponse dont le `Content-Type` est du JSON est lue par son **corps
+  brut**, pas par le HTML que Chrome fabrique autour (`<pre>`, texte échappé). Un lien JSON est lu au plus 10 000 fois
+  par page (les suivants sont ignorés, avec une alerte). Un corps vide, coupé, de HTML, avec `NaN`, ou de plus de 20 000 000 caractères
   est `vide`.
 - **`requis` et `attendre` sont refusés** pour ce type : ils décrivent un élément d'une page HTML. Un type sans `reponse`
   refuse le bloc `reponse`, et un type `reponse: json` refuse tout autre bloc, tout champ `css` ou `colonne`, tout

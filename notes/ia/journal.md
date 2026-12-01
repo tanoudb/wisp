@@ -215,3 +215,21 @@ type: note
 **Décisions.** Moteur `http` seulement : `navigateur` et `auto` sont refusés avant toute requête (Chrome affiche le XML dans sa page). Départ par sitemap refusé avec `--identites`. `sitemap: robots` demande `site:` (l'origine) : une recette n'a pas de schéma, et le robots.txt est celui d'une origine. Un fichier de sitemap illisible seul ne fait pas échouer la passe tant qu'une autre source donne des adresses ; sans aucune adresse lue, alerte `sitemap`. Les départs `url` sont mis en file avant les sitemaps.
 
 **Reste / non vérifié.** Un seul site réel, un seul `urlset` : index, `.gz` réel, limites de la norme et `lastmod` qui change ne sont vérifiés que sur le faux site. Un gzip multi-membres n'est lu que pour son premier membre. Pic mémoire d'une bombe : 159 Mo pour 50 Mo de borne (copies transitoires du décodage). `wisp recolte etat` n'affiche pas encore la clé `sitemaps` (elle est dans `resume.json`).
+
+## 2026-12-02 — Corrections de la deuxième relecture (branche `corrections-revue-2`)
+
+**Fait.** Dix commits, test d'abord.
+1. **Liens JSON** : `set` des adresses vues, plafond `LIENS_JSON_MAX` = 10 000 par page avec alerte. 40 000 liens : 13,5 s avant, 0,04 s après (essai e1).
+2. **Signe moins** : U+2212, U+2013, U+2012 lus comme `-` ; devant le nombre, seuls un symbole monétaire (catégorie `Sc`) ou un code de 3 majuscules passent (« Page 3 », « x12 » : vide + alerte). « − 3 200 € » (espace après le signe) reste refusé, comme « - 3 200 ».
+3. **`reponse: json` au navigateur** : choix de la coordination, le corps brut. `MoteurDriver._corps_de_page` rend `Driver.content()` (corps de la réponse de navigation) quand le `Content-Type` contient `json`, le DOM sinon. Test avec un vrai Chromium (`test_reponse_json_navigateur.py`).
+4. **Nombres hostiles en texte** : `CHIFFRES_MAX` = 30 (champ vide + alerte), résultat de conversion passé par `_nombre_hors_limites`. Plus de page perdue sur 5 000 chiffres.
+5. **`_normaliser`** : jetons en flux (un d'avance), bloc de plus de 1 Mo refusé (« bloc trop gros pour un littéral JavaScript »). Essai e2 : pic 357 Mo → 29 Mo (le refus) ; à 0,9 Mo, pic 60 Mo → 9 Mo (le flux).
+6. **`lire_reponse`** : seul le dernier corps de moins de 1 Mo est mémorisé. Essai e3 : 502 Mo tenus après les appels → 0.
+7. **Profil et robots.txt** : un sitemap ou un enfant d'index interdit n'est pas demandé (« non lu (interdit par robots.txt) »).
+8. **Sitemap** : commentaires retirés en sautant les CDATA ; motif « urlset sans aucune adresse ».
+9. **Relevé JSON** : seules les réponses du même hôte prennent une place (200), les autres JSON sont comptées (`_autres_donnees`).
+10. **Budget d'adresses du départ par sitemap** : `ADRESSES_TOTAL_MAX` partagé par toute la boucle.
+
+**Fichiers.** `src/wisp/{recettes,json_embarque,sitemap,profil,moteur,parcours}.py` ; `tests/{test_liens_json_bornes,test_reponse_json_navigateur,test_releve_json_hotes,test_recettes_champs,test_json_embarque,test_profil,test_sitemap,test_sitemap_site}.py` ; `docs/recettes.md`, `README.md`.
+
+**Reste.** Le budget d'adresses ne filtre pas encore pendant la lecture (`filtre`, bornes par type) : les adresses écartées restent en mémoire jusqu'au filtrage. `lire_reponse` décode encore un gros corps (plus de 1 Mo) à chaque lecture. JSON au navigateur : non essayé sur un site réel.
