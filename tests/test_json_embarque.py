@@ -240,3 +240,27 @@ def test_evaluer_ne_rend_pas_un_booleen_pour_un_entier():
 def test_chemins_refuses(chemin):
     with pytest.raises(ErreurChemin):
         analyser_chemin(chemin)
+
+
+# --- _normaliser : mémoire et taille ----------------------------------------------------------------------
+
+
+def test_un_bloc_non_json_de_plus_d_un_mo_n_est_pas_normalise_et_le_motif_le_dit():
+    html = page("<script>window.X = [" + "1," * 600_000 + "x];</script>")
+    lecture = lire_bloc(html, "etat:X")
+    assert not lecture.trouve
+    assert any("bloc trop gros pour un littéral JavaScript" in m for m in lecture.ecartes)
+
+
+def test_la_normalisation_ne_garde_pas_tous_les_jetons_en_memoire():
+    import tracemalloc
+
+    html = page("<script>window.X = [" + "1," * 400_000 + "x];</script>")  # environ 0,8 Mo, sous le plafond
+    tracemalloc.start()
+    try:
+        lecture = lire_bloc(html, "etat:X")
+        _, pic = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert any("identifiant JavaScript" in m for m in lecture.ecartes)
+    assert pic < 25_000_000, f"pic {pic / 1e6:.0f} Mo"
