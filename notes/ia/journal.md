@@ -118,3 +118,10 @@ type: note
 **Décisions.** L'échéance de 120 s ne change pas ; la recopie des tunnels reste sans échéance.
 
 **Reste / non vérifié.** Le fil d'un `_lire_tete` sans échéance (`recv` bloquant) n'est pas concerné : `shutdown` le réveille toujours.
+
+## 2026-12-01 — Première récolte réelle : books.toscrape.com et quotes.toscrape.com (branche `essai-toscrape`)
+
+**Fait.** Trois recettes (`exemples/books-toscrape.yaml`, `quotes-toscrape.yaml`, `quotes-toscrape-js.yaml`), lancées pour de vrai au rythme courtois (0,5 / 1 / 3 s ; `robots.txt` lu : 404, aucune règle). Livres : 1 000 sur 1 000, 0 doublon, 0 champ vide, 20 min 27 s, 1 reprise (sans perte ni doublon). Citations : 100 sur 100 dans les deux versions, sorties identiques (même ordre) ; la version JavaScript en `auto` : une montée `rapide → navigateur` (verdict `vide`, `.quote` absent), 70 s contre 11 s. Aucun blocage, 0 alerte.
+**Fichiers.** `exemples/*toscrape*.yaml`, `docs/essais/toscrape-2026-12-01.md`. Rien sous `src/` ni `tests/`.
+**Défauts trouvés (non corrigés ; essais dans `_claudette/essais-toscrape/`).** `format: nombre` refuse le point décimal (`recettes.py:657`) et lit `1.234` comme 1234 ; pas de correspondance mot → nombre (note « Three ») ; `adresse` rend le chemin sans hôte ; `pages_par_niveau` ne compte pas la page qui déclenche la montée. Détails et correctifs proposés dans le rapport.
+**Reste.** Corriger ces défauts ; essayer un site avec une vraie protection ; passe incrémentale sur un vrai site.

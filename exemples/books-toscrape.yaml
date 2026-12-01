@@ -1,0 +1,40 @@
+# Recette d'essai réel : books.toscrape.com, site bac à sable publié pour s'entraîner au scraping.
+#   uv run wisp recolte lancer exemples/books-toscrape.yaml
+# 1 000 livres, 50 pages de liste de 20 livres, une fiche par livre. Moteur `http` (le HTML est complet).
+
+recette: 1
+nom: books-toscrape
+autorisation: "toscrape.com : sites bac à sable publiés pour l'entraînement au scraping"
+moteur: http
+hotes: [books.toscrape.com]
+depart:
+  - {url: 'https://books.toscrape.com/index.html', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+  pages_par_heure_max: 2000
+
+pages:
+  liste:
+    url: '^/(index\.html|catalogue/page-\d+\.html)$'
+    requis: "article.product_pod"
+    suivre:
+      - {liens: "article.product_pod h3 a", vers: fiche}
+      - {liens: "li.next a", vers: liste}
+
+  fiche:
+    url: '^/catalogue/[^/]+_\d+/index\.html$'
+    requis: "article.product_page"
+    enregistrements:
+      - collection: livres
+        cle: upc
+        champs:
+          upc: "table.table-striped tr:nth-child(1) td"
+          titre: ".product_main h1"
+          # Texte « 51.77 » : `format: nombre` lit la virgule comme séparateur décimal et refuse le point (voir docs/essais).
+          prix: {css: ".product_main p.price_color", motif: '([\d.]+)'}
+          stock: {css: ".product_main p.availability", motif: '\((\d+) available\)', format: entier}
+          # Mot anglais de la classe (One à Five) : la recette ne sait pas le traduire en 1 à 5.
+          note: {css: ".product_main p.star-rating", attribut: class, motif: 'star-rating (\w+)'}
+          categorie: "ul.breadcrumb li:nth-child(3) a"
+          adresse: {adresse: '^(.*)$'}
