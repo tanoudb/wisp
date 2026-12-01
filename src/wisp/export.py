@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -52,6 +53,25 @@ def _cellule(valeur: Any) -> str:
     return json.dumps(valeur, ensure_ascii=False)
 
 
+def _sans_non_fini(valeur: Any) -> Any:
+    if isinstance(valeur, float) and not math.isfinite(valeur):
+        return None
+    if isinstance(valeur, dict):
+        return {cle: _sans_non_fini(v) for cle, v in valeur.items()}
+    if isinstance(valeur, list):
+        return [_sans_non_fini(v) for v in valeur]
+    return valeur
+
+
+def _json_valide(ligne: dict[str, Any]) -> str:
+    """Une ligne de JSON Lines toujours valide : `Infinity` et `NaN` ne sont pas du JSON, un non-fini devient `null`
+    (la lecture refuse déjà ces nombres ; ceci protège l'export de ce qui viendrait d'ailleurs, sans planter)."""
+    try:
+        return json.dumps(ligne, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        return json.dumps(_sans_non_fini(ligne), ensure_ascii=False, allow_nan=False)
+
+
 def _ecrire_atomique(chemin: Path, ecrire: Any, encodage: str = "utf-8") -> None:
     temporaire = chemin.with_name(chemin.name + ".tmp")
     with temporaire.open("w", encoding=encodage, newline="") as flux:
@@ -67,7 +87,7 @@ def _ecrire_fichiers(dossier: Path, nom: str, lignes: list[dict[str, Any]], colo
 
     def jsonl(flux: Any) -> None:
         for ligne in lignes:
-            flux.write(json.dumps(ligne, ensure_ascii=False) + "\n")
+            flux.write(_json_valide(ligne) + "\n")
 
     def tableau(flux: Any) -> None:
         ecrivain = csv.writer(flux, delimiter=FORMAT_CSV["separateur"], lineterminator="\r\n")
