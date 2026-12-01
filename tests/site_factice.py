@@ -19,6 +19,7 @@ Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (po
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -140,6 +141,32 @@ pages:
             "</article></body></html>"
         )
 
+    # ── Pages à données JSON embarquées (`/json/<forme>`) ────────────────
+    @staticmethod
+    def citations_json() -> list[dict[str, Any]]:
+        """Les citations que livrent les pages `/json/…` (la vérité à retrouver)."""
+        return [
+            {"text": "Un [crochet] ouvert et { une accolade", "author": {"name": "Ana"}, "tags": ["a", "b"], "note": 4},
+            {"text": 'Il dit « oui », elle dit "non"', "author": {"name": "Zoé"}, "tags": [], "note": 5},
+            {"text": "Trois", "author": {"name": "Jo"}, "tags": ["c"], "note": 3},
+        ]
+
+    def page_json(self, forme: str) -> str | None:
+        """Les mêmes citations livrées sous chacune des quatre formes, ou une coquille vide (`coque`) que seul un
+        navigateur remplirait. Le corps visible est court et le texte de la page est dans le bloc."""
+        donnees = json.dumps(self.citations_json(), ensure_ascii=False)
+        next_data = json.dumps({"props": {"citations": self.citations_json()}})
+        scripts = {
+            "ld": f'<script type="application/ld+json">{donnees}</script>',
+            "next": f'<script id="__NEXT_DATA__" type="application/json">{next_data}</script>',
+            "etat": f'<script>window.__INITIAL_STATE__ = {{"citations": {donnees}}};</script>',
+            "variable": f"<script>var data = {donnees};\nvar autre = [1];</script>",
+            "coque": '<script src="/app.js"></script><div id="root"></div>',
+        }
+        if forme not in scripts:
+            return None
+        return f"<html><head><title>Citations</title></head><body><h1>Citations</h1>{scripts[forme]}</body></html>"
+
     # ── Serveur ─────────────────────────────────────────────────────────
     def _repondre(self, chemin_complet: str) -> tuple[int, str, str]:
         morceaux = urlsplit(chemin_complet)
@@ -147,6 +174,11 @@ pages:
             self.requetes.append(morceaux.path + (f"?{morceaux.query}" if morceaux.query else ""))
         if morceaux.path == "/robots.txt":
             return 200, "text/plain; charset=utf-8", self.robots
+        if morceaux.path.startswith("/json/"):
+            page = self.page_json(morceaux.path.removeprefix("/json/"))
+            if page is None:
+                return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
+            return 200, "text/html; charset=utf-8", page
         if morceaux.path == "/annonces":
             numero = int((parse_qs(morceaux.query).get("page") or ["0"])[0] or 0)
             page = self.page_liste(numero)

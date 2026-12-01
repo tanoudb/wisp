@@ -141,3 +141,20 @@ type: note
 **Vérifié.** `wisp recolte essayer` sur 3 pages de books.toscrape.com : prix 51.77 et 53.74 (nombre), note 3 et 1 (entier), adresse complète, aucune alerte. Suite complète : 864 verts ; ruff propre.
 
 **Reste / non vérifié.** Pas de nouvelle récolte complète. Les deux essais `_claudette/essais-toscrape/` testent les fonctions internes en mode par défaut (inchangé) : leur assertion passe encore ; le défaut est levé par les nouvelles clés (tests et recette). Documents d'essai `docs/essais/toscrape-2026-12-01.md` non réécrits.
+
+## 2026-12-01 — Lire le JSON déjà fourni par la page, avant tout rendu navigateur (branche `json-embarque`)
+
+**Fait.** Trois commits, tests d'abord.
+1. `src/wisp/json_embarque.py` (pur, sans réseau, sans exécuter de JavaScript) : quatre formes de bloc (`ld+json`, `next_data`, `etat:NOM` = `window.NOM = …`, `variable:NOM` = `var/let/const`), découpe à crochets et accolades équilibrés en respectant les chaînes, `json.loads`, puis normalisation jeton par jeton d'un littéral JavaScript (apostrophes, clés sans guillemets, virgule finale, `\xHH`) ; `undefined`, `NaN`, appels, opérateurs, commentaires, gabarits : écartés avec un motif. Plafonds : 5 Mo lus, 100 niveaux, 20 affectations essayées. Chemins `a.b[0].c[*]` (`analyser_chemin`, `evaluer`).
+2. Recette : `json: {bloc, elements}` sur l'enregistrement, `json: "chemin"` sur le champ (`recettes.py`). `format`, `motif`, `correspondance`, `vide_si`, `decimale`, `lien`, `present`, `tous` s'appliquent ; un nombre ou booléen JSON reste natif quand rien ne le transforme. Refus avec la clé fautive : `json` dans un enregistrement DOM, `css`/`colonne` dans un enregistrement JSON, `json` avec `lignes`/`similaires`, `json` avec `css`, `attribut`, `colonne`, `adresse`, `adaptatif`, `adresse_page`.
+3. `_source` (`json` ou `dom`) dans chaque enregistrement exporté (JSON Lines et CSV) : nouvelle colonne `source` de la table `enregistrements` (migration des anciennes bases : `dom`), hors de l'empreinte.
+4. Contenu attendu : `contenu_json(page)` (recettes.py) ; `juger(..., contenu_json=)` et `contenu_attendu_present(..., contenu_json)` (blocage.py) ; `MoteurAuto(json_de=)` ; 3 appels du parcours et de la sentinelle. Bloc JSON présent avec au moins un élément = contenu attendu (l'un de `requis` ou du bloc suffit) ; absent ou cassé : `vide`, la montée a lieu comme avant.
+5. `exemples/quotes-toscrape-json.yaml` ; `docs/recettes.md` (section « Enregistrements lus en JSON »), `README.md`.
+
+**Fichiers.** `src/wisp/json_embarque.py` (nouveau), `recettes.py`, `blocage.py`, `escalade.py`, `parcours.py`, `etat.py` ; `tests/test_json_embarque.py`, `test_recettes_json.py`, `test_json_embarque_site.py` (nouveaux), `tests/site_factice.py` (pages `/json/<forme>`).
+
+**Récolte réelle** (quotes.toscrape.com, rythme 0,5 / 1 / 3 s) : `quotes-toscrape-json` (moteur `auto`) 10 pages, 100 citations, 0 alerte, 9,8 s, `lectures_par_niveau` rapide 10 / navigateur 0, aucune montée. `quotes-toscrape` (`http`) 9,3 s. Comparaison (hors `_source`, `_vu_le`, `_passe`, et `_page` qui diffère par `/js/`) : identiques, même ordre ; `_page` identique une fois `/js` retiré. La version DOM de `/js/` : 70 s (montée au navigateur).
+
+**Décisions.** `_source` n'entre pas dans l'empreinte (changer de source n'est pas une modification de la donnée). `requis` d'un type lu en JSON : non refusé, mais `extraire` le contrôle toujours dans le DOM de la page reçue : à ne pas mettre si le sélecteur n'existe que rendu. Pas de filtre `@type` pour `ld+json` (non demandé) : `elements: "[*]"` rend tous les blocs.
+
+**Reste / non vérifié.** Un seul site réel essayé, forme `var` ; les trois autres formes ne le sont que sur le faux site local et des pages écrites à la main. `JSON.parse('…')` n'est pas lu. Après une montée au navigateur, la page rendue contient toujours le `<script>` d'origine (non essayé en vrai : le navigateur n'a pas été lancé avec cette recette).
