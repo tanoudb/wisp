@@ -48,7 +48,7 @@ from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectif
 from .robots import Robots
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
-from .sitemap import OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
+from .sitemap import ADRESSES_TOTAL_MAX, OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
 
 NOUVEAUX_ESSAIS = 2  # sur panne réseau, 500, 502, 504 (après le premier essai), attente croissante
 STATUTS_A_RETENTER = frozenset({500, 502, 504})
@@ -915,13 +915,15 @@ class Parcours:
         entrees, fichiers, hors_hotes, invalides = [], [], 0, 0
         for adresse in sitemaps:
             restant = depart.fichiers_max - len(fichiers)
-            if restant <= 0:
+            budget = ADRESSES_TOTAL_MAX - len(entrees)  # le budget d'adresses est celui de toute la boucle
+            if restant <= 0 or budget <= 0:
                 break
             lu = lire_sitemap(
                 adresse,
                 self._lire_fichier_sitemap,
                 self._hotes,
                 fichiers_max=restant,
+                adresses_total_max=budget,
                 arret=lambda: self._alerte_sitemap is not None,
             )
             entrees += lu.entrees
