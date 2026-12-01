@@ -57,7 +57,7 @@ Chaque entrée de `pages` porte le nom du type (minuscules, chiffres, `_`) et :
 | Clé | Rôle |
 |---|---|
 | `url` | Motif (expression régulière) appliqué au **chemin et aux paramètres** de l'adresse, sans l'hôte. Une page dont l'adresse n'y correspond pas est une alerte `hors_motif`. Les quantificateurs imbriqués évidents (`(a+)+`) sont refusés. |
-| `requis` | Sélecteur CSS qui doit se trouver dans une vraie page de ce type. Absent : page « anormale ». Il sert aussi au détecteur de blocage du moteur `auto` : une page sans lui peut être une coquille vide. |
+| `requis` | Sélecteur CSS qui doit se trouver dans une vraie page de ce type. Absent : page « anormale ». Il sert aussi au détecteur de blocage du moteur `auto` : une page sans lui peut être une coquille vide. Pour un type dont les enregistrements se lisent en JSON, le bloc JSON vaut contenu attendu (voir « Enregistrements lus en JSON ») : n'y mettre `requis` que si ce sélecteur est vraiment dans la page reçue, car une page sans lui est « anormale ». |
 | `enregistrements` | Les enregistrements à lire dans la page (voir plus bas). |
 | `suivre` | Les liens à suivre (voir plus bas). |
 | `revisiter` | `toujours`, `jamais` ou `7j` : quand relire une page déjà lue pendant une passe suivante. Par défaut `toujours` si le type a des `suivre` (une liste change), `jamais` sinon. |
@@ -88,6 +88,7 @@ enregistrements:
 | `adresse` | Lire le chemin et les paramètres de l'adresse de la page, par un motif à groupe (le groupe 1 est la valeur), sans hôte (pour l'adresse complète : `adresse_page`). Ne se combine avec rien d'autre. |
 | `adresse_page` | `true` : l'adresse absolue de la page (schéma, hôte, chemin, paramètres, sans `#fragment`). S'écrit seul : `{adresse_page: true}`. |
 | `colonne` | Dans un enregistrement à `lignes` : la cellule (nom d'en-tête ou rang). |
+| `json` | Dans un enregistrement lu en JSON (voir plus bas) : le chemin de la valeur dans l'élément (`author.name`, `tags[*]`). Ne se combine pas avec `css`, `attribut`, `colonne`, `adresse`, `adaptatif`, `adresse_page`. |
 | `motif` | Expression régulière appliquée au texte lu ; le **groupe 1** est la valeur gardée. Sans correspondance : valeur vide **et** alerte de lecture. |
 | `format` | `texte` (défaut), `entier` (`« 401 500 € »` → `401500`), `nombre` (convention française par défaut : virgule décimale), `duree_ms` (`9:58.7` → `598700`). Un symbole ou des lettres collés avant ou après le nombre (`£51.77`, `12 €`, `EUR 12`) sont ignorés. Une valeur illisible donne une valeur vide et une alerte, jamais une valeur devinée. |
 | `decimale` | Avec `format: entier` ou `nombre` : `virgule` (défaut : `1 234,5` et `1.234,5` → `1234.5`, `1.234` → `1234`) ou `point` (le point est la virgule décimale, la virgule sépare les milliers : `1,234.56` → `1234.56`, `£51.77` → `51.77`). Refusé sans format numérique. |
@@ -116,6 +117,62 @@ champs:
   # adresse complète de la page, sans #fragment (`adresse` ne rend que le chemin)
   lien: {adresse_page: true}
 ```
+
+## Enregistrements lus en JSON
+
+Une page livre souvent ses données dans un bloc JSON de son HTML. Les lire évite de rendre la page dans un
+navigateur : sur `quotes.toscrape.com/js/` (10 citations par page dans un `var data = […]`), 10 s en HTTP au lieu de
+70 s en navigateur. Wisp **n'exécute aucun JavaScript** : il découpe le bloc à crochets et accolades équilibrés (en
+respectant les chaînes) puis le décode.
+
+```yaml
+enregistrements:
+  - collection: citations
+    cle: texte
+    json: {bloc: "variable:data", elements: "[*]"}
+    champs:
+      texte: {json: "text"}
+      auteur: {json: "author.name"}
+      etiquettes: {json: "tags[*]", tous: true}
+      note: {json: "rating", format: entier}
+      lien: {adresse_page: true}
+```
+
+`json` (au niveau de l'enregistrement, à la place de `lignes` et `similaires`) a deux clés :
+
+| Clé | Rôle |
+|---|---|
+| `bloc` | Où est le JSON : `ld+json` (les `<script type="application/ld+json">`, un tableau racine est aplati : la valeur est la liste de leurs contenus), `next_data` (`<script id="__NEXT_DATA__">`), `etat:NOM` (`window.NOM = {…}`) ou `variable:NOM` (`var`, `let` ou `const NOM = […]`). |
+| `elements` | Chemin des éléments du bloc : un enregistrement par valeur désignée (`[*]` : chaque élément d'un tableau ; `props.items[*]`). Sans lui, le bloc entier est l'enregistrement (un par page). |
+
+Un **chemin** est une suite de clés séparées par des points, d'indices `[n]` (à partir de 0) et de `[*]` (tous les
+éléments) : `author.name`, `tags[0]`, `tags[*]`, `[*].@graph[*]`. Une clé ne contient ni point, ni crochet, ni espace. Un
+chemin qui ne mène à rien, ou à `null`, donne une valeur absente ; un chemin qui mène à un objet ou une liste (au lieu
+d'une valeur) donne une valeur absente **et** une alerte. Avec `tous: true`, la liste de toutes les valeurs.
+
+Dans un enregistrement lu en JSON, un champ s'écrit `json:` (un chemin), `adresse` ou `adresse_page` ; `css` et
+`colonne` y sont refusés, et `json` est refusé dans un enregistrement lu dans le DOM (le message nomme le champ). `motif`,
+`correspondance`, `vide_si`, `decimale`, `lien`, `present` et `tous` s'appliquent comme pour le DOM. Un nombre ou un
+booléen JSON reste un nombre ou un booléen quand rien ne le transforme (`format: entier` accepte `7` et `3.0`, refuse
+`2.5` avec une alerte) ; avec `motif` ou `correspondance`, il est lu par son texte JSON.
+
+**Littéraux JavaScript.** Un bloc `etat:` ou `variable:` qui n'est pas du JSON strict est accepté s'il se normalise sans
+ambiguïté : apostrophes, clés sans guillemets, virgule finale, `\xHH`. Tout ce qui n'est pas un littéral (`undefined`,
+`NaN`, un appel de fonction, un opérateur, un commentaire, un gabarit entre accents graves) est **écarté avec un
+motif** : alerte de lecture « bloc JSON écarté : … ». Limites de lecture (page hostile) : les 5 000 000 premiers
+caractères de la page, 100 niveaux d'imbrication, 20 affectations d'un même nom essayées. Un bloc `JSON.parse('…')` ou
+rempli après coup par la page n'est pas lu.
+
+**Contenu attendu et moteur `auto`.** Pour un type de page dont des enregistrements se lisent en JSON, le contenu
+attendu est le bloc JSON, avec au moins un élément (en plus de `requis` s'il est donné : l'un des deux suffit). S'il
+est là, la page HTTP n'est pas `vide` et `auto` ne monte pas ; s'il manque, est cassé ou vide, le verdict est `vide`
+(« contenu attendu absent : bloc JSON ») et `auto` monte au navigateur comme avant, où la page rendue est lue par la
+même recette (`var data` reste dans le HTML rendu).
+
+**`_source`.** Chaque enregistrement exporté (JSON Lines et CSV) porte `_source` : `json` s'il a été lu dans un bloc JSON,
+`dom` sinon. Ce n'est pas une donnée de l'enregistrement : changer la source ne compte pas comme une modification.
+
+Exemple réel : [`exemples/quotes-toscrape-json.yaml`](../exemples/quotes-toscrape-json.yaml).
 
 ## Liens à suivre
 
