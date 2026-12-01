@@ -36,7 +36,7 @@ pages:
 | `autorisation` | Texte libre qui dit en vertu de quoi on récolte ce site. **Obligatoire dès qu'un hôte n'est pas local** (`127.0.0.1`, `localhost`, `*.localhost`, `*.test`). | aucune |
 | `moteur` | `http`, `navigateur` ou `auto` (voir le README). La ligne de commande (`--moteur`) l'emporte. | `http` |
 | `hotes` | Les seuls hôtes demandés comme pages. Un lien vers un autre hôte est écarté et compté. | obligatoire |
-| `depart` | Liste de `{url, type}` : les adresses de départ (hôte dans `hotes`) et le type de page de chacune. | obligatoire |
+| `depart` | Liste de départs : `{url, type}` (une adresse de départ, hôte dans `hotes`) ou `{sitemap, type, …}` (toutes les adresses d'un sitemap : voir « Partir d'un sitemap »). | obligatoire |
 | `variables` | Variables nommées, avec leur valeur par défaut, utilisables dans `garder_si` (voir plus bas). | aucune |
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
@@ -222,6 +222,62 @@ pages:
 Exemple réel : [`exemples/oscars-scrapethissite.yaml`](../exemples/oscars-scrapethissite.yaml) (six adresses de départ,
 une par année, pas de pagination).
 
+## Partir d'un sitemap
+
+Un sitemap donne d'un coup toutes les adresses d'un site, avec leur date de modification (`lastmod`) : on évite de parcourir
+les listes page après page, et une passe suivante ne relit que ce qui a changé.
+
+```yaml
+depart:
+  - sitemap: "https://exemple.test/sitemap.xml"   # un sitemap, ou un index de sitemaps ; compressé (.gz) ou non
+    type: fiche                                    # le type de page de chaque adresse gardée
+    filtre: '^/produit/\d+$'                       # facultatif : chemin et paramètres, comme `url` d'un type de page
+    depuis_lastmod: true                           # facultatif : ne relire que ce dont le lastmod a changé
+```
+
+| Clé | Rôle |
+|---|---|
+| `sitemap` | Adresse d'un sitemap (hôte dans `hotes`), ou `robots` : les lignes `Sitemap:` du `robots.txt` du site (au plus 10, même hôte). |
+| `site` | Avec `sitemap: robots` seulement (et obligatoire alors) : l'origine du site, `https://exemple.test`. |
+| `type` | Le type de page donné à chaque adresse gardée. |
+| `filtre` | Motif (expression régulière) sur le chemin et les paramètres, mêmes règles que `url` d'un type de page, sans groupe. Une adresse qui n'y correspond pas est écartée et comptée. Sans `filtre`, toutes les adresses sont gardées. |
+| `depuis_lastmod` | `true` : à une passe suivante, une adresse dont le `lastmod` n'a pas changé depuis sa dernière lecture réussie n'est pas relue (comptée « inchangée »), même si `revisiter` la dirait due ; une adresse dont le `lastmod` a changé est relue, même si `revisiter` est `jamais`. Une adresse sans `lastmod` suit la règle `revisiter` habituelle. Par défaut `false`. |
+| `fichiers_max` | Plafond de fichiers de sitemap lus pour ce départ (index compris). Par défaut 50, de 1 à 1000. |
+
+Un départ est `url` **ou** `sitemap`, jamais les deux ; `filtre`, `depuis_lastmod`, `site` et `fichiers_max` n'existent qu'avec
+`sitemap`. Les départs `url` sont mis en file d'abord, puis les sitemaps lus dans l'ordre de la recette.
+
+**Lecture sans analyseur XML.** Le fichier vient du site visé : il est lu comme un texte hostile. Wisp cherche, en un seul
+passage, les `<url>` (ou `<sitemap>` d'un index) puis leur `<loc>` et leur `<lastmod>`. Il décode les cinq entités de base
+(`&amp; &lt; &gt; &quot; &apos;`, en un seul passage : `&amp;lt;` donne `&lt;`) et le bloc `<![CDATA[…]]>` ; il n'interprète jamais
+un `DOCTYPE`, une entité déclarée ni un commentaire. Un fichier est reconnu compressé à son en-tête gzip, pas à son nom ; un
+`Content-Encoding` est déjà levé par le client.
+
+**Bornes** (sitemaps.org, plus celles d'un fichier hostile). 50 000 adresses et 50 Mo décompressés par fichier : au-delà, la
+lecture de ce fichier s'arrête, les adresses déjà lues sont gardées et le motif est écrit dans le compte rendu ; une bombe
+gzip n'a jamais plus de 50 Mo en mémoire. Index imbriqué : 3 niveaux (le sitemap de départ est le premier). Nombre de
+fichiers : `fichiers_max`. Une adresse de plus de 2 048 caractères, qui n'est pas en http(s) ou sans `<loc>` est écartée
+(`invalides`) ; une adresse (ou un sitemap enfant) d'un autre hôte que `hotes` est écartée et comptée (`hors_hotes`). Le `lastmod`
+doit commencer par une date `AAAA-MM-JJ`, sinon il est ignoré. Les plafonds de la recette (`bornes.par_type`, `--sans`)
+s'appliquent aux adresses du sitemap comme à celles d'une liste.
+
+**Requêtes.** Chaque fichier de sitemap est une requête comme une page : `robots.txt` respecté pour lui aussi (un fichier
+interdit n'est pas lu et le motif est écrit), rythme et débit de la recette, redirections contrôlées une à une. Ce n'est
+pas une page de récolte : ni comptée dans `bornes.pages_max` ni dans `--pages-max`, ni notée dans l'état. Un statut 401, 403,
+407, 429 ou 503, ou une page de défi, arrête la passe sur une alerte (aucun nouvel essai) ; un sitemap sans aucune adresse
+lisible (illisible, bombe, `robots.txt` sans ligne `Sitemap:`) arrête aussi la passe, avec le motif, avant toute page. Une
+adresse écartée par le `filtre` seul n'est pas une erreur. Une reprise ne relit pas un sitemap déjà lu.
+
+**Compte rendu.** `resume.json` porte une clé `sitemaps` : `requetes` et, par départ, les fichiers lus (forme, statut,
+adresses, adresses avec `lastmod`, motif), `adresses_lues`, `avec_lastmod`, `ecartees_par_filtre`, `hors_hotes`, `invalides`,
+`mises_en_file`, `exclues_par_plafond`. La clé `incrementale` y ajoute `pages_inchangees` (comptées parmi `pages_evitees`).
+
+**Moteur.** Le moteur `http` lit le fichier tel quel et borné (`navigateur` et `auto` sont refusés avant toute requête : Chrome
+affiche un fichier XML dans sa propre page). Un départ par sitemap ne se partage pas entre identités (`--identites`).
+
+Exemple réel : [`exemples/web-scraping-dev-sitemap.yaml`](../exemples/web-scraping-dev-sitemap.yaml) ; essai daté :
+[`docs/essais/sitemap-2026-12-01.md`](essais/sitemap-2026-12-01.md).
+
 ## Liens à suivre
 
 ```yaml
@@ -270,5 +326,5 @@ l'option `resoudre_defis`, qui clique une case.
 ## Ce que Wisp refuse
 
 Avant toute requête (code de sortie 2) : recette invalide, hôte non local sans `autorisation`, variable inconnue,
-type de page inconnu dans `--sans`, `robots.txt` qui interdit ou ne répond pas, une passe qui tourne déjà sur la même
+type de page inconnu dans `--sans`, départ par sitemap avec le moteur `navigateur` ou `auto` ou avec `--identites`, `robots.txt` qui interdit ou ne répond pas, une passe qui tourne déjà sur la même
 recette (verrou), une passe précédente non finie (`wisp recolte reprendre`).

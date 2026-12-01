@@ -130,6 +130,38 @@ class MoteurRapide:
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
 
+    def lire_borne(self, adresse: str, octets: int) -> Reponse:
+        """Comme `lire`, mais le corps est lu en flux et jamais au-delà de `octets` (`Reponse.tronque` : il y avait
+        plus). Pour un fichier qui vient du site visé (un sitemap) : une réponse énorme ne remplit jamais la mémoire.
+        `corps` : les octets reçus ; compressés par le site (`Content-Encoding`), ils arrivent déjà décompressés, et la
+        borne les compte tels que lus."""
+        verifier_url(adresse, self.hotes_autorises)
+        if self._session is None:
+            self.ouvrir()
+        debut = time.perf_counter()
+        reponse = self._session.get(
+            adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
+        )
+        try:
+            morceaux: list[bytes] = []
+            lu = 0
+            tronque = False
+            for morceau in reponse.iter_content():
+                morceaux.append(morceau)
+                lu += len(morceau)
+                if lu > octets:
+                    tronque = True
+                    break
+        finally:
+            reponse.close()
+        corps = b"".join(morceaux)
+        if tronque:
+            corps = corps[:octets]
+        duree_ms = (time.perf_counter() - debut) * 1000
+        entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
+        apercu = "" if corps.startswith(b"\x1f\x8b") else corps[:4000].decode("utf-8", errors="replace")
+        return Reponse(reponse.status_code, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque)
+
     def relire(self) -> Reponse | None:
         return None  # pas de JavaScript : la page ne change pas seule
 

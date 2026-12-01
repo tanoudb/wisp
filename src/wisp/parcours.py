@@ -20,7 +20,7 @@ import random
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -34,11 +34,21 @@ from .extraction import Signatures
 from .identite import IdentiteRefusee, lire_etat
 from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
-from .recettes import Recette, Resultat, _est_local, chemin_et_parametres, contenu_json, extraire
+from .recettes import (
+    SITEMAP_ROBOTS,
+    Depart,
+    Recette,
+    Resultat,
+    _est_local,
+    chemin_et_parametres,
+    contenu_json,
+    extraire,
+)
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
 from .robots import Robots
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
+from .sitemap import OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
 
 NOUVEAUX_ESSAIS = 2  # sur panne réseau, 500, 502, 504 (après le premier essai), attente croissante
 STATUTS_A_RETENTER = frozenset({500, 502, 504})
@@ -138,6 +148,8 @@ class Reponse:
     entetes: dict[str, str] = field(
         default_factory=dict
     )  # en-têtes de la réponse (clés en minuscules), si le moteur les donne
+    corps: bytes | None = None  # le corps tel que reçu (`lire_borne`) : un fichier de sitemap peut être compressé
+    tronque: bool = False  # `corps` coupé à la borne demandée
 
 
 class Moteur(Protocol):
@@ -161,7 +173,9 @@ class Moteur(Protocol):
     #   refus_ressources() -> list[(adresse, statut, nature du défi ou None, motif ou None)] : les 403 reçus depuis le
     #   dernier appel pour des ressources de la page (photo, appel de données) du même hôte, que la sentinelle traite
     #   comme un refus, ou comme un défi si leur corps en est un (`RefusRessource`) ; le motif `bannissement` bannit
-    #   l'identité ; un couple (adresse, statut) vaut un refus franc.
+    #   l'identité ; un couple (adresse, statut) vaut un refus franc ;
+    #   lire_borne(adresse, octets) -> Reponse : comme `lire`, mais le corps (`Reponse.corps`, octets bruts) n'est
+    #   jamais lu au-delà de `octets` (`Reponse.tronque`) : ce qu'exige un fichier de sitemap (départ `sitemap`).
 
 
 class MoteurDriver:
@@ -296,6 +310,11 @@ def _origine(adresse: str) -> str:
     return f"{morceaux.scheme.lower()}://{morceaux.netloc.lower()}"
 
 
+def _adresse_du_depart(depart: Depart) -> str:
+    """L'adresse dont l'origine donne le robots.txt d'un départ : l'adresse, le sitemap, ou le site (`robots`)."""
+    return depart.url or (depart.site if depart.sitemap == SITEMAP_ROBOTS else depart.sitemap) or ""
+
+
 def _chemin_et_requete(adresse: str) -> str:
     morceaux = urlsplit(adresse)
     return (morceaux.path or "/") + (f"?{morceaux.query}" if morceaux.query else "")
@@ -368,6 +387,9 @@ class Parcours:
         self._horodatage = horodatage
         self._robots: dict[str, Robots] = {}
         self._robots_resume: dict[str, dict[str, Any]] = {}
+        self._robots_texte: dict[str, str] = {}  # le texte lu de chaque robots.txt (lignes `Sitemap:`)
+        self._alerte_sitemap: Alerte | None = None  # un refus reçu en lisant un fichier de sitemap
+        self._requetes_sitemap = 0  # fichiers de sitemap demandés (rythme et débit comme des pages)
         self._courante: Page | None = None
         self._options_reprise = options_reprise
         self._decalage = 0  # pages déjà lues au début d'une reprise : `--pages-max N` en lit N de plus
@@ -421,7 +443,7 @@ class Parcours:
             )
             etat.empiler(
                 passe,
-                [(d.url, d.type) for d in self.recette.depart],
+                [(d.url, d.type) for d in self.recette.depart if d.url is not None],
                 self.recette.parametres_ignores,
                 self.recette.bornes.par_type,
             )
@@ -513,6 +535,7 @@ class Parcours:
         from .gestionnaire import travailleur_vivant, verrou_travailleur  # le gestionnaire importe ce module
 
         self._controles()
+        self._refuser_sitemap_partage()
         self._identite_partage = identite
         self.options.pages_max = pages_max
         self._debut_visite = self._horodatage()
@@ -529,7 +552,7 @@ class Parcours:
                 moteur=self.moteur.description(),
                 options={**self._options_gardees(), "pages_max": None, "partagee": True},
                 quand=self._horodatage(),
-                departs=[(d.url, d.type) for d in self.recette.depart],
+                departs=[(d.url, d.type) for d in self.recette.depart if d.url is not None],
                 ignores=self.recette.parametres_ignores,
                 plafonds=self.recette.bornes.par_type,
             )
@@ -582,6 +605,7 @@ class Parcours:
         récolte, PRIS : aucun autre lancement, seul ou partagé, tant que les identités travaillent. Chaque visite lit
         robots.txt et passe la porte d'entrée elle-même."""
         self._controles()
+        self._refuser_sitemap_partage()
         verrou = Verrou(self.dossier / "verrou")
         verrou.prendre()
         etat = Etat(self.dossier / "etat.sqlite3")
@@ -602,7 +626,7 @@ class Parcours:
             )
             etat.empiler(
                 passe,
-                [(d.url, d.type) for d in self.recette.depart],
+                [(d.url, d.type) for d in self.recette.depart if d.url is not None],
                 self.recette.parametres_ignores,
                 self.recette.bornes.par_type,
             )
@@ -779,6 +803,20 @@ class Parcours:
             rythme_de(recette)
         except ValueError as erreur:
             raise RefusParcours(str(erreur)) from erreur
+        if any(d.sitemap is not None for d in recette.depart):
+            nom = str(self.moteur.description().get("nom", ""))
+            if nom == "auto" or nom.startswith("navigateur"):
+                raise RefusParcours(
+                    f"un départ par sitemap se lit avec le moteur http (le moteur « {nom} » ne rend pas le fichier tel "
+                    "quel) : `--moteur http`"
+                )
+
+    def _refuser_sitemap_partage(self) -> None:
+        if any(d.sitemap is not None for d in self.recette.depart):
+            raise RefusParcours(
+                "un départ par sitemap ne se partage pas entre identités (ses fichiers sont lus par une seule passe, "
+                "sans identité) : `recolte lancer` sans `--identites`"
+            )
 
     def _options_gardees(self) -> dict[str, Any]:
         o = self.options
@@ -817,6 +855,7 @@ class Parcours:
             try:
                 reponse = self.moteur.lire(url)
                 robots = Robots.depuis_reponse(reponse.statut or 0, reponse.html, agent)
+                self._robots_texte[origine] = reponse.html if robots.etat == "lu" else ""
             except DestinationRefusee:
                 raise
             except Exception:  # noqa: BLE001 — pas de réponse : rien n'est permis pour cette passe
@@ -830,20 +869,166 @@ class Parcours:
         if self.options.ignorer_robots:
             return
         for depart in self.recette.depart:
-            robots = self._robots_de(depart.url)
+            adresse = _adresse_du_depart(depart)
+            robots = self._robots_de(adresse)
             if robots.etat == "inaccessible":
                 raise RefusParcours(
-                    f"robots.txt inaccessible (statut {robots.statut}) pour {_origine(depart.url)} : "
+                    f"robots.txt inaccessible (statut {robots.statut}) pour {_origine(adresse)} : "
                     "rien n'est permis pour cette passe (`--ignorer-robots` pour passer outre)"
                 )
-            if not reprise and not robots.permis(_chemin_et_requete(depart.url)):
-                raise RefusParcours(f"robots.txt interdit le départ : {depart.url}")
+            interdit = depart.sitemap != SITEMAP_ROBOTS and not robots.permis(_chemin_et_requete(adresse))
+            if not reprise and interdit:
+                raise RefusParcours(f"robots.txt interdit le départ : {adresse}")
+
+    # ── Départs par sitemap ─────────────────────────────────────────────
+    def _empiler_sitemaps(self, etat: Etat, passe: int) -> Alerte | None:
+        """Lit le sitemap de chaque départ `sitemap` et met ses adresses en file, avec leur `lastmod`. Un départ lu est
+        noté (événement `sitemap`) : une reprise ne relit que ceux qui ne l'étaient pas. Rend l'alerte qui arrête la
+        passe (refus du site, ou aucune adresse lisible), sans rien avoir mis en file pour ce départ."""
+        faits = {e["detail"]["depart"] for e in etat.evenements(passe) if e["genre"] == "sitemap"}
+        for i, depart in enumerate(self.recette.depart):
+            if depart.sitemap is None or i in faits:
+                continue
+            alerte = self._lire_depart_sitemap(etat, passe, i, depart)
+            if alerte is not None:
+                return alerte
+        return None
+
+    def _lire_depart_sitemap(self, etat: Etat, passe: int, rang: int, depart: Depart) -> Alerte | None:
+        origine = _origine(_adresse_du_depart(depart))
+        if depart.sitemap == SITEMAP_ROBOTS:
+            sitemaps = list(sitemaps_annonces(self._texte_robots(origine), f"{origine}/robots.txt"))
+            cible = f"{origine}/robots.txt"
+        else:
+            sitemaps = [str(depart.sitemap)]
+            cible = sitemaps[0]
+        self._alerte_sitemap = None
+        requetes_avant = self._requetes_sitemap
+        entrees, fichiers, hors_hotes, invalides = [], [], 0, 0
+        for adresse in sitemaps:
+            restant = depart.fichiers_max - len(fichiers)
+            if restant <= 0:
+                break
+            lu = lire_sitemap(
+                adresse,
+                self._lire_fichier_sitemap,
+                self._hotes,
+                fichiers_max=restant,
+                arret=lambda: self._alerte_sitemap is not None,
+            )
+            entrees += lu.entrees
+            fichiers += lu.fichiers
+            hors_hotes += lu.hors_hotes
+            invalides += lu.invalides
+        motifs = [f"{f.adresse} : {f.motif}" for f in fichiers if f.motif]
+        for motif in motifs:
+            self._ecran(f"Sitemap : {motif}")
+        if self._alerte_sitemap is not None:
+            return self._alerte_sitemap
+        if not entrees and (motifs or not sitemaps):
+            raison = "; ".join(motifs) or "robots.txt n'annonce aucun sitemap"
+            return Alerte("sitemap", f"aucune adresse lue depuis le sitemap ({raison})", cible)
+        filtre = re.compile(depart.filtre) if depart.filtre else None  # regex-recette
+        gardees, ecartees = filtrer(entrees, filtre)
+        exclues_sans = 0
+        if depart.type in self._sans:
+            exclues_sans, gardees = len(gardees), []
+        empilement = etat.empiler(
+            passe,
+            [(e.adresse, depart.type) for e in gardees],
+            self._ignores,
+            self._plafonds,
+            lastmods={e.adresse: e.lastmod for e in gardees if e.lastmod},
+            depuis_lastmod=depart.depuis_lastmod,
+        )
+        detail = {
+            "depart": rang,
+            "sitemap": cible,
+            "fichiers": [asdict(f) for f in fichiers],
+            "requetes": self._requetes_sitemap - requetes_avant,
+            "adresses_lues": len(entrees),
+            "avec_lastmod": sum(1 for e in entrees if e.lastmod),
+            "ecartees_par_filtre": ecartees,
+            "ecartees_par_sans": exclues_sans,
+            "hors_hotes": hors_hotes,
+            "invalides": invalides,
+            "mises_en_file": empilement.neufs,
+            "deja_vues": empilement.deja_vus,
+            "exclues_par_plafond": empilement.exclus,
+            "depuis_lastmod": depart.depuis_lastmod,
+        }
+        self._evenement(etat, passe, "sitemap", detail)
+        self._ecran(
+            f"Sitemap {cible} : {len(fichiers)} fichier(s), {len(entrees)} adresse(s) dont {detail['avec_lastmod']} "
+            f"avec lastmod, {ecartees} écartée(s) par le filtre, {hors_hotes} d'un autre hôte, "
+            f"{empilement.neufs} mise(s) en file"
+        )
+        return None
+
+    def _texte_robots(self, origine: str) -> str:
+        """Le texte du robots.txt de l'origine (lignes `Sitemap:`), lu même avec `--ignorer-robots`."""
+        if not self.options.ignorer_robots:
+            self._robots_de(origine)
+            return self._robots_texte.get(origine, "")
+        try:
+            reponse = self._lire_une(f"{origine}/robots.txt")
+        except DestinationRefusee:
+            raise
+        except Exception:  # noqa: BLE001 — pas de robots.txt lisible : aucun sitemap annoncé
+            return ""
+        return reponse.html if reponse.statut is not None and 200 <= reponse.statut < 300 else ""
+
+    def _lire_fichier_sitemap(self, adresse: str) -> Lecture:
+        """Un fichier de sitemap, par le chemin d'une page : hôte de la recette, `robots.txt`, rythme et débit,
+        redirections contrôlées une à une. Ce n'est pas une page de récolte (ni comptée dans `pages_max`, ni notée dans
+        l'état). Un statut d'alerte ou un défi arrête la passe (`_alerte_sitemap`) ; toute autre panne est un motif."""
+        if _hote(adresse) not in self._hotes:
+            return Lecture(None, motif="hôte hors de la recette")
+        crawl_delay = None
+        if not self.options.ignorer_robots:
+            robots = self._robots_de(adresse)
+            if not robots.permis(_chemin_et_requete(adresse)):
+                return Lecture(None, motif="interdit par robots.txt")
+            crawl_delay = robots.crawl_delay
+        self._cadence.attendre(crawl_delay, hote=_hote(adresse))
+        self._requetes_sitemap += 1
+        try:
+            reponse = self._lire(adresse, OCTETS_MAX + 1)
+        except DestinationRefusee as erreur:
+            return Lecture(None, motif=f"hors périmètre : {erreur}")
+        except _SautRefuse as refus:
+            if refus.alerte is None:
+                return Lecture(None, motif="redirection interdite par robots.txt")
+            self._alerte_sitemap = refus.alerte
+            return Lecture(None, motif=refus.alerte.detail)
+        except (IdentiteRefusee, RefusParcours):
+            raise
+        except Exception as erreur:  # noqa: BLE001 — panne réseau qui dure : ce fichier n'est pas lu, la passe continue
+            return Lecture(None, motif=f"lecture impossible ({type(erreur).__name__})")
+        self._noter_montees()
+        corps = reponse.corps if reponse.corps is not None else reponse.html.encode("utf-8")
+        if reponse.statut in STATUTS_ALERTE:
+            self._alerte_sitemap = Alerte("statut", f"statut {reponse.statut}", adresse, reponse.statut)
+        elif not corps.startswith(b"\x1f\x8b"):
+            defi = detecter_defi(corps[:200_000].decode("utf-8", "replace"), reponse.entetes)
+            if defi is not None:
+                self._alerte_sitemap = Alerte("defi", f"page de défi ({defi})", adresse, reponse.statut)
+        return Lecture(reponse.statut, corps, tronque=reponse.tronque)
 
     # ── Boucle ──────────────────────────────────────────────────────────
     def _executer(self, etat: Etat, passe: int, reprise: bool) -> Bilan:
         self._preparer(etat, passe, reprise)
         self._annoncer(etat, passe, reprise)
-        statut, arret = self._boucle_gardee()
+        try:
+            alerte = self._empiler_sitemaps(etat, passe)
+        except KeyboardInterrupt:  # rien n'est perdu : les départs déjà lus sont notés, les autres se relisent
+            self._ecran("INTERROMPU : état gardé, la passe peut être reprise.")
+            statut, arret = "interrompue", None
+        else:
+            if alerte is not None:
+                statut, arret = "arretee", self._arret(alerte)
+            else:
+                statut, arret = self._boucle_gardee()
         etat.terminer_passe(passe, statut, arret, self._horodatage())
         if arret:
             self._evenement(etat, passe, "arret", arret)
@@ -930,7 +1115,7 @@ class Parcours:
         if self.options.ignorer_robots:
             agent = recette.robots.agent
             for depart in recette.depart:
-                self._robots_resume[_origine(depart.url)] = {
+                self._robots_resume[_origine(_adresse_du_depart(depart))] = {
                     "respecte": False,
                     "agent": agent,
                     "ignore_par": "--ignorer-robots",
@@ -938,7 +1123,7 @@ class Parcours:
             self._ecran("ATTENTION : robots.txt IGNORÉ (--ignorer-robots), écrit dans resume.json.")
         else:
             for depart in recette.depart:
-                self._robots_de(depart.url)
+                self._robots_de(_adresse_du_depart(depart))
             for resume in self._robots_resume.values():
                 regles = {
                     "absent": "aucune règle (tout est permis)",
@@ -1326,7 +1511,11 @@ class Parcours:
         if _hote(page.adresse) not in self._hotes:  # défense en profondeur : jamais d'hôte hors recette
             etat.terminer_page(page, etat="interdite", decision="hors_hotes", quand=quand())
             return None, 0
-        if self._incrementale and not self._a_revisiter(page):
+        changement = self._changement_lastmod(page) if self._incrementale else None
+        if changement is False:  # son sitemap donne la même date de modification qu'à sa dernière lecture
+            etat.terminer_page(page, etat="evitee", decision="inchangee", quand=quand())
+            return None, 0
+        if self._incrementale and changement is None and not self._a_revisiter(page):
             etat.terminer_page(page, etat="evitee", decision="deja_lue", quand=quand())
             return None, 0
         if not self.options.ignorer_robots:
@@ -1538,6 +1727,16 @@ class Parcours:
         nom = f"{verdict.motif}" + (f" [{verdict.fournisseur}]" if verdict.fournisseur else "")
         detail = f"{nom} : dernier cran de l'escalade ({dernier}), rien de plus à tenter"
         return Alerte("defi" if verdict.etat == "defi" else "blocage", detail, page.adresse, reponse.statut)
+
+    def _changement_lastmod(self, page: Page) -> bool | None:
+        """Ce que dit la date de modification du sitemap (départ `depuis_lastmod`, adresse déjà lue) :
+        `True` elle a changé (ou n'existait pas à la dernière lecture) : relire, même si `revisiter` dirait non ;
+        `False` elle n'a pas changé : ne pas relire, même si `revisiter` dirait oui ;
+        `None` rien à comparer : la règle `revisiter` décide."""
+        if not page.depuis_lastmod or not page.lastmod:
+            return None
+        lue, avant = self._etat.lastmod_de_la_derniere_lecture(page.canon, self._base, self._passe)
+        return None if not lue else avant != page.lastmod
 
     def _a_revisiter(self, page: Page) -> bool:
         """Vrai si la page doit être demandée dans cette passe : jamais lue (réussie) avant, ou `revisiter` de son
@@ -1848,11 +2047,12 @@ class Parcours:
         )
         return "ok"
 
-    def _lire(self, adresse: str) -> Reponse:
-        """Lit une page. Les redirections sont suivies une à une, chacune contrôlée AVANT d'être demandée."""
+    def _lire(self, adresse: str, borne: int | None = None) -> Reponse:
+        """Lit une page. Les redirections sont suivies une à une, chacune contrôlée AVANT d'être demandée. `borne` :
+        lire le corps en octets bruts, jamais au-delà (fichier de sitemap : `Moteur.lire_borne`)."""
         courante = adresse
         for saut in range(REDIRECTIONS_MAX + 1):
-            reponse = self._lire_une(courante)
+            reponse = self._lire_une(courante, borne)
             if reponse.statut not in REDIRECTIONS or not reponse.location:
                 # Un navigateur suit lui-même les redirections : son adresse finale est la vraie. Si elle sort des hôtes
                 # de la recette, c'est une redirection vers un autre hôte, même avec un statut 200.
@@ -1897,14 +2097,14 @@ class Parcours:
             and not getattr(self.moteur, "reessaie_les_limites", False)
         )
 
-    def _lire_une(self, adresse: str) -> Reponse:
+    def _lire_une(self, adresse: str, borne: int | None = None) -> Reponse:
         """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504, et 2 sur un 429
         ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
         essai = limites = 0
         hote = _hote(adresse)
         while True:
             try:
-                reponse = self.moteur.lire(adresse)
+                reponse = self.moteur.lire(adresse) if borne is None else self.moteur.lire_borne(adresse, borne)
             except (DestinationRefusee, IdentiteRefusee, RefusParcours):
                 raise  # un refus (adresse, identité, moteur absent) n'est pas une panne réseau : on ne le rejoue pas
             except Exception:
@@ -1977,7 +2177,8 @@ class Parcours:
         incr = resume["incrementale"]
         if incr["active"]:
             self._ecran(
-                f"Incrémental : {incr['pages_relues']} page(s) relue(s), {incr['pages_evitees']} évitée(s), "
+                f"Incrémental : {incr['pages_relues']} page(s) relue(s), {incr['pages_evitees']} évitée(s) "
+                f"dont {incr['pages_inchangees']} inchangée(s) (lastmod), "
                 f"{incr['pages_nouvelles']} page(s) neuve(s) · {incr['nouveautes']} nouveauté(s), "
                 f"{incr['modifies']} modifié(s)"
             )
@@ -2050,6 +2251,9 @@ class Parcours:
                 "pages": self._relectures,
                 "attente_s": round(self._pause_totale, 1),
             }
+        sitemaps = [e["detail"] for e in etat.evenements(passe) if e["genre"] == "sitemap"]
+        if sitemaps:  # départs par sitemap : fichiers lus, adresses trouvées, écartées, mises en file
+            resume["sitemaps"] = {"requetes": sum(d["requetes"] for d in sitemaps), "departs": sitemaps}
         if len(origines) > 1:
             resume["robots_origines"] = origines
         if (ligne["options"] or {}).get("partagee"):  # récolte partagée : chaque identité, son état et ses pages
@@ -2076,6 +2280,7 @@ class Parcours:
             "active": self._incrementale,
             "pages_relues": relues,
             "pages_evitees": etat.compteurs(passe)["evitees"],
+            "pages_inchangees": etat.compteurs(passe)["inchangees"],
             "pages_nouvelles": lues - relues,
             "nouveautes": sum(1 for n in nouveautes if n["_changement"] == "nouveau"),
             "modifies": sum(1 for n in nouveautes if n["_changement"] == "modifie"),

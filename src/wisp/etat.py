@@ -57,6 +57,8 @@ class Page:
     adresse: str  # celle qu'on demande : la première forme rencontrée
     type: str
     canon: str
+    lastmod: str | None = None  # la date de modification que le sitemap donnait pour cette adresse
+    depuis_lastmod: bool = False  # vrai : inchangée depuis la dernière lecture, cette adresse n'est pas relue
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,7 @@ CREATE TABLE IF NOT EXISTS pages (
     enregistrements INTEGER NOT NULL DEFAULT 0, liens_neufs INTEGER NOT NULL DEFAULT 0,
     liens_hors_site INTEGER NOT NULL DEFAULT 0, liens_exclus INTEGER NOT NULL DEFAULT 0,
     relocalisations INTEGER NOT NULL DEFAULT 0,
+    lastmod TEXT, depuis_lastmod INTEGER NOT NULL DEFAULT 0,
     UNIQUE (passe, canon)
 );
 CREATE INDEX IF NOT EXISTS pages_file ON pages (passe, etat, seq);
@@ -178,6 +181,13 @@ class Etat:
                 colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(pages)")}  # un autre a pu le faire
                 if "identite" not in colonnes:
                     self._cx.execute("ALTER TABLE pages ADD COLUMN identite TEXT")
+        for colonne, definition in (("lastmod", "TEXT"), ("depuis_lastmod", "INTEGER NOT NULL DEFAULT 0")):
+            colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(pages)")}
+            if colonne not in colonnes:  # écrite avant le départ par sitemap : aucune date de modification connue
+                with self.transaction():
+                    colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(pages)")}
+                    if colonne not in colonnes:
+                        self._cx.execute(f"ALTER TABLE pages ADD COLUMN {colonne} {definition}")
         colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(enregistrements)")}
         if "source" not in colonnes:  # écrite avant `_source` : ces enregistrements ont été lus dans le DOM
             with self.transaction():
@@ -284,11 +294,15 @@ class Etat:
         liens: Sequence[tuple[str, str]],
         ignores: Iterable[str] = (),
         plafonds: Mapping[str, int] | None = None,
+        lastmods: Mapping[str, str | None] | None = None,
+        depuis_lastmod: bool = False,
     ) -> Empilement:
         """Met en file les liens neufs (adresse, type), dans l'ordre : le premier sortira en premier.
 
         Un lien dont l'adresse canonique existe déjà dans la passe garde sa place. `plafonds` : nombre maximal
-        de pages d'un type dans la passe ; au-delà, le lien est exclu.
+        de pages d'un type dans la passe ; au-delà, le lien est exclu. `lastmods` : adresse -> date de modification
+        donnée par un sitemap, gardée avec la page ; `depuis_lastmod` : ces pages ne sont pas relues si leur date n'a
+        pas changé (`lastmod_de_la_derniere_lecture`).
         """
         ignores = list(ignores)
         neufs: list[tuple[str, str, str]] = []
@@ -316,15 +330,25 @@ class Etat:
             seq = self._cx.execute("SELECT COALESCE(MAX(seq), 0) FROM pages WHERE passe = ?", (passe,)).fetchone()[0]
             for adresse, type_page, canon in reversed(neufs):  # le premier lien reçoit le plus grand rang
                 seq += 1
+                lastmod = lastmods.get(adresse) if lastmods else None
                 self._cx.execute(
-                    "INSERT INTO pages (passe, adresse, canon, type, etat, seq) VALUES (?, ?, ?, ?, 'a_faire', ?)",
-                    (passe, adresse, canon, type_page, seq),
+                    "INSERT INTO pages (passe, adresse, canon, type, etat, seq, lastmod, depuis_lastmod)"
+                    " VALUES (?, ?, ?, ?, 'a_faire', ?, ?, ?)",
+                    (passe, adresse, canon, type_page, seq, lastmod, int(bool(depuis_lastmod and lastmods))),
                 )
         return Empilement(len(neufs), deja_vus, exclus)
 
     @staticmethod
     def _page(ligne: sqlite3.Row) -> Page:
-        return Page(ligne["id"], ligne["passe"], ligne["adresse"], ligne["type"], ligne["canon"])
+        return Page(
+            ligne["id"],
+            ligne["passe"],
+            ligne["adresse"],
+            ligne["type"],
+            ligne["canon"],
+            ligne["lastmod"],
+            bool(ligne["depuis_lastmod"]),
+        )
 
     def prochaine(self, passe: int, identite: str | None = None) -> Page | None:
         """Dépile la page suivante (profondeur d'abord) et la marque « en cours ». `identite` : le porteur, noté dans la
@@ -631,6 +655,7 @@ class Etat:
             "liens_exclus": somme[1],
             "relocalisations": somme[2],
             "evitees": par_etat.get("evitee", 0),
+            "inchangees": par_decision.get("inchangee", 0),
             "a_faire": par_etat.get("a_faire", 0),
             "en_cours": par_etat.get("en_cours", 0),
             "lues": par_etat.get("faite", 0) + par_etat.get("echec", 0),
@@ -654,6 +679,16 @@ class Etat:
             " AND etat = 'faite' AND decision = 'ok'",
             (canon, base, avant),
         ).fetchone()[0]
+
+    def lastmod_de_la_derniere_lecture(self, canon: str, base: int, avant: int) -> tuple[bool, str | None]:
+        """(lue, date) : l'adresse a-t-elle été lue avec succès dans les passes `base` à `avant - 1`, et la date de
+        modification (sitemap) qu'elle avait à sa dernière lecture (`None` : sans date)."""
+        ligne = self._cx.execute(
+            "SELECT lastmod FROM pages WHERE canon = ? AND passe >= ? AND passe < ? AND etat = 'faite'"
+            " AND decision = 'ok' ORDER BY passe DESC, rang_lecture DESC LIMIT 1",
+            (canon, base, avant),
+        ).fetchone()
+        return (False, None) if ligne is None else (True, ligne["lastmod"])
 
     def pages_relues(self, passe: int, base: int) -> int:
         """Pages lues dans cette passe qui l'avaient déjà été (réussies) dans une passe de `base` à `passe - 1`."""
