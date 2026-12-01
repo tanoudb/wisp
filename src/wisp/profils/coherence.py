@@ -106,9 +106,10 @@ def valider(profil: ProfilNavigateur) -> list[Anomalie]:
     if profil.os == "linux" and "linux" not in ua:
         anomalies.append(Anomalie("ua_sans_linux", "UA Linux sans 'Linux'", "erreur"))
 
-    # Chrome version dans l'UA
-    if f"chrome/{profil.chrome_full}" not in ua:
-        anomalies.append(Anomalie("ua_version_chrome", f"UA ne contient pas Chrome/{profil.chrome_full}", "erreur"))
+    # Chrome version dans l'UA : réduite à <major>.0.0.0 (comme un vrai Chrome) ; le build complet reste dans UA-CH.
+    version_ua = f"{profil.chrome_major}.0.0.0"
+    if f"chrome/{version_ua}" not in ua:
+        anomalies.append(Anomalie("ua_version_chrome", f"UA ne contient pas Chrome/{version_ua}", "erreur"))
 
     # Fonts de base de l'OS
     fonts_base = FONTS_PAR_OS.get(profil.os, [])[:5]

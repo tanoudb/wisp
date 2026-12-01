@@ -10,6 +10,10 @@
   if (!P) return;
   const natif = window.__WISP_NATIF__ || (fn => fn);
 
+  // Langues comme sur le thread principal (navigateur.js) : [locale, base] gelées.
+  const _langPrim = (P.locale || '').replace('_', '-');
+  const _langBase = _langPrim.split('-')[0];
+  const _langues = !_langPrim ? null : (_langPrim === _langBase ? [_langPrim] : [_langPrim, _langBase]);
 
   const PROLOGUE = `
 (function() {
@@ -17,7 +21,12 @@
   var _dm = ${P.device_memory || 'undefined'};
   var _pf = ${JSON.stringify(P.platform || '')};
   var _pn = ${JSON.stringify(P.platform_name || '')};
+  var _langues = ${JSON.stringify(_langues)};
+  var _brands = ${JSON.stringify(P.ua_brands || null)};
+  var _fvl = ${JSON.stringify(P.ua_full_version_list || null)};
+  var _pv = ${JSON.stringify(P.ua_platform_version || '')};
   var NP = Object.getPrototypeOf(navigator);
+  var _copie = function(liste) { return liste.map(function(b) { return {brand: b.brand, version: b.version}; }); };
   if (_hc !== undefined) {
     Object.defineProperty(NP, 'hardwareConcurrency', {
       get: function() { return _hc; }, configurable: true, enumerable: true,
@@ -35,24 +44,52 @@
       get: function() { return _pf; }, configurable: true,
     });
   }
-  if (_pn) {
-    try {
-      var ua = navigator.userAgentData;
-      if (ua) {
-        Object.defineProperty(navigator, 'userAgentData', {
-          get: function() {
-            return new Proxy(ua, {
-              get: function(t, p) {
-                if (p === 'platform') return _pn;
-                var v = Reflect.get(t, p);
-                return typeof v === 'function' ? v.bind(t) : v;
-              }
-            });
-          }, configurable: true,
+  // languages / language : sinon un Worker révèle la langue native (fuite hasInconsistentWorkerValues).
+  if (_langues) {
+    var _lf = Object.freeze(_langues.slice());
+    Object.defineProperty(NP, 'languages', { get: function() { return _lf; }, configurable: true, enumerable: true });
+    Object.defineProperty(NP, 'language', { get: function() { return _lf[0]; }, configurable: true, enumerable: true });
+  }
+  // userAgentData : aligner marques / plateforme / versions sur la page (patch direct du prototype, pas de Proxy).
+  try {
+    var uad = navigator.userAgentData;
+    if (uad) {
+      var UAP = Object.getPrototypeOf(uad);
+      if (_brands) {
+        Object.defineProperty(UAP, 'brands', {
+          get: function() { return _copie(_brands); }, configurable: true, enumerable: true,
         });
       }
-    } catch(e) {}
-  }
+      if (_pn) {
+        Object.defineProperty(UAP, 'platform', {
+          get: function() { return _pn; }, configurable: true, enumerable: true,
+        });
+      }
+      var _origGHEV = uad.getHighEntropyValues.bind(uad);
+      Object.defineProperty(UAP, 'getHighEntropyValues', {
+        value: function(hints) {
+          return _origGHEV(hints).then(function(r) {
+            if (_brands) r.brands = _copie(_brands);
+            if (_fvl) r.fullVersionList = _copie(_fvl);
+            if (_pn) r.platform = _pn;
+            if (_pv) r.platformVersion = _pv;
+            return r;
+          });
+        }, writable: true, configurable: true,
+      });
+      if (typeof uad.toJSON === 'function') {
+        var _origToJSON = uad.toJSON.bind(uad);
+        Object.defineProperty(UAP, 'toJSON', {
+          value: function() {
+            var j = _origToJSON();
+            if (_brands) j.brands = _copie(_brands);
+            if (_pn) j.platform = _pn;
+            return j;
+          }, writable: true, configurable: true,
+        });
+      }
+    }
+  } catch(e) {}
 })();
 `;
 

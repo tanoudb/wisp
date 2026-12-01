@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from ..profils.generateur import ProfilNavigateur
+from .entetes import marques
 
 SCRIPTS_DIR = Path(__file__).parent
 
@@ -38,6 +39,11 @@ def script_profil(profil: ProfilNavigateur) -> str:
         "screen_height": profil.screen_height,
         "device_pixel_ratio": profil.device_pixel_ratio,
         "locale": profil.locale,
+        # UA client hints : de quoi aligner `navigator.userAgentData` dans les workers sur la page
+        # (sinon un SharedWorker révèle le vrai Chromium et platformVersion).
+        "ua_brands": marques(profil.sec_ch_ua),
+        "ua_full_version_list": marques(profil.sec_ch_ua, profil.chrome_full),
+        "ua_platform_version": profil.os_version,
     }
     return f"window.__WISP_PROFIL__ = {json.dumps(donnees)};"
 

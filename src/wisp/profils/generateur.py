@@ -34,7 +34,7 @@ MACHINES: list[ProfilMachine] = [
     # ── macOS ─────────────────────────────────────────────────────────
     ProfilMachine(
         "macos",
-        ["14_4_1", "14_6", "15_0", "15_1"],
+        ["14.4.1", "14.6.0", "15.0.0", "15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)",
         8,
@@ -43,7 +43,7 @@ MACHINES: list[ProfilMachine] = [
     ),
     ProfilMachine(
         "macos",
-        ["14_4_1", "14_6", "15_0", "15_1"],
+        ["14.4.1", "14.6.0", "15.0.0", "15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)",
         10,
@@ -52,7 +52,7 @@ MACHINES: list[ProfilMachine] = [
     ),
     ProfilMachine(
         "macos",
-        ["14_6", "15_0", "15_1"],
+        ["14.6.0", "15.0.0", "15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
         8,
@@ -61,7 +61,7 @@ MACHINES: list[ProfilMachine] = [
     ),
     ProfilMachine(
         "macos",
-        ["14_6", "15_0", "15_1"],
+        ["14.6.0", "15.0.0", "15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)",
         12,
@@ -70,7 +70,7 @@ MACHINES: list[ProfilMachine] = [
     ),
     ProfilMachine(
         "macos",
-        ["14_6", "15_0", "15_1"],
+        ["14.6.0", "15.0.0", "15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)",
         8,
@@ -79,7 +79,7 @@ MACHINES: list[ProfilMachine] = [
     ),
     ProfilMachine(
         "macos",
-        ["15_0", "15_1"],
+        ["15.0.0", "15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)",
         12,
@@ -88,7 +88,7 @@ MACHINES: list[ProfilMachine] = [
     ),
     ProfilMachine(
         "macos",
-        ["15_0", "15_1"],
+        ["15.0.0", "15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
         10,
@@ -97,7 +97,7 @@ MACHINES: list[ProfilMachine] = [
     ),
     ProfilMachine(
         "macos",
-        ["15_1"],
+        ["15.1.0"],
         "Google Inc. (Apple)",
         "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
         18,
@@ -395,24 +395,35 @@ class ProfilNavigateur:
         if not self.sec_ch_ua_platform:
             self.sec_ch_ua_platform = self._plateforme_hints()
 
+    def version_ua(self) -> str:
+        """Version Chrome telle qu'un vrai Chrome l'écrit dans l'UA : réduite à `<major>.0.0.0` (réduction d'UA).
+        Le build complet (`chrome_full`) ne vit que dans `sec-ch-ua-full-version-list` / UA-CH."""
+        return f"{self.chrome_major}.0.0.0"
+
     def _construire_ua(self) -> str:
+        version = self.version_ua()
         if self.os == "macos":
+            # Vrai Chrome sur Mac : plateforme figée à `10_15_7` (réduction d'UA) quelle que soit la version réelle
+            # de macOS ; la vraie version passe par UA-CH `platformVersion` (`os_version`).
             return (
-                f"Mozilla/5.0 (Macintosh; Intel Mac OS X {self.os_version}) "
+                f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                 f"AppleWebKit/537.36 (KHTML, like Gecko) "
-                f"Chrome/{self.chrome_full} Safari/537.36"
+                f"Chrome/{version} Safari/537.36"
             )
         if self.os == "windows":
             return (
                 f"Mozilla/5.0 (Windows NT {self.os_version}; Win64; x64) "
                 f"AppleWebKit/537.36 (KHTML, like Gecko) "
-                f"Chrome/{self.chrome_full} Safari/537.36"
+                f"Chrome/{version} Safari/537.36"
             )
-        return (
-            f"Mozilla/5.0 (X11; Linux x86_64) "
-            f"AppleWebKit/537.36 (KHTML, like Gecko) "
-            f"Chrome/{self.chrome_full} Safari/537.36"
-        )
+        return f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version} Safari/537.36"
+
+    def reconcilier_chrome(self, chrome_major: str, chrome_full: str) -> None:
+        """Aligne la version Chrome annoncée (UA + client hints) sur le Chromium réellement lancé."""
+        self.chrome_major = chrome_major
+        self.chrome_full = chrome_full
+        self.user_agent = self._construire_ua()
+        self.sec_ch_ua = self._client_hints()
 
     def _plateforme(self) -> str:
         return {"macos": "MacIntel", "windows": "Win32", "linux": "Linux x86_64"}[self.os]
