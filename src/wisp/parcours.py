@@ -224,7 +224,7 @@ class MoteurDriver:
 
     @property
     def fenetre_visible(self) -> bool:
-        """Une personne peut-elle voir la page et agir dessus ? Faux pour un client HTTP ou un navigateur sans fenêtre."""
+        """Une personne peut-elle voir la page et agir dessus ? Faux pour un client HTTP ou sans fenêtre."""
         return False
 
     @property
@@ -1476,7 +1476,7 @@ class Parcours:
 
     @staticmethod
     def _page_sans_defi(reponse: Reponse) -> bool:
-        """La vraie page est-elle apparue ? En 2xx, sans défi reconnu par la sentinelle ni par le détecteur de blocage."""
+        """La vraie page est-elle apparue ? En 2xx, sans défi reconnu (sentinelle ou détecteur de blocage)."""
         return (
             _page_ordinaire(reponse)
             and juger(reponse.statut, reponse.entetes, reponse.html, integrite=False).etat != "defi"
