@@ -214,25 +214,48 @@ def _normaliser(source: str) -> str:
     return "".join(sortie)
 
 
-def _decouper(texte: str, debut: int) -> int:
+class _Budget:
+    """Les caractères que tous les `_decouper` d'une même lecture ont le droit de balayer : sans lui, 200 affectations
+    jamais fermées feraient balayer 200 fois la page."""
+
+    def __init__(self, caracteres: int) -> None:
+        self.reste = caracteres
+
+    @property
+    def epuise(self) -> bool:
+        return self.reste <= 0
+
+
+MOTIF_BUDGET = "budget de lecture épuisé (page trop dense en affectations jamais fermées)"
+
+
+def _decouper(texte: str, debut: int, budget: _Budget | None = None) -> int:
     """Position de la fin (exclue) du tableau ou de l'objet qui commence à `debut`, crochets et accolades équilibrés,
-    chaînes respectées. `_Ecarte` si non fermé, mal apparié, trop profond, ou s'il contient un gabarit."""
+    chaînes respectées. `_Ecarte` si non fermé, mal apparié, trop profond, s'il contient un gabarit, ou si le
+    `budget` commun est épuisé (les caractères balayés, même en vain, lui sont retirés)."""
     pile: list[str] = []
     fermant = {"[": "]", "{": "}"}
-    for trouve in _RE_BALAYAGE.finditer(texte, debut):
-        jeton = trouve.group()
-        if jeton in fermant:
-            pile.append(fermant[jeton])
-            if len(pile) > PROFONDEUR_MAX:
-                raise _Ecarte(f"imbrication au-delà de {PROFONDEUR_MAX} niveaux")
-        elif jeton in ("]", "}"):
-            if not pile or pile.pop() != jeton:
-                raise _Ecarte("crochets ou accolades mal appariés")
-            if not pile:
-                return trouve.end()
-        elif jeton in ("'", '"', "`"):
-            raise _Ecarte("gabarit entre accents graves" if jeton == "`" else "chaîne non terminée")
-    raise _Ecarte("bloc jamais fermé")
+    limite = len(texte) if budget is None else min(len(texte), debut + max(budget.reste, 0))
+    position = debut
+    try:
+        for trouve in _RE_BALAYAGE.finditer(texte, debut, limite):
+            position = trouve.end()
+            jeton = trouve.group()
+            if jeton in fermant:
+                pile.append(fermant[jeton])
+                if len(pile) > PROFONDEUR_MAX:
+                    raise _Ecarte(f"imbrication au-delà de {PROFONDEUR_MAX} niveaux")
+            elif jeton in ("]", "}"):
+                if not pile or pile.pop() != jeton:
+                    raise _Ecarte("crochets ou accolades mal appariés")
+                if not pile:
+                    return trouve.end()
+            elif jeton in ("'", '"', "`"):
+                raise _Ecarte("gabarit entre accents graves" if jeton == "`" else "chaîne non terminée")
+        raise _Ecarte("bloc jamais fermé" if limite >= len(texte) else MOTIF_BUDGET)
+    finally:
+        if budget is not None:
+            budget.reste -= position - debut
 
 
 def _decoder(texte: str) -> Any:
@@ -248,7 +271,7 @@ def _decoder(texte: str) -> Any:
             raise _Ecarte(f"ni JSON ni littéral JavaScript simple ({str(premiere)[:80]})") from premiere
 
 
-def _affectation(corps: str, motif: re.Pattern[str]) -> tuple[list[Any], list[str]]:
+def _affectation(corps: str, motif: re.Pattern[str], budget: _Budget) -> tuple[list[Any], list[str]]:
     """La première valeur décodable des affectations de `motif` dans le corps d'un script (liste vide si aucune),
     et les motifs des affectations essayées avant elle sans se lire."""
     valeurs: list[Any] = []
@@ -257,6 +280,9 @@ def _affectation(corps: str, motif: re.Pattern[str]) -> tuple[list[Any], list[st
         if tentative >= TENTATIVES_MAX:
             refus.append(f"plus de {TENTATIVES_MAX} affectations essayées")
             break
+        if budget.epuise:
+            refus.append(MOTIF_BUDGET)
+            break
         debut = trouve.end()
         while debut < len(corps) and corps[debut].isspace():
             debut += 1
@@ -264,7 +290,7 @@ def _affectation(corps: str, motif: re.Pattern[str]) -> tuple[list[Any], list[st
             refus.append("la valeur n'est ni un tableau ni un objet")
             continue
         try:
-            valeurs.append(_decoder(corps[debut : _decouper(corps, debut)]))
+            valeurs.append(_decoder(corps[debut : _decouper(corps, debut, budget)]))
             break
         except _Ecarte as erreur:
             refus.append(str(erreur))
@@ -317,6 +343,7 @@ def lire_bloc(html: str, bloc: str) -> Lecture:
     valider_bloc(bloc)
     coupee = len(html) > TAILLE_MAX
     scripts = _scripts(html[:TAILLE_MAX])
+    budget = _Budget(min(len(html), TAILLE_MAX))
     ecartes: list[str] = []
     trouve, valeur = False, None
 
@@ -349,7 +376,7 @@ def lire_bloc(html: str, bloc: str) -> Lecture:
             genre = _RE_TYPE.search(attributs)
             if genre is not None and "json" in genre.group(1).lower():
                 continue  # un bloc de données, pas du code
-            valeurs, refus = _affectation(corps, motif)
+            valeurs, refus = _affectation(corps, motif, budget)
             ecartes += [f"{bloc} : {m}" for m in refus]
             if valeurs:
                 valeur, trouve = valeurs[0], True
@@ -417,6 +444,7 @@ def inventaire(html: str) -> Inventaire:
     leur motif. Pur : aucune requête, aucun JavaScript exécuté. Seules les affectations d'un tableau ou d'un objet
     sont des candidates (un `var x = 3` n'est pas un bloc de données)."""
     scripts = _scripts(html[:TAILLE_MAX])
+    budget = _Budget(min(len(html), TAILLE_MAX))
     blocs: list[BlocTrouve] = []
     ecartes: list[str] = []
     lds: list[Any] = []
@@ -453,6 +481,10 @@ def inventaire(html: str) -> Inventaire:
         for trouve in _RE_AFFECTATION.finditer(corps):
             if candidats >= CANDIDATS_MAX:
                 break
+            if budget.epuise:
+                if MOTIF_BUDGET not in ecartes:
+                    ecartes.append(MOTIF_BUDGET)
+                break
             debut = trouve.end()
             while debut < len(corps) and corps[debut].isspace():
                 debut += 1
@@ -464,10 +496,10 @@ def inventaire(html: str) -> Inventaire:
             if designation in deja:
                 continue
             try:
-                fin = _decouper(corps, debut)
+                fin = _decouper(corps, debut, budget)
                 valeur = _decoder(corps[debut:fin])
             except _Ecarte as erreur:
-                ecartes.append(f"{designation} : {erreur}")
+                ecartes.append(MOTIF_BUDGET if str(erreur) == MOTIF_BUDGET else f"{designation} : {erreur}")
                 continue
             deja.add(designation)
             forme, cles = _forme(valeur)
