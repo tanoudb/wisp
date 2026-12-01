@@ -4,11 +4,15 @@ propre. Faux moteurs, aucun réseau, aucun navigateur."""
 
 from __future__ import annotations
 
+import json
 import random
+from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from wisp.blocage import juger
 from wisp.escalade import MoteurAuto, moteur_auto_de
 from wisp.moteur import DriverWisp
 from wisp.navigateur import MoteurNavigateur, options_navigateur
@@ -16,6 +20,7 @@ from wisp.parcours import Options, Parcours, Reponse
 from wisp.recettes import RecetteInvalide, lire_texte
 from wisp.reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, ReglageDefis, defis_effectifs
 from wisp.reglages import Reglages
+from wisp.sentinelle import detecter_defi
 
 TEXTE = """
 recette: 1
@@ -44,8 +49,9 @@ class MoteurDefi:
 
     nom = "factice"
 
-    def __init__(self, apres, *, visible=True, statut=200):
+    def __init__(self, apres, *, visible=True, statut=200, html=DEFI, entetes=None):
         self.apres, self.visible, self.statut = list(apres), visible, statut
+        self.html, self.entetes = html, entetes or {}
         self.clics = 0
         self.relectures = 0
         self.lectures: list[str] = []
@@ -64,7 +70,7 @@ class MoteurDefi:
         self.lectures.append(adresse)
         if adresse.endswith("/robots.txt"):
             return Reponse(404, adresse, "", 1.0)
-        return Reponse(self.statut, adresse, DEFI, 5.0)
+        return Reponse(self.statut, adresse, self.html, 5.0, None, dict(self.entetes))
 
     def relire(self):
         self.relectures += 1
@@ -147,6 +153,29 @@ def test_option_vraie_le_pilote_traite_les_defis_option_fausse_il_n_y_touche_pas
     assert journal == []
 
 
+class _PageDouble:
+    url = "http://127.0.0.1:1/x"
+
+    def eval_on_selector(self, selecteur, script):
+        return True
+
+    @contextmanager
+    def expect_navigation(self, wait_until="load"):
+        yield
+
+    def click(self, selecteur):
+        pass
+
+
+def test_option_vraie_ou_fausse_un_clic_vers_une_page_protegee_ne_resout_un_defi_que_si_elle_est_vraie():
+    for valeur, attendu in ((True, ["defis"]), (False, [])):
+        journal: list[str] = []
+        m = _pilote_sans_navigateur(journal, {"resoudre_defis": valeur})
+        m._page = _PageDouble()
+        m.click("a.suite")
+        assert journal == attendu
+
+
 def test_option_fausse_sans_humain_un_defi_arrete_proprement_sans_rien_cliquer(tmp_path):
     moteur = MoteurDefi([BONNE])
     p, ecran, pauses = parcours(tmp_path, moteur, ReglageDefis(resoudre=False))
@@ -163,6 +192,43 @@ def test_un_defi_servi_en_403_est_aussi_un_defi_non_resolu(tmp_path):
     bilan = p.lancer()
     assert bilan.code == 3 and bilan.arret["signe"] == "defi"
     assert "défi non résolu (option désactivée)" in bilan.arret["detail"]
+
+
+CORPUS = Path(__file__).parent / "corpus_blocage"
+
+
+def _defi_de_fournisseur():
+    """Un défi AWS WAF servi en 202 : `blocage.juger` le reconnaît, la sentinelle (`detecter_defi`) non."""
+    manifeste = json.loads((CORPUS / "manifeste.json").read_text(encoding="utf-8"))
+    nom = "awswaf_challenge_202.html"
+    html = (CORPUS / nom).read_text(encoding="utf-8")
+    assert detecter_defi(html, manifeste[nom]["entetes"]) is None  # la sentinelle n'y voit rien
+    assert juger(202, manifeste[nom]["entetes"], html, integrite=False).etat == "defi"
+    return {"statut": 202, "html": html, "entetes": manifeste[nom]["entetes"]}
+
+
+def test_un_defi_que_seul_le_detecteur_de_blocage_reconnait_est_un_defi_non_resolu(tmp_path):
+    moteur = MoteurDefi([BONNE], **_defi_de_fournisseur())
+    p, _, pauses = parcours(tmp_path, moteur, ReglageDefis(resoudre=False))
+    bilan = p.lancer()
+    assert bilan.code == 3 and bilan.arret["signe"] == "defi"
+    assert "défi non résolu (option désactivée)" in bilan.arret["detail"] and "awswaf" in bilan.arret["detail"]
+    assert pauses == [] and bilan.resume["pages"]["faites"] == 0  # rien n'a été extrait de la page de défi
+
+
+def test_option_vraie_le_defi_du_detecteur_n_est_pas_juge_par_le_parcours(tmp_path):
+    moteur = MoteurDefi([BONNE], **_defi_de_fournisseur())
+    p, _, _ = parcours(tmp_path, moteur, ReglageDefis(resoudre=True))
+    bilan = p.lancer()
+    assert bilan.arret is None or "option désactivée" not in bilan.arret["detail"]  # comportement d'avant, inchangé
+
+
+def test_pause_humaine_sur_un_defi_que_seul_le_detecteur_de_blocage_reconnait(tmp_path):
+    defi = _defi_de_fournisseur()
+    moteur = MoteurDefi([defi["html"], BONNE], **defi)
+    p, _, pauses = parcours(tmp_path, moteur, ReglageDefis(resoudre=False, humain=True, attente_humain_s=60))
+    bilan = p.lancer()
+    assert bilan.code == 0 and len(pauses) == 1 and bilan.resume["pages"]["faites"] == 1
 
 
 def test_option_vraie_le_message_d_arret_ne_change_pas(tmp_path):

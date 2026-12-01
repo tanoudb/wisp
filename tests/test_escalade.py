@@ -1,8 +1,8 @@
 """Escalade automatique (moteur `auto`) : rapide → navigateur → navigateur avec identité, avec de faux moteurs.
 
 Aucun réseau, aucun navigateur. Le contrat : monter d'un cran sur `bloque`, `defi` ou `vide` (jamais sur `limite`),
-rester au cran atteint, nommer niveau et motif au compte rendu, ne jamais cliquer, s'arrêter proprement sur un défi au
-dernier cran.
+rester au cran atteint, nommer niveau et motif au compte rendu, suivre l'option des défis, s'arrêter proprement sur
+un défi au dernier cran.
 """
 
 from __future__ import annotations

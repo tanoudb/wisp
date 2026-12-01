@@ -1372,8 +1372,11 @@ class Parcours:
             ) or self._alerte_escalade(page, rep)
 
         alerte = juger_la_reponse(reponse)
-        if alerte is not None and not self.reglage_defis.resoudre and self._est_un_defi(reponse, alerte):
-            reponse, alerte = self._defi_non_resolu(page, reponse, alerte, juger_la_reponse)
+        if not self.reglage_defis.resoudre:
+            if alerte is None:  # un défi que la sentinelle ne reconnaît pas, mais le détecteur de blocage si
+                alerte = self._defi_du_detecteur(page, reponse)
+            if alerte is not None and self._est_un_defi(reponse, alerte):
+                reponse, alerte = self._defi_non_resolu(page, reponse, alerte, juger_la_reponse)
         if alerte is not None:
             etat.rendre(page)  # la page n'a pas été lue : elle reste à faire
             return alerte, 0
@@ -1409,6 +1412,19 @@ class Parcours:
         if detecter_defi(reponse.html, reponse.entetes) is not None:
             return True
         return juger(reponse.statut, reponse.entetes, reponse.html, integrite=False).etat == "defi"
+
+    def _defi_du_detecteur(self, page: Page, reponse: Reponse) -> Alerte | None:
+        """Option `resoudre_defis` fausse : une page servie sans alerte (2xx) que `blocage.juger` reconnaît comme un
+        défi (AWS WAF, widget de CAPTCHA seul sur la page…) est un défi, pas une page à extraire. Le contenu attendu du
+        type de page (`requis`) distingue le widget d'un formulaire d'une page de défi."""
+        requis = self.recette.pages[page.type].requis
+        verdict = juger(
+            reponse.statut, reponse.entetes, reponse.html, attendu=[requis] if requis else None, integrite=False
+        )
+        if verdict.etat != "defi":
+            return None
+        nature = verdict.fournisseur or verdict.motif
+        return Alerte("defi", f"page de défi ({nature})", page.adresse, reponse.statut)
 
     def _defi_non_resolu(
         self, page: Page, reponse: Reponse, alerte: Alerte, juger_la_reponse: Callable[[Reponse], Alerte | None]
