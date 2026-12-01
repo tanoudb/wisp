@@ -50,6 +50,7 @@ from .profils.generateur import ProfilNavigateur, generer_profil
 from .profils.stockage import charger_ou_creer
 from .proxy_identite import ProxyInvalide, RelaisProxy
 from .reglages import RACINE
+from .rythme import lire_retry_after
 from .sentinelle import MOTIF_NON_LU, RefusRessource, detecter_defi_ressource, motif_de_refus
 
 log = logging.getLogger(__name__)
@@ -776,10 +777,15 @@ class DriverWisp(Driver):
         """Sort-il par un proxy (verrou du mode strict ou `WISP_PROXY`) ? Même test qu'au lancement."""
         return self._proxy_navigateur(tuple(self.hotes_autorises) + HOTES_CHALLENGES) is not None
 
+    # Au-delà de cette attente demandée par `Retry-After`, le pilote ne dort pas dans la navigation (le navigateur reste
+    # ouvert, la session tourne) : il rend la réponse, c'est le parcours (sentinelle, débit par hôte) qui décide.
+    RETRY_AFTER_MAX_S = 60.0
+
     @staticmethod
-    def _backoff(essai: int) -> float:
-        """Attente exponentielle plafonnée, avec gigue (évite les rafales synchronisées)."""
-        return min(0.5 * (2**essai), 8.0) + random.uniform(0, 0.3)
+    def _backoff(essai: int, retry_after: float | None = None) -> float:
+        """Attente exponentielle plafonnée, avec gigue (évite les rafales synchronisées) ; un `Retry-After` du serveur
+        est obéi en entier s'il est plus long (`max`), la gigue ne fait qu'ajouter."""
+        return max(retry_after or 0.0, min(0.5 * (2**essai), 8.0)) + random.uniform(0, 0.3)
 
     def _naviguer_avec_essais(self, url: str, attente: str):
         """goto avec nouvelles tentatives sur échec transitoire (exception réseau, 429, 5xx)."""
@@ -796,8 +802,13 @@ class DriverWisp(Driver):
                 continue
             status = reponse.status if reponse is not None else None
             if status in self.STATUTS_TRANSITOIRES and essai + 1 < self._nb_essais:
+                en_tetes = getattr(reponse, "headers", None) or {}
+                brut = next((str(v) for k, v in en_tetes.items() if str(k).lower() == "retry-after"), None)
+                retry_after = lire_retry_after(brut)
+                if retry_after is not None and retry_after > self.RETRY_AFTER_MAX_S:
+                    return reponse
                 self.mesures.details["navigations_retentees"] += 1
-                time.sleep(self._backoff(essai))
+                time.sleep(self._backoff(essai, retry_after))
                 continue
             return reponse
         raise derniere_exc  # pragma: no cover

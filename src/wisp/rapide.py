@@ -10,12 +10,17 @@ est contrôlé par `verifier_url`, jamais suivi à l'aveugle (cf. piège D-07).
 
 from __future__ import annotations
 
-from urllib.parse import urljoin
+import time
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 from .analyseur import Analyseur
 from .extraction import Signatures
+from .parcours import Reponse
 from .perimetre import verifier_url
 from .reglages import charger
+from .rythme import STATUTS_LIMITE, DebitHote
 
 IMPERSONATE_DEFAUT = "chrome"
 REDIRECTIONS_MAX = 10
@@ -28,6 +33,9 @@ def recuperer(
     hotes: tuple[str, ...] | None = None,
     timeout: float = 30.0,
     verifier_tls: bool = True,
+    debit: DebitHote | None = None,
+    essais_limite: int = 2,
+    dormir: Callable[[float], None] = time.sleep,
 ) -> Analyseur:
     """Récupère `url` en HTTP furtif (TLS d'un vrai navigateur, sans JS) et rend un `Analyseur`.
 
@@ -38,17 +46,36 @@ def recuperer(
     `hotes` par défaut = le périmètre **configuré** (`WISP_HOTES_AUTORISES`), pour se durcir avec
     la config. `verifier_tls` est vrai par défaut (sécurisé) ; ne le passer à faux que pour un cert
     auto-signé connu, comme l'Arena locale.
+
+    `debit` (facultatif) : l'état de débit par hôte. Avant chaque requête on attend ce qu'il impose ; un 429 ou 503 est
+    noté et la requête est refaite, au plus `essais_limite` fois, après `max(Retry-After, base × 2^n)` — sauf si le
+    serveur demande une attente trop longue (`Penalite.trop_longue`) : la réponse est alors rendue telle quelle. Sans
+    `debit`, rien ne change.
     """
     if hotes is None:
         hotes = charger().hotes_autorises
     from curl_cffi import requests
 
-    finale, reponse = url, None
-    for _ in range(REDIRECTIONS_MAX + 1):
+    finale, reponse, reprises = url, None, 0
+    for _ in range(REDIRECTIONS_MAX + 1 + essais_limite):
         verifier_url(finale, hotes)
+        hote = urlsplit(finale).hostname or ""
+        if debit is not None:
+            debit.attendre(hote, dormir)
+        debut = time.perf_counter()
         reponse = requests.get(
             finale, impersonate=impersonate, timeout=timeout, verify=verifier_tls, allow_redirects=False
         )
+        if debit is not None:
+            penalite = debit.noter(hote, reponse.status_code, dict(reponse.headers), time.perf_counter() - debut)
+            if (
+                reponse.status_code in STATUTS_LIMITE
+                and penalite is not None
+                and not penalite.trop_longue
+                and reprises < essais_limite
+            ):
+                reprises += 1
+                continue  # l'attente de l'échéance se fait en tête de boucle
         cible = reponse.headers.get("location")
         if reponse.status_code in (301, 302, 303, 307, 308) and cible:
             finale = urljoin(finale, cible)
@@ -57,3 +84,58 @@ def recuperer(
     else:
         raise RuntimeError(f"trop de redirections ({finale})")
     return Analyseur(reponse.text, url=finale, signatures=signatures)
+
+
+class MoteurRapide:
+    """Le client HTTP rapide derrière l'interface `Moteur` du parcours : une requête par adresse, redirections NON
+    suivies (le parcours les suit une à une et contrôle chacune), cookies gardés d'une page à l'autre, périmètre vérifié
+    avant chaque requête. Ne reprend jamais seul sur 429 ou 503 : le parcours (`_lire_une`) possède cette reprise."""
+
+    nom = "rapide"
+    reessaie_les_limites = False
+
+    def __init__(
+        self,
+        hotes_autorises: tuple[str, ...],
+        hotes_recette: tuple[str, ...],
+        *,
+        impersonate: str = IMPERSONATE_DEFAUT,
+        timeout: float = 30.0,
+        verifier_tls: bool = True,
+    ) -> None:
+        self.hotes_autorises = tuple(hotes_autorises)
+        self.hotes_recette = tuple(hotes_recette)
+        self._impersonate, self._timeout, self._verifier_tls = impersonate, timeout, verifier_tls
+        self._session: Any = None
+        self.identite = None
+
+    def ouvrir(self) -> None:
+        from curl_cffi import requests
+
+        self._session = requests.Session(impersonate=self._impersonate)
+
+    def fermer(self) -> None:
+        if self._session is not None:
+            self._session.close()
+            self._session = None
+
+    def lire(self, adresse: str) -> Reponse:
+        verifier_url(adresse, self.hotes_autorises)
+        if self._session is None:
+            self.ouvrir()
+        debut = time.perf_counter()
+        reponse = self._session.get(adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False)
+        duree_ms = (time.perf_counter() - debut) * 1000
+        entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
+        return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
+
+    def relire(self) -> Reponse | None:
+        return None  # pas de JavaScript : la page ne change pas seule
+
+    def description(self) -> dict[str, Any]:
+        return {
+            "nom": self.nom,
+            "impersonate": self._impersonate,
+            "perimetre": list(self.hotes_autorises),
+            "hotes_recette": list(self.hotes_recette),
+        }
