@@ -98,6 +98,7 @@ class Champ(_Modele):
     colonne: str | int | None = None
     motif: str | None = None
     format: Literal["texte", "entier", "nombre", "duree_ms"] = "texte"
+    decimale: Literal["virgule", "point"] = "virgule"
     vide_si: list[str] = []
     tous: bool = False
     lien: bool = False
@@ -162,6 +163,8 @@ class Champ(_Modele):
             autres += ["tous"] if self.tous else []
             if autres:
                 raise ValueError(f"adaptatif ne lit que le texte d'un élément : pas {', '.join(autres)}")
+        if "decimale" in self.model_fields_set and self.format not in ("entier", "nombre"):
+            raise ValueError("decimale demande un format numérique (entier ou nombre)")
         if self.lien and self.attribut is None:
             raise ValueError("lien demande un attribut (href, src…) : c'est son adresse qu'on rend absolue")
         return self
@@ -635,35 +638,47 @@ def chemin_et_parametres(adresse: str, ignores: Iterable[str] = ()) -> str:
 
 
 _MILLIERS = " \u00a0\u202f"  # espace, espace insécable, espace fine insécable
-_UNITE = r"(?:\s*[^\d\s,.+\-][^\d]*)?"  # une unité ou un symbole après le nombre (« km », « € »), sans chiffre
-_RE_ENTIER = re.compile(rf"([+-]?)(\d+(?:[{_MILLIERS}]\d{{3}})*){_UNITE}")
-_RE_NOMBRE = re.compile(rf"([+-]?)(\d{{1,3}}(?:[{_MILLIERS}.]\d{{3}})+|\d+)(?:,(\d+))?{_UNITE}")
+_AVANT = r"(?:[^\d\s,.+\-]+\s*)?"  # un symbole ou des lettres avant le nombre (« £ », « EUR »)
+_APRES = r"(?:\s*[^\d\s,.+\-][^\d]*)?"  # une unité ou un symbole après le nombre (« km », « € »), sans chiffre
+_RE_ENTIER = {
+    "virgule": re.compile(rf"{_AVANT}([+-]?)(\d+(?:[{_MILLIERS}]\d{{3}})*){_APRES}"),
+    "point": re.compile(rf"{_AVANT}([+-]?)(\d+(?:[{_MILLIERS},]\d{{3}})*){_APRES}"),
+}
+_RE_NOMBRE = {
+    "virgule": re.compile(rf"{_AVANT}([+-]?)(\d{{1,3}}(?:[{_MILLIERS}.]\d{{3}})+|\d+)(?:,(\d+))?{_APRES}"),
+    "point": re.compile(rf"{_AVANT}([+-]?)(\d{{1,3}}(?:[{_MILLIERS},]\d{{3}})+|\d+)(?:\.(\d+))?{_APRES}"),
+}
+_SEPARATEURS = {"virgule": f"[{_MILLIERS}.]", "point": f"[{_MILLIERS},]"}
 
 
-def _entier(valeur: str) -> int | None:
+def _entier(valeur: str, decimale: str = "virgule") -> int | None:
     """« 401 500 € » → 401500. Un entier seulement : signe facultatif, chiffres, milliers par espace, unité après.
 
-    « 12,5 km », « 3-4 », « 1e3 », « 4 500,00 » ne sont pas des entiers : `None` (et une alerte de l'appelant).
+    Un symbole ou des lettres collés avant (« £12 », « EUR 12 ») ou après sont ignorés. Avec `decimale="point"`,
+    la virgule sépare aussi les milliers (« 1,200 » → 1200). « 12,5 km », « 3-4 », « 1e3 », « 4 500,00 » ne sont
+    pas des entiers : `None` (et une alerte de l'appelant).
     """
-    trouve = _RE_ENTIER.fullmatch(valeur)
+    trouve = _RE_ENTIER[decimale].fullmatch(valeur)
     if trouve is None:
         return None
     signe, chiffres = trouve.groups()
-    return int(signe + re.sub(f"[{_MILLIERS}]", "", chiffres))
+    return int(signe + re.sub(f"[{_MILLIERS},]", "", chiffres))
 
 
-def _nombre(valeur: str) -> float | None:
-    """« 142,6 km » → 142.6 ; « 1 234,5 » et « 1.234,5 » → 1234.5.
+def _nombre(valeur: str, decimale: str = "virgule") -> float | None:
+    """« 142,6 km » → 142.6 ; « 1 234,5 » et « 1.234,5 » → 1234.5 ; avec `point` : « £1,234.56 » → 1234.56.
 
-    Convention française : la virgule est le séparateur décimal ; espace ou point séparent des milliers (groupes
-    de 3 chiffres). Le point décimal (« 10.5 »), le mélange « 1,234.5 » et la notation « 1e3 » sont ambigus ou
+    Par défaut (`virgule`, convention française) la virgule est le séparateur décimal ; espace ou point séparent
+    des milliers (groupes de 3 chiffres). Avec `point`, c'est l'inverse : le point est la virgule décimale, espace
+    ou virgule séparent des milliers. Un symbole ou des lettres collés avant ou après sont ignorés. Le mélange des
+    deux conventions, un groupe de milliers mal formé (« 1,23 » en `point`) et la notation « 1e3 » sont ambigus ou
     contradictoires : `None` (et une alerte de l'appelant), jamais une valeur devinée.
     """
-    trouve = _RE_NOMBRE.fullmatch(valeur)
+    trouve = _RE_NOMBRE[decimale].fullmatch(valeur)
     if trouve is None:
         return None
-    signe, entiere, decimale = trouve.groups()
-    return float(signe + re.sub(f"[{_MILLIERS}.]", "", entiere) + (f".{decimale}" if decimale else ""))
+    signe, entiere, fraction = trouve.groups()
+    return float(signe + re.sub(_SEPARATEURS[decimale], "", entiere) + (f".{fraction}" if fraction else ""))
 
 
 _RE_DUREE = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:[.,]\d+)?)")
@@ -866,7 +881,10 @@ class _Lecteur:
                 return None
         if champ.format == "texte":
             return valeur
-        converti = _CONVERSIONS[champ.format](valeur)
+        if champ.format in ("entier", "nombre"):
+            converti = _CONVERSIONS[champ.format](valeur, champ.decimale)
+        else:
+            converti = _CONVERSIONS[champ.format](valeur)
         if converti is None:
             self.alerter(f"champ « {nom} » : « {valeur} » n'est pas lisible en {champ.format}")
         return converti
