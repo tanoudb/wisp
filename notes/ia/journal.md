@@ -108,3 +108,13 @@ type: note
 **Tests.** 822 verts (786 + 36), ruff propre. Les essais de preuve 01 à 07 relancés : le défaut n'apparaît plus.
 
 **Reste / non vérifié.** Une passe interrompue par un refus d'identité reste « en cours » dans l'état (reprise possible, comme après une coupure). La construction directe de `ReglageDefis(…, nan)` en code n'est pas contrôlée (seuls recette, ligne de commande et état le sont). L'échéance de 120 s du relais est vérifiée avec un délai réduit, pas en vrai temps ; une connexion que Chrome laisse muette plus de 120 s est coupée (Chrome en rouvre une).
+
+## 2026-12-01 — Course à l'arrêt du relais d'identité (branche `relais-arret`)
+
+**Fait.** Régression du commit `5f174c4` : `_attendre_lisible` (sélecteur, donc kqueue sur macOS) restait bloqué jusqu'à l'échéance de 120 s quand `arreter()` fermait la socket pendant l'attente, car kqueue retire l'inscription d'un descripteur fermé sans réveiller le fil. Sous charge, le test d'arrêt du relais échouait (fil encore vivant après 5 s). Correctif : attente par tranches de 0,5 s au plus (`_TRANCHE_ATTENTE_S`), socket réinscrite à chaque tranche ; une socket fermée (`fileno() == -1`, `ValueError` ou `OSError`) donne `ConnectionError("relais arrêté")`, l'échéance dépassée donne toujours `TimeoutError`.
+
+**Fichiers.** `src/wisp/proxy_identite.py`, `tests/test_proxy_identite.py` (test `test_une_attente_de_lecture_rend_la_main_quand_la_socket_est_fermee_sous_ses_pieds`, écrit d'abord et vu rouge : fil encore bloqué 2 s après la fermeture).
+
+**Décisions.** L'échéance de 120 s ne change pas ; la recopie des tunnels reste sans échéance.
+
+**Reste / non vérifié.** Le fil d'un `_lire_tete` sans échéance (`recv` bloquant) n'est pas concerné : `shutdown` le réveille toujours.
