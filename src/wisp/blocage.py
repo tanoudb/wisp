@@ -58,10 +58,11 @@ class Verdict:
     etat: str
     motif: str
     fournisseur: str | None = None
+    sans_montee: bool = False  # `vide` d'un JSON attendu : un navigateur n'y changerait rien, le cran ne monte pas
 
     @property
     def escalade(self) -> bool:
-        return self.etat in ESCALADE
+        return self.etat in ESCALADE and not self.sans_montee
 
     def __str__(self) -> str:
         fournisseur = f" [{self.fournisseur}]" if self.fournisseur else ""
@@ -512,6 +513,13 @@ def _juger(
     if statut in STATUTS_REFUS or statut == 503:
         genre = "avec du HTML" if _ressemble_a_du_html(corps, en) and corps.strip() else "sans page"
         return Verdict("bloque", f"statut {statut} {genre}")
+
+    # Type de page `reponse: json` : une réponse de succès est du JSON avec au moins un élément, ou elle est vide
+    # (jamais escaladée : un navigateur ne rend pas plus de JSON ; un refus ou un défi l'ont été plus haut).
+    if succes and getattr(contenu_json, "reponse", False):
+        if contenu:
+            return Verdict("ok", "JSON attendu présent")
+        return Verdict("vide", "JSON attendu absent, illisible ou sans élément", sans_montee=True)
 
     # Pas une réponse de succès : rien d'autre à juger (redirection, 404, 410, erreur serveur : le parcours les traite).
     if not succes or statut in (204, 205):

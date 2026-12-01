@@ -1,12 +1,14 @@
 """Le JSON que la page livre déjà dans son HTML, lu sans navigateur et sans jamais exécuter de JavaScript.
 
-Quatre formes de bloc, désignées par un texte (`valider_bloc`) :
+Cinq formes de bloc, désignées par un texte (`valider_bloc`) :
 
 - `ld+json` : les `<script type="application/ld+json">` ; la valeur est la liste de leurs contenus (un tableau
   racine est aplati) ;
 - `next_data` : `<script id="__NEXT_DATA__" type="application/json">` ;
 - `etat:NOM` : une affectation `window.NOM = {…}` ou `window.NOM = […]` dans un script ;
-- `variable:NOM` : `var NOM = […]` (ou `let`, `const`) dans un script.
+- `variable:NOM` : `var NOM = […]` (ou `let`, `const`) dans un script ;
+- `reponse` : le corps tout entier de la réponse, quand c'est du JSON et non une page (type de page `reponse: json`,
+  `lire_reponse`).
 
 Rien n'est exécuté : le bloc est découpé à crochets et accolades équilibrés en respectant les chaînes, puis décodé
 par `json.loads`. Un littéral JavaScript qui n'est pas du JSON (apostrophes, clés sans guillemets, virgule finale,
@@ -24,6 +26,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 TAILLE_MAX = 5_000_000  # caractères lus d'une page ; au-delà, le reste est ignoré (et le motif le dit)
@@ -33,7 +36,9 @@ LONGUEUR_BALISE_MAX = 2_000  # une balise `<script …>` plus longue n'est pas l
 
 _ETOILE = "*"
 
-_RE_BLOC = re.compile(r"ld\+json|next_data|(?:etat|variable):[A-Za-z_$][\w$]*")
+BLOC_REPONSE = "reponse"  # le corps de la réponse est lui-même le JSON (type de page `reponse: json`)
+REPONSE_MAX = 20_000_000  # caractères d'un corps JSON lu en entier (une réponse de données, pas une page)
+_RE_BLOC = re.compile(rf"ld\+json|next_data|{BLOC_REPONSE}|(?:etat|variable):[A-Za-z_$][\w$]*")
 _RE_SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
 _RE_FIN_SCRIPT = re.compile(r"</script", re.IGNORECASE)
 _RE_TYPE = re.compile(r"""(?<![\w-])type\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
@@ -79,10 +84,11 @@ class Lecture:
 
 
 def valider_bloc(bloc: str) -> str:
-    """Contrôle la désignation d'un bloc : `ld+json`, `next_data`, `etat:NOM` ou `variable:NOM`."""
+    """Contrôle la désignation d'un bloc : `ld+json`, `next_data`, `etat:NOM`, `variable:NOM` ou `reponse`."""
     if not isinstance(bloc, str) or not _RE_BLOC.fullmatch(bloc):
         raise ValueError(
-            f"bloc « {bloc} » : ld+json, next_data, etat:NOM (window.NOM = …) ou variable:NOM (var NOM = …) attendu"
+            f"bloc « {bloc} » : ld+json, next_data, etat:NOM (window.NOM = …), variable:NOM (var NOM = …) "
+            f"ou {BLOC_REPONSE} (le corps de la réponse) attendu"
         )
     return bloc
 
@@ -334,6 +340,21 @@ def _motif_affectation(bloc: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w$.])window\s*\.\s*{nom}(?![\w$])\s*=(?![=>])")
 
 
+@lru_cache(maxsize=4)
+def lire_reponse(corps: str) -> Lecture:
+    """Le corps d'une réponse qui est du JSON (une API), lu en entier. Pur ; rien n'est exécuté. Un corps vide, coupé,
+    qui n'est pas du JSON (une page HTML à la place), qui porte `NaN` ou une imbrication trop profonde est écarté avec
+    son motif. Mémorisé : le jugement, l'extraction et les liens d'une même page ne le décodent qu'une fois."""
+    if len(corps) > REPONSE_MAX:
+        return Lecture(ecartes=(f"{BLOC_REPONSE} : réponse de plus de {REPONSE_MAX} caractères, non lue",))
+    if not corps.strip():
+        return Lecture(ecartes=(f"{BLOC_REPONSE} : corps vide",))
+    try:
+        return Lecture(_charger(corps), True)
+    except ValueError as erreur:
+        return Lecture(ecartes=(f"{BLOC_REPONSE} : JSON invalide ({str(erreur)[:80]})",))
+
+
 def lire_bloc(html: str, bloc: str) -> Lecture:
     """Cherche le bloc dans la page et le décode. Pur : aucune requête, aucun JavaScript exécuté.
 
@@ -341,6 +362,8 @@ def lire_bloc(html: str, bloc: str) -> Lecture:
     sont lus (`ld+json` : un script cassé n'empêche pas les suivants).
     """
     valider_bloc(bloc)
+    if bloc == BLOC_REPONSE:
+        return lire_reponse(html)
     coupee = len(html) > TAILLE_MAX
     scripts = _scripts(html[:TAILLE_MAX])
     budget = _Budget(min(len(html), TAILLE_MAX))
