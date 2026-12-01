@@ -19,7 +19,7 @@ import os
 import random
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -265,6 +265,7 @@ class Options:
     sans: tuple[str, ...] = ()
     tout_refaire: bool = False
     ignorer_robots: bool = False
+    sans_cache: bool = False  # `--sans-cache` : aucune requête conditionnelle (ETag, Last-Modified)
     # Lecture humaine (`lecture.py`) : durées de page dispersées et retours à la liste pris sur le budget de pages.
     # Éteinte par défaut : seul le scénario `visite` l'allume ; la récolte générale ne change pas.
     lecture: LectureHumaine | None = None
@@ -341,6 +342,19 @@ def _maintenant() -> str:
 def _secondes(depuis: str, jusqu_a: str) -> float:
     """Secondes entre deux horodatages ISO (l'horloge de la porte : elle survit à une reprise, comme l'état)."""
     return (datetime.fromisoformat(jusqu_a) - datetime.fromisoformat(depuis)).total_seconds()
+
+
+def _valider(entetes: Mapping[str, str], nom: str) -> str | None:
+    """Un validateur de cache (`etag`, `last-modified`) dans les en-têtes d'une réponse, sans tenir compte de la casse ;
+    `None` s'il est absent, vide, trop long ou porteur d'un caractère de contrôle (il serait renvoyé tel quel au
+    serveur : un site hostile n'écrit pas dans nos requêtes)."""
+    for cle, valeur in entetes.items():
+        if str(cle).lower() == nom:
+            texte = str(valeur).strip()
+            if not texte or len(texte) > 512 or any(ord(c) < 32 or ord(c) == 127 for c in texte):
+                return None
+            return texte
+    return None
 
 
 def _page_ordinaire(reponse: Reponse | None) -> bool:
@@ -472,6 +486,7 @@ class Parcours:
                 pages_max=pages_max,
                 sans=tuple(gardees.get("sans", ())),
                 ignorer_robots=bool(gardees.get("ignorer_robots", False)),
+                sans_cache=bool(gardees.get("sans_cache", False)),
                 tout_refaire=bool(gardees.get("tout_refaire", False)),  # une passe « tout refaire » reste complète
                 # la façon de lire et la porte à chaque lancement sont celles de CE lancement (non gardées dans l'état)
                 lecture=self.options.lecture,
@@ -825,6 +840,7 @@ class Parcours:
             "pages_max": o.pages_max,
             "sans": list(o.sans),
             "ignorer_robots": o.ignorer_robots,
+            "sans_cache": o.sans_cache,
             "tout_refaire": o.tout_refaire,
             "defis": self.reglage_defis.en_dict(),
         }
@@ -1531,8 +1547,9 @@ class Parcours:
         self._regler_lecture()
         self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
+        conditionnel, anciens = self._conditionnel_de(page, changement)
         try:
-            reponse = self._lire(page.adresse)
+            reponse = self._lire(page.adresse, conditionnel=conditionnel)
         except DestinationRefusee as erreur:
             etat.rendre(page)
             return Alerte("hors_site", f"hors périmètre : {erreur}", page.adresse), 0
@@ -1555,6 +1572,11 @@ class Parcours:
         if alerte is not None:
             etat.rendre(page)
             return alerte, 0
+        if reponse.statut == 304 and conditionnel is not None and anciens is not None:
+            gardes = etat.liens_gardes(page.canon)
+            if gardes is not None:
+                return self._page_non_modifiee(page, reponse, gardes, anciens, debut), 1
+            reponse = self._lire(page.adresse)  # liens perdus : la page est relue, jamais ses liens perdus
 
         def juger_la_reponse(rep: Reponse) -> Alerte | None:
             dans_le_motif = True
@@ -2022,37 +2044,116 @@ class Parcours:
         if resultat.alertes:  # alertes de lecture d'une page conforme (une page anormale a déjà son compteur)
             etat.noter_alertes(self._passe, page.type, reponse.adresse_finale, resultat.alertes)
         liens: list[tuple[str, str]] = []
+        trouves: list[tuple[str, str]] = []  # tous les liens du site, `--sans` compris : gardés pour un 304
         hors_site, exclus = resultat.hors_site, 0  # l'extraction écarte déjà les liens hors de `hotes` et les compte
         for lien in resultat.liens:
             if _hote(lien.adresse) not in self._hotes:  # défense en profondeur : un lien passé autrement
                 hors_site += 1
-            elif lien.type in self._sans:
+                continue
+            trouves.append((lien.adresse, lien.type))
+            if lien.type in self._sans:
                 exclus += 1
             else:
                 liens.append((lien.adresse, lien.type))
-        etat.terminer_page(
+        etag, modifiee = _valider(reponse.entetes, "etag"), _valider(reponse.entetes, "last-modified")
+        with etat.transaction():
+            etat.terminer_page(
+                page,
+                etat="faite",
+                statut=reponse.statut,
+                decision="ok",
+                quand=self._horodatage(),
+                duree_chargement_ms=reponse.duree_ms,
+                duree_totale_ms=total_ms(),
+                enregistrements=resultat.enregistrements,
+                liens=liens,
+                ignores=self._ignores,
+                plafonds=self._plafonds,
+                hors_site=hors_site,
+                exclus=exclus,
+                etag=etag,
+                last_modified=modifiee,
+                octets=len(reponse.html.encode("utf-8")),
+            )
+            if etag or modifiee:  # sans validateur, la page ne sera jamais demandée conditionnellement
+                etat.garder_liens(page.canon, trouves)
+        return "ok"
+
+    # ── Cache conditionnel (ETag, Last-Modified) ────────────────────────
+    def _conditionnel_de(
+        self, page: Page, changement: bool | None
+    ) -> tuple[dict[str, str] | None, tuple[str | None, str | None, int | None] | None]:
+        """(en-têtes à envoyer, validateurs de la dernière lecture) pour relire `page` : `If-None-Match` avec son ETag,
+        `If-Modified-Since` avec son Last-Modified. `(None, None)` : lecture ordinaire (mécanisme coupé par la recette
+        ou `--sans-cache`, moteur qui ne sait pas, première passe ou `--tout-refaire`, page jamais lue ou sans
+        validateur, sitemap qui dit qu'elle a changé, première page d'une récolte à porte d'entrée)."""
+        if (
+            not self.recette.conditionnel
+            or self.options.sans_cache
+            or not getattr(self.moteur, "accepte_conditionnel", False)
+            or not self._incrementale
+            or changement is True
+            or (self._premiere_page and self.recette.porte_entree is not None)
+        ):
+            return None, None
+        anciens = self._etat.validateurs(page.canon, self._base, self._passe)
+        if anciens is None:
+            return None, None
+        etag, modifiee, _ = anciens
+        entetes = {}
+        if etag:
+            entetes["If-None-Match"] = etag
+        if modifiee:
+            entetes["If-Modified-Since"] = modifiee
+        return entetes, anciens
+
+    def _page_non_modifiee(
+        self,
+        page: Page,
+        reponse: Reponse,
+        gardes: Sequence[tuple[str, str]],
+        anciens: tuple[str | None, str | None, int | None],
+        debut: float,
+    ) -> Alerte | None:
+        """Le serveur a répondu 304 : la page est lue avec succès (décision « ok », statut 304), ses enregistrements
+        restent ceux déjà connus, et ses liens à suivre sont ceux de sa dernière lecture (`Etat.liens_gardes`),
+        filtrés comme à la lecture (hôtes de la recette, `--sans`). Jamais une alerte : un 304 n'est pas un refus."""
+        liens: list[tuple[str, str]] = []
+        hors_site = exclus = 0
+        for adresse, type_page in gardes:
+            if _hote(adresse) not in self._hotes:
+                hors_site += 1
+            elif type_page in self._sans:
+                exclus += 1
+            else:
+                liens.append((adresse, type_page))
+        etag, modifiee, octets = anciens
+        self._etat.terminer_page(
             page,
             etat="faite",
-            statut=reponse.statut,
+            statut=304,
             decision="ok",
             quand=self._horodatage(),
             duree_chargement_ms=reponse.duree_ms,
-            duree_totale_ms=total_ms(),
-            enregistrements=resultat.enregistrements,
+            duree_totale_ms=(self._horloge() - debut) * 1000,
             liens=liens,
             ignores=self._ignores,
             plafonds=self._plafonds,
             hors_site=hors_site,
             exclus=exclus,
+            etag=_valider(reponse.entetes, "etag") or etag,  # un 304 peut renouveler le validateur
+            last_modified=_valider(reponse.entetes, "last-modified") or modifiee,
+            octets=octets,
         )
-        return "ok"
+        return self._sentinelle.noter(page.type, "ok", page.adresse)
 
-    def _lire(self, adresse: str, borne: int | None = None) -> Reponse:
+    def _lire(self, adresse: str, borne: int | None = None, conditionnel: Mapping[str, str] | None = None) -> Reponse:
         """Lit une page. Les redirections sont suivies une à une, chacune contrôlée AVANT d'être demandée. `borne` :
-        lire le corps en octets bruts, jamais au-delà (fichier de sitemap : `Moteur.lire_borne`)."""
+        lire le corps en octets bruts, jamais au-delà (fichier de sitemap : `Moteur.lire_borne`). `conditionnel` : les
+        en-têtes `If-None-Match` / `If-Modified-Since` (le serveur peut répondre 304)."""
         courante = adresse
         for saut in range(REDIRECTIONS_MAX + 1):
-            reponse = self._lire_une(courante, borne)
+            reponse = self._lire_une(courante, borne, conditionnel)
             if reponse.statut not in REDIRECTIONS or not reponse.location:
                 # Un navigateur suit lui-même les redirections : son adresse finale est la vraie. Si elle sort des hôtes
                 # de la recette, c'est une redirection vers un autre hôte, même avec un statut 200.
@@ -2097,14 +2198,21 @@ class Parcours:
             and not getattr(self.moteur, "reessaie_les_limites", False)
         )
 
-    def _lire_une(self, adresse: str, borne: int | None = None) -> Reponse:
+    def _lire_une(
+        self, adresse: str, borne: int | None = None, conditionnel: Mapping[str, str] | None = None
+    ) -> Reponse:
         """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504, et 2 sur un 429
         ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
         essai = limites = 0
         hote = _hote(adresse)
         while True:
             try:
-                reponse = self.moteur.lire(adresse) if borne is None else self.moteur.lire_borne(adresse, borne)
+                if borne is not None:
+                    reponse = self.moteur.lire_borne(adresse, borne)
+                elif conditionnel:
+                    reponse = self.moteur.lire(adresse, conditionnel)
+                else:
+                    reponse = self.moteur.lire(adresse)
             except (DestinationRefusee, IdentiteRefusee, RefusParcours):
                 raise  # un refus (adresse, identité, moteur absent) n'est pas une panne réseau : on ne le rejoue pas
             except Exception:
@@ -2179,6 +2287,7 @@ class Parcours:
             self._ecran(
                 f"Incrémental : {incr['pages_relues']} page(s) relue(s), {incr['pages_evitees']} évitée(s) "
                 f"dont {incr['pages_inchangees']} inchangée(s) (lastmod), "
+                f"{incr['pages_non_modifiees']} page(s) non modifiée(s) (304, ~{incr['octets_evites']} octets évités), "
                 f"{incr['pages_nouvelles']} page(s) neuve(s) · {incr['nouveautes']} nouveauté(s), "
                 f"{incr['modifies']} modifié(s)"
             )
@@ -2276,11 +2385,14 @@ class Parcours:
         précédentes ; faux à la première passe et avec --tout-refaire)."""
         relues = etat.pages_relues(passe, self._base)
         nouveautes = etat.nouveautes(passe)
+        non_modifiees, octets_evites = etat.pages_non_modifiees(passe)
         return {
             "active": self._incrementale,
             "pages_relues": relues,
             "pages_evitees": etat.compteurs(passe)["evitees"],
             "pages_inchangees": etat.compteurs(passe)["inchangees"],
+            "pages_non_modifiees": non_modifiees,  # le serveur a répondu 304 : rien n'a été retéléchargé
+            "octets_evites": octets_evites,  # taille de leur dernière lecture (estimation)
             "pages_nouvelles": lues - relues,
             "nouveautes": sum(1 for n in nouveautes if n["_changement"] == "nouveau"),
             "modifies": sum(1 for n in nouveautes if n["_changement"] == "modifie"),

@@ -73,7 +73,7 @@ wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
 `--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
 `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
-`--ignorer-robots`, `--sortie DOSSIER`.
+`--ignorer-robots`, `--sans-cache`, `--sortie DOSSIER`.
 
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
 interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erreur d'usage, refusée avant toute requête
@@ -251,6 +251,10 @@ exports sont réécrits en entier à chaque arrêt.
   lit N pages de plus.
 - **Les passes suivantes** sont incrémentales : une page déjà lue n'est relue que si son type l'exige (`revisiter`) ;
   `--tout-refaire` repart de zéro.
+- **Une page relue est d'abord demandée « inchangée ? »** : Wisp renvoie l'`ETag` et le `Last-Modified` reçus la fois
+  d'avant (`If-None-Match`, `If-Modified-Since`) ; un `304` évite le téléchargement, les enregistrements restent et les
+  liens de la dernière lecture sont suivis. Option de recette `conditionnel: false` ou `--sans-cache` pour couper.
+  `resume.json` et `wisp recolte etat` donnent le nombre de 304 et les octets évités.
 - `wisp recolte etat <nom>` décrit tout cela ; `--json` en donne la forme lisible par un programme, `--pages` ajoute le
   journal page par page.
 
