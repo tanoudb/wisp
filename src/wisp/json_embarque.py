@@ -357,3 +357,124 @@ def lire_bloc(html: str, bloc: str) -> Lecture:
     if not trouve and coupee:
         ecartes.append(f"{bloc} : page lue sur ses {TAILLE_MAX} premiers caractères seulement (plafond)")
     return Lecture(valeur, trouve, tuple(ecartes))
+
+
+# ═══ Inventaire d'une page (sans connaître le bloc à l'avance) ═══════════════════════════════════
+
+CANDIDATS_MAX = 200  # affectations de tableau ou d'objet examinées dans une page
+CLES_MAX = 8  # premières clés rendues pour un bloc
+_RE_AFFECTATION = re.compile(
+    r"(?<![\w$.])(?:window\s*\.\s*(?P<etat>[A-Za-z_$][\w$]*)|(?:var|let|const)\s+(?P<variable>[A-Za-z_$][\w$]*))"
+    r"\s*=(?![=>])"
+)
+
+
+@dataclass(frozen=True)
+class BlocTrouve:
+    """Un bloc JSON lu dans la page : sa désignation (celle des recettes), sa taille en caractères, sa forme."""
+
+    bloc: str
+    taille: int
+    forme: str  # « objet », « tableau de N éléments »
+    cles: tuple[str, ...] = ()  # premières clés (de l'objet, ou du premier élément d'un tableau)
+    types: tuple[str, ...] = ()  # `ld+json` : les `@type` rencontrés
+
+
+@dataclass(frozen=True)
+class Inventaire:
+    blocs: tuple[BlocTrouve, ...] = ()
+    ecartes: tuple[str, ...] = ()
+
+
+def _forme(valeur: Any) -> tuple[str, tuple[str, ...]]:
+    if isinstance(valeur, list):
+        premier = next((v for v in valeur if isinstance(v, dict)), None)
+        cles = tuple(list(premier)[:CLES_MAX]) if premier else ()
+        return f"tableau de {len(valeur)} élément{'s' if len(valeur) > 1 else ''}", cles
+    if isinstance(valeur, dict):
+        return "objet", tuple(list(valeur)[:CLES_MAX])
+    return type(valeur).__name__, ()
+
+
+def _types_ld(valeur: Any, profondeur: int = 0) -> list[str]:
+    """Les `@type` d'un bloc `ld+json` (et de son `@graph`), sans doublon."""
+    if profondeur > 3:
+        return []
+    trouves: list[str] = []
+    if isinstance(valeur, dict):
+        genre = valeur.get("@type")
+        trouves += [str(g) for g in genre] if isinstance(genre, list) else [str(genre)] if genre else []
+        trouves += _types_ld(valeur.get("@graph"), profondeur + 1)
+    elif isinstance(valeur, list):
+        for element in valeur:
+            trouves += _types_ld(element, profondeur + 1)
+    return list(dict.fromkeys(trouves))
+
+
+def inventaire(html: str) -> Inventaire:
+    """Tous les blocs JSON que la page livre (`ld+json`, `next_data`, `etat:NOM`, `variable:NOM`), lus comme
+    `lire_bloc` les lit, avec leur taille et leurs premières clés ; les blocs trouvés mais illisibles sont écartés avec
+    leur motif. Pur : aucune requête, aucun JavaScript exécuté. Seules les affectations d'un tableau ou d'un objet
+    sont des candidates (un `var x = 3` n'est pas un bloc de données)."""
+    scripts = _scripts(html[:TAILLE_MAX])
+    blocs: list[BlocTrouve] = []
+    ecartes: list[str] = []
+    lds: list[Any] = []
+    taille_ld = 0
+    deja: set[str] = set()
+    candidats = 0
+    for attributs, corps in scripts:
+        genre = _RE_TYPE.search(attributs)
+        genre_texte = genre.group(1).lower() if genre else ""
+        identifiant = _RE_ID.search(attributs)
+        if genre_texte == "application/ld+json":
+            taille_ld += len(corps)
+            try:
+                lu = _charger(corps)
+            except ValueError as erreur:
+                ecartes.append(f"ld+json n°{len(lds) + 1} : JSON invalide ({str(erreur)[:80]})")
+                continue
+            lds.extend(lu if isinstance(lu, list) else [lu])
+            continue
+        if identifiant is not None and identifiant.group(1) == "__NEXT_DATA__":
+            if "next_data" in deja:
+                continue
+            try:
+                valeur = _charger(corps)
+            except ValueError as erreur:
+                ecartes.append(f"next_data : JSON invalide ({str(erreur)[:80]})")
+                continue
+            deja.add("next_data")
+            forme, cles = _forme(valeur)
+            blocs.append(BlocTrouve("next_data", len(corps), forme, cles))
+            continue
+        if "json" in genre_texte:
+            continue  # un bloc de données d'un autre genre : pas du code
+        for trouve in _RE_AFFECTATION.finditer(corps):
+            if candidats >= CANDIDATS_MAX:
+                break
+            debut = trouve.end()
+            while debut < len(corps) and corps[debut].isspace():
+                debut += 1
+            if debut >= len(corps) or corps[debut] not in "[{":
+                continue
+            candidats += 1
+            nom = trouve.group("etat") or trouve.group("variable")
+            designation = ("etat:" if trouve.group("etat") else "variable:") + nom
+            if designation in deja:
+                continue
+            try:
+                fin = _decouper(corps, debut)
+                valeur = _decoder(corps[debut:fin])
+            except _Ecarte as erreur:
+                ecartes.append(f"{designation} : {erreur}")
+                continue
+            deja.add(designation)
+            forme, cles = _forme(valeur)
+            blocs.append(BlocTrouve(designation, fin - debut, forme, cles))
+    if lds:
+        forme, cles = _forme(lds)
+        blocs.insert(0, BlocTrouve("ld+json", taille_ld, forme, cles, tuple(_types_ld(lds))))
+    if len(html) > TAILLE_MAX:
+        ecartes.append(f"page lue sur ses {TAILLE_MAX} premiers caractères seulement (plafond)")
+    return Inventaire(tuple(blocs), tuple(ecartes))

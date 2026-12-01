@@ -237,3 +237,12 @@ def test_regles_en_trop_ignorees_et_comptees():
     assert not robots.permis("/r0/") and not robots.permis("/r999/")
     assert robots.permis("/r1000/")
     assert robots.resume("x")["ignore"]["regles_en_trop"] == 500
+
+
+def test_regles_correspondantes_listent_les_regles_qui_touchent_le_chemin():
+    robots = Robots.depuis_reponse(
+        200, "User-agent: *\nDisallow: /prive\nAllow: /prive/ouvert\nDisallow: /autre\n", "wisp"
+    )
+    assert robots.regles_correspondantes("/prive/ouvert/x") == ["Disallow: /prive", "Allow: /prive/ouvert"]
+    assert robots.regles_correspondantes("/public") == []
+    assert Robots.inaccessible().regles_correspondantes("/") == []

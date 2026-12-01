@@ -168,12 +168,52 @@ pages:
         return f"<html><head><title>Citations</title></head><body><h1>Citations</h1>{scripts[forme]}</body></html>"
 
     # ── Serveur ─────────────────────────────────────────────────────────
-    def _repondre(self, chemin_complet: str) -> tuple[int, str, str]:
+    # ── Pages pour le profil d'un site (`/profil/<nom>`) ─────────────────
+    @staticmethod
+    def page_profil(nom: str) -> tuple[int, str, dict[str, str]] | None:
+        """(statut, page, en-têtes en plus) : `texte` (lisible en HTTP), `cdn` (idem, derrière Cloudflare), `defi`
+        (page de défi), `refus` (403), `limite` (429), `redirige` (302 vers `texte`)."""
+        texte = (
+            "<html><head><title>Catalogue</title></head><body><h1>Catalogue</h1><ul>"
+            + "".join(
+                f'<li><a href="/profil/texte?n={i}">Article {i}, un texte assez long pour compter</a></li>'
+                for i in range(12)
+            )
+            + "</ul></body></html>"
+        )
+        if nom == "texte":
+            return 200, texte, {}
+        if nom == "cdn":
+            return 200, texte, {"Server": "cloudflare", "CF-RAY": "8a1b2c3d4e5f-CDG"}
+        if nom == "defi":
+            return 200, DEFI, {}
+        if nom == "refus":
+            return 403, "<html><body><h1>Interdit</h1></body></html>", {}
+        if nom == "limite":
+            return 429, "<html><body><p>Too Many Requests</p></body></html>", {"Retry-After": "30"}
+        if nom == "redirige":
+            return 302, "", {"Location": "/profil/texte"}
+        return None
+
+    def sitemap(self) -> str:
+        urls = "".join(f"<url><loc>{self.racine}/profil/texte?n={i}</loc></url>" for i in range(4))
+        return f'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
+
+    # ── Serveur ─────────────────────────────────────────────────────────
+    def _repondre(self, chemin_complet: str) -> tuple[int, str, str] | tuple[int, str, str, dict[str, str]]:
         morceaux = urlsplit(chemin_complet)
         with self._verrou:
             self.requetes.append(morceaux.path + (f"?{morceaux.query}" if morceaux.query else ""))
         if morceaux.path == "/robots.txt":
             return 200, "text/plain; charset=utf-8", self.robots
+        if morceaux.path == "/sitemap.xml":
+            return 200, "application/xml", self.sitemap()
+        if morceaux.path.startswith("/profil/"):
+            profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
+            if profil is None:
+                return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
+            statut, page, entetes = profil
+            return statut, "text/html; charset=utf-8", page, entetes
         if morceaux.path.startswith("/json/"):
             page = self.page_json(morceaux.path.removeprefix("/json/"))
             if page is None:
@@ -202,9 +242,11 @@ pages:
 
         class Gestionnaire(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 — nom imposé par http.server
-                statut, genre, corps = site._repondre(self.path)
+                statut, genre, corps, *plus = site._repondre(self.path)
                 donnees = corps.encode("utf-8")
                 self.send_response(statut)
+                for nom, valeur in (plus[0] if plus else {}).items():
+                    self.send_header(nom, valeur)
                 self.send_header("Content-Type", genre)
                 self.send_header("Content-Length", str(len(donnees)))
                 self.end_headers()
