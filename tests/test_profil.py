@@ -1,0 +1,258 @@
+"""Le profil d'un site (`profil.py`, `wisp profiler`), contre le faux site local : les quatre recommandations, le compte
+des requêtes (trois au plus sans navigateur), la comparaison avec le navigateur, la commande."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from site_factice import SiteFactice
+
+from wisp import cli
+from wisp.parcours import Reponse
+from wisp.profil import Profil, profiler, sitemaps_annonces, texte
+from wisp.rapide import MoteurRapide
+
+
+@pytest.fixture
+def site():
+    with SiteFactice() as s:
+        yield s
+
+
+def profil_de(site: SiteFactice, chemin: str, **options) -> Profil:
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur.ouvrir()
+    try:
+        return profiler(f"{site.racine}{chemin}", moteur.lire, **options)
+    finally:
+        moteur.fermer()
+
+
+# --- les cinq recommandations -----------------------------------------------------------------------------
+
+
+def test_page_lisible_en_http_recommande_http(site):
+    profil = profil_de(site, "/profil/texte")
+    assert profil.recommandation == "http" and profil.bloc is None
+    assert profil.page.statut == 200 and profil.page.verdict == "ok"
+    assert profil.robots.etat == "lu" and profil.robots.permis
+    assert profil.js is not None and not profil.js.probable
+    assert site.requetes == ["/robots.txt", "/profil/texte"] and profil.requetes == 2
+
+
+@pytest.mark.parametrize(
+    ("forme", "bloc"),
+    [
+        ("ld", "ld+json"),
+        ("next", "next_data"),
+        ("etat", "etat:__INITIAL_STATE__"),
+        ("variable", "variable:data"),
+    ],
+)
+def test_donnees_dans_un_bloc_json_recommandent_json(site, forme, bloc):
+    profil = profil_de(site, f"/json/{forme}")
+    assert profil.recommandation == "json" and profil.bloc == bloc, profil.raison
+    assert bloc in profil.raison
+    assert any(b.bloc == bloc for b in profil.json.blocs)
+
+
+def test_le_bloc_json_donne_ses_premieres_cles(site):
+    profil = profil_de(site, "/json/variable")
+    bloc = next(b for b in profil.json.blocs if b.bloc == "variable:data")
+    assert bloc.forme == "tableau de 3 éléments" and bloc.cles[:2] == ("text", "author")
+    petit = next(b for b in profil.json.blocs if b.bloc == "variable:autre")
+    assert petit.taille < 100  # trop petit pour être choisi : `variable:data` l'emporte
+
+
+def test_page_vide_ecrite_par_javascript_recommande_le_navigateur(site):
+    profil = profil_de(site, "/json/coque")
+    assert profil.recommandation == "navigateur", profil.raison
+    assert profil.js.probable and profil.js.racine_vide == "root"
+    assert profil.json.blocs == () and profil.page.verdict == "vide"
+
+
+def test_page_de_defi_recommande_le_navigateur(site):
+    profil = profil_de(site, "/profil/defi")
+    assert profil.recommandation == "navigateur" and profil.page.verdict == "defi"
+    assert profil.page.fournisseur_verdict == "cloudflare"
+    assert "défi" in profil.raison
+
+
+def test_refus_403_recommande_l_arret(site):
+    profil = profil_de(site, "/profil/refus")
+    assert profil.recommandation == "arret" and profil.page.verdict == "bloque"
+    assert "403" in profil.raison
+    assert site.requetes == ["/robots.txt", "/profil/refus"]  # un seul essai
+
+
+def test_limite_de_debit_recommande_l_arret_sans_reessayer(site):
+    profil = profil_de(site, "/profil/limite")
+    assert profil.recommandation == "arret" and profil.page.verdict == "limite"
+    assert site.requetes.count("/profil/limite") == 1
+
+
+def test_robots_qui_interdit_recommande_l_arret_et_ne_demande_pas_la_page():
+    with SiteFactice(robots="User-agent: *\nDisallow: /profil/\nCrawl-delay: 5\n") as site:
+        profil = profil_de(site, "/profil/texte")
+    assert profil.recommandation == "arret" and profil.page is None
+    assert not profil.robots.permis and profil.robots.regles == ("Disallow: /profil/",)
+    assert profil.robots.crawl_delay == 5 and profil.robots.groupe == "*"
+    assert "robots.txt" in profil.raison
+    assert site.requetes == ["/robots.txt"] and profil.requetes == 1
+
+
+def test_robots_qui_cite_l_agent_wisp_l_emporte_sur_l_etoile():
+    robots = "User-agent: *\nAllow: /\n\nUser-agent: wisp\nDisallow: /profil\n"
+    with SiteFactice(robots=robots) as site:
+        profil = profil_de(site, "/profil/texte")
+    assert profil.recommandation == "arret" and profil.robots.groupe == "wisp"
+
+
+def test_robots_inaccessible_recommande_l_arret():
+    def lire(adresse: str) -> Reponse:
+        if adresse.endswith("/robots.txt"):
+            return Reponse(503, adresse, "", 1.0)
+        raise AssertionError("la page ne doit pas être demandée")
+
+    profil = profiler("https://exemple.test/page", lire)
+    assert profil.recommandation == "arret" and profil.robots.etat == "inaccessible"
+
+
+def test_robots_sans_reponse_recommande_l_arret():
+    def lire(adresse: str) -> Reponse:
+        raise ConnectionError("réseau coupé")
+
+    profil = profiler("https://exemple.test/page", lire)
+    assert profil.recommandation == "arret" and "ConnectionError" in profil.robots.erreur
+
+
+def test_redirection_est_signalee_et_non_suivie(site):
+    profil = profil_de(site, "/profil/redirige")
+    assert profil.recommandation == "arret" and profil.page.statut == 302
+    assert profil.page.location == "/profil/texte" and "/profil/texte" in profil.raison
+    assert site.requetes == ["/robots.txt", "/profil/redirige"]
+
+
+def test_page_absente_recommande_l_arret(site):
+    profil = profil_de(site, "/profil/inconnue")
+    assert profil.recommandation == "arret" and "404" in profil.raison
+
+
+# --- fournisseur, sitemap ---------------------------------------------------------------------------------
+
+
+def test_en_tetes_de_fournisseur_reconnus(site):
+    profil = profil_de(site, "/profil/cdn")
+    assert profil.recommandation == "http"  # un fournisseur n'est pas un blocage
+    assert any(f.startswith("cloudflare") for f in profil.page.fournisseurs)
+    assert profil_de(site, "/profil/texte").page.fournisseurs == ()
+
+
+def test_sitemap_annonce_est_compte_sans_etre_parcouru(site):
+    site.robots = f"User-agent: *\nAllow: /\nSitemap: {site.racine}/sitemap.xml\n"
+    profil = profil_de(site, "/profil/texte")
+    assert profil.sitemap is not None and profil.sitemap.locs == 4
+    assert site.requetes == ["/robots.txt", "/profil/texte", "/sitemap.xml"] and profil.requetes == 3
+
+
+def test_jamais_plus_de_trois_requetes_sans_navigateur(site):
+    site.robots = "User-agent: *\nAllow: /\n" + "".join(f"Sitemap: {site.racine}/sitemap{i}.xml\n" for i in range(5))
+    profil = profil_de(site, "/profil/texte")
+    assert profil.requetes == 3 and len(site.requetes) == 3
+
+
+def test_apres_un_refus_le_sitemap_n_est_pas_demande(site):
+    site.robots = f"User-agent: *\nAllow: /\nSitemap: {site.racine}/sitemap.xml\n"
+    profil = profil_de(site, "/profil/refus")
+    assert profil.sitemap is None and site.requetes == ["/robots.txt", "/profil/refus"]
+
+
+def test_sitemaps_annonces_gardent_le_meme_hote_seulement():
+    robots = (
+        "Sitemap: /s1.xml\nsitemap: https://exemple.test/s2.xml # note\nSitemap: https://autre.test/s3.xml\nSitemap:\n"
+    )
+    assert sitemaps_annonces(robots, "https://exemple.test/robots.txt") == (
+        "https://exemple.test/s1.xml",
+        "https://exemple.test/s2.xml",
+    )
+
+
+# --- le navigateur ----------------------------------------------------------------------------------------
+
+
+def test_comparaison_avec_le_navigateur_montre_le_contenu_qui_apparait(site):
+    rendu = site.page_json("variable")  # ce que le navigateur verrait : la page remplie
+    rempli = rendu.replace(
+        "<h1>Citations</h1>", "<h1>Citations</h1>" + "<p>Une citation assez longue pour compter. </p>" * 20
+    )
+    lectures: list[str] = []
+
+    def navigateur(adresse: str) -> Reponse:
+        lectures.append(adresse)
+        return Reponse(200, adresse, rempli, 120.0, None, {})
+
+    profil = profil_de(site, "/json/coque", lire_navigateur=navigateur)
+    c = profil.comparaison
+    assert c is not None and c.contenu_apparait and c.texte_navigateur > c.texte_http
+    assert c.blocs_json_navigateur >= 1 and c.verdict_navigateur == "ok"
+    assert lectures == [f"{site.racine}/json/coque"]
+    assert len(site.requetes) == 2  # le navigateur est injecté : le site n'a vu que robots.txt et la page
+
+
+def test_comparaison_sans_difference_dit_que_le_contenu_n_apparait_pas(site):
+    page = site.page_profil("texte")[1]
+    profil = profil_de(site, "/profil/texte", lire_navigateur=lambda a: Reponse(200, a, page, 50.0, None, {}))
+    assert profil.comparaison is not None and not profil.comparaison.contenu_apparait
+
+
+def test_navigateur_non_lance_apres_un_refus_ni_quand_robots_interdit(site):
+    def interdit(adresse: str) -> Reponse:
+        raise AssertionError("le navigateur ne doit pas être lancé")
+
+    assert profil_de(site, "/profil/refus", lire_navigateur=interdit).comparaison is None
+    with SiteFactice(robots="User-agent: *\nDisallow: /\n") as ferme:
+        assert profil_de(ferme, "/profil/texte", lire_navigateur=interdit).comparaison is None
+
+
+def test_echec_du_navigateur_se_dit_sans_casser_le_profil(site):
+    def casse(adresse: str) -> Reponse:
+        raise RuntimeError("Chrome absent")
+
+    profil = profil_de(site, "/profil/texte", lire_navigateur=casse)
+    assert profil.recommandation == "http" and "Chrome absent" in profil.comparaison.erreur
+
+
+# --- sortie et commande -----------------------------------------------------------------------------------
+
+
+def test_le_texte_dit_la_recommandation_et_le_bloc(site):
+    ecrit = texte(profil_de(site, "/json/variable"))
+    assert "Recommandation : JSON" in ecrit and 'json: {bloc: "variable:data"}' in ecrit
+    assert "variable:data · tableau de 3 éléments" in ecrit and "(2 requête(s)" in ecrit
+
+
+def test_commande_json(site, capsys):
+    code = cli.main(["profiler", f"{site.racine}/json/variable", "--json"])
+    sortie = json.loads(capsys.readouterr().out)
+    assert code == 0 and sortie["recommandation"] == "json" and sortie["bloc"] == "variable:data"
+    assert sortie["requetes"] == 2 and sortie["robots"]["etat"] == "lu"
+
+
+def test_commande_texte_sur_un_refus_rend_zero(site, capsys):
+    code = cli.main(["profiler", f"{site.racine}/profil/refus"])
+    sortie = capsys.readouterr().out
+    assert code == 0 and "Recommandation : ARRET" in sortie
+    assert len(sortie.splitlines()) > 5 and "?" not in sortie  # une ligne par ligne, rien de remplacé
+
+
+def test_commande_refuse_une_adresse_qui_n_en_est_pas_une(capsys):
+    assert cli.main(["profiler", "pas-une-adresse"]) == cli.USAGE
+    assert "Refus" in capsys.readouterr().err
+
+
+def test_commande_respecte_le_perimetre(site, monkeypatch, capsys):
+    monkeypatch.setenv("WISP_HOTES_AUTORISES", "exemple.test")
+    code = cli.main(["profiler", f"{site.racine}/profil/texte", "--json"])
+    sortie = json.loads(capsys.readouterr().out)
+    assert code == 0 and sortie["recommandation"] == "arret" and site.requetes == []

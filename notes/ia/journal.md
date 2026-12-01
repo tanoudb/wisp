@@ -158,3 +158,18 @@ type: note
 **Décisions.** `_source` n'entre pas dans l'empreinte (changer de source n'est pas une modification de la donnée). `requis` d'un type lu en JSON : non refusé, mais `extraire` le contrôle toujours dans le DOM de la page reçue : à ne pas mettre si le sélecteur n'existe que rendu. Pas de filtre `@type` pour `ld+json` (non demandé) : `elements: "[*]"` rend tous les blocs.
 
 **Reste / non vérifié.** Un seul site réel essayé, forme `var` ; les trois autres formes ne le sont que sur le faux site local et des pages écrites à la main. `JSON.parse('…')` n'est pas lu. Après une montée au navigateur, la page rendue contient toujours le `<script>` d'origine (non essayé en vrai : le navigateur n'a pas été lancé avec cette recette).
+
+## 2026-12-01 — `wisp profiler <url>` : le profil d'un site avant de le récolter (branche `profiler`)
+
+**Fait.** Deux commits de fond, tests d'abord.
+1. Correctif : `blocage._juger` et `contenu_attendu_present` passent le corps entier à `contenu_json` (qui se borne à 5 Mo) au lieu des 3 premiers Mo : un bloc en fin de page de 4 Mo ne fait plus juger la page `vide` ni monter au navigateur. Test `test_bloc_json_apres_3_mo_est_vu_par_le_detecteur` (rouge avant, vert après).
+2. `src/wisp/profil.py` (logique pure, réseau injecté) et la commande `wisp profiler <url> [--json] [--navigateur]` : `robots.txt` (règles du groupe `wisp` qui touchent l'adresse, `Crawl-delay`, `Sitemap:`), page HTTP (statut, taille, durée, fournisseurs par en-têtes, verdict de `blocage.juger`), JSON embarqué (nouveau `json_embarque.inventaire` : forme, taille, premières clés, `@type`, blocs écartés), signes de JavaScript, recommandation `http | json | navigateur | arret` avec sa raison. Trois requêtes au plus sans `--navigateur` ; `robots.txt` interdit ou inaccessible : la page n'est pas demandée ; après un refus : ni sitemap ni navigateur ; navigateur lancé avec `resoudre_defis=False` (aucun clic).
+3. `Robots.regles_correspondantes` (lecture seule). Faux site : pages `/profil/<texte|cdn|defi|refus|limite|redirige>` et `/sitemap.xml`.
+
+**Fichiers.** `src/wisp/profil.py` (nouveau), `json_embarque.py`, `robots.py`, `blocage.py`, `cli.py` ; `tests/test_profil.py`, `tests/test_json_inventaire.py` (nouveaux), `tests/site_factice.py`, `tests/test_robots.py`, `tests/test_recettes_json.py` ; `README.md`, `docs/essais/profiler-2026-12-01.md`.
+
+**Décisions.** Choix `json` : un bloc d'au moins 100 caractères ET (page probablement écrite par JavaScript OU bloc plus gros que le texte visible) ; sinon `navigateur` si page `vide` ou `#root` vide, sinon `http`. Redirection : `arret` avec la cible (non suivie : il faut profiler l'adresse d'arrivée). Un fournisseur reconnu (Cloudflare…) n'est pas un blocage. Code de sortie 0 dès que le profil est établi, 2 pour une adresse invalide.
+
+**Essais réels** (`docs/essais/profiler-2026-12-01.md`) : books et quotes → `http` ; quotes `/js/` → `json` (`variable:data`), et avec `--navigateur` le texte passe de 91 à 1512 caractères ; scrapethissite `simple` → `http` ; `ajax-javascript` → `http` alors que les données ne s'y trouvent pas (chargées après un clic).
+
+**Reste / non vérifié.** La recommandation dit que la page est lisible, pas que les données voulues y sont (cas `ajax-javascript`). Aucun site réel protégé (défi, 403) n'a été profilé : ces cas ne sont couverts que par le faux site. Pas d'essai de `--navigateur` sur un site à défi. Le sitemap annoncé n'a pas été vu en réel (aucun des cinq n'en annonce).
