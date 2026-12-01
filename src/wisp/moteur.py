@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 
 from . import extraction, identite
 from .analyseur import Analyseur
+from .api_json import Releve, ReponseJson, decrire
 from .base import (
     Driver,
     FonctionIndisponible,
@@ -47,6 +48,7 @@ from .defis import turnstile as defi_turnstile
 from .defis.duree import DureesDesDefis
 from .furtivite import entetes as entetes_profil
 from .furtivite.patches import injecter as injecter_furtivite
+from .json_embarque import REPONSE_MAX
 from .perimetre import est_autorisee
 from .profils.generateur import ProfilNavigateur, generer_profil
 from .profils.stockage import charger_ou_creer
@@ -73,6 +75,9 @@ def version_chromium_depuis_sortie(texte: str) -> tuple[str, str] | None:
 # moteur l'attend au plus ATTENTE_CORPS_MS, par pas de PAS_CORPS_MS, puis le rend « corps non lu ».
 ATTENTE_CORPS_MS = 2_000
 PAS_CORPS_MS = 100
+RELEVE_MAX = 200  # réponses d'appels de données gardées pour le relevé JSON d'une page (une page hostile en fait mille)
+ATTENTE_RESEAU_MS = 5_000  # après un clic du profil : attente au plus que le réseau se calme
+CALME_RESEAU_MS = 600  # silence qui vaut « le réseau est calme » (aucune requête neuve)
 
 
 def _detecter_hote_os() -> str:
@@ -251,6 +256,10 @@ class DriverWisp(Driver):
         # `refus_ressources`, qui lit leur corps ; et l'`id` des requêtes de ces réponses qui ont fini (corps arrivé).
         self._refus_ressources: list[Any] = []
         self._refus_finis: set[int] = set()
+        # Réponses d'appels de données (`fetch`, XHR) reçues par la page, gardées jusqu'à `releve_json`, qui lit le
+        # corps de celles du même hôte qui sont du JSON ; et l'`id` des requêtes qui ont fini.
+        self._reponses_donnees: list[Any] = []
+        self._donnees_finies: set[int] = set()
         self._signatures = extraction.Signatures(RACINE / "outputs" / "signatures_adaptatives.json")
         self._profil: ProfilNavigateur | None = None
         self._pw = None
@@ -718,6 +727,8 @@ class DriverWisp(Driver):
             route.abort("blockedbyclient")
 
     def _noter_reponse(self, reponse) -> None:
+        if reponse.request.resource_type in ("fetch", "xhr") and len(self._reponses_donnees) < RELEVE_MAX:
+            self._reponses_donnees.append(reponse)  # le corps se lit plus tard, hors du gestionnaire (`releve_json`)
         if reponse.request.is_navigation_request() and reponse.frame == self._page.main_frame:
             self._reponse = reponse
             self._pages_visite += 1
@@ -731,6 +742,8 @@ class DriverWisp(Driver):
         attendre. Playwright livre `response` avant `requestfinished`."""
         if any(r.request is requete for r in self._refus_ressources):
             self._refus_finis.add(id(requete))
+        if any(r.request is requete for r in self._reponses_donnees):
+            self._donnees_finies.add(id(requete))
 
     def _meme_hote(self, url: str) -> bool:
         """`url` est-elle sur le même hôte que la page affichée ?"""
@@ -758,6 +771,84 @@ class DriverWisp(Driver):
         refus, self._refus_ressources = self._refus_ressources, []
         finis, self._refus_finis = self._refus_finis, set()
         return [RefusRessource(r.url, 403, *self._lire_le_refus(r, id(r.request) in finis)) for r in refus]
+
+    def releve_json(self, hote: str) -> Releve:
+        """Les réponses JSON que la page a reçues (appels `fetch` et XHR) depuis le dernier relevé : celles de `hote`
+        sont décrites (adresse, méthode, statut, `Content-Type`, taille, clés), celles d'un autre hôte seulement
+        comptées (leur corps n'est jamais demandé). Vide le relevé. Un corps pas encore arrivé est attendu au plus
+        `ATTENTE_CORPS_MS` puis la réponse est décrite sans corps."""
+        if self._page is not None:
+            try:
+                self._page.evaluate("0")  # l'API synchrone de Playwright ne livre ses événements que pendant un appel
+                for _ in range(ATTENTE_CORPS_MS // PAS_CORPS_MS):
+                    if all(id(r.request) in self._donnees_finies for r in self._reponses_donnees):
+                        break
+                    self._page.wait_for_timeout(PAS_CORPS_MS)
+            except Exception:  # noqa: BLE001 — page fermée ou en navigation : on rend ce qu'on a
+                pass
+        reponses, self._reponses_donnees = self._reponses_donnees, []
+        finies, self._donnees_finies = self._donnees_finies, set()
+        decrites: list[ReponseJson] = []
+        autres = 0
+        for r in reponses:
+            entetes = {str(k).lower(): str(v) for k, v in r.headers.items()}
+            genre = entetes.get("content-type", "")
+            if "json" not in genre.lower():
+                continue
+            if (urlsplit(r.url).hostname or "").lower() != hote.lower():
+                autres += 1
+                continue
+            taille = int(entetes["content-length"]) if entetes.get("content-length", "").isdigit() else None
+            corps = None
+            if id(r.request) in finies and (taille is None or taille <= REPONSE_MAX):
+                try:
+                    corps = r.body()
+                except Exception:  # noqa: BLE001 — corps oublié par le navigateur, redirection : décrite sans corps
+                    corps = None
+            decrites.append(
+                decrire(r.url, r.request.method, r.status, genre, corps, octets=taille if corps is None else None)
+            )
+        return Releve(tuple(decrites), autres)
+
+    def cliquer_une_fois(self, selecteur: str) -> None:
+        """UN clic sur un élément de la page elle-même (cadre principal : jamais un cadre d'un autre site), puis attend
+        que le réseau se calme. Refusé (`ValueError`, avec le motif) si la page est un défi, si rien ne correspond, si
+        l'élément est invisible ou est un cadre. Ne clique jamais deux fois et ne résout aucun défi."""
+        if detecter_defi_ressource(self._page.content(), self.etat_page()[2]) is not None:
+            raise ValueError("la page est un défi : aucun clic")
+        cible = self._page.locator(selecteur).first  # un locator de la page ne voit pas l'intérieur d'un cadre
+        if cible.count() == 0:
+            raise ValueError(f"aucun élément de la page ne correspond à « {selecteur} »")
+        if cible.evaluate("e => e.tagName.toLowerCase()") in ("iframe", "frame"):
+            raise ValueError("l'élément est un cadre : on ne clique que sur la page elle-même")
+        if not cible.is_visible():
+            raise ValueError("l'élément est invisible : on ne clique pas sur un piège")
+        if self._config.souris.actif and self._souris:
+            try:
+                self._souris.deplacer_vers_element(selecteur)
+                tempo.pause_avant_clic()
+            except Exception:  # noqa: BLE001 — le geste est un confort : le clic suit quand même
+                pass
+        cible.click(timeout=5_000)
+        self._attendre_le_calme()
+
+    def _attendre_le_calme(self) -> None:
+        """Après un clic : attend que plus aucune requête ne parte (`CALME_RESEAU_MS` de silence et les réponses de
+        données arrivées), `ATTENTE_RESEAU_MS` au plus. L'état « réseau calme » de Playwright ne sert pas : la page l'a
+        déjà atteint avant le clic."""
+        calme, vues = 0, -1
+        try:
+            for _ in range(ATTENTE_RESEAU_MS // PAS_CORPS_MS):
+                self._page.wait_for_timeout(PAS_CORPS_MS)
+                arrivees = all(id(r.request) in self._donnees_finies for r in self._reponses_donnees)
+                if self.mesures.request_count == vues and arrivees:
+                    calme += PAS_CORPS_MS
+                    if calme >= CALME_RESEAU_MS:
+                        return
+                else:
+                    calme, vues = 0, self.mesures.request_count
+        except Exception:  # noqa: BLE001 — page fermée ou en navigation : on relève ce qui est arrivé
+            pass
 
     @staticmethod
     def _lire_le_refus(reponse, finie: bool) -> tuple[str | None, str | None]:
@@ -836,6 +927,7 @@ class DriverWisp(Driver):
         self.verifier(url)
         self._refus_ressources = []  # ceux de la page d'avant ont déjà été lus (ou n'ont plus de sens)
         self._refus_finis = set()
+        self._reponses_donnees, self._donnees_finies = [], set()  # ceux de la page d'avant, idem
         debut = time.perf_counter()
         # Mode rapide : DOM prêt suffit (on n'attend pas les ressources, déjà coupées).
         attente = "domcontentloaded" if self._bloquer_ressources else "load"

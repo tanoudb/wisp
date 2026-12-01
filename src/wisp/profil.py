@@ -1,13 +1,17 @@
 """Le profil d'un site avant de le récolter : en lecture seule et en très peu de requêtes, à quoi a-t-on affaire ?
 
 Au plus trois requêtes sans navigateur : `robots.txt`, la page, et un sitemap s'il est annoncé (on ne fait que compter
-ses `<loc>`). Avec le navigateur, une lecture de plus (la même page, rendue). Jamais de contournement : aucun clic,
-aucune résolution de défi, aucun nouvel essai après un refus ; si `robots.txt` interdit l'adresse, la page n'est pas
-demandée.
+ses `<loc>`). Avec le navigateur, une lecture de plus (la même page, rendue), et le relevé des réponses JSON que la
+page reçoit pendant son rendu (appels `fetch` et XHR du même hôte ; les autres sont comptés, pas listés). Jamais de
+contournement : aucune résolution de défi, aucun nouvel essai après un refus ; si `robots.txt` interdit l'adresse, la
+page n'est pas demandée. Le seul clic possible est celui que la personne demande (`cliquer`, avec le navigateur) : un
+seul, sur un élément de la page elle-même, jamais sur un défi.
 
-Ce module est de la logique pure : le réseau est injecté (`lire`, et `lire_navigateur` pour la comparaison), de sorte
-que les tests tournent contre le faux site local. La recommandation est l'une de :
+Ce module est de la logique pure : le réseau est injecté (`lire`, et `lire_navigateur` pour la comparaison,
+`observateur` pour le relevé et le clic), de sorte que les tests tournent contre le faux site local. La recommandation
+est l'une de :
 
+- `api` : la page lit ses données par un appel JSON (l'adresse est donnée) : le plus rapide et le plus exact ;
 - `http` : le contenu se lit dans la page servie en HTTP ;
 - `json` : les données sont dans un bloc JSON de la page (le bloc est nommé, c'est la désignation des recettes) ;
 - `navigateur` : page vide sans bloc JSON, ou page de défi ;
@@ -19,10 +23,11 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
-from typing import Any
+from dataclasses import asdict, dataclass, replace
+from typing import Any, Protocol
 from urllib.parse import urljoin, urlsplit
 
+from .api_json import Releve, ReponseJson
 from .blocage import Verdict, _texte_visible, juger
 from .json_embarque import BlocTrouve, inventaire
 from .parcours import Reponse
@@ -36,7 +41,7 @@ TEXTE_PAUVRE = 200  # texte visible sous lequel la page est une coquille si elle
 SCRIPTS_NOMBREUX = 15
 ELEMENTS_LISTES_MAX = 20  # blocs listés dans la sortie
 
-RECOMMANDATIONS = ("http", "json", "navigateur", "arret")
+RECOMMANDATIONS = ("api", "http", "json", "navigateur", "arret")
 
 # (fournisseur, en-tête, motif cherché dans sa valeur ou None s'il suffit qu'il existe) : signes de réseau ou de
 # protection que les en-têtes de réponse laissent voir. Un fournisseur reconnu n'est pas un blocage : c'est le verdict
@@ -146,6 +151,28 @@ class Comparaison:
 
 
 @dataclass(frozen=True)
+class ProfilApi:
+    """Les réponses JSON que la page a reçues pendant son rendu (navigateur), puis après le clic demandé."""
+
+    au_chargement: tuple[ReponseJson, ...] = ()
+    autres_hotes: int = 0  # réponses JSON d'un autre hôte que la page : comptées, jamais listées
+    selecteur: str | None = None  # le clic demandé
+    clic: str | None = None  # « fait », ou pourquoi il n'a pas eu lieu
+    apres_clic: tuple[ReponseJson, ...] = ()
+    autres_hotes_apres_clic: int = 0
+    erreur: str | None = None
+
+
+class Observateur(Protocol):
+    """Ce que le profil demande au navigateur après le rendu : relever les réponses JSON reçues (et vider le relevé),
+    et cliquer UNE fois sur un élément de la page (`ValueError` avec le motif si c'est refusé)."""
+
+    def releve_json(self, hote: str) -> Releve: ...
+
+    def cliquer_une_fois(self, selecteur: str) -> None: ...
+
+
+@dataclass(frozen=True)
 class Profil:
     adresse: str
     robots: ProfilRobots
@@ -158,6 +185,9 @@ class Profil:
     bloc: str | None = None  # `json` : la désignation du bloc à lire dans la recette
     comparaison: Comparaison | None = None
     requetes: int = 0  # requêtes envoyées au site (hors navigateur)
+    api: ProfilApi | None = None  # relevé des réponses JSON (avec le navigateur seulement)
+    api_adresse: str | None = None  # `api` : l'adresse de l'appel qui porte les données
+    api_liste: str | None = None  # `api` : le chemin de ses éléments (`results[*]`), pour `json: {bloc: reponse}`
 
     def en_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -367,15 +397,52 @@ def _lire_sitemap(adresse: str, lire: Lecteur) -> ProfilSitemap:
     return ProfilSitemap(adresse, reponse.statut, len(_LOC.findall(reponse.html)))
 
 
+def _observer(observateur: Observateur, adresse: str, comparaison: Comparaison, cliquer: str | None) -> ProfilApi:
+    """Le relevé des réponses JSON de la page rendue, puis (si demandé) d'UN clic et de ce qu'il déclenche. Le clic
+    n'a pas lieu si la page rendue est un défi, un refus ou une limite ; un clic refusé ou raté se dit, rien d'autre."""
+    hote = urlsplit(adresse).hostname or ""
+    try:
+        releve = observateur.releve_json(hote)
+    except Exception as erreur:  # noqa: BLE001 — le relevé est un bonus : son échec se dit, le profil reste
+        return ProfilApi(selecteur=cliquer, erreur=f"{type(erreur).__name__}: {erreur}")
+    api = ProfilApi(au_chargement=releve.reponses, autres_hotes=releve.autres_hotes, selecteur=cliquer)
+    if cliquer is None:
+        return api
+    verdict = comparaison.verdict_navigateur
+    if verdict in ("defi", "bloque", "limite"):
+        return replace(api, clic=f"non fait : la page rendue est {verdict} (jamais de clic sur un défi ou un refus)")
+    try:
+        observateur.cliquer_une_fois(cliquer)
+    except Exception as erreur:  # noqa: BLE001 — sélecteur introuvable, invisible, cadre, défi : le motif est dit
+        return replace(api, clic=f"non fait : {erreur}")
+    try:
+        apres = observateur.releve_json(hote)
+    except Exception as erreur:  # noqa: BLE001
+        return replace(api, clic="fait", erreur=f"{type(erreur).__name__}: {erreur}")
+    return replace(api, clic="fait", apres_clic=apres.reponses, autres_hotes_apres_clic=apres.autres_hotes)
+
+
+def _reponse_a_donnees(api: ProfilApi | None) -> ReponseJson | None:
+    """L'appel qui porte le plus de données (la plus longue liste ; au chargement avant le clic à égalité)."""
+    if api is None:
+        return None
+    portent = [r for r in (*api.au_chargement, *api.apres_clic) if r.donnees]
+    return max(portent, key=lambda r: r.elements or 0) if portent else None
+
+
 def profiler(
     adresse: str,
     lire: Lecteur,
     lire_navigateur: Lecteur | None = None,
+    observateur: Observateur | None = None,
+    cliquer: str | None = None,
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
     page, puis le premier sitemap annoncé : trois au plus. Le navigateur n'est lancé que si la page a été lue sans
-    refus."""
+    refus. `observateur` (avec `lire_navigateur`) relève les réponses JSON que la page a reçues pendant son rendu ;
+    `cliquer` (un sélecteur) ajoute UN clic sur un élément de la page, puis le relevé de ce qu'il a déclenché. Quand
+    une réponse JSON porte des données, la recommandation devient `api` (sauf `arret`)."""
     requetes = 0
     robots, _ = _lire_robots(adresse, lire)
     requetes += 1
@@ -418,7 +485,22 @@ def profiler(
                 None, 0, 0, 0, 0, 0, 0, False, "bloque", "navigateur indisponible",
                 round((time.perf_counter() - debut) * 1000, 1), 0, f"{type(erreur).__name__}: {erreur}",
             )  # fmt: skip
-    return Profil(adresse, robots, page, json_page, js, sitemap, recommandation, raison, bloc, comparaison, requetes)
+    api: ProfilApi | None = None
+    if observateur is not None and comparaison is not None and comparaison.erreur is None:
+        api = _observer(observateur, adresse, comparaison, cliquer)
+    porteuse = _reponse_a_donnees(api)
+    if porteuse is not None and recommandation != "arret":
+        forme = (
+            f"{porteuse.forme}, {porteuse.elements} éléments à {porteuse.liste}" if porteuse.liste else porteuse.forme
+        )
+        raison = f"la page lit ses données par un appel JSON : {porteuse.adresse} ({forme}, {porteuse.octets} octets)"
+        return Profil(
+            adresse, robots, page, json_page, js, sitemap, "api", raison, None, comparaison, requetes, api,
+            porteuse.adresse, porteuse.liste,
+        )  # fmt: skip
+    return Profil(
+        adresse, robots, page, json_page, js, sitemap, recommandation, raison, bloc, comparaison, requetes, api
+    )
 
 
 # ═══ Écriture ═════════════════════════════════════════════════════════════════════════════════════
@@ -426,6 +508,45 @@ def profiler(
 
 def _ko(octets: int) -> str:
     return f"{octets / 1024:.1f} Kio" if octets >= 1024 else f"{octets} o"
+
+
+def _ligne_reponse(r: ReponseJson) -> list[str]:
+    detail = f" · clés : {', '.join(r.cles)}" if r.cles else ""
+    liste = f" · {r.elements} éléments à {r.liste}" if r.elements is not None and r.liste else ""
+    entete = f"  {r.methode} {r.statut} {r.type_contenu} · {_ko(r.octets)} · {r.forme}{liste}{detail}"
+    return [entete, f"    {r.adresse}"]
+
+
+def _lignes_reponses(titre: str, reponses: tuple[ReponseJson, ...], autres: int, vide: str) -> list[str]:
+    lignes = [titre]
+    if not reponses:
+        lignes.append(f"  {vide}")
+    for r in reponses[:ELEMENTS_LISTES_MAX]:
+        lignes += _ligne_reponse(r)
+    if len(reponses) > ELEMENTS_LISTES_MAX:
+        lignes.append(f"  … et {len(reponses) - ELEMENTS_LISTES_MAX} autres")
+    if autres:
+        lignes.append(f"  {autres} réponse(s) JSON d'un autre hôte : comptée(s), non listée(s)")
+    return lignes
+
+
+def _lignes_api(api: ProfilApi) -> list[str]:
+    lignes = [""]
+    if api.erreur:
+        lignes.append(f"Réponses JSON de la page : relevé en erreur ({api.erreur})")
+    lignes += _lignes_reponses(
+        "Réponses JSON de la page (appels fetch et XHR du même hôte, au chargement) :",
+        api.au_chargement,
+        api.autres_hotes,
+        "aucune : la page ne fait aucun appel JSON au chargement",
+    )
+    if api.selecteur is not None:
+        lignes.append(f"Clic demandé sur « {api.selecteur} » : {api.clic or 'non fait'}")
+        if api.clic == "fait":
+            lignes += _lignes_reponses(
+                "Réponses JSON après le clic :", api.apres_clic, api.autres_hotes_apres_clic, "aucune après le clic"
+            )
+    return lignes
 
 
 def texte(profil: Profil) -> str:
@@ -494,9 +615,15 @@ def texte(profil: Profil) -> str:
                 f"  verdict : {c.verdict_navigateur} : {c.motif_navigateur}",
                 f"  le contenu apparaît avec le navigateur : {'oui' if c.contenu_apparait else 'non'}",
             ]
+    if profil.api is not None:
+        lignes += _lignes_api(profil.api)
     lignes += ["", f"Recommandation : {profil.recommandation.upper()} — {profil.raison}"]
     if profil.bloc:
         lignes.append(f'  recette : json: {{bloc: "{profil.bloc}"}}')
+    if profil.api_adresse:
+        elements = f', elements: "{profil.api_liste}"' if profil.api_liste else ""
+        lignes.append(f"  recette : un type de page `reponse: json`, adresse {profil.api_adresse}")
+        lignes.append(f'            enregistrements : json: {{bloc: "reponse"{elements}}}')
     lignes.append(f"({profil.requetes} requête(s) au site hors navigateur)")
     return "\n".join(lignes)
 
