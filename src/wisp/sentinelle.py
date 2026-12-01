@@ -37,10 +37,10 @@ NON_CONFORMES_MAX = 3
 
 # Une page de l'Arena est un défi, sauf la page de refus (`blocage`) : elle ne se valide pas seule, il n'y a rien à
 # attendre. Reconnue comme un défi, elle ferait attendre la porte d'entrée, et un refus franc deviendrait une alerte.
-_ARENA = re.compile(r"<body\b[^>]*\sdata-arena\s*=\s*(?![\"']?blocage[\"'\s>])", re.IGNORECASE)
-_FORMULAIRE_DEFI = re.compile(r"<form\b[^>]*\bid\s*=\s*[\"']challenge-form[\"']", re.IGNORECASE)
+_ARENA = re.compile(r"<body\b[^>]{0,1000}\sdata-arena\s*=\s*(?![\"']?blocage[\"'\s>])", re.IGNORECASE)
+_FORMULAIRE_DEFI = re.compile(r"<form\b[^>]{0,1000}\bid\s*=\s*[\"']challenge-form[\"']", re.IGNORECASE)
 _CADRE_CLOUDFLARE = re.compile(
-    r"<(?:iframe|script)\b[^>]*\bsrc\s*=\s*[\"'][^\"']*challenges\.cloudflare\.com", re.IGNORECASE
+    r"<(?:iframe|script)\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*challenges\.cloudflare\.com", re.IGNORECASE
 )
 # (nature, motif) : un cadre ou un script qui charge le service, ou la classe que son widget pose. Un simple texte qui
 # nomme le service, ou la balise de mesure `/cdn-cgi/challenge-platform/…` des pages ordinaires de Cloudflare, ne
@@ -50,12 +50,12 @@ _CAPTCHAS = (
     (
         "recaptcha",
         re.compile(
-            r"<(?:iframe|script)\b[^>]*\bsrc\s*=\s*[\"'][^\"']*(?:google\.com/recaptcha|recaptcha\.net|gstatic\.com/recaptcha)",
+            r"<(?:iframe|script)\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*(?:google\.com/recaptcha|recaptcha\.net|gstatic\.com/recaptcha)",
             re.IGNORECASE,
         ),
     ),
     ("recaptcha", re.compile(r"class\s*=\s*[\"'][^\"']*\bg-recaptcha\b", re.IGNORECASE)),
-    ("hcaptcha", re.compile(r"<(?:iframe|script)\b[^>]*\bsrc\s*=\s*[\"'][^\"']*hcaptcha\.com", re.IGNORECASE)),
+    ("hcaptcha", re.compile(r"<(?:iframe|script)\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*hcaptcha\.com", re.IGNORECASE)),
     ("hcaptcha", re.compile(r"class\s*=\s*[\"'][^\"']*\bh-captcha\b", re.IGNORECASE)),
 )
 
