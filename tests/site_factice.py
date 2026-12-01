@@ -1,0 +1,199 @@
+"""Un faux site local propre à Wisp, pour les tests de bout en bout : un petit serveur HTTP sur 127.0.0.1.
+
+Une liste paginée d'annonces (`/annonces?page=N`, lien « suivante »), puis une fiche par annonce
+(`/annonces/REF-001`). Le contenu est connu d'avance : `SiteFactice.verite()` donne exactement ce qu'une récolte doit
+rendre, et `SiteFactice.recette()` le texte de la recette qui lit ce site. Aucun réseau hors de la machine.
+
+    with SiteFactice(annonces=12, par_page=5) as site:
+        texte = site.recette()      # recette YAML prête à écrire dans un fichier
+        site.verite()               # [{"collection": "annonces", "reference": "REF-001", ...}, ...]
+        site.requetes               # les chemins demandés, dans l'ordre
+
+Réglages d'essai : `delai_fiche` (secondes d'attente avant de servir une fiche : de quoi couper une récolte en route),
+`robots` (texte de `/robots.txt`), `defi_apres` (à partir de la N-ième fiche demandée, le site sert une page de défi
+au lieu de la fiche).
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+VILLES = ("Lyon", "Nantes", "Lille", "Bordeaux")
+DEFI = (
+    '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
+    'action="/annonces?__cf_chl_f_tk=zz"></form></body></html>'
+)
+
+
+def annonce(rang: int) -> dict[str, Any]:
+    """L'annonce n° `rang` (à partir de 1) : ce qu'une fiche dit, avec les types que la recette donne."""
+    return {
+        "reference": f"REF-{rang:03d}",
+        "titre": f"T{2 + rang % 3} lumineux, quartier {rang}",
+        "ville": VILLES[rang % len(VILLES)],
+        "prix": 100_000 + 7_500 * rang,
+        "surface_m2": 30 + 4 * rang,
+    }
+
+
+def _milliers(n: int) -> str:
+    return f"{n:,}".replace(",", " ")
+
+
+class SiteFactice:
+    def __init__(
+        self,
+        annonces: int = 12,
+        par_page: int = 5,
+        *,
+        delai_fiche: float = 0.0,
+        robots: str = "User-agent: *\nAllow: /\n",
+        defi_apres: int | None = None,
+    ) -> None:
+        self.annonces, self.par_page = annonces, par_page
+        self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
+        self.requetes: list[str] = []
+        self._fiches = 0
+        self._verrou = threading.Lock()
+        self._serveur: ThreadingHTTPServer | None = None
+        self.port = 0
+
+    # ── Contenu connu d'avance ──────────────────────────────────────────
+    @property
+    def pages(self) -> int:
+        return -(-self.annonces // self.par_page)
+
+    def verite(self) -> list[dict[str, Any]]:
+        return [{"collection": "annonces", **annonce(i)} for i in range(1, self.annonces + 1)]
+
+    @property
+    def nombre_de_pages_a_lire(self) -> int:
+        """Pages de liste + fiches : ce que la récolte complète demande (hors robots.txt)."""
+        return self.pages + self.annonces
+
+    @property
+    def racine(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def recette(self, nom: str = "annonces", extra: str = "") -> str:
+        return f"""recette: 1
+nom: {nom}
+hotes: [127.0.0.1]
+depart: [{{url: '{self.racine}/annonces?page=1', type: liste}}]
+rythme: libre
+{extra}
+pages:
+  liste:
+    url: '^/annonces\\?page=\\d+$'
+    requis: ".fiche"
+    suivre:
+      - {{liens: "a.fiche", vers: fiche}}
+      - {{liens: "a.suivante", vers: liste}}
+  fiche:
+    url: '^/annonces/REF-\\d+$'
+    requis: ".annonce"
+    enregistrements:
+      - collection: annonces
+        cle: reference
+        champs:
+          reference: ".ref"
+          titre: ".titre"
+          ville: ".ville"
+          prix: {{css: ".prix", format: entier}}
+          surface_m2: {{css: ".surface", format: entier}}
+"""
+
+    # ── Pages ───────────────────────────────────────────────────────────
+    def page_liste(self, numero: int) -> str | None:
+        if not 1 <= numero <= self.pages:
+            return None
+        debut = (numero - 1) * self.par_page + 1
+        fin = min(numero * self.par_page, self.annonces)
+        liens = "".join(
+            f'<li><a class="fiche" href="/annonces/REF-{i:03d}">{annonce(i)["titre"]}</a></li>'
+            for i in range(debut, fin + 1)
+        )
+        suivante = (
+            f'<a class="suivante" href="/annonces?page={numero + 1}">Page suivante</a>' if numero < self.pages else ""
+        )
+        return f"<html><body><h1>Annonces, page {numero}</h1><ul>{liens}</ul>{suivante}</body></html>"
+
+    def page_fiche(self, rang: int) -> str | None:
+        if not 1 <= rang <= self.annonces:
+            return None
+        a = annonce(rang)
+        return (
+            '<html><body><article class="annonce">'
+            f'<h1 class="titre">{a["titre"]}</h1><p class="ref">{a["reference"]}</p>'
+            f'<span class="ville">{a["ville"]}</span>'
+            f'<span class="prix">{_milliers(a["prix"])} €</span><span class="surface">{a["surface_m2"]} m²</span>'
+            "</article></body></html>"
+        )
+
+    # ── Serveur ─────────────────────────────────────────────────────────
+    def _repondre(self, chemin_complet: str) -> tuple[int, str, str]:
+        morceaux = urlsplit(chemin_complet)
+        with self._verrou:
+            self.requetes.append(morceaux.path + (f"?{morceaux.query}" if morceaux.query else ""))
+        if morceaux.path == "/robots.txt":
+            return 200, "text/plain; charset=utf-8", self.robots
+        if morceaux.path == "/annonces":
+            numero = int((parse_qs(morceaux.query).get("page") or ["0"])[0] or 0)
+            page = self.page_liste(numero)
+        elif (trouve := re.fullmatch(r"/annonces/REF-(\d+)", morceaux.path)) is not None:
+            with self._verrou:
+                self._fiches += 1
+                rang_demande = self._fiches
+            if self.delai_fiche:
+                time.sleep(self.delai_fiche)
+            if self.defi_apres is not None and rang_demande >= self.defi_apres:
+                return 200, "text/html; charset=utf-8", DEFI
+            page = self.page_fiche(int(trouve.group(1)))
+        else:
+            page = None
+        if page is None:
+            return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
+        return 200, "text/html; charset=utf-8", page
+
+    def demarrer(self) -> SiteFactice:
+        site = self
+
+        class Gestionnaire(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 — nom imposé par http.server
+                statut, genre, corps = site._repondre(self.path)
+                donnees = corps.encode("utf-8")
+                self.send_response(statut)
+                self.send_header("Content-Type", genre)
+                self.send_header("Content-Length", str(len(donnees)))
+                self.end_headers()
+                self.wfile.write(donnees)
+
+            def log_message(self, *_args: Any) -> None:  # aucun bruit dans la sortie des tests
+                pass
+
+        self._serveur = ThreadingHTTPServer(("127.0.0.1", 0), Gestionnaire)
+        self._serveur.daemon_threads = True
+        self.port = self._serveur.server_address[1]
+        threading.Thread(target=self._serveur.serve_forever, name="site-factice", daemon=True).start()
+        return self
+
+    def arreter(self) -> None:
+        if self._serveur is not None:
+            self._serveur.shutdown()
+            self._serveur.server_close()
+            self._serveur = None
+
+    def fiches_demandees(self) -> list[str]:
+        with self._verrou:
+            return [r for r in self.requetes if r.startswith("/annonces/")]
+
+    def __enter__(self) -> SiteFactice:
+        return self.demarrer()
+
+    def __exit__(self, *_exc: object) -> None:
+        self.arreter()

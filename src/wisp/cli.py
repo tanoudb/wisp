@@ -169,12 +169,12 @@ def _defis_de_la_ligne(args: argparse.Namespace, recette: Recette) -> ReglageDef
     if args.sans_defis and args.defis == "oui":
         raise RefusParcours("--sans-defis et --defis oui se contredisent")
     resoudre = False if args.sans_defis else None if args.defis is None else args.defis == "oui"
-    if args.attente_humain is not None and args.attente_humain <= 0:
+    humain = getattr(args, "humain", False)  # `essayer` n'a pas de pause humaine
+    attente = getattr(args, "attente_humain", None)
+    if attente is not None and attente <= 0:
         raise RefusParcours("--attente-humain : un nombre de secondes positif")
-    reglage = defis_effectifs(
-        recette, resoudre=resoudre, humain=True if args.humain else None, attente_s=args.attente_humain
-    )
-    if (args.humain or args.attente_humain is not None) and reglage.resoudre:
+    reglage = defis_effectifs(recette, resoudre=resoudre, humain=True if humain else None, attente_s=attente)
+    if (humain or attente is not None) and reglage.resoudre:
         _err("Avertissement : --humain et --attente-humain ne servent que sans clic automatique (--defis non).")
     return reglage
 
