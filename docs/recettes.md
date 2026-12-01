@@ -43,6 +43,7 @@ pages:
 | `robots` | `{agent: nom}` : le nom sous lequel `robots.txt` est lu. | `wisp` |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
 | `bornes` | `{pages_max: N, par_type: {fiche: N}}` : plafonds de pages. | aucune |
+| `conditionnel` | `true` : une page relue à une passe suivante est demandée avec `If-None-Match` (son `ETag`) et `If-Modified-Since` (son `Last-Modified`) ; si le serveur répond `304 Not Modified`, la page est « non modifiée » : rien n'est retéléchargé, ses enregistrements restent, ses liens à suivre sont ceux de sa dernière lecture (gardés dans l'état, jamais le corps de la page). Moteurs `http` et `auto` (cran rapide) ; le moteur `navigateur` n'envoie rien. Une page sans validateur, ou jamais lue, est relue normalement. `false` coupe le mécanisme (ou `--sans-cache` à un lancement). Un 304 n'est jamais une alerte ni une montée de cran. Voir « Pages non modifiées par le serveur ». | `true` |
 | `resoudre_defis` | Le moteur clique-t-il la case d'un défi ? Voir le README, « Les défis ». | `true` |
 | `intervention_humaine` | Avec `resoudre_defis: false` et une fenêtre visible : pause pour qu'une personne résolve le défi. | `false` |
 | `attente_humain_s` | Durée maximale de cette pause, en secondes. | `300` |
@@ -243,6 +244,18 @@ depart:
 | `filtre` | Motif (expression régulière) sur le chemin et les paramètres, mêmes règles que `url` d'un type de page, sans groupe. Une adresse qui n'y correspond pas est écartée et comptée. Sans `filtre`, toutes les adresses sont gardées. |
 | `depuis_lastmod` | `true` : à une passe suivante, une adresse dont le `lastmod` n'a pas changé depuis sa dernière lecture réussie n'est pas relue (comptée « inchangée »), même si `revisiter` la dirait due ; une adresse dont le `lastmod` a changé est relue, même si `revisiter` est `jamais`. Une adresse sans `lastmod` suit la règle `revisiter` habituelle. Par défaut `false`. |
 | `fichiers_max` | Plafond de fichiers de sitemap lus pour ce départ (index compris). Par défaut 50, de 1 à 1000. |
+
+### Pages non modifiées par le serveur (`conditionnel`)
+
+À la 2ᵉ passe, une page que `revisiter` rend due porte `If-None-Match` et `If-Modified-Since` quand la lecture
+précédente a reçu un `ETag` ou un `Last-Modified`. Réponse `304` : la page est notée lue avec succès (statut 304, décision
+`ok`), sans corps. Ses **liens** viennent de la table `liens_pages` de l'état (les liens trouvés à la dernière lecture,
+remplacés à chaque lecture complète), filtrés comme à la lecture (hôtes de la recette, `--sans`) : une liste en 304 met
+donc ses fiches en file. Ses **enregistrements** ne bougent pas. Sans validateur reçu, la page est relue en entier (rien
+n'est gardé qu'on ne puisse rejouer). Le sitemap `depuis_lastmod` qui dit « changé » l'emporte : la page est relue sans
+condition. `resume.json` (`incrementale.pages_non_modifiees`, `incrementale.octets_evites`) et `wisp recolte etat`
+comptent les 304 et estiment les octets évités (taille de la dernière lecture). Un validateur trop long (> 512
+caractères) ou porteur d'un caractère de contrôle est ignoré.
 
 Un départ est `url` **ou** `sitemap`, jamais les deux ; `filtre`, `depuis_lastmod`, `site` et `fichiers_max` n'existent qu'avec
 `sitemap`. Les départs `url` sont mis en file d'abord, puis les sitemaps lus dans l'ordre de la recette.
