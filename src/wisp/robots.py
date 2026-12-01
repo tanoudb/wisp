@@ -176,6 +176,14 @@ class Robots:
         delais = [g.crawl_delay for g in retenus if g.crawl_delay is not None]
         return cls(agent, "lu", statut, regles, groupe, delais[0] if delais else None, ignore)
 
+    def regles_correspondantes(self, chemin_et_requete: str) -> list[str]:
+        """Les règles du groupe retenu qui touchent ce chemin, écrites `Allow: /x` ou `Disallow: /x` (lecture seule,
+        pour le profil d'un site ; `permis` reste la seule réponse qui fait foi)."""
+        cible = _normaliser(chemin_et_requete)
+        return [
+            f"{'Allow' if r.autorise else 'Disallow'}: {r.motif}" for r in self._regles if _correspond(r.motif, cible)
+        ]
+
     def permis(self, chemin_et_requete: str) -> bool:
         """`chemin_et_requete` : `/chemin?parametres` (sans hôte)."""
         if self.etat == "inaccessible":
