@@ -22,24 +22,30 @@ from __future__ import annotations
 import fcntl
 import json
 import multiprocessing
+import multiprocessing.connection
 import os
+import queue
 import random
+import re
 import secrets
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from . import usure, visites
 from .identite import (
     IdentiteRefusee,
+    attribuer_proxy,
+    cle_proxy,
     fin_d_alerte,
     lire_etat,
     lire_proxy,
+    lire_reserve_proxy,
     ouvrir,
     racine_identites,
     retirer,
@@ -200,6 +206,214 @@ def _controler_proxys(identites: list[IdentiteDeRecolte], recette: Recette) -> N
             f"identités sans proxy ({', '.join(sans)}) sur un site qui n'est pas local : elles sortiraient par la même "
             "adresse (celle du poste) ; une identité au plus sans proxy (`proxy.json`)"
         )
+
+
+# ═══ Renouvellement des identités tombées ══════════════════════════════════════════════════════
+
+
+class RenouvellementImpossible(Exception):
+    """Une identité neuve ne peut pas être créée : le message est le motif de l'arrêt (budget, proxys)."""
+
+
+@dataclass(frozen=True)
+class Politique:
+    """Ce que la récolte fait d'une identité tombée (bannie, ou retirée parce qu'usée) : en créer une neuve, au plus
+    `max` fois par récolte (0 : jamais, une identité tombée ne resservira pas et rien ne la remplace). `prefixe` : le
+    début du nom des neuves. `proxys` : les fichiers de la réserve de proxys (`identite.DOSSIER_RESERVE_PROXYS`), pris
+    dans l'ordre. `seuil_usure` : le score à partir duquel une identité est retirée (`usure.py`)."""
+
+    max: int = 0
+    prefixe: str = "renouv"
+    proxys: tuple[str, ...] = ()
+    seuil_usure: float = usure.SEUIL_DEFAUT
+
+    def donnees(self) -> dict[str, Any]:
+        """Sous forme de données (gardée dans les options de la passe : la reprise retrouve la politique)."""
+        return {"max": self.max, "prefixe": self.prefixe, "proxys": list(self.proxys), "seuil_usure": self.seuil_usure}
+
+
+def prefixe_par_defaut(recette: Recette) -> str:
+    """Le nom de la recette, rendu valide pour un nom d'identité (minuscules, chiffres et tirets), et raccourci."""
+    propre = re.sub(r"[^a-z0-9-]+", "-", recette.nom.lower()).strip("-")[:30].strip("-")
+    return f"{propre or 'recolte'}-r"
+
+
+def politique_de(
+    recette: Recette,
+    *,
+    renouveler: int | None = None,
+    seuil_usure: float | None = None,
+    gardee: Mapping[str, Any] | None = None,
+) -> Politique:
+    """La politique effective : celle de la passe quand on la reprend (`gardee`), sinon la clé `renouvellement` de la
+    recette ; `--renouveler` et `--seuil-usure` l'emportent sur les deux."""
+    if gardee:
+        politique = Politique(
+            max=int(gardee.get("max", 0)),
+            prefixe=str(gardee.get("prefixe") or prefixe_par_defaut(recette)),
+            proxys=tuple(gardee.get("proxys") or ()),
+            seuil_usure=float(gardee.get("seuil_usure") or usure.SEUIL_DEFAUT),
+        )
+    else:
+        cle = recette.renouvellement
+        politique = Politique(
+            max=cle.max if cle else 0,
+            prefixe=(cle.prefixe if cle and cle.prefixe else prefixe_par_defaut(recette)),
+            proxys=tuple(cle.proxys) if cle else (),
+            seuil_usure=cle.seuil_usure if cle and cle.seuil_usure else usure.SEUIL_DEFAUT,
+        )
+    if renouveler is not None:
+        politique = replace(politique, max=renouveler)
+    if seuil_usure is not None:
+        politique = replace(politique, seuil_usure=seuil_usure)
+    return politique
+
+
+def controler_reserve(politique: Politique) -> None:
+    """Avant toute requête : chaque proxy de la réserve existe et est utilisable, et deux fichiers ne donnent jamais la
+    même sortie (même serveur, même utilisateur). Sans effet quand rien ne sera renouvelé."""
+    if politique.max == 0:
+        return
+    vus: dict[tuple, str] = {}
+    for fichier in politique.proxys:
+        try:
+            _, proxy = lire_reserve_proxy(fichier)
+        except (ProxyInvalide, OSError) as erreur:
+            raise PartageRefuse(
+                f"renouvellement : {erreur if isinstance(erreur, ProxyInvalide) else 'illisible'}"
+            ) from None
+        cle = cle_proxy(proxy)
+        if cle in vus:
+            raise PartageRefuse(
+                f"renouvellement : les proxys de réserve {vus[cle]!r} et {fichier!r} ont le même serveur et le même "
+                f"utilisateur ({proxy.masque()}) : deux identités sortiraient par la même adresse"
+            )
+        vus[cle] = fichier
+
+
+def _proxy_note(nom: str) -> ProxyIdentite | None:
+    try:
+        return lire_proxy(nom)
+    except (ProxyInvalide, OSError):
+        return None  # illisible : on ne peut pas le comparer
+
+
+def _tombee(nom: str) -> bool:
+    return _etat_note(nom) in ("banni", "retiree")
+
+
+def creer_identite_neuve(
+    politique: Politique, recette: Recette, noms_de_la_recolte: Sequence[str]
+) -> IdentiteDeRecolte:
+    """Une identité NEUVE pour remplacer une tombée : un nom jamais pris (`<prefixe>-<n>`, aucun dossier existant n'est
+    réutilisé), un profil Chrome neuf, une graine neuve tirée du hasard du système, et rien copié d'une ancienne. Son
+    proxy : le premier de la réserve qu'aucune identité de la récolte (même tombée) n'a utilisé ; sans réserve, aucun
+    (refusé si une autre identité encore active sort déjà sans proxy et que le site n'est pas local). Lève
+    `RenouvellementImpossible` (le motif de l'arrêt) quand aucune identité sûre ne peut être créée."""
+    choisi: tuple[dict[str, Any], ProxyIdentite] | None = None
+    if politique.proxys:
+        utilises = {cle_proxy(p) for n in noms_de_la_recolte if (p := _proxy_note(n)) is not None}
+        for fichier in politique.proxys:
+            try:
+                donnees, proxy = lire_reserve_proxy(fichier)
+            except (ProxyInvalide, OSError) as erreur:
+                motif = erreur if isinstance(erreur, ProxyInvalide) else "illisible"
+                raise RenouvellementImpossible(f"proxy de réserve inutilisable : {motif}") from None
+            if cle_proxy(proxy) not in utilises:
+                choisi = (donnees, proxy)
+                break
+        if choisi is None:
+            raise RenouvellementImpossible(
+                f"plus aucun proxy non utilisé dans la réserve ({len(politique.proxys)} fichier(s), tous déjà pris par "
+                "une identité de la récolte)"
+            )
+    else:
+        sans = [n for n in noms_de_la_recolte if not _tombee(n) and _proxy_note(n) is None]
+        if sans and not all(_est_local(h) for h in recette.hotes):
+            raise RenouvellementImpossible(
+                f"pas de proxy pour une identité neuve ({', '.join(sans)} sort déjà sans proxy, par l'adresse du "
+                "poste) : sur un site qui n'est pas local, il faut une réserve de proxys (`renouvellement.proxys`)"
+            )
+    existants = set(noms_de_la_recolte)
+    numero = 1
+    while (
+        f"{politique.prefixe}-{numero}" in existants or (racine_identites() / f"{politique.prefixe}-{numero}").exists()
+    ):
+        numero += 1
+    nom = verifier_nom(f"{politique.prefixe}-{numero}")
+    neuve = preparer_identite(nom)  # dossier, profil Chrome neuf (vide), graine du système, marqueur du profil
+    if choisi is None:
+        return neuve
+    attribuer_proxy(nom, choisi[0])
+    return IdentiteDeRecolte(nom, neuve.graine, _proxy_de(nom))
+
+
+class Renouveleur:
+    """Le remplacement des identités tombées, dans le processus qui supervise : un seul endroit compte le budget et
+    attribue les proxys. Appelé à la fin d'une identité bannie ou retirée ; rend la tâche de la neuve, ou None (la
+    récolte continue avec les autres, ou s'arrête si c'était la dernière : le motif est gardé).
+
+    `modele` : le parcours de la récolte partagée (son état : budget déjà consommé, identités de la passe) ;
+    `fabrique(identite)` : la tâche d'une identité (une vie, dans son processus)."""
+
+    def __init__(
+        self,
+        politique: Politique,
+        recette: Recette,
+        modele: Any,
+        fabrique: Callable[[IdentiteDeRecolte], Callable[[], str]],
+        ecran: Callable[[str], None] = lambda _message: None,
+    ) -> None:
+        self.politique, self.recette, self.modele = politique, recette, modele
+        self._fabrique, self._ecran = fabrique, ecran
+        self.dernier_motif: str | None = None
+
+    def __call__(self, nom: str, fin: str) -> tuple[str, Callable[[], str]] | None:
+        """Le remplacement d'une identité qui vient de finir (`bannie` ou `retiree`) : (nom, tâche) de la neuve."""
+        neuve = self.creer(nom, fin)
+        return None if neuve is None else (neuve.nom, self._fabrique(neuve))
+
+    def creer(self, nom: str, fin: str) -> IdentiteDeRecolte | None:
+        """Crée l'identité neuve qui remplace `nom` et la note dans l'état de la passe (un seul geste : coupée avant, la
+        neuve n'existe pas pour la récolte ; coupée après, la reprise la trouve). None : pas de remplaçante (budget
+        épuisé, proxys épuisés, récolte déjà finie), le motif est gardé et noté."""
+        if self.politique.max == 0 or self.modele.passe_finie():
+            return None
+        utilise = self.modele.nb_renouvellements()
+        if utilise >= self.politique.max:
+            return self._refuser(nom, fin, f"budget de renouvellement épuisé ({utilise} sur {self.politique.max})")
+        try:
+            neuve = creer_identite_neuve(self.politique, self.recette, self.modele.noms_identites())
+        except (RenouvellementImpossible, PartageRefuse) as erreur:
+            return self._refuser(nom, fin, str(erreur))
+        self.modele.noter_renouvellement(nom, fin, neuve.nom, neuve.proxy_masque)
+        self._ecran(
+            f"identité {nom} {'bannie' if fin == 'bannie' else 'retirée'} : remplacée par {neuve.nom} "
+            f"(renouvellement {utilise + 1} sur {self.politique.max})"
+        )
+        return neuve
+
+    def _refuser(self, nom: str, fin: str, motif: str) -> None:
+        self.dernier_motif = motif
+        self.modele.noter_renouvellement_refuse(nom, fin, motif)
+        self._ecran(f"identité {nom} non remplacée : {motif}")
+        return None
+
+    def remplacer_les_tombees(
+        self, tombees: Sequence[str], deja_remplacees: Collection[str]
+    ) -> list[IdentiteDeRecolte]:
+        """À la reprise : les identités tombées avant la coupure que rien ne remplace encore (la coupure est venue entre
+        le bannissement et la création de la neuve) reçoivent leur remplaçante, dans la limite du budget. Celles qui ont
+        déjà la leur (notée dans l'état de la passe) ne sont pas refaites."""
+        creees = []
+        for nom in tombees:
+            if nom in deja_remplacees:
+                continue
+            neuve = self.creer(nom, "bannie" if _etat_note(nom) == "banni" else "retiree")
+            if neuve is None:
+                break  # budget ou proxys épuisés : le motif est gardé
+            creees.append(neuve)
+        return creees
 
 
 def _chemin_verrou(dossier: Path, nom: str) -> Path:
@@ -366,41 +580,121 @@ def _dans_un_processus(tache: Callable[[], str]) -> None:
     sys.exit(FINS.get(tache(), 1))
 
 
-def superviser(taches: Mapping[str, Callable[[], str]], *, en_fils: bool = False) -> dict[str, str]:
+def superviser(
+    taches: Mapping[str, Callable[[], str]],
+    *,
+    en_fils: bool = False,
+    remplacer: Callable[[str, str], tuple[str, Callable[[], str]] | None] | None = None,
+) -> dict[str, str]:
     """Fait vivre chaque identité dans son propre processus neuf (`spawn`), toutes en même temps, et rend la fin de
-    chacune (`fini`, `bannie`, `interrompue`, ou l'erreur). Aucune ne partage de mémoire avec une autre : elles ne se
-    parlent que par l'état de la récolte. `en_fils` : des fils au lieu des processus (tests ; les tâches n'ont alors
-    pas besoin d'être sérialisables)."""
+    chacune (`fini`, `bannie`, `retiree`, `interrompue`, ou l'erreur). Aucune ne partage de mémoire avec une autre :
+    elles ne se parlent que par l'état de la récolte. `en_fils` : des fils au lieu des processus (tests ; les tâches
+    n'ont alors pas besoin d'être sérialisables).
+
+    `remplacer(nom, fin)` : appelé ICI (le seul processus qui compte le budget), dès qu'une identité finit `bannie` ou
+    `retiree`, il rend la tâche d'une identité neuve `(nom, tâche)`, lancée aussitôt, ou None (pas de remplaçante). Une
+    identité qui a fini ne reprend jamais : la neuve a un autre nom, un autre profil, une autre graine."""
+    fins: dict[str, str] = {}
+    en_cours: set[str] = set()
     if en_fils:
-        fins: dict[str, str] = {}
+        terminees: queue.Queue[tuple[str, str]] = queue.Queue()
 
         def courir(nom: str, tache: Callable[[], str]) -> None:
             try:
-                fins[nom] = tache()
+                fin = tache()
             except BaseException as erreur:  # noqa: BLE001 — une identité en erreur n'arrête pas les autres
-                fins[nom] = f"erreur : {type(erreur).__name__}: {erreur}"
+                fin = f"erreur : {type(erreur).__name__}: {erreur}"
+            terminees.put((nom, fin))
 
-        fils = [
-            threading.Thread(target=courir, args=(nom, tache), name=f"identite-{nom}") for nom, tache in taches.items()
-        ]
-        for f in fils:
-            f.start()
-        for f in fils:
-            f.join()
-        return fins
-    contexte = multiprocessing.get_context("spawn")
-    processus = {
-        nom: contexte.Process(target=_dans_un_processus, args=(tache,), name=f"identite-{nom}")
-        for nom, tache in taches.items()
-    }
-    for p in processus.values():
-        p.start()
+        def lancer(nom: str, tache: Callable[[], str]) -> None:
+            threading.Thread(target=courir, args=(nom, tache), name=f"identite-{nom}").start()
+
+        def attendre() -> tuple[str, str]:
+            return terminees.get()
+
+        def interrompre() -> None:
+            pass
+
+    else:
+        contexte = multiprocessing.get_context("spawn")
+        processus: dict[str, Any] = {}
+        codes = {code: fin for fin, code in FINS.items()}
+
+        def lancer(nom: str, tache: Callable[[], str]) -> None:
+            processus[nom] = contexte.Process(target=_dans_un_processus, args=(tache,), name=f"identite-{nom}")
+            processus[nom].start()
+
+        def attendre() -> tuple[str, str]:
+            while True:
+                for nom in sorted(en_cours):
+                    if processus[nom].exitcode is not None:
+                        code = processus[nom].exitcode
+                        return nom, codes.get(code, f"erreur (code {code})")
+                multiprocessing.connection.wait([processus[nom].sentinel for nom in en_cours])
+
+        def interrompre() -> None:  # le Ctrl-C atteint aussi les processus des identités : chacune finit proprement
+            for nom in en_cours:
+                processus[nom].join(timeout=60)
+
     try:
-        for p in processus.values():
-            p.join()
-    except KeyboardInterrupt:  # le Ctrl-C atteint aussi les processus des identités : chacune finit proprement
-        for p in processus.values():
-            p.join(timeout=60)
+        for nom, tache in taches.items():
+            lancer(nom, tache)
+            en_cours.add(nom)
+        while en_cours:
+            nom, fin = attendre()
+            en_cours.discard(nom)
+            fins[nom] = fin
+            if remplacer is not None and fin in TOMBEES:
+                try:
+                    suite = remplacer(nom, fin)
+                except Exception as erreur:  # noqa: BLE001 — les autres identités finissent leur visite proprement
+                    fins[f"remplacement de {nom}"] = f"erreur : {type(erreur).__name__}: {erreur}"
+                    suite = None
+                if suite is not None:
+                    lancer(*suite)
+                    en_cours.add(suite[0])
+    except KeyboardInterrupt:
+        interrompre()
         raise
-    codes = {code: fin for fin, code in FINS.items()}
-    return {nom: codes.get(p.exitcode, f"erreur (code {p.exitcode})") for nom, p in processus.items()}
+    return fins
+
+
+def decrire_identites(etat: Any, passe: int, options: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Les identités d'une récolte partagée, pour `resume.json` et `wisp recolte etat` : chacune avec son état (`ok`,
+    `alerte`, `banni`, `retiree`), son score d'usure et ses compteurs, ses pages, son origine (`initiale`, ou
+    `renouvelee` : de qui elle prend la place) et sa remplaçante ; puis le renouvellement : budget, créées, retirées,
+    bannies, remplacements refusés (avec leur motif)."""
+    evenements = etat.evenements(passe)
+    creees = [e["detail"] for e in evenements if e["genre"] == "renouvellement"]
+    refus = [e["detail"] for e in evenements if e["genre"] == "renouvellement_refuse"]
+    remplacante = {c["ancienne"]: c["neuve"] for c in creees}
+    remplacee = {c["neuve"]: c["ancienne"] for c in creees}
+    pages = etat.pages_par_identite(passe)
+    identites: dict[str, dict[str, Any]] = {}
+    for i in etat.identites(passe):
+        donnees = lire_etat(i["nom"]) or {}
+        identites[i["nom"]] = {
+            "etat": donnees.get("etat", "inconnue") if donnees else "inconnue",
+            "proxy": i["proxy"],
+            "lues": pages.get(i["nom"], {}).get("lues", 0),
+            "echecs": pages.get(i["nom"], {}).get("echecs", 0),
+            "visites": i["visites"],
+            "ajoutee_le": i["ajoutee_le"],
+            "usure": usure.detail(donnees) if donnees else None,
+            "origine": "renouvelee" if i["nom"] in remplacee else "initiale",
+            "remplace": remplacee.get(i["nom"]),
+            "remplacee_par": remplacante.get(i["nom"]),
+        }
+    politique = (options or {}).get("renouvellement") or {}
+    return {
+        "identites": identites,
+        "renouvellement": {
+            "max": politique.get("max"),
+            "seuil_usure": politique.get("seuil_usure"),
+            "utilise": len(creees),
+            "creees": [c["neuve"] for c in creees],
+            "retirees": [nom for nom, i in identites.items() if i["etat"] == "retiree"],
+            "bannies": [nom for nom, i in identites.items() if i["etat"] == "banni"],
+            "refus": refus,
+        },
+    }

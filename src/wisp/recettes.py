@@ -499,6 +499,48 @@ class Bornes(_Modele):
         return valeur
 
 
+class Renouvellement(_Modele):
+    """Récolte partagée entre identités (`--identites`) : remplacer une identité bannie ou retirée (usée) par une
+    identité neuve, au plus `max` fois par récolte (`--renouveler N` fixe `max` en ligne de commande).
+
+    `prefixe` : le début du nom des identités neuves (`<prefixe>-1`, `<prefixe>-2`…) ; sans lui, le nom de la recette.
+    `proxys` : des noms de fichiers `proxy.json` (dans `<identités>/proxys/`), donnés dans l'ordre, un par identité
+    neuve et jamais deux fois le même serveur et utilisateur ; sans liste, une identité neuve n'a pas de proxy.
+    `seuil_usure` : le score d'usure (`usure.py`) à partir duquel une identité est retirée avant d'être bannie ; sans
+    lui, celui par défaut."""
+
+    max: int = Field(ge=0)
+    prefixe: str | None = None
+    proxys: list[str] = []
+    seuil_usure: float | None = None
+
+    @field_validator("prefixe")
+    @classmethod
+    def prefixe_valide(cls, valeur: str | None) -> str | None:
+        if valeur is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,35}", valeur):
+            raise ValueError(
+                "prefixe : minuscules, chiffres et tirets, 36 caractères au plus, commence par une lettre ou un chiffre"
+            )
+        return valeur
+
+    @field_validator("proxys")
+    @classmethod
+    def proxys_nommes(cls, valeur: list[str]) -> list[str]:
+        for nom in valeur:
+            if not isinstance(nom, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", nom):
+                raise ValueError(f"proxys : « {nom} » n'est pas un nom de fichier simple (lettres, chiffres, . _ -)")
+        if len(set(valeur)) != len(valeur):
+            raise ValueError("proxys : un fichier nommé deux fois")
+        return valeur
+
+    @field_validator("seuil_usure")
+    @classmethod
+    def seuil_positif(cls, valeur: float | None) -> float | None:
+        if valeur is not None and valeur <= 0:
+            raise ValueError("seuil_usure : un nombre positif")
+        return valeur
+
+
 class Recette(_Modele):
     recette: Literal[1]
     nom: str
@@ -512,6 +554,7 @@ class Recette(_Modele):
     robots: Robots = Robots()
     porte_entree: PorteEntree | None = None
     bornes: Bornes = Bornes()
+    renouvellement: Renouvellement | None = None  # récolte partagée : remplacer les identités tombées (voir la classe)
     # À une passe suivante, une page relue est demandée avec `If-None-Match` / `If-Modified-Since` (moteurs `http` et
     # `auto`, cran rapide) : le serveur répond 304 sans corps si elle n'a pas changé. `false` coupe le mécanisme.
     conditionnel: bool = True
