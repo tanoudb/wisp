@@ -31,7 +31,7 @@ from .blocage import contenu_attendu_present, juger
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
-from .identite import IdentiteRefusee, lire_etat
+from .identite import IdentiteRefusee
 from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
 from .recettes import (
@@ -623,7 +623,9 @@ class Parcours:
                 etat.fermer()
                 travail.close()
 
-    def ouvrir_passe_partagee(self, identites: Mapping[str, str | None]) -> Verrou:
+    def ouvrir_passe_partagee(
+        self, identites: Mapping[str, str | None], politique: Mapping[str, Any] | None = None
+    ) -> Verrou:
         """Lancement d'une récolte partagée (`recolte lancer --identites`), sans aucune requête : les refus de `lancer`,
         puis une passe neuve (ses départs en file, ses identités notées avec leur proxy masqué). Rend le verrou de la
         récolte, PRIS : aucun autre lancement, seul ou partagé, tant que les identités travaillent. Chaque visite lit
@@ -655,6 +657,8 @@ class Parcours:
                 self.recette.bornes.par_type,
             )
             etat.enregistrer_identites(passe, identites, self._horodatage())
+            if politique is not None:
+                etat.noter_politique(passe, politique)  # budget et seuil du renouvellement : la reprise les retrouve
             self._evenement(etat, passe, "debut", {"moteur": "navigateur", "identites": list(identites)})
         except BaseException:
             verrou.liberer()
@@ -663,7 +667,9 @@ class Parcours:
             etat.fermer()
         return verrou
 
-    def reprendre_passe_partagee(self, identites: Mapping[str, str | None]) -> Verrou:
+    def reprendre_passe_partagee(
+        self, identites: Mapping[str, str | None], politique: Mapping[str, Any] | None = None
+    ) -> Verrou:
         """Reprise d'une récolte partagée (`recolte reprendre`) : verrou de la récolte pris ; refus si une identité de
         la passe travaille encore (son verrou de travail est tenu : un processus resté en vie après une coupure) ; sinon
         les pages « en cours » d'une coupure reviennent toutes en file, la passe est remise en cours et les nouvelles
@@ -695,6 +701,8 @@ class Parcours:
                 )
             remises = etat.reprendre_passe(passe["numero"])
             etat.enregistrer_identites(passe["numero"], identites, self._horodatage())
+            if politique is not None:
+                etat.noter_politique(passe["numero"], politique)
             detail = {"pages_remises_en_file": remises, "identites": list(identites)}
             self._evenement(etat, passe["numero"], "reprise", detail)
         except BaseException:
@@ -704,10 +712,69 @@ class Parcours:
             etat.fermer()
         return verrou
 
-    def cloturer_partage(self, fins: Mapping[str, str]) -> Bilan:
+    # ── Renouvellement des identités tombées (`gestionnaire.Renouveleur`) ─
+    def _passe_partagee(self, etat: Etat) -> int:
+        passe = etat.derniere_passe()
+        assert passe is not None
+        return passe["numero"]
+
+    def passe_finie(self) -> bool:
+        """La récolte partagée est-elle déjà finie (terminée, ou limite de la recette atteinte) ? Une identité qui tombe
+        alors n'a pas à être remplacée."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            passe = etat.derniere_passe()
+            return passe is not None and passe["statut"] in ("terminee", "limitee")
+        finally:
+            etat.fermer()
+
+    def noms_identites(self) -> list[str]:
+        """Toutes les identités de la récolte, tombées comprises : leurs noms et leurs proxys ne resservent pas."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            return [i["nom"] for i in etat.identites(self._passe_partagee(etat))]
+        finally:
+            etat.fermer()
+
+    def nb_renouvellements(self) -> int:
+        """Le budget déjà consommé : les identités neuves créées dans cette récolte, avant et après une reprise."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            return sum(1 for e in etat.evenements(self._passe_partagee(etat)) if e["genre"] == "renouvellement")
+        finally:
+            etat.fermer()
+
+    def identites_remplacees(self) -> set[str]:
+        """Les identités tombées qui ont déjà leur remplaçante (événements `renouvellement` de la passe)."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            evenements = etat.evenements(self._passe_partagee(etat))
+            return {e["detail"]["ancienne"] for e in evenements if e["genre"] == "renouvellement"}
+        finally:
+            etat.fermer()
+
+    def noter_renouvellement(self, ancienne: str, fin: str, neuve: str, proxy: str | None) -> None:
+        """Note dans l'état de la passe l'identité neuve et le remplacement, en un seul geste."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            etat.noter_renouvellement(self._passe_partagee(etat), ancienne, fin, neuve, proxy, self._horodatage())
+        finally:
+            etat.fermer()
+
+    def noter_renouvellement_refuse(self, ancienne: str, fin: str, motif: str) -> None:
+        """Une identité tombée n'est pas remplacée : l'événement garde le motif (budget épuisé, plus de proxy…)."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            detail = {"ancienne": ancienne, "fin": fin, "motif": motif}
+            etat.evenement(self._passe_partagee(etat), "renouvellement_refuse", detail, self._horodatage())
+        finally:
+            etat.fermer()
+
+    def cloturer_partage(self, fins: Mapping[str, str], motif_renouvellement: str | None = None) -> Bilan:
         """Après la dernière identité (`recolte lancer --identites`, `reprendre`) : les pages encore tenues reviennent
-        en file, la passe est notée (terminée ; `arretee` si toutes les identités sont tombées, bannies ; `interrompue`
-        sinon), puis les exports et `resume.json` sont écrits, comme à la fin d'une passe seule. Aucune requête."""
+        en file, la passe est notée (terminée ; `arretee` si toutes les identités sont tombées, bannies ou retirées,
+        avec le motif du renouvellement qui n'a pas eu lieu ; `interrompue` sinon), puis les exports et `resume.json`
+        sont écrits, comme à la fin d'une passe seule. Aucune requête."""
         from .gestionnaire import travailleur_vivant  # le gestionnaire importe ce module
 
         etat = Etat(self.dossier / "etat.sqlite3")
@@ -723,11 +790,14 @@ class Parcours:
                 if etat.terminer_si_finie(numero, self._horodatage()):
                     statut, arret = "terminee", None
                 else:
-                    statut = "arretee" if fins and all(f == "bannie" for f in fins.values()) else "interrompue"
+                    tombees = bool(fins) and all(f in ("bannie", "retiree") for f in fins.values())
+                    statut = "arretee" if tombees else "interrompue"
                     if statut == "arretee":
+                        sorte = "bannies" if all(f == "bannie" for f in fins.values()) else "bannies ou retirées"
                         arret = {
                             "signe": "identites",
-                            "detail": f"toutes les identités sont bannies ({', '.join(fins)})",
+                            "detail": f"toutes les identités sont {sorte} ({', '.join(fins)})"
+                            + (f" ; aucune identité neuve : {motif_renouvellement}" if motif_renouvellement else ""),
                             "adresse": "",
                             "statut": None,
                             "quand": self._horodatage(),
@@ -2385,18 +2455,9 @@ class Parcours:
         if len(origines) > 1:
             resume["robots_origines"] = origines
         if (ligne["options"] or {}).get("partagee"):  # récolte partagée : chaque identité, son état et ses pages
-            pages = etat.pages_par_identite(passe)
-            resume["identites"] = {
-                i["nom"]: {
-                    "etat": (lire_etat(i["nom"]) or {}).get("etat"),
-                    "proxy": i["proxy"],
-                    "lues": pages.get(i["nom"], {}).get("lues", 0),
-                    "echecs": pages.get(i["nom"], {}).get("echecs", 0),
-                    "visites": i["visites"],
-                    "ajoutee_le": i["ajoutee_le"],
-                }
-                for i in etat.identites(passe)
-            }
+            from .gestionnaire import decrire_identites  # le gestionnaire importe ce module
+
+            resume.update(decrire_identites(etat, passe, ligne["options"]))  # `identites` et `renouvellement`
         return resume
 
     def _bilan_incremental(self, etat: Etat, passe: int, lues: int) -> dict[str, Any]:

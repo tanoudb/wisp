@@ -305,7 +305,14 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
 
 def _sans_identites(args: argparse.Namespace) -> None:
     """Les réglages du rythme d'une identité ne vont qu'avec `--identites` : sans, un refus (rien d'ignoré)."""
-    for option, valeur in (("--pages-visite", args.pages_visite), ("--ecart", args.ecart), ("--plage", args.plage)):
+    reglages = (
+        ("--pages-visite", args.pages_visite),
+        ("--ecart", args.ecart),
+        ("--plage", args.plage),
+        ("--renouveler", args.renouveler),
+        ("--seuil-usure", args.seuil_usure),
+    )
+    for option, valeur in reglages:
         if valeur is not None:
             raise RefusParcours(f"{option} ne va qu'avec `--identites` (récolte partagée entre identités)")
 
@@ -334,8 +341,24 @@ def _rythme(args: argparse.Namespace) -> gestionnaire.Rythme:
     return gestionnaire.Rythme(pages=args.pages_visite, ecart_min=args.ecart, plage=plage)
 
 
+def _politique(
+    args: argparse.Namespace, recette: Recette, gardee: dict[str, Any] | None = None
+) -> gestionnaire.Politique:
+    """Le renouvellement des identités tombées et le seuil d'usure : la clé `renouvellement` de la recette (ou, à la
+    reprise, la politique gardée dans la passe), que `--renouveler` et `--seuil-usure` l'emportent."""
+    if args.renouveler is not None and args.renouveler < 0:
+        raise RefusParcours("--renouveler : un nombre d'identités neuves, au moins 0 (0 : jamais)")
+    if args.seuil_usure is not None and args.seuil_usure <= 0:
+        raise RefusParcours("--seuil-usure : un nombre positif")
+    politique = gestionnaire.politique_de(
+        recette, renouveler=args.renouveler, seuil_usure=args.seuil_usure, gardee=gardee
+    )
+    gestionnaire.controler_reserve(politique)
+    return politique
+
+
 def _refus_partage(args: argparse.Namespace, nom_moteur: str) -> None:
-    if args.identite is not None:
+    if getattr(args, "identite", None) is not None:  # `reprendre` n'a pas cette option
         raise RefusParcours("--identite (une seule identité) et --identites (récolte partagée) ne vont pas ensemble")
     if nom_moteur != "navigateur":
         raise RefusParcours(
@@ -356,6 +379,7 @@ def _lancer_partage(
     identités, chacune dans son processus, à son rythme, jusqu'à la fin de la récolte."""
     _refus_partage(args, args.moteur or recette.moteur)
     rythme = _rythme(args)
+    politique = _politique(args, recette)
     identites, _ = gestionnaire.controler_identites(_noms_identites(args.identites), recette)
     options = Options(
         tranche=_tranche(args.tranche),
@@ -375,8 +399,8 @@ def _lancer_partage(
         options,
         options_reprise=_options_reprise(args),
     )
-    verrou = modele.ouvrir_passe_partagee({i.nom: i.proxy_masque for i in identites})
-    return _faire_vivre(modele, verrou, identites, rythme, reglages, args)
+    verrou = modele.ouvrir_passe_partagee({i.nom: i.proxy_masque for i in identites}, politique.donnees())
+    return _faire_vivre(modele, verrou, identites, rythme, reglages, args, politique)
 
 
 def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Path, passe: dict[str, Any]) -> int:
@@ -393,11 +417,13 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
             noms = [i["nom"] for i in etat.identites(passe["numero"])]
         finally:
             etat.fermer()
+    politique = _politique(args, recette, (passe["options"] or {}).get("renouvellement"))
     identites, ecartees = gestionnaire.controler_identites(noms, recette, ecarter_bannies=True)
-    if not identites:
+    if not identites and politique.max == 0:
         raise RefusParcours(
-            f"toutes les identités sont bannies ({', '.join(ecartees)}) : une identité bannie ne resservira jamais ; "
-            f"`uv run wisp recolte reprendre {passe['recette']}{_options_reprise(args)} --identites <nouvelles>`"
+            f"toutes les identités sont bannies ou retirées ({', '.join(ecartees)}) : une identité tombée ne "
+            f"resservira jamais ; `uv run wisp recolte reprendre {passe['recette']}{_options_reprise(args)} "
+            "--identites <nouvelles>`, ou `--renouveler N` pour en créer"
         )
     gardees = passe["options"] or {}
     defis = _defis_de_la_passe(passe, recette)
@@ -419,10 +445,25 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         options,
         options_reprise=_options_reprise(args),
     )
-    verrou = modele.reprendre_passe_partagee({i.nom: i.proxy_masque for i in identites})
-    for nom in ecartees:
-        print(f"Identité {nom} écartée : bannie, elle ne resservira jamais.", flush=True)
-    return _faire_vivre(modele, verrou, identites, rythme, reglages, args)
+    verrou = modele.reprendre_passe_partagee({i.nom: i.proxy_masque for i in identites}, politique.donnees())
+    try:
+        for nom in ecartees:
+            print(f"Identité {nom} écartée : bannie ou retirée, elle ne resservira jamais.", flush=True)
+        # Une coupure entre un bannissement et la création de la neuve : la remplaçante manquante est créée ici, dans
+        # la limite du budget (celui déjà consommé est compté dans l'état de la passe).
+        renouveleur = _renouveleur(modele, politique, reglages, args, rythme)
+        tombees = [nom for nom in ecartees if nom in modele.noms_identites()]
+        identites = [*identites, *renouveleur.remplacer_les_tombees(tombees, modele.identites_remplacees())]
+        if not identites:
+            raise RefusParcours(
+                f"toutes les identités sont bannies ou retirées ({', '.join(ecartees)}) et aucune identité neuve : "
+                f"{renouveleur.dernier_motif or 'renouvellement non demandé'} ; `uv run wisp recolte reprendre "
+                f"{passe['recette']}{_options_reprise(args)} --identites <nouvelles>`"
+            )
+    except BaseException:
+        verrou.liberer()
+        raise
+    return _faire_vivre(modele, verrou, identites, rythme, reglages, args, politique, renouveleur)
 
 
 def _faire_vivre(
@@ -432,38 +473,72 @@ def _faire_vivre(
     rythme: gestionnaire.Rythme,
     reglages: Reglages,
     args: argparse.Namespace,
+    politique: gestionnaire.Politique,
+    renouveleur: gestionnaire.Renouveleur | None = None,
 ) -> int:
     """Chaque identité dans son processus (`gestionnaire.superviser`), le verrou de la récolte tenu jusqu'au bout ;
-    puis la passe est close (pages encore tenues remises en file, exports, `resume.json`)."""
+    une identité bannie ou retirée est remplacée par une neuve tant que le budget le permet (`politique`) ; puis la
+    passe est close (pages encore tenues remises en file, exports, `resume.json`)."""
     try:
-        taches = {
-            i.nom: functools.partial(
-                _travailleur_identite,
-                modele.chemin_recette,
-                modele.texte_recette,
-                str(modele.dossier),
-                modele.options,
-                i.nom,
-                i.graine,
-                rythme,
-                ATTENTE_FILE_S,
-                reglages,
-                _options_reprise(args),
-            )
-            for i in identites
-        }
+        renouveleur = renouveleur or _renouveleur(modele, politique, reglages, args, rythme)
+        taches = {i.nom: _tache_de(modele, i, rythme, reglages, args, politique) for i in identites}
         print(
             f"Récolte partagée : {len(identites)} identité(s) ({', '.join(taches)}), une file commune, une page à "
-            "une seule identité à la fois.",
+            "une seule identité à la fois"
+            + (f", jusqu'à {politique.max} renouvellement(s)." if politique.max else "."),
             flush=True,
         )
         try:
-            fins = gestionnaire.superviser(taches, en_fils=EN_FILS)
+            fins = gestionnaire.superviser(taches, en_fils=EN_FILS, remplacer=renouveleur)
         except KeyboardInterrupt:
             fins = {nom: "interrompue" for nom in taches}
-        return _code(modele.cloturer_partage(fins))
+        return _code(modele.cloturer_partage(fins, renouveleur.dernier_motif))
     finally:
         verrou.liberer()
+
+
+def _tache_de(
+    modele: Parcours,
+    identite: gestionnaire.IdentiteDeRecolte,
+    rythme: gestionnaire.Rythme,
+    reglages: Reglages,
+    args: argparse.Namespace,
+    politique: gestionnaire.Politique,
+) -> Callable[[], str]:
+    """La tâche d'une identité (sa vie, dans son processus) : tout ce qu'elle reçoit se sérialise (`spawn`)."""
+    return functools.partial(
+        _travailleur_identite,
+        modele.chemin_recette,
+        modele.texte_recette,
+        str(modele.dossier),
+        modele.options,
+        identite.nom,
+        identite.graine,
+        rythme,
+        ATTENTE_FILE_S,
+        reglages,
+        _options_reprise(args),
+        politique.seuil_usure,
+    )
+
+
+def _renouveleur(
+    modele: Parcours,
+    politique: gestionnaire.Politique,
+    reglages: Reglages,
+    args: argparse.Namespace,
+    rythme: gestionnaire.Rythme,
+) -> gestionnaire.Renouveleur:
+    def ecran(message: str) -> None:
+        print(message, flush=True)
+
+    return gestionnaire.Renouveleur(
+        politique,
+        modele.recette,
+        modele,
+        lambda identite: _tache_de(modele, identite, rythme, reglages, args, politique),
+        ecran,
+    )
 
 
 def _travailleur_identite(
@@ -477,9 +552,10 @@ def _travailleur_identite(
     attente_file_s: float,
     reglages: Reglages,
     options_reprise: str,
+    seuil_usure: float | None = None,
 ) -> str:
     """La vie d'une identité (dans son processus) : chaque visite construit SON moteur (son profil Chrome, son proxy) et
-    lit la file commune ; ses hasards viennent de SA graine."""
+    lit la file commune ; ses hasards viennent de SA graine. Usée (`seuil_usure`), elle est retirée avant le site."""
     recette = lire_texte(texte, source=chemin_recette)
 
     def ecran(message: str) -> None:
@@ -500,7 +576,9 @@ def _travailleur_identite(
         )
         return parcours.visiter_partage(nom, pages)
 
-    return gestionnaire.vie_d_une_identite(nom, graine, visiter, rythme, attente_file_s=attente_file_s, ecran=ecran)
+    return gestionnaire.vie_d_une_identite(
+        nom, graine, visiter, rythme, attente_file_s=attente_file_s, ecran=ecran, seuil_usure=seuil_usure
+    )
 
 
 def _passe_de(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
@@ -610,6 +688,7 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
             pages = etat.pages_par_identite(numero)
             tenues = etat.en_cours_par_identite(numero)
             a_faire, en_cours = etat.pages_restantes(numero)
+            decrites = gestionnaire.decrire_identites(etat, numero, passe["options"])
             donnees["partage"] = {
                 "file": {"a_faire": a_faire, "en_cours": en_cours},
                 "identites": [
@@ -623,9 +702,14 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
                         "derniere_visite": i["derniere_visite"],
                         "proxy": i["proxy"],
                         "travaille": gestionnaire.travailleur_vivant(dossier, i["nom"]),
+                        **{
+                            cle: decrites["identites"][i["nom"]][cle]
+                            for cle in ("usure", "origine", "remplace", "remplacee_par")
+                        },
                     }
                     for i in etat.identites(numero)
                 ],
+                "renouvellement": decrites["renouvellement"],
             }
         if avec_pages:
             donnees["journal_pages"] = etat.lignes_pages(numero)
@@ -708,9 +792,23 @@ def _etat_partage(partage: dict[str, Any]) -> None:
             ligne += f", dernière le {derniere['debut']} ({derniere['statut']}, {derniere['pages']} page(s))"
         if i["proxy"]:
             ligne += f" · proxy {i['proxy']}"
+        if i["usure"]:
+            ligne += f" · usure {i['usure']['score']:g}"
+        if i["remplace"]:
+            ligne += f" · neuve (remplace {i['remplace']})"
+        if i["remplacee_par"]:
+            ligne += f" · remplacée par {i['remplacee_par']}"
         if i["travaille"]:
             ligne += " · en visite en ce moment"
         print(nettoyer(ligne))
+    r = partage["renouvellement"]
+    if r["max"] is not None:
+        print(
+            f"  renouvellement : {r['utilise']} sur {r['max']} · créées {', '.join(r['creees']) or 'aucune'} · "
+            f"retirées {', '.join(r['retirees']) or 'aucune'} · bannies {', '.join(r['bannies']) or 'aucune'}"
+        )
+        for refus in r["refus"]:
+            print(nettoyer(f"    {refus['ancienne']} non remplacée : {refus['motif']}"))
     print(f"  file : {partage['file']['a_faire']} à faire, {partage['file']['en_cours']} en cours")
 
 
@@ -906,10 +1004,23 @@ def _ajouter_defis(parser: argparse.ArgumentParser, *, humain: bool = True) -> N
 
 
 def _ajouter_rythme(parser: argparse.ArgumentParser) -> None:
-    groupe = parser.add_argument_group("rythme des identités (avec --identites seulement)")
+    groupe = parser.add_argument_group("rythme et renouvellement des identités (avec --identites seulement)")
     groupe.add_argument("--pages-visite", type=int, metavar="N", help="pages par visite (défaut : l'ordonnanceur)")
     groupe.add_argument("--ecart", type=float, metavar="MIN", help="écart entre deux visites, en minutes")
     groupe.add_argument("--plage", metavar="A-B", help="plage horaire des visites, ex. 8-23 ; 0-24 : à toute heure")
+    groupe.add_argument(
+        "--renouveler",
+        type=int,
+        metavar="N",
+        help="remplacer une identité bannie ou retirée par une neuve, N fois au plus par récolte (0 : jamais ; "
+        "clé `renouvellement` de la recette)",
+    )
+    groupe.add_argument(
+        "--seuil-usure",
+        type=float,
+        metavar="S",
+        help="score d'usure à partir duquel une identité est retirée avant d'être bannie (100 par défaut)",
+    )
 
 
 def construire_parser() -> argparse.ArgumentParser:

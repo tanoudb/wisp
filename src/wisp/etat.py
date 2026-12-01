@@ -490,6 +490,26 @@ class Etat:
                 (passe, nom, quand),
             )
 
+    def noter_politique(self, passe: int, politique: Mapping[str, Any]) -> None:
+        """Garde la politique de renouvellement (`gestionnaire.Politique.donnees`) dans les options de la passe : une
+        reprise sans `--renouveler` retrouve le budget et le seuil du lancement ; avec, la nouvelle les remplace."""
+        with self.transaction():
+            ligne = self._cx.execute("SELECT options FROM passes WHERE numero = ?", (passe,)).fetchone()
+            options = {**json.loads(ligne["options"]), "renouvellement": dict(politique)}
+            self._cx.execute("UPDATE passes SET options = ? WHERE numero = ?", (_json(options), passe))
+
+    def noter_renouvellement(
+        self, passe: int, ancienne: str, fin: str, neuve: str, proxy: str | None, quand: str
+    ) -> None:
+        """Une identité neuve prend la place d'une tombée (bannie ou retirée) : la neuve entre dans la passe (avec son
+        proxy masqué) ET l'événement `renouvellement` est écrit, dans une seule transaction. Le budget du renouvellement
+        est le nombre de ces événements : coupé avant, rien n'est compté ; coupé après, la reprise trouve la neuve."""
+        with self.transaction():
+            self.enregistrer_identites(passe, {neuve: proxy}, quand)
+            self.evenement(
+                passe, "renouvellement", {"ancienne": ancienne, "fin": fin, "neuve": neuve, "proxy": proxy}, quand
+            )
+
     def noter_visite(
         self,
         passe: int,

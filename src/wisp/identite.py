@@ -43,6 +43,7 @@ ETATS = ("ok", "alerte", "banni", "retiree")
 VERDICTS = ("alerte", "banni")
 ATTENTE_ALERTE_S = 3600  # une identité en alerte ne sert pas avant 1 h (comme `parcours.ATTENTE_APRES_ALERTE_S`)
 FICHIER_PROXY = "proxy.json"
+DOSSIER_RESERVE_PROXYS = "proxys"  # sous la racine des identités : les proxys des identités neuves (renouvellement)
 
 
 class IdentiteRefusee(RuntimeError):
@@ -344,26 +345,37 @@ def lire_proxy(nom: str) -> ProxyIdentite | None:
     """Le proxy déclaré de l'identité, ou None sans fichier (rien n'est créé). Lève `ProxyInvalide` si le fichier est
     lisible par le groupe ou les autres, d'un autre propriétaire, ou invalide : un proxy déclaré mais inutilisable ne
     doit jamais devenir un accès direct. Aucun message ne cite le contenu du fichier."""
-    chemin = racine_identites() / verifier_nom(nom) / FICHIER_PROXY
+    libelle = f"proxy de l'identité {nom!r}"
+    donnees = _donnees_proxy(racine_identites() / verifier_nom(nom) / FICHIER_PROXY, libelle)
+    return None if donnees is None else _analyser_proxy(donnees, libelle)
+
+
+def _donnees_proxy(chemin: Path, libelle: str) -> dict[str, Any] | None:
+    """Le contenu d'un fichier proxy (None s'il n'existe pas) : fichier ordinaire de l'utilisateur, droits 0600, sans
+    lien symbolique, objet JSON. Rien du contenu n'est cité dans les messages."""
     try:
         # Un seul descripteur pour contrôler les droits et lire (rien ne change entre les deux), sans lien symbolique.
         descripteur = os.open(chemin, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
         return None
     except OSError:
-        raise ProxyInvalide(f"proxy de l'identité {nom!r} : fichier illisible (lien symbolique ?)") from None
+        raise ProxyInvalide(f"{libelle} : fichier illisible (lien symbolique ?)") from None
     with os.fdopen(descripteur, encoding="utf-8") as f:
         info = os.fstat(f.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            raise ProxyInvalide(f"proxy de l'identité {nom!r} : fichier ordinaire de l'utilisateur attendu")
+            raise ProxyInvalide(f"{libelle} : fichier ordinaire de l'utilisateur attendu")
         if info.st_mode & 0o077:
-            raise ProxyInvalide(f"proxy de l'identité {nom!r} : droits trop larges (0600 attendu)")
+            raise ProxyInvalide(f"{libelle} : droits trop larges (0600 attendu)")
         try:
             donnees = json.load(f)
         except ValueError:
-            raise ProxyInvalide(f"proxy de l'identité {nom!r} : JSON invalide") from None
+            raise ProxyInvalide(f"{libelle} : JSON invalide") from None
     if not isinstance(donnees, dict):
-        raise ProxyInvalide(f"proxy de l'identité {nom!r} : un objet JSON est attendu")
+        raise ProxyInvalide(f"{libelle} : un objet JSON est attendu")
+    return donnees
+
+
+def _analyser_proxy(donnees: dict[str, Any], libelle: str) -> ProxyIdentite:
     try:
         return analyser(
             donnees.get("serveur"),
@@ -372,4 +384,33 @@ def lire_proxy(nom: str) -> ProxyIdentite | None:
             donnees.get("adresse_simulee"),
         )
     except ProxyInvalide as erreur:
-        raise ProxyInvalide(f"proxy de l'identité {nom!r} : {erreur}") from None
+        raise ProxyInvalide(f"{libelle} : {erreur}") from None
+
+
+def lire_reserve_proxy(fichier: str) -> tuple[dict[str, Any], ProxyIdentite]:
+    """Un proxy de la réserve des identités neuves (`<identités>/proxys/<fichier>`, même format et mêmes contrôles que
+    `proxy.json`) : son contenu et son analyse. `ProxyInvalide` s'il manque ou s'il est inutilisable."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", fichier):
+        raise ProxyInvalide(f"proxy de réserve {fichier!r} : nom de fichier simple attendu")
+    libelle = f"proxy de réserve {fichier!r}"
+    donnees = _donnees_proxy(racine_identites() / DOSSIER_RESERVE_PROXYS / fichier, libelle)
+    if donnees is None:
+        raise ProxyInvalide(f"{libelle} : fichier absent de {racine_identites() / DOSSIER_RESERVE_PROXYS}")
+    return donnees, _analyser_proxy(donnees, libelle)
+
+
+def attribuer_proxy(nom: str, donnees: dict[str, Any]) -> Path:
+    """Donne à l'identité `nom` le proxy d'un fichier de la réserve (`lire_reserve_proxy`) : son `proxy.json` à elle,
+    en 0600. Rien d'une autre identité n'est copié."""
+    return declarer_proxy(
+        nom,
+        donnees.get("serveur"),
+        donnees.get("utilisateur"),
+        donnees.get("mot_de_passe"),
+        adresse_simulee=donnees.get("adresse_simulee"),
+    )
+
+
+def cle_proxy(proxy: ProxyIdentite) -> tuple[str, int, str | None]:
+    """Ce qui fait la sortie d'une identité : le serveur et l'utilisateur (deux identités n'en partagent jamais)."""
+    return (proxy.hote.lower(), proxy.port, proxy.utilisateur)
