@@ -241,7 +241,9 @@ def test_commande_json(site, capsys):
 
 def test_commande_texte_sur_un_refus_rend_zero(site, capsys):
     code = cli.main(["profiler", f"{site.racine}/profil/refus"])
-    assert code == 0 and "Recommandation : ARRET" in capsys.readouterr().out
+    sortie = capsys.readouterr().out
+    assert code == 0 and "Recommandation : ARRET" in sortie
+    assert len(sortie.splitlines()) > 5 and "?" not in sortie  # une ligne par ligne, rien de remplacé
 
 
 def test_commande_refuse_une_adresse_qui_n_en_est_pas_une(capsys):
