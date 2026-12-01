@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import glob
 import importlib.metadata
+import itertools
 import logging
 import os
 import platform
@@ -43,6 +44,7 @@ from .defis import google_consent as defi_google_consent
 from .defis import pow as defi_pow
 from .defis import recaptcha as defi_recaptcha
 from .defis import turnstile as defi_turnstile
+from .defis.duree import DureesDesDefis
 from .furtivite import entetes as entetes_profil
 from .furtivite.patches import injecter as injecter_furtivite
 from .perimetre import est_autorisee
@@ -239,6 +241,12 @@ class DriverWisp(Driver):
         # Une page défilable a-t-elle déjà été défilée pendant cette visite (`_nouvelle_visite`) ? Tant que non, la page
         # défilable suivante l'est, même parcourue vite (`pas_de_scroll`).
         self._defile_dans_la_visite = False
+        # Heure de départ (secondes depuis 1970, horloge du navigateur) de chaque navigation du cadre principal de la
+        # session : une page, comme un relevé de l'observateur de l'Arena. Sur Turnstile et reCAPTCHA, le moteur reste
+        # assez longtemps pour que l'Arena ne lise pas un début de session au rythme régulier (`defis/duree.py`,
+        # `duree_pages_reguliere`).
+        self._durees_defis = DureesDesDefis()
+        self._debuts_pages: list[float] = []
         # Réponses 403 reçues pour des ressources de la page (photo, appel de données) du même hôte, gardées jusqu'à
         # `refus_ressources`, qui lit leur corps ; et l'`id` des requêtes de ces réponses qui ont fini (corps arrivé).
         self._refus_ressources: list[Any] = []
@@ -322,9 +330,9 @@ class DriverWisp(Driver):
             "browser": "chromium-patchright",
             "channel": self._config.channel,
             "identite_native": self._config.identite_native,
-            # Réglage imposé en identité native : le partitionnement du stockage tiers est rétabli ; l'identité
-            # réécrite garde le réglage par défaut de Patchright (coupé).
-            "stockage_tiers_partitionne": self._config.identite_native,
+            # Partitionnement du stockage tiers rétabli dans tous les cas : identité native et identité réécrite.
+            # Posé par un argument de lancement (`ARGUMENT_STOCKAGE_TIERS_PARTITIONNE`).
+            "stockage_tiers_partitionne": True,
             "headless": self._config.headless,
             "locale": self._config.locale if reecrite else None,
             "viewport": f"{self._config.viewport_width}x{self._config.viewport_height}" if reecrite else None,
@@ -337,6 +345,9 @@ class DriverWisp(Driver):
             "furtivite_navigateur": reecrite and self._config.furtivite.navigator_patches,
             "eviter_pieges": self._config.eviter_pieges,
             "interaction_post_page": self._config.interaction_post_page,
+            # Pages de défi Turnstile et reCAPTCHA allongées si besoin pour garder dispersées les durées de page
+            # (`defis/duree.py`) ; sans résolution des défis, rien ne s'applique.
+            "duree_pages_defi": "dispersee" if self.options.get("resoudre_defis", True) else None,
             "resoudre_defis": bool(self.options.get("resoudre_defis", True)),
             "bloquer_ressources": self._bloquer_ressources,
             "verifier_tls": self._verifier_tls,
@@ -465,6 +476,10 @@ class DriverWisp(Driver):
 
         if not natif:
             args += arguments_webrtc(avec_proxy=verrou is not None)  # pas de fuite d'adresse par WebRTC
+            # Partitionnement du stockage tiers rétabli aussi pour l'identité réécrite : sans lui, rebrowser
+            # `storagePartitioning` est rouge (Patchright coupe `ThirdPartyStoragePartitioning`). Posé en dernier pour
+            # l'emporter sur le `--disable-features` par défaut de Patchright (le dernier gagne).
+            args.append(ARGUMENT_STOCKAGE_TIERS_PARTITIONNE)
 
         if self._profil is not None:
             # Le navigateur entier (workers, envois à la fermeture d'une page, redirections) ne connaît que l'UA du
@@ -542,8 +557,10 @@ class DriverWisp(Driver):
         return contexte
 
     def _nouvelle_visite(self) -> None:
-        """Une session est une visite (un Chrome relancé pour une identité) : rien n'y a encore été défilé."""
+        """Une session est une visite (un Chrome relancé pour une identité) : rien n'y a encore été défilé, aucune page
+        n'y a encore été vue."""
         self._defile_dans_la_visite = False
+        self._debuts_pages = []
 
     def start_session(self) -> None:
         self._nouvelle_visite()
@@ -611,6 +628,7 @@ class DriverWisp(Driver):
         self._page.on("requestfailed", lambda _: self._compter("error_count"))
         self._page.on("response", self._noter_reponse)
         self._page.on("requestfinished", self._noter_fin_de_requete)
+        self._page.on("response", self._noter_navigation)
         self._reponse = None
         if profil is None:  # taille réelle de la fenêtre, pour les mouvements de souris
             largeur, hauteur = self._page.evaluate("[window.innerWidth, window.innerHeight]")
@@ -945,7 +963,7 @@ class DriverWisp(Driver):
         if "/lab/turnstile" in url or arena == "turnstile":
             log.debug("Défi Turnstile détecté (url=%s, arena=%s)", "/lab/turnstile" in url, arena)
             tempo.pause_reflexion()
-            if defi_turnstile.resoudre(self._page, self._souris):
+            if defi_turnstile.resoudre(self._page, self._souris, avant_envoi=self._patienter_sur_defi):
                 self.mesures.details["defis_resolus"].append("turnstile_test")
                 try:
                     self._page.wait_for_load_state("load", timeout=10000)
@@ -958,7 +976,7 @@ class DriverWisp(Driver):
         if ("/lab/recaptcha" in url and "/lab/recaptcha-v3" not in url) or arena == "recaptcha":
             log.debug("Défi reCAPTCHA détecté (url=%s, arena=%s)", "/lab/recaptcha" in url, arena)
             tempo.pause_reflexion()
-            if defi_recaptcha.resoudre(self._page, self._souris):
+            if defi_recaptcha.resoudre(self._page, self._souris, avant_envoi=self._patienter_sur_defi):
                 self.mesures.details["defis_resolus"].append("recaptcha_test")
                 try:
                     self._page.wait_for_load_state("load", timeout=10000)
@@ -992,6 +1010,36 @@ class DriverWisp(Driver):
                     pass
                 self._resoudre_defis()
             return
+
+    def _noter_navigation(self, reponse) -> None:
+        """Chaque navigation du cadre principal commence une page (même adresse comprise : un défi servi sur la page
+        demandée, puis la page elle-même) ; une redirection fait partie de la navigation qui l'a demandée. L'heure est
+        celle du navigateur (`timing.startTime`, en ms depuis 1970) : l'API synchrone ne traite l'événement qu'au
+        prochain appel au navigateur, parfois des secondes plus tard."""
+        try:
+            requete = reponse.request
+            if not requete.is_navigation_request() or requete.redirected_from is not None:
+                return
+            if requete.frame.parent_frame is not None:
+                return
+            debut_ms = requete.timing.get("startTime") or 0
+        except Exception:  # noqa: BLE001 — cadre détaché, requête d'un service worker : pas une page
+            return
+        self._debuts_pages.append(debut_ms / 1000 if debut_ms > 0 else time.time())
+
+    def _patienter_sur_defi(self) -> None:
+        """Juste avant l'envoi d'un défi Turnstile ou reCAPTCHA : rester le temps voulu par `defis/duree.py`, d'après
+        les durées des pages déjà quittées dans la session et le temps passé sur celle-ci (horloge murale, celle du
+        navigateur)."""
+        debuts = sorted(self._debuts_pages)
+        precedentes = [fin - debut for debut, fin in itertools.pairwise(debuts)]
+        ecoule = time.time() - debuts[-1] if debuts else 0.0
+        attente = self._durees_defis.attente(precedentes, ecoule)
+        self.mesures.details.setdefault("attentes_defis_s", []).append(round(attente, 2))
+        if attente > 0:
+            # Pas `time.sleep` : chaque requête de la page passe par le filtre du moteur (`route`), qui ne répond que
+            # pendant un appel au navigateur ; la page reste vivante pendant l'attente.
+            self._page.wait_for_timeout(attente * 1000)
 
     def _resoudre_captcha_demo(self) -> None:
         """Résout le CAPTCHA demo de l'Arena (addition simple)."""
