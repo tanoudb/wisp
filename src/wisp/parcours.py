@@ -1799,9 +1799,19 @@ class Parcours:
 
     def _lire_la_page(self, page: Page, reponse: Reponse, total_ms: Callable[[], float]) -> str:
         etat = self._etat
-        resultat = extraire(
-            self.recette, reponse.html, reponse.adresse_finale, page.type, self.options.tranche, self._signatures
-        )
+        try:
+            resultat = extraire(
+                self.recette, reponse.html, reponse.adresse_finale, page.type, self.options.tranche, self._signatures
+            )
+        except (DestinationRefusee, IdentiteRefusee, RefusParcours):
+            raise  # un refus voulu n'est pas un défaut de lecture : la passe s'arrête visiblement
+        except Exception as erreur:  # noqa: BLE001 — le HTML est hostile par hypothèse : une page qui casse la lecture est un échec de cette page, pas de la passe
+            etat.terminer_page(
+                page, etat="echec", statut=reponse.statut, decision="echec", quand=self._horodatage(),
+                duree_chargement_ms=reponse.duree_ms, duree_totale_ms=total_ms(),
+            )  # fmt: skip
+            self._evenement(etat, self._passe, "echec", {"adresse": page.adresse, "erreur": f"extraction : {erreur}"})
+            return "echec"
         if resultat.alertes:
             self._evenement(etat, self._passe, "extraction", {"adresse": page.adresse, "alertes": resultat.alertes})
         if not resultat.conforme:
