@@ -1661,7 +1661,15 @@ class Parcours:
         for saut in range(REDIRECTIONS_MAX + 1):
             reponse = self._lire_une(courante)
             if reponse.statut not in REDIRECTIONS or not reponse.location:
-                reponse.adresse_finale = courante
+                # Un navigateur suit lui-même les redirections : son adresse finale est la vraie. Si elle sort des hôtes
+                # de la recette, c'est une redirection vers un autre hôte, même avec un statut 200.
+                if reponse.adresse_finale:
+                    morceaux = urlsplit(reponse.adresse_finale)
+                    if morceaux.scheme not in ("http", "https") or _hote(reponse.adresse_finale) not in self._hotes:
+                        hote = _hote(reponse.adresse_finale) or reponse.adresse_finale
+                        raise _SautRefuse(Alerte("hors_site", f"redirection vers un autre hôte : {hote}", adresse))
+                else:
+                    reponse.adresse_finale = courante
                 return reponse
             if saut == REDIRECTIONS_MAX:
                 raise _SautRefuse(Alerte("hors_motif", f"plus de {REDIRECTIONS_MAX} redirections de suite", adresse))
