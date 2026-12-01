@@ -138,3 +138,58 @@ def test_503_avec_html_sans_retry_after_est_un_blocage_et_avec_retry_after_une_l
 def test_les_erreurs_serveur_et_les_introuvables_ne_sont_pas_des_blocages():
     for statut in (404, 410, 500, 502, 504):
         assert juger(statut, {}, "<html><body>erreur</body></html>").etat == "ok"
+
+
+# --- Pages hostiles : temps borné ---------------------------------------------------------------
+
+_PATHOLOGIQUES = {
+    "pre_jamais_fermes": "<html><body>" + "<pre>" * 20_000 + "<p>x</p>" * 400_000 + "</body></html>",
+    "code_et_script_jamais_fermes": "<code>" * 10_000 + "<script>" * 10_000 + "<style>" * 10_000 + "a" * 3_000_000,
+    "commentaires_jamais_fermes": "<!--" * 50_000 + "a" * 3_000_000,
+    "chevrons_sans_fin": "<" * 2_000_000 + "<script <script <iframe src=" * 20_000,
+    "formulaires_sans_fin": '<form id="challenge-form" ' * 30_000 + "a" * 3_000_000,
+    "titres_jamais_fermes": "<title>" * 50_000 + "<h1>" * 50_000 + "a" * 3_000_000,
+}
+
+
+@pytest.mark.parametrize("nom", sorted(_PATHOLOGIQUES))
+def test_une_page_hostile_est_jugee_en_moins_d_une_seconde(nom, tmp_path):
+    """Jugée dans un sous-processus : une expression régulière qui s'emballe n'est pas interruptible, le test doit
+    pouvoir échouer sans geler la suite."""
+    import subprocess
+    import sys
+    import time
+
+    fichier = tmp_path / "page.html"
+    fichier.write_text(_PATHOLOGIQUES[nom], encoding="utf-8")
+    code = (
+        "import sys, time\n"
+        "from wisp.blocage import juger\n"
+        "html = open(sys.argv[1], encoding='utf-8').read()\n"
+        "t = time.perf_counter()\n"
+        "juger(200, {}, html, attendu=['.annonce'])\n"
+        "print(time.perf_counter() - t)\n"
+    )
+    depart = time.perf_counter()
+    termine = subprocess.run([sys.executable, "-c", code, str(fichier)], capture_output=True, text=True, timeout=20)
+    assert termine.returncode == 0, termine.stderr
+    assert float(termine.stdout.strip()) < 1.0, f"{nom} : {termine.stdout.strip()} s"
+    assert time.perf_counter() - depart < 15
+
+
+def test_une_signature_au_milieu_d_une_page_enorme_est_trouvee():
+    milieu = '<span class="cf-error-code">1020</span>'
+    page = (
+        "<html><body>"
+        + "<p>texte ordinaire</p>" * 60_000
+        + milieu
+        + "<p>texte ordinaire</p>" * 60_000
+        + "</body></html>"
+    )
+    assert len(page) > 2_000_000
+    assert juger(200, {}, page).etat == "bloque"
+
+
+def test_une_balise_de_code_jamais_fermee_ne_cache_pas_une_signature_qui_la_suit():
+    page = '<html><body><pre>exemple <span class="cf-error-code">1020</span></body></html>'
+    assert juger(200, {}, page).etat == "bloque"

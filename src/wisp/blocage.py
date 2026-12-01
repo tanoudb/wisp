@@ -41,6 +41,12 @@ ESCALADE = frozenset({"bloque", "defi", "vide"})
 TAILLE_MOTS_MAX = 10_000  # au-delà, en succès, les mots génériques ne comptent plus (un article les contient)
 TEXTE_COURT = 600  # texte visible sous lequel une page de succès est assez pauvre pour que les mots comptent
 FENETRE_MOTS = 30_000
+# Un texte plus long que 2 × FENETRE_ANALYSE n'est lu en entier que par les signatures (expressions à quantificateurs
+# bornés, de temps linéaire) ; tout le reste (retrait du code cité, défis génériques, texte visible, mots) ne lit que
+# ses FENETRE_ANALYSE premiers et derniers caractères. Le milieu n'est donc jamais ignoré par les signatures de
+# fournisseurs.
+FENETRE_ANALYSE = 100_000
+TAILLE_SELECTEURS_MAX = 3_000_000  # au-delà, le contenu attendu est cherché dans les 3 premiers Mo
 TAILLE_INTEGRITE_MAX = 50_000  # au-delà, le contrôle de structure ne juge plus (le contenu attendu, lui, juge toujours)
 TAILLE_PETITE = 5_000  # sous cette taille, un seul signe de structure suffit
 STATUTS_REFUS = frozenset({401, 403, 407, 451})
@@ -77,14 +83,14 @@ SIGNATURES: tuple[_Signature, ...] = (
         "cloudflare",
         "defi",
         "formulaire de défi Cloudflare (__cf_chl_f_tk)",
-        _re(r"<form\b(?=[^>]*challenge-form)(?=[^>]*__cf_chl_f_tk=)"),
+        _re(r"<form\b(?=[^>]{0,2000}challenge-form)(?=[^>]{0,2000}__cf_chl_f_tk=)"),
         False,
     ),
     (
         "cloudflare",
         "defi",
         "script de défi Cloudflare (/cdn-cgi/challenge-platform/…/orchestrate)",
-        _re(r"/cdn-cgi/challenge-platform/[^\s\"'<>]*orchestrate"),
+        _re(r"/cdn-cgi/challenge-platform/[^\s\"'<>]{0,500}orchestrate"),
         False,
     ),
     (
@@ -106,14 +112,16 @@ SIGNATURES: tuple[_Signature, ...] = (
         "akamai",
         "defi",
         "interstitiel « Pardon Our Interruption »",
-        _re(r"<(?:title|h[1-3])\b[^>]*>\s*Pardon\s+Our\s+Interruption"),
+        _re(r"<(?:title|h[1-3])\b[^>]{0,2000}>\s*Pardon\s+Our\s+Interruption"),
         False,
     ),
     (
         "datadome",
         "defi",
         "CAPTCHA DataDome (captcha-delivery.com)",
-        _re(r"https?://[\w.-]*captcha-delivery\.com/|[\"']host[\"']\s*:\s*[\"'][\w.-]*captcha-delivery\.com"),
+        _re(
+            r"https?://[\w.-]{0,255}captcha-delivery\.com/|[\"']host[\"']\s*:\s*[\"'][\w.-]{0,255}captcha-delivery\.com"
+        ),
         False,
     ),
     ("perimeterx", "defi", "CAPTCHA PerimeterX / HUMAN (captcha.px-cdn.net)", _re(r"captcha\.px-cdn\.net"), False),
@@ -121,7 +129,7 @@ SIGNATURES: tuple[_Signature, ...] = (
         "perimeterx",
         "defi",
         "conteneur de CAPTCHA PerimeterX (px-captcha)",
-        _re(r"<div\b[^>]*\bid\s*=\s*[\"']px-captcha[\"']"),
+        _re(r"<div\b[^>]{0,2000}\bid\s*=\s*[\"']px-captcha[\"']"),
         False,
     ),
     (
@@ -136,7 +144,7 @@ SIGNATURES: tuple[_Signature, ...] = (
         "awswaf",
         "defi",
         "défi AWS WAF (AwsWafIntegration, gokuProps ou script awswaf.com)",
-        _re(r"AwsWafIntegration|window\.gokuProps|awswaf\.com/[^\s\"'<>]*(?:challenge|captcha)\.js"),
+        _re(r"AwsWafIntegration|window\.gokuProps|awswaf\.com/[^\s\"'<>]{0,500}(?:challenge|captcha)\.js"),
         False,
     ),
     (
@@ -150,7 +158,7 @@ SIGNATURES: tuple[_Signature, ...] = (
         "sucuri",
         "bloque",
         "pare-feu Sucuri",
-        _re(r"<(?:title|h[1-3])\b[^>]*>[^<]*Sucuri\s+WebSite\s+Firewall"),
+        _re(r"<(?:title|h[1-3])\b[^>]{0,2000}>[^<]{0,500}Sucuri\s+WebSite\s+Firewall"),
         False,
     ),
     ("kasada", "defi", "défi Kasada (KPSDK)", _re(r"KPSDK\.scriptStart\s*=\s*KPSDK\.now\(\)", 0), False),
@@ -199,15 +207,73 @@ MOTS: tuple[_Mot, ...] = (
     ("limite", "", "« rate limited »", _re(r"you\s+are\s+being\s+rate\s+limited|rate\s+limit\s+exceeded")),
 )
 
-_CODE = _re(r"<(pre|code)\b[^>]*>.*?</\1\s*>", _I | re.DOTALL)
-_SCRIPTS = _re(r"<(script|style)\b[^>]*>.*?</\1\s*>", _I | re.DOTALL)
-_COMMENTAIRES = re.compile(r"<!--.*?-->", re.DOTALL)
-_BALISES = re.compile(r"<[^>]*>")
-_TITRES = _re(r"<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)\s*>", _I | re.DOTALL)
+_OUVRANTE_CODE = _re(r"<(pre|code)\b")
+_FERMANTES_CODE = {nom: _re(rf"</{nom}\s*>") for nom in ("pre", "code")}
+_OUVRANTE_SCRIPT = _re(r"<(script|style)\b")
+_FERMANTES_SCRIPT = {nom: _re(rf"</{nom}\s*>") for nom in ("script", "style")}
+_TITRES = _re(r"<(?:title|h1)\b[^>]{0,200}>([^<]{0,500})")
 _CODE_CLOUDFLARE = _re(r"<span\s+class=[\"']cf-error-code[\"']\s*>\s*(\d{4})\s*</span>")
 _CONTENU = _re(r"<(?:p|h[1-6]|article|section|li|td|a|pre)\b")
 _CORPS = _re(r"<body\b")
 _SCRIPT = _re(r"<script\b")
+
+
+def _retirer_blocs(texte: str, ouvrante: re.Pattern[str], fermantes: Mapping[str, re.Pattern[str]]) -> str:
+    """Retire du texte les blocs ouverts par `ouvrante` et fermés par la fermante du même nom, en une seule passe :
+    chaque balise ouvrante est cherchée une fois, sa fermante une fois, et la lecture reprend après elle (temps
+    linéaire, même sur des milliers de balises jamais fermées). Une fermante absente de tout le reste du texte est notée
+    une fois pour toutes ; la balise ouvrante est alors laissée en place et le texte qui la suit reste lu (couper le
+    reste du document ferait manquer une signature, un faux négatif)."""
+    morceaux: list[str] = []
+    position = 0
+    sans_fermante: set[str] = set()
+    while (ouvrir := ouvrante.search(texte, position)) is not None:
+        nom = ouvrir.group(1).lower()
+        if nom in sans_fermante:
+            morceaux.append(texte[position : ouvrir.end()])
+            position = ouvrir.end()
+            continue
+        fermer = fermantes[nom].search(texte, ouvrir.end())
+        if fermer is None:
+            sans_fermante.add(nom)
+            morceaux.append(texte[position : ouvrir.end()])
+            position = ouvrir.end()
+            continue
+        morceaux.append(texte[position : ouvrir.start()])
+        morceaux.append(" ")
+        position = fermer.end()
+    morceaux.append(texte[position:])
+    return "".join(morceaux)
+
+
+def _retirer_commentaires(texte: str) -> str:
+    morceaux: list[str] = []
+    position = 0
+    while (debut := texte.find("<!--", position)) != -1:
+        fin = texte.find("-->", debut + 4)
+        if fin == -1:  # commentaire jamais fermé : le navigateur le prend jusqu'à la fin du texte
+            morceaux.append(texte[position:debut])
+            return " ".join(morceaux)
+        morceaux.append(texte[position:debut])
+        position = fin + 3
+    morceaux.append(texte[position:])
+    return " ".join(morceaux)
+
+
+def _retirer_balises(texte: str) -> str:
+    """Remplace chaque `<…>` par une espace ; un `<` sans `>` après lui reste du texte. Linéaire : la recherche du `>`
+    reprend après la balise trouvée."""
+    morceaux: list[str] = []
+    position = 0
+    while (debut := texte.find("<", position)) != -1:
+        fin = texte.find(">", debut)
+        if fin == -1:
+            break
+        morceaux.append(texte[position:debut])
+        morceaux.append(" ")
+        position = fin + 1
+    morceaux.append(texte[position:])
+    return "".join(morceaux)
 
 
 def _entetes(brut: Mapping[str, object] | None) -> dict[str, str]:
@@ -215,7 +281,7 @@ def _entetes(brut: Mapping[str, object] | None) -> dict[str, str]:
 
 
 def _texte_visible(html: str) -> str:
-    sans = _BALISES.sub(" ", _COMMENTAIRES.sub(" ", _SCRIPTS.sub(" ", html)))
+    sans = _retirer_balises(_retirer_commentaires(_retirer_blocs(html, _OUVRANTE_SCRIPT, _FERMANTES_SCRIPT)))
     return " ".join(_html.unescape(sans).split())
 
 
@@ -334,8 +400,14 @@ def juger(
         return Verdict("bloque", f"refus motivé « {motif_json} »")
 
     # Couche 2 : signatures de fournisseurs, hors blocs de code cité.
-    balisage = _CODE.sub(" ", corps)
-    texte = _html.unescape(balisage)
+    retire = lambda t: _retirer_blocs(t, _OUVRANTE_CODE, _FERMANTES_CODE)  # noqa: E731
+    if taille <= 2 * FENETRE_ANALYSE:
+        balisage = borne = retire(corps)
+    else:
+        tete, queue = retire(corps[:FENETRE_ANALYSE]), retire(corps[-FENETRE_ANALYSE:])
+        borne = tete + " " + queue
+        balisage = tete + " " + corps[FENETRE_ANALYSE:-FENETRE_ANALYSE] + " " + queue
+    texte = _html.unescape(balisage) if "&" in balisage else balisage
     verdict = _signature(SIGNATURES, balisage, texte)
     if verdict is not None:
         return verdict
@@ -348,10 +420,10 @@ def juger(
 
     succes = statut is not None and 200 <= statut < 300
     en_erreur = statut is not None and statut >= 400
-    contenu = _contenu_attendu(corps, _selecteurs_valides(attendu)) if succes else None
+    contenu = _contenu_attendu(corps[:TAILLE_SELECTEURS_MAX], _selecteurs_valides(attendu)) if succes else None
     sans_contenu_attendu = contenu is False
 
-    nature = detecter_defi(corps, en) if corps else None
+    nature = detecter_defi(borne, en) if corps else None
     if nature is not None:
         if nature in ("turnstile", "recaptcha", "hcaptcha"):
             if not (succes and contenu):  # le widget d'un formulaire, devant le contenu attendu, n'est pas un défi
@@ -360,14 +432,14 @@ def juger(
             return Verdict("defi", f"page de défi ({nature})", None if nature == "arena" else nature)
 
     # Texte visible, utile aux signatures faibles et aux mots génériques.
-    visible = _texte_visible(balisage)
+    visible = _texte_visible(borne)
     courte = taille < TAILLE_MOTS_MAX and len(visible) < TEXTE_COURT
     for fournisseur, etat, motif, expression, _ in FAIBLES:
-        if (courte or en_erreur or sans_contenu_attendu) and expression.search(balisage):
+        if (courte or en_erreur or sans_contenu_attendu) and expression.search(balisage):  # signature à bornes
             return Verdict(etat, motif, fournisseur)
 
     # Couche 3, mots génériques : sur une page en erreur, courte, ou dont le titre les porte.
-    mot = _mot_generique(texte, balisage, len(visible), taille, en_erreur)
+    mot = _mot_generique(texte, borne, len(visible), taille, en_erreur)
     if mot is not None and mot.etat == "defi":
         return mot
     if statut == 429 or (statut == 503 and "retry-after" in en):
