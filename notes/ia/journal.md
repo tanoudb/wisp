@@ -232,3 +232,20 @@ type: note
 **Chiffres.** Faux site (12 annonces, 3 listes, 15 pages ; fiches 2, 9, 11 modifiées) : 13 requêtes conditionnelles, **11 réponses 304**, 4 pages relues en entier (2, 9 changées ; 11, 12 sans validateur), 12 enregistrements dont 3 mis à jour. Réel `books.toscrape.com` (4 pages par passe) : le site envoie `ETag` **et** `Last-Modified` ; 2ᵉ passe : **4 pages sur 4 en 304**, ~83 922 octets évités.
 
 **Reste / non vérifié.** Un seul site réel, pages statiques. La première tentative réelle (9 pages, passe « limitée ») ne pouvait pas être suivie d'une passe incrémentale : refaite avec des plafonds de type, ce qui a consommé le budget réseau (10 + 5 + 5 requêtes, robots.txt compris). Pas essayé : serveur qui envoie des ETag faibles (`W/`) ou un `Last-Modified` changeant à chaque requête (alors les pages sont simplement relues), redirections sur une page validée, moteur `auto` réel avec montée de cran après un 304.
+## 2026-12-02 — Corrections de la deuxième relecture (branche `corrections-revue-2`)
+
+**Fait.** Dix commits, test d'abord.
+1. **Liens JSON** : `set` des adresses vues, plafond `LIENS_JSON_MAX` = 10 000 par page avec alerte. 40 000 liens : 13,5 s avant, 0,04 s après (essai e1).
+2. **Signe moins** : U+2212, U+2013, U+2012 lus comme `-` ; devant le nombre, seuls un symbole monétaire (catégorie `Sc`) ou un code de 3 majuscules passent (« Page 3 », « x12 » : vide + alerte). « − 3 200 € » (espace après le signe) reste refusé, comme « - 3 200 ».
+3. **`reponse: json` au navigateur** : choix de la coordination, le corps brut. `MoteurDriver._corps_de_page` rend `Driver.content()` (corps de la réponse de navigation) quand le `Content-Type` contient `json`, le DOM sinon. Test avec un vrai Chromium (`test_reponse_json_navigateur.py`).
+4. **Nombres hostiles en texte** : `CHIFFRES_MAX` = 30 (champ vide + alerte), résultat de conversion passé par `_nombre_hors_limites`. Plus de page perdue sur 5 000 chiffres.
+5. **`_normaliser`** : jetons en flux (un d'avance), bloc de plus de 1 Mo refusé (« bloc trop gros pour un littéral JavaScript »). Essai e2 : pic 357 Mo → 29 Mo (le refus) ; à 0,9 Mo, pic 60 Mo → 9 Mo (le flux).
+6. **`lire_reponse`** : seul le dernier corps de moins de 1 Mo est mémorisé. Essai e3 : 502 Mo tenus après les appels → 0.
+7. **Profil et robots.txt** : un sitemap ou un enfant d'index interdit n'est pas demandé (« non lu (interdit par robots.txt) »).
+8. **Sitemap** : commentaires retirés en sautant les CDATA ; motif « urlset sans aucune adresse ».
+9. **Relevé JSON** : seules les réponses du même hôte prennent une place (200), les autres JSON sont comptées (`_autres_donnees`).
+10. **Budget d'adresses du départ par sitemap** : `ADRESSES_TOTAL_MAX` partagé par toute la boucle.
+
+**Fichiers.** `src/wisp/{recettes,json_embarque,sitemap,profil,moteur,parcours}.py` ; `tests/{test_liens_json_bornes,test_reponse_json_navigateur,test_releve_json_hotes,test_recettes_champs,test_json_embarque,test_profil,test_sitemap,test_sitemap_site}.py` ; `docs/recettes.md`, `README.md`.
+
+**Reste.** Le budget d'adresses ne filtre pas encore pendant la lecture (`filtre`, bornes par type) : les adresses écartées restent en mémoire jusqu'au filtrage. `lire_reponse` décode encore un gros corps (plus de 1 Mo) à chaque lecture. JSON au navigateur : non essayé sur un site réel.

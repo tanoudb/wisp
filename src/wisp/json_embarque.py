@@ -30,6 +30,8 @@ from functools import lru_cache
 from typing import Any
 
 TAILLE_MAX = 5_000_000  # caractères lus d'une page ; au-delà, le reste est ignoré (et le motif le dit)
+MEMOIRE_REPONSE_MAX = 1_000_000  # un corps JSON plus long n'est pas gardé en mémoire d'une lecture à l'autre
+NORMALISER_MAX = 1_000_000  # caractères d'un bloc qui n'est pas du JSON et qu'on accepte de normaliser (littéral JS)
 PROFONDEUR_MAX = 100  # imbrication de crochets et d'accolades acceptée
 TENTATIVES_MAX = 20  # affectations d'un même nom essayées dans une page
 LONGUEUR_BALISE_MAX = 2_000  # une balise `<script …>` plus longue n'est pas lue
@@ -198,16 +200,23 @@ def _guillemets_doubles(corps: str) -> str:
 
 def _normaliser(source: str) -> str:
     """Un littéral JavaScript en JSON, sans rien deviner : `_Ecarte` dès qu'un jeton n'est pas un littéral."""
-    jetons = [(m.lastgroup, m.group()) for m in _RE_JETON.finditer(source) if m.lastgroup != "espace"]
+    if len(source) > NORMALISER_MAX:
+        raise _Ecarte("bloc trop gros pour un littéral JavaScript")
+    # Les jetons se lisent en flux : le jeton courant, le précédent et le suivant suffisent, jamais la liste entière.
+    flux = ((m.lastgroup, m.group()) for m in _RE_JETON.finditer(source) if m.lastgroup != "espace")
     sortie: list[str] = []
-    for i, (genre, texte) in enumerate(jetons):
-        suivant = jetons[i + 1][1] if i + 1 < len(jetons) else ""
+    precedent: str | None = None
+    courant = next(flux, None)
+    while courant is not None:
+        genre, texte = courant
+        suite = next(flux, None)
+        suivant = suite[1] if suite is not None else ""
         if genre == "chaine":
             sortie.append(_chaine_json(texte))
         elif genre == "ident":
             if texte in ("true", "false", "null"):
                 sortie.append(texte)
-            elif suivant == ":" and i > 0 and jetons[i - 1][1] in "{,":
+            elif suivant == ":" and precedent is not None and precedent in "{,":
                 sortie.append(f'"{texte}"')  # clé sans guillemets
             else:
                 raise _Ecarte(f"identifiant JavaScript « {texte} » : pas un littéral")
@@ -217,6 +226,7 @@ def _normaliser(source: str) -> str:
             sortie[-1] = texte  # virgule finale
         else:
             sortie.append(texte)
+        precedent, courant = texte, suite
     return "".join(sortie)
 
 
@@ -340,11 +350,22 @@ def _motif_affectation(bloc: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w$.])window\s*\.\s*{nom}(?![\w$])\s*=(?![=>])")
 
 
-@lru_cache(maxsize=4)
 def lire_reponse(corps: str) -> Lecture:
     """Le corps d'une réponse qui est du JSON (une API), lu en entier. Pur ; rien n'est exécuté. Un corps vide, coupé,
     qui n'est pas du JSON (une page HTML à la place), qui porte `NaN` ou une imbrication trop profonde est écarté avec
-    son motif. Mémorisé : le jugement, l'extraction et les liens d'une même page ne le décodent qu'une fois."""
+    son motif. Le dernier corps de moins de 1 Mo est mémorisé (le jugement, l'extraction et les liens d'une même page
+    ne le décodent qu'une fois) ; un plus gros est décodé à chaque lecture plutôt que gardé en mémoire."""
+    if len(corps) > MEMOIRE_REPONSE_MAX:
+        return _decoder_reponse(corps)
+    return _decoder_reponse_memorise(corps)
+
+
+@lru_cache(maxsize=1)
+def _decoder_reponse_memorise(corps: str) -> Lecture:
+    return _decoder_reponse(corps)
+
+
+def _decoder_reponse(corps: str) -> Lecture:
     if len(corps) > REPONSE_MAX:
         return Lecture(ecartes=(f"{BLOC_REPONSE} : réponse de plus de {REPONSE_MAX} caractères, non lue",))
     if not corps.strip():
