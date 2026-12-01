@@ -510,6 +510,9 @@ class Recette(_Modele):
     robots: Robots = Robots()
     porte_entree: PorteEntree | None = None
     bornes: Bornes = Bornes()
+    # À une passe suivante, une page relue est demandée avec `If-None-Match` / `If-Modified-Since` (moteurs `http` et
+    # `auto`, cran rapide) : le serveur répond 304 sans corps si elle n'a pas changé. `false` coupe le mécanisme.
+    conditionnel: bool = True
     # Défis (reglage_defis.py) : cliquer la case d'un défi (vrai par défaut, sur toute cible) ; sinon, laisser une
     # personne le résoudre dans la fenêtre visible (`intervention_humaine`, `attente_humain_s` au plus).
     resoudre_defis: bool = True
