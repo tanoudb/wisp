@@ -11,7 +11,7 @@ Ici le contrôle est refait SANS cette page : deux sites locaux qui sont deux «
 `localStorage`), puis `localhost/cadre`, qui contient une iframe vers `127.0.0.1/lire` ; l'iframe dit ce qu'elle lit.
 Partitionné : `lu=null`. Non partitionné (le défaut) : `lu=valeur-premiere-partie`.
 
-Réglage imposé en identité native seulement (D-101) ; l'identité réécrite (réglage par défaut) ne change pas : un test
+Réglage imposé en identité native seulement ; l'identité réécrite (réglage par défaut) ne change pas : un test
 le garde, il n'affirme pas que c'est un bien.
 """
 

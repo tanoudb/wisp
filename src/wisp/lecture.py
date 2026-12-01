@@ -1,7 +1,7 @@
 """Lecture humaine d'une visite : ce que le moteur fait entre deux pages pour ne pas ressembler à une récolte.
 
 Le problème mesuré (campagne 128, profil `endurance`) : l'Arena jugeait le moteur sur deux signaux du détecteur
-`comportement`, qui s'additionnent au score composite (seuil 0,5 ; arrêt = bannissement du visiteur, D-92) :
+`comportement`, qui s'additionnent au score composite (seuil 0,5 ; arrêt = bannissement du visiteur) :
 - `duree_pages_reguliere` (0,4) : le coefficient de variation (CV) des durées de page est sous 0,2. L'Arena le relit à
   chaque requête protégée sur ce qu'elle a déjà reçu : il suffit d'un début de visite régulier (à partir de 3 relevés) ;
 - `navigation_lineaire` (0,25) : au moins 4 pages (appels de données compris) toutes distinctes, sans retour en arrière.

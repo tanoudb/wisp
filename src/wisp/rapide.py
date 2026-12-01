@@ -5,7 +5,7 @@ d'un vrai Chrome (`impersonate`), donc on passe la détection au niveau TLS, le 
 navigateur** → ultra-rapide. Le HTML revient dans un `Analyseur` (css/xpath + extraction adaptative).
 
 Le périmètre est respecté comme pour les moteurs navigateur : chaque saut (y compris les redirections)
-est contrôlé par `verifier_url`, jamais suivi à l'aveugle (cf. piège D-07).
+est contrôlé par `verifier_url`, jamais suivi à l'aveugle.
 """
 
 from __future__ import annotations

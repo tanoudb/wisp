@@ -3,8 +3,7 @@
 Signes retenus (§ 5 du document de conception) :
 1. statut 401, 403, 407, 429 ou 503 ; un 403 sur une ressource de la page (photo, appel de données) du même hôte
    compte aussi (`examiner_ressources`), sauf si son corps est un défi (`detecter_defi_ressource`) : c'est alors le
-   signe 2 ; un 403 de page qui porte `X-Wisp-Refus: bannissement` dit un bannissement (visiteur, empreinte ou compte,
-   D-104) ;
+   signe 2 ; un 403 de page qui porte `X-Wisp-Refus: bannissement` dit un bannissement (visiteur, empreinte ou compte) ;
 2. page de défi : `body[data-arena]` (Arena) ; en-tête `cf-mitigated: challenge`, formulaire de défi ou cadre de
    Cloudflare ; cadre reCAPTCHA, hCaptcha ou Turnstile (`detecter_defi`) ;
 3. adresse finale hors des hôtes de la recette, ou hors du motif `url` du type de page attendu ;
@@ -82,17 +81,17 @@ def detecter_defi(html: str, entetes: Mapping[str, str] | None = None) -> str | 
 # page qu'elle sert à une navigation (`gardien._refus`). Seuls ceux d'une page de défi sont des défis ; les autres
 # (`bannissement`, `fingerprinting`, `composite-differe`…) accompagnent la page de refus : un refus franc.
 _MOTIFS_DEFI_ARENA = {"defi-js": "arena", "turnstile": "turnstile", "recaptcha": "recaptcha", "captcha": "captcha"}
-# Le motif d'un refus qui dit que le visiteur est banni : un bannissement, à toute page de la passe (D-103).
+# Le motif d'un refus qui dit que le visiteur est banni : un bannissement, à toute page de la passe.
 MOTIF_BANNISSEMENT = "bannissement"
-# Le motif d'un refus dont le corps n'est jamais arrivé (attendu un temps borné par le moteur, D-103) : rien n'est su.
+# Le motif d'un refus dont le corps n'est jamais arrivé (attendu un temps borné par le moteur) : rien n'est su.
 MOTIF_NON_LU = "corps-non-lu"
-# L'en-tête qui dit le motif d'une PAGE refusée (`gardien.ENTETE_REFUS`, D-104) : la page de refus, elle, est la même
+# L'en-tête qui dit le motif d'une PAGE refusée (`gardien.ENTETE_REFUS`) : la page de refus, elle, est la même
 # pour tous les refus. Lu en minuscules (le moteur rend les en-têtes ainsi).
 ENTETE_REFUS = "x-wisp-refus"
 
 
 def _motif_de_page(statut: int | None, entetes: Mapping[str, str] | None) -> str | None:
-    """`MOTIF_BANNISSEMENT` pour un 403 qui porte `X-Wisp-Refus: bannissement` (D-104), sinon None."""
+    """`MOTIF_BANNISSEMENT` pour un 403 qui porte `X-Wisp-Refus: bannissement`, sinon None."""
     if statut != 403:
         return None
     valeur = next((v for k, v in (entetes or {}).items() if k.lower() == ENTETE_REFUS), "")
@@ -149,7 +148,7 @@ class Alerte:
 def verdict_identite(alerte: Alerte, premiere_page: bool) -> str:
     """Ce que l'alerte veut dire pour l'identité (§ 5.5) : `banni` pour un refus franc (403) dès la première page de la
     passe, ou à toute page quand le site dit lui-même que le visiteur (ou son compte) est banni : motif `bannissement`
-    lu dans le corps du refus d'une ressource (D-103) ou dans l'en-tête `X-Wisp-Refus` d'une page refusée (D-104) ;
+    lu dans le corps du refus d'une ressource ou dans l'en-tête `X-Wisp-Refus` d'une page refusée ;
     `alerte` pour tout le reste (429 et autres statuts, défi, retour à la connexion, hors site, porte revenue trop
     tôt…). Ne fait que classer : aucune requête, aucune action."""
     if alerte.signe == "statut" and alerte.statut == 403 and (premiere_page or alerte.motif == MOTIF_BANNISSEMENT):
@@ -175,7 +174,7 @@ class Sentinelle:
         entetes: Mapping[str, str] | None = None,
     ) -> Alerte | None:
         """Signes 1, 3 et 2 (si le contenu est donné), avant de lire le contenu. Un 403 dont l'en-tête dit
-        `bannissement` (D-104) porte ce motif : un bannissement à toute page de la passe (`verdict_identite`)."""
+        `bannissement` porte ce motif : un bannissement à toute page de la passe (`verdict_identite`)."""
         if statut in STATUTS_ALERTE:
             motif = _motif_de_page(statut, entetes)
             detail = f"statut {statut}" + (" (motif bannissement)" if motif else "")
@@ -202,7 +201,7 @@ class Sentinelle:
         place d'une page ; le parcours l'excuse quand c'est le défi de sa porte d'entrée et qu'elle peut être repassée.
         Du plus grave au moins grave : un refus au motif `bannissement`, un autre refus franc, un défi d'une autre
         nature, le défi de la porte de l'Arena (`arena`), puis un refus dont le corps n'est jamais arrivé
-        (`MOTIF_NON_LU`) : rien n'en est su, il ne compte que seul, comme un refus franc (D-103)."""
+        (`MOTIF_NON_LU`) : rien n'en est su, il ne compte que seul, comme un refus franc."""
         retenu: tuple[int, RefusRessource] | None = None
         for brut in refus:
             r = RefusRessource(*brut)

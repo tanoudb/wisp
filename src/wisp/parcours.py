@@ -159,7 +159,7 @@ class Moteur(Protocol):
     #   refus_ressources() -> list[(adresse, statut, nature du défi ou None, motif ou None)] : les 403 reçus depuis le
     #   dernier appel pour des ressources de la page (photo, appel de données) du même hôte, que la sentinelle traite
     #   comme un refus, ou comme un défi si leur corps en est un (`RefusRessource`) ; le motif `bannissement` bannit
-    #   l'identité (D-103) ; un couple (adresse, statut) vaut un refus franc.
+    #   l'identité ; un couple (adresse, statut) vaut un refus franc.
 
 
 class MoteurDriver:
@@ -455,7 +455,7 @@ class Parcours:
     def visiter(self, pages_max: int) -> Bilan:
         """Une visite d'une récolte qui dure (scénario `visite` à état durable, I9) : au plus `pages_max` pages.
 
-        Aucune passe, ou la dernière finie : une nouvelle passe (incrémentale dès la deuxième, D-70). Sinon la dernière
+        Aucune passe, ou la dernière finie : une nouvelle passe (incrémentale dès la deuxième). Sinon la dernière
         passe reprend là où elle s'est arrêtée (`limitee` le plus souvent, `arretee` après une alerte : l'identité garde
         sa propre attente d'une heure). Une reprise qui finit la passe sans rien lire (il ne restait que des pages déjà
         lues, évitées) enchaîne une nouvelle passe dans la même visite, pour ne pas faire une visite vide."""
@@ -746,7 +746,7 @@ class Parcours:
     def _controles(self, reprise: bool = False) -> None:
         recette = self.recette
         if not recette.autorisation and not all(_est_local(h) for h in recette.hotes):
-            raise RefusParcours("autorisation obligatoire : la recette vise un site qui n'est pas local (D-30)")
+            raise RefusParcours("autorisation obligatoire : la recette vise un site qui n'est pas local")
         for nom in self.options.tranche:
             if nom not in recette.variables:
                 raise RefusParcours(
@@ -892,7 +892,7 @@ class Parcours:
             brancher(self._cadence.debit, self._dormir)
         self._plan = PlanDeLecture(self.options.lecture, self._alea) if self.options.lecture is not None else None
         self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
-        # Une visite qui reprend la passe entre par la dernière liste lue (D-103), puis y revient.
+        # Une visite qui reprend la passe entre par la dernière liste lue, puis y revient.
         self._entree_par_la_liste = self._plan is not None and reprise
         if self._entree_par_la_liste:
             self._liste = self._derniere_liste(etat, passe)
@@ -1236,8 +1236,8 @@ class Parcours:
 
     def _entrer_par_la_liste(self) -> tuple[Alerte | None, int]:
         """Une visite qui reprend la passe commence par la dernière liste lue, comme un visiteur qui revient sur la
-        liste qu'il parcourait, puis lit la fiche suivante de la file (D-103). Sans cela, elle commençait sur cette
-        fiche, et la liste revue juste après (D-94) était un chemin neuf pour la session : dès la deuxième fiche, quatre
+        liste qu'il parcourait, puis lit la fiche suivante de la file. Sans cela, elle commençait sur cette
+        fiche, et la liste revue juste après était un chemin neuf pour la session : dès la deuxième fiche, quatre
         pages distinctes (`navigation_lineaire`). La liste est une relecture (rien n'est écrit dans l'état de la
         passe), prise sur le budget ; c'est la première page de la visite : la porte d'entrée s'y applique, et un refus
         y vaut bannissement, comme à la première page d'une passe. Rend (alerte éventuelle, pages demandées : 0 ou
@@ -1311,7 +1311,7 @@ class Parcours:
         else:
             crawl_delay = None
         # La durée de lecture se tire ici, pour une page vraiment demandée : une fiche évitée (passe incrémentale) ne
-        # prend rien au plan, sinon les blocs de trois de D-94 ne valent plus pour les pages lues (D-103).
+        # prend rien au plan, sinon les blocs de trois de la lecture humaine ne valent plus pour les pages lues.
         self._regler_lecture()
         self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()

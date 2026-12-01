@@ -7,13 +7,13 @@ Ce module tient ce qui est commun à la commande (`wisp recolte lancer --identit
   (`Etat.liberer_orphelines`) ;
 - **rien de partagé** (`controler_identites`, au lancement, avant toute requête) : ni profil Chrome (chemin réel,
   inode, et marqueur écrit dans le profil : une copie porte le nom de l'autre), ni proxy (même serveur et même
-  utilisateur, D-99), ni graine ; plusieurs identités sans proxy sur un site qui n'est pas local sont refusées (elles
+  utilisateur), ni graine ; plusieurs identités sans proxy sur un site qui n'est pas local sont refusées (elles
   sortiraient par la même adresse) ;
 - la **graine** de chaque identité (`preparer_identite`) : tirée une fois du hasard du système (`secrets`), écrite dans
   son `identite.json`, jamais dérivée d'une graine commune (graine de campagne, `random.seed`). Elle nourrit ses tirages
   (rythme des visites, lecture d'une page) : deux identités ne tirent jamais la même suite ;
 - la **vie d'une identité** dans une récolte partagée (`vie_d_une_identite`) : ses visites à son rythme (ordonnanceur de
-  D-90, `Rythme`), jusqu'à la fin de la récolte ; bannie, plus jamais ; en alerte, elle attend la fin de l'alerte ;
+  visites, `Rythme`), jusqu'à la fin de la récolte ; bannie, plus jamais ; en alerte, elle attend la fin de l'alerte ;
 - le **superviseur** (`superviser`) : une identité par processus neuf (`spawn`), ou par fil pour les tests.
 """
 
@@ -189,7 +189,7 @@ def _controler_proxys(identites: list[IdentiteDeRecolte], recette: Recette) -> N
     if len(sans) >= 2 and not all(_est_local(h) for h in recette.hotes):
         raise PartageRefuse(
             f"identités sans proxy ({', '.join(sans)}) sur un site qui n'est pas local : elles sortiraient par la même "
-            "adresse (celle du poste) ; une identité au plus sans proxy (`proxy.json`, D-99)"
+            "adresse (celle du poste) ; une identité au plus sans proxy (`proxy.json`)"
         )
 
 
@@ -239,9 +239,10 @@ def travailleur_vivant(dossier: Path, nom: str) -> bool:
 
 @dataclass(frozen=True)
 class Rythme:
-    """Le rythme des visites d'une identité : l'ordonnanceur de D-90 par défaut (plage 8 h à 23 h, écart de 45 à 180 min
-    tiré, 5 à 40 pages par visite, 120 pages par heure et 200 par jour) ; pour un essai, des pages et un écart fixes,
-    une autre plage (`(0, 24)` : à toute heure). Les plafonds par heure et par jour restent ceux de D-90."""
+    """Le rythme des visites d'une identité : l'ordonnanceur de visites par défaut (plage 8 h à 23 h, écart de 45 à
+    180 min tiré, 5 à 40 pages par visite, 120 pages par heure et 200 par jour) ; pour un essai, des pages et un
+    écart fixes, une autre plage (`(0, 24)` : à toute heure). Les plafonds par heure et par jour restent ceux de
+    l'ordonnanceur."""
 
     pages: int | None = None
     ecart_min: float | None = None
@@ -287,7 +288,7 @@ def vie_d_une_identite(
     personne), `bannie` ou `interrompue`.
 
     Avant chaque visite, l'état de l'identité est relu : bannie, elle ne visite plus jamais ; en alerte, elle attend la
-    fin de l'alerte (`identite.ATTENTE_ALERTE_S`, D-91). Chaque visite commence à l'heure de son ordonnanceur (tiré de
+    fin de l'alerte (`identite.ATTENTE_ALERTE_S`). Chaque visite commence à l'heure de son ordonnanceur (tiré de
     SA graine) et lit au plus le nombre de pages qu'il donne : `visiter(pages, alea)`, où `alea` vient aussi de sa
     graine. Une visite qui n'a rien pu prendre (les autres tiennent les dernières pages) n'est pas comptée : la file
     est relue après `attente_file_s`."""

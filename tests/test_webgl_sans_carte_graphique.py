@@ -1,4 +1,4 @@
-"""WebGL en identité native avec interface sur Linux sans carte graphique (D-102).
+"""WebGL en identité native avec interface sur Linux sans carte graphique.
 
 Voir `docs/recherche/webgl-linux-sans-gpu-2026-11-17.md`. Mesuré le 17/11 dans le conteneur amd64 (Chrome 158 lancé
 par Patchright, Xvfb, Mesa 25.2) : sans argument, WebGL est ABSENT (la liste de blocage des cartes graphiques écarte
@@ -69,7 +69,7 @@ def test_linux_sans_carte_avec_interface_ajoute_les_deux_arguments():
 
 
 def test_macos_ne_change_pas():
-    """Rien de nouveau sur macOS : seulement le partitionnement du stockage tiers (D-101), comme avant ce réglage."""
+    """Rien de nouveau sur macOS : seulement le partitionnement du stockage tiers, comme avant ce réglage."""
     for sans_gpu in (False, True):  # même si la question était mal posée : hors Linux, rien ne s'ajoute
         assert moteur.arguments_natifs(headless=False, hote_os="macos", sans_gpu=sans_gpu) == [
             moteur.ARGUMENT_STOCKAGE_TIERS_PARTITIONNE

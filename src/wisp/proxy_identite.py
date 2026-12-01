@@ -14,8 +14,8 @@ périmètre est refusé avant que le proxy soit contacté.
 Règles tenues partout dans ce module :
 - le mot de passe, l'utilisateur et leur forme encodée n'entrent dans aucun message d'erreur, aucune `Demande`, aucun
   journal (un message d'erreur d'`open()` finit dans les journaux et dans la base d'une campagne) ;
-- aucun repli sur une connexion directe : si le proxy ne répond pas, la demande échoue. Une seule exception, voulue
-  (D-105, révise D-99) : l'amont `local`, qui joint 127.0.0.1 sur le port exact du frontal de l'Arena et rien d'autre ;
+- aucun repli sur une connexion directe : si le proxy ne répond pas, la demande échoue. Une seule exception, voulue :
+  l'amont `local`, qui joint 127.0.0.1 sur le port exact du frontal de l'Arena et rien d'autre ;
 - aucun nom d'hôte n'est résolu ici (le nom part au proxy, qui résout et sort) ; seul le nom du proxy lui-même l'est.
 """
 
@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from .perimetre import ILLIMITE
 
 SCHEMAS = ("http", "socks5", "local")
-# Amont « local » (D-105) : pas de proxy, la connexion va droit au frontal de l'Arena sur la boucle locale, précédée de
+# Amont « local » : pas de proxy, la connexion va droit au frontal de l'Arena sur la boucle locale, précédée de
 # l'en-tête PROXY qui porte l'adresse simulée de l'identité. Jamais un autre hôte : l'hôte est cette adresse littérale.
 HOTE_LOCAL = "127.0.0.1"
 HOTES_LOCAUX = frozenset({"localhost", HOTE_LOCAL})  # les noms qu'un navigateur peut demander pour la joindre
@@ -107,7 +107,7 @@ def analyser(
     adresse_simulee: str | None = None,
 ) -> ProxyIdentite:
     """Valide l'adresse (`http://hote:port`, `socks5://hote:port` ou `local://127.0.0.1:port`) et les identifiants,
-    donnés à part. `adresse_simulee` (D-105) va avec le seul schéma `local`, qui l'exige ; elle ne part jamais vers un
+    donnés à part. `adresse_simulee` va avec le seul schéma `local`, qui l'exige ; elle ne part jamais vers un
     proxy réel.
 
     Aucun message ne répète un morceau de l'adresse : sans schéma, `utilisateur:mdp@hote:1` serait lu avec l'utilisateur

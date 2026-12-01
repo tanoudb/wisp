@@ -436,9 +436,7 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
     if not recette.autorisation:
         for i, hote in enumerate(recette.hotes):
             if not _est_local(hote):
-                fautes.append(
-                    _Faute(("hotes", i), f"autorisation obligatoire : l'hôte « {hote} » n'est pas local (D-30)")
-                )
+                fautes.append(_Faute(("hotes", i), f"autorisation obligatoire : l'hôte « {hote} » n'est pas local"))
     for i, depart in enumerate(recette.depart):
         morceaux = urlsplit(depart.url)
         if morceaux.scheme not in ("http", "https") or not morceaux.hostname:

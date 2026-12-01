@@ -68,7 +68,7 @@ class Driver(ABC):
     name: str = "abstrait"
     runtime: str = "inconnu"  # "navigateur" ou "http"
     executes_javascript: bool = False
-    # standard : outil généraliste ; anti_detection : conçu pour échapper aux détecteurs (voir D-15)
+    # standard : outil généraliste ; anti_detection : conçu pour échapper aux détecteurs
     categorie: str = "standard"
     # Options qu'une campagne peut régler, avec leur type. Tout le reste est refusé : une option libre pourrait
     # faire suivre les redirections sans contrôle, ajouter un mandataire ou modifier l'empreinte.
