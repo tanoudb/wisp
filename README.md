@@ -72,7 +72,7 @@ wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d
 
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
 `--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
-`--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
+`--renouveler N`, `--seuil-usure S` (avec `--identites`), `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
 `--ignorer-robots`, `--sans-cache`, `--sortie DOSSIER`.
 
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
@@ -215,7 +215,7 @@ ainsi.
 ## Identités et proxy par identité
 
 Une **identité** est un visiteur persistant : un dossier avec son propre profil Chrome (cookies, stockage), son état
-(`ok`, `alerte`, `banni`) et le journal de ses visites, sous `outputs/identites/<nom>/` (ou `WISP_IDENTITES`).
+(`ok`, `alerte`, `banni`, `retiree`) et le journal de ses visites, sous `outputs/identites/<nom>/` (ou `WISP_IDENTITES`).
 `--identite NOM` donne le même visiteur d'une passe à l'autre (moteurs `navigateur` et `auto`) ; une reprise garde
 l'identité de la passe. Après un signe d'alerte, l'identité est refusée pendant une heure ; bannie, elle ne resservira
 jamais.
@@ -224,6 +224,16 @@ jamais.
 une seule identité à la fois, chaque identité dans son processus à son rythme (`--pages-visite`, `--ecart`, `--plage`
 pour le fixer). Une identité tombée s'arrête net et sa page retourne en file ; deux identités ne peuvent partager ni
 profil, ni graine, ni proxy.
+
+**Usure et renouvellement.** Chaque identité garde ses compteurs (défis, alertes, refus de ressource, pages lues) dans son
+`identite.json` ; leur somme pondérée avec son âge est son **score d'usure** (`src/wisp/usure.py`). Au seuil
+(`--seuil-usure`, 100 par défaut), elle est **retirée** avant d'être bannie (état `retiree`, refusée pour toujours,
+jamais effacée). `--renouveler N` (ou la clé `renouvellement` de la recette) remplace chaque identité bannie ou retirée
+par une identité **neuve** (nom dérivé d'un préfixe, profil Chrome neuf, graine neuve, rien copié), N fois au plus par
+récolte ; au-delà, la récolte s'arrête proprement avec le motif. Une réserve de proxys (`renouvellement.proxys`) donne un
+proxy à chaque neuve, jamais le même à deux identités. `wisp recolte etat` et `resume.json` listent les identités
+créées, retirées, bannies et le score de chacune. Détail : [`docs/recettes.md`](docs/recettes.md), « Renouveler les
+identités ».
 
 Le **proxy d'une identité** se déclare dans son dossier, jamais en option de commande :
 
@@ -290,8 +300,13 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
   pages écrites à la main), pas avec un vrai Chrome devant un vrai défi.
 - La pause humaine sur un vrai Chrome n'est pas vérifiée : elle suppose que l'état de la page (`etat_page`) reflète la
   navigation qui suit la résolution du défi.
-- La récolte partagée entre identités (`--identites`) n'est pas essayée de bout en bout dans ce dépôt (elle demande
-  Chrome) ; ses refus d'usage sont testés.
+- La récolte partagée entre identités (`--identites`) et son renouvellement sont essayés de bout en bout contre le faux
+  site local seulement (qui bannit un visiteur au bout de K pages) : avec un client HTTP qui joue le rôle du navigateur
+  pour les cas chiffrés, et un seul test avec un vrai Chrome. Aucune vraie protection ; et toutes les identités sortent
+  de la même machine, donc avec la même empreinte matérielle (écran, GPU, polices) : un site qui relie les visiteurs
+  par cette empreinte les verrait comme un seul. Les poids du score d'usure sont des estimations, pas des mesures.
+- `--seuil-usure` et `--renouveler` : une identité n'est retirée qu'entre deux visites (une visite de 40 pages peut
+  dépasser le seuil avant d'être jugée).
 - La clé `attendre` d'un type de page est lue mais ne fait rien pour l'instant.
 - Le JSON embarqué n'est lu que dans les `<script>` du HTML reçu : ni `JSON.parse('…')`, ni données réparties sur
   plusieurs affectations, ni bloc rempli par une requête ultérieure de la page. Essayé sur un seul site réel

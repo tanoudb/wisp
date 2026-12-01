@@ -14,7 +14,11 @@ Ce module tient ce qui est commun à la commande (`wisp recolte lancer --identit
   (rythme des visites, lecture d'une page) : deux identités ne tirent jamais la même suite ;
 - la **vie d'une identité** dans une récolte partagée (`vie_d_une_identite`) : ses visites à son rythme (ordonnanceur de
   visites, `Rythme`), jusqu'à la fin de la récolte ; bannie, plus jamais ; en alerte, elle attend la fin de l'alerte ;
-- le **superviseur** (`superviser`) : une identité par processus neuf (`spawn`), ou par fil pour les tests.
+- le **superviseur** (`superviser`) : une identité par processus neuf (`spawn`), ou par fil pour les tests ;
+- le **renouvellement** (`Politique`, `Renouveleur`, `creer_identite_neuve`) : une identité bannie ou retirée (usure,
+  `usure.py`) est remplacée par une neuve, au plus `max` fois par récolte, par le seul superviseur (un seul endroit
+  compte le budget et attribue les proxys). Une identité tombée ne resservira jamais : la neuve a un autre nom, un autre
+  profil, une autre graine, et rien n'est copié d'elle.
 """
 
 from __future__ import annotations
