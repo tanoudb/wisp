@@ -92,3 +92,19 @@ type: note
 **Tests.** 786 verts (760 + 26), ruff propre.
 
 **Reste / non vérifié.** Aucune mesure rejouée contre rebrowser ni l'Arena dans ce dépôt. `iframes.js` reste dans l'arbre sans être chargé (à supprimer si Ethan est d'accord).
+
+## 2026-12-01 — Six défauts de la relecture indépendante corrigés (branche `corrections-revue`)
+
+**Fait.** Un commit par défaut, chacun avec un test écrit d'abord et vu rouge sur le code d'avant.
+(1) **`Retry-After` trop long** (`escalade.py`, `rythme.py`) : le moteur `auto` ne monte plus et ne dort plus quand la pénalité est `trop_longue` (il rend la réponse, le parcours l'arrête par la sentinelle) ; `DebitHote.attente()` est bornée à `attente_max_s` ; `lire_retry_after` rend `None` au-delà d'un jour (`RETRY_AFTER_MAX_S`), pour un nombre comme pour une date.
+(2) **Refus d'identité ou de navigateur à la montée** (`parcours.py`, `escalade.py`) : `IdentiteRefusee` et `RefusParcours` remontent de `_lire_une` et des deux lectures de page (la page est rendue à la file) au lieu d'être comptés comme panne réseau ; `_monter` n'avance `_niveau` qu'une fois le nouveau cran ouvert. La passe s'arrête avec le refus (code 2 par `cli.executer`), comme avec le moteur `navigateur`.
+(3) **Widget captcha d'un formulaire** (`sentinelle.py`, `blocage.py`, `parcours.py`) : règle unique `sentinelle.defi_retenu` (turnstile, recaptcha ou hcaptcha n'est un défi que si le contenu attendu est absent), utilisée par `blocage.juger` et par `Sentinelle.examiner` (nouveau paramètre `contenu_attendu`, calculé par `blocage.contenu_attendu_present`). Une vraie page de défi sans le contenu attendu arrête toujours.
+(4) **`attente_humain_s`** (`reglage_defis.py`, `recettes.py`, `cli.py`) : `controler_attente_humain` (fini, > 0, au plus 3 600 s) est la règle unique de la recette, de `--attente-humain` et de `ReglageDefis.depuis_dict`.
+(5) **Relais d'identité** (`proxy_identite.py`) : échéance de 120 s (`DELAI_PREMIER_ENTETE_S`) sur la lecture du premier en-tête, avant le jeton ; rien ne change une fois la requête lue (tunnels sans limite).
+(6) **Test de redirection** : « même hôte » utilise un motif `^/a` et affirme `code == 0` ; un test à part affirme l'arrêt `hors_motif` quand le motif est `^/a$`.
+
+**Décisions.** Contrôle d'identité dans `verifier_avant_lancer` **non fait** : il refuserait au départ une identité en alerte que la passe n'aurait peut-être jamais utilisée (changement de comportement) ; le refus arrive à la montée, visible. `Retry-After` au-delà d'un jour est ignoré (le backoff exponentiel s'applique seul).
+
+**Tests.** 822 verts (786 + 36), ruff propre. Les essais de preuve 01 à 07 relancés : le défaut n'apparaît plus.
+
+**Reste / non vérifié.** Une passe interrompue par un refus d'identité reste « en cours » dans l'état (reprise possible, comme après une coupure). La construction directe de `ReglageDefis(…, nan)` en code n'est pas contrôlée (seuls recette, ligne de commande et état le sont). L'échéance de 120 s du relais est vérifiée avec un délai réduit, pas en vrai temps ; une connexion que Chrome laisse muette plus de 120 s est coupée (Chrome en rouvre une).
