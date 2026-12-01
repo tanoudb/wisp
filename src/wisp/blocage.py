@@ -1,0 +1,402 @@
+"""Détecteur de blocage : une réponse HTTP (statut, en-têtes, HTML) est-elle une page de refus ?
+
+Verdicts : `ok`, `bloque` (refus franc), `defi` (page de vérification : défi JavaScript, CAPTCHA), `limite` (trop de
+requêtes), `vide` (200 sans contenu : blocage silencieux, coquille JavaScript, contenu attendu absent). Chaque verdict
+porte un motif lisible et, quand il est reconnu, le fournisseur (`cloudflare`, `akamai`, `datadome`…).
+
+Principe : un faux positif est bon marché (l'escalade `escalade.py` le rattrape en passant à un moteur plus lourd), un
+faux négatif est grave (des données fausses en sortie). Dans le doute, on signale.
+
+Trois couches, de la plus sûre à la plus fragile :
+1. le statut : 403, 401, 407, 451 ; 503 (limite s'il porte `Retry-After`) ; 429 (limite) ;
+2. les signatures structurelles de vrais fournisseurs (`SIGNATURES`) : elles valent seules, quelle que soit la taille de
+   la page, car une page de refus peut être noyée dans une grande page ; quelques signatures, trop répandues sur des
+   pages ordinaires, sont « faibles » (`FAIBLES`) et ne comptent que sur une page courte ou en erreur ; un widget
+   reCAPTCHA, hCaptcha ou Turnstile compte seul, sauf si le contenu attendu de la recette est là (c'est alors le widget
+   d'un formulaire). Le texte cité dans un bloc `<pre>` ou `<code>` n'est jamais une signature ;
+3. les mots génériques (`MOTS`) seulement sur une page courte ou en erreur, puis un contrôle d'intégrité pour les
+   blocages silencieux : contenu attendu de la recette absent, ou coquille vide (pas de corps, presque aucun texte,
+   aucun élément de contenu).
+
+Ce module ne fait aucune requête et n'agit sur rien : il juge. Provenance du mécanisme : `PROVENANCE.md`.
+"""
+
+from __future__ import annotations
+
+import html as _html
+import json
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from parsel import Selector
+
+from .sentinelle import _MOTIFS_DEFI_ARENA, ENTETE_REFUS, detecter_defi, motif_de_refus
+
+ETATS = ("ok", "bloque", "defi", "limite", "vide")
+# Les verdicts qui font monter d'un cran (`escalade.py`). `limite` ne monte pas : un moteur plus lourd ne change pas le
+# débit que le site tolère, c'est le rythme (`rythme.py`) qui répond.
+ESCALADE = frozenset({"bloque", "defi", "vide"})
+
+TAILLE_MOTS_MAX = 10_000  # au-delà, en succès, les mots génériques ne comptent plus (un article les contient)
+TEXTE_COURT = 600  # texte visible sous lequel une page de succès est assez pauvre pour que les mots comptent
+FENETRE_MOTS = 30_000
+TAILLE_INTEGRITE_MAX = 50_000  # au-delà, le contrôle de structure ne juge plus (le contenu attendu, lui, juge toujours)
+TAILLE_PETITE = 5_000  # sous cette taille, un seul signe de structure suffit
+STATUTS_REFUS = frozenset({401, 403, 407, 451})
+
+
+@dataclass(frozen=True)
+class Verdict:
+    etat: str
+    motif: str
+    fournisseur: str | None = None
+
+    @property
+    def escalade(self) -> bool:
+        return self.etat in ESCALADE
+
+    def __str__(self) -> str:
+        fournisseur = f" [{self.fournisseur}]" if self.fournisseur else ""
+        return f"{self.etat}{fournisseur} : {self.motif}"
+
+
+_I = re.IGNORECASE
+
+
+def _re(motif: str, drapeaux: int = _I) -> re.Pattern[str]:
+    return re.compile(motif, drapeaux)
+
+
+# (fournisseur, état, motif de verdict, expression, texte) ; `texte` : lue dans le texte dé-échappé (les entités HTML
+# sont résolues : « Reference&#32;&#35;18… »), sinon dans le balisage tel qu'il est écrit (un balisage cité en exemple
+# dans un article est échappé : `&lt;span…`, il ne doit pas devenir une signature en étant dé-échappé).
+_Signature = tuple[str, str, str, re.Pattern[str], bool]
+SIGNATURES: tuple[_Signature, ...] = (
+    (
+        "cloudflare",
+        "defi",
+        "formulaire de défi Cloudflare (__cf_chl_f_tk)",
+        _re(r"<form\b(?=[^>]*challenge-form)(?=[^>]*__cf_chl_f_tk=)"),
+        False,
+    ),
+    (
+        "cloudflare",
+        "defi",
+        "script de défi Cloudflare (/cdn-cgi/challenge-platform/…/orchestrate)",
+        _re(r"/cdn-cgi/challenge-platform/[^\s\"'<>]*orchestrate"),
+        False,
+    ),
+    (
+        "cloudflare",
+        "bloque",
+        "page d'erreur Cloudflare « Attention Required »",
+        _re(r"<title>\s*Attention\s+Required!?\s*\|\s*Cloudflare"),
+        False,
+    ),
+    (
+        "akamai",
+        "bloque",
+        "référence d'erreur Akamai (Reference #…)",
+        _re(r"Reference\s*#\s*\d+\.[0-9a-f]+\.\d+\.[0-9a-f]+"),
+        True,
+    ),
+    ("akamai", "bloque", "page d'erreur Akamai (errors.edgesuite.net)", _re(r"errors\.edgesuite\.net"), False),
+    (
+        "akamai",
+        "defi",
+        "interstitiel « Pardon Our Interruption »",
+        _re(r"<(?:title|h[1-3])\b[^>]*>\s*Pardon\s+Our\s+Interruption"),
+        False,
+    ),
+    (
+        "datadome",
+        "defi",
+        "CAPTCHA DataDome (captcha-delivery.com)",
+        _re(r"https?://[\w.-]*captcha-delivery\.com/|[\"']host[\"']\s*:\s*[\"'][\w.-]*captcha-delivery\.com"),
+        False,
+    ),
+    ("perimeterx", "defi", "CAPTCHA PerimeterX / HUMAN (captcha.px-cdn.net)", _re(r"captcha\.px-cdn\.net"), False),
+    (
+        "perimeterx",
+        "defi",
+        "conteneur de CAPTCHA PerimeterX (px-captcha)",
+        _re(r"<div\b[^>]*\bid\s*=\s*[\"']px-captcha[\"']"),
+        False,
+    ),
+    (
+        "perimeterx",
+        "bloque",
+        "page « Access to This Page Has Been Blocked » (PerimeterX)",
+        _re(r"Access\s+to\s+This\s+Page\s+Has\s+Been\s+Blocked"),
+        True,
+    ),
+    ("imperva", "bloque", "page « Incapsula incident ID » (Imperva)", _re(r"Incapsula\s+incident\s+ID"), True),
+    (
+        "awswaf",
+        "defi",
+        "défi AWS WAF (AwsWafIntegration, gokuProps ou script awswaf.com)",
+        _re(r"AwsWafIntegration|window\.gokuProps|awswaf\.com/[^\s\"'<>]*(?:challenge|captcha)\.js"),
+        False,
+    ),
+    (
+        "cloudfront",
+        "bloque",
+        "page d'erreur CloudFront (The request could not be satisfied)",
+        _re(r"<title>\s*ERROR:\s*The\s+request\s+could\s+not\s+be\s+satisfied|Generated\s+by\s+cloudfront"),
+        False,
+    ),
+    (
+        "sucuri",
+        "bloque",
+        "pare-feu Sucuri",
+        _re(r"<(?:title|h[1-3])\b[^>]*>[^<]*Sucuri\s+WebSite\s+Firewall"),
+        False,
+    ),
+    ("kasada", "defi", "défi Kasada (KPSDK)", _re(r"KPSDK\.scriptStart\s*=\s*KPSDK\.now\(\)", 0), False),
+    (
+        "",
+        "bloque",
+        "« blocked by network security »",
+        _re(r"blocked\s+by\s+network\s+security"),
+        True,
+    ),
+)
+
+# Signatures trop répandues sur des pages ordinaires de sites protégés (le script d'amorce est posé partout) :
+# elles ne comptent que sur une page courte ou en erreur, ou quand le contenu attendu est absent.
+FAIBLES: tuple[_Signature, ...] = (
+    (
+        "perimeterx",
+        "bloque",
+        "amorce PerimeterX (_pxAppId) sur une page sans contenu",
+        _re(r"window\._pxAppId\s*=", 0),
+        False,
+    ),
+    (
+        "imperva",
+        "bloque",
+        "ressource Incapsula (_Incapsula_Resource) sur une page sans contenu",
+        _re(r"_Incapsula_Resource"),
+        False,
+    ),
+)
+
+# Mots génériques (couche 3) : (état, fournisseur, motif, expression). Ils figurent aussi dans des pages ordinaires :
+# seulement sur une page courte ou en erreur.
+_Mot = tuple[str, str, str, re.Pattern[str]]
+MOTS: tuple[_Mot, ...] = (
+    ("bloque", "", "« Access Denied »", _re(r"Access\s+Denied")),
+    ("bloque", "", "« blocked by security »", _re(r"blocked\s+by\s+security")),
+    ("bloque", "imperva", "« Request unsuccessful »", _re(r"Request\s+unsuccessful")),
+    ("bloque", "", "« You have been blocked »", _re(r"You\s+have\s+been\s+blocked")),
+    ("defi", "cloudflare", "« Checking your browser »", _re(r"Checking\s+your\s+browser")),
+    ("defi", "cloudflare", "titre « Just a moment »", _re(r"<title>\s*Just\s+a\s+moment")),
+    ("defi", "", "« verify you are human »", _re(r"verify\s+you\s+are\s+(?:a\s+)?human")),
+    ("defi", "", "« Are you a robot »", _re(r"Are\s+you\s+a\s+(?:robot|human)")),
+    ("defi", "", "« unusual traffic »", _re(r"unusual\s+traffic")),
+    ("limite", "", "« Too Many Requests »", _re(r"Too\s+Many\s+Requests")),
+    ("limite", "", "« rate limited »", _re(r"you\s+are\s+being\s+rate\s+limited|rate\s+limit\s+exceeded")),
+)
+
+_CODE = _re(r"<(pre|code)\b[^>]*>.*?</\1\s*>", _I | re.DOTALL)
+_SCRIPTS = _re(r"<(script|style)\b[^>]*>.*?</\1\s*>", _I | re.DOTALL)
+_COMMENTAIRES = re.compile(r"<!--.*?-->", re.DOTALL)
+_BALISES = re.compile(r"<[^>]*>")
+_TITRES = _re(r"<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)\s*>", _I | re.DOTALL)
+_CODE_CLOUDFLARE = _re(r"<span\s+class=[\"']cf-error-code[\"']\s*>\s*(\d{4})\s*</span>")
+_CONTENU = _re(r"<(?:p|h[1-6]|article|section|li|td|a|pre)\b")
+_CORPS = _re(r"<body\b")
+_SCRIPT = _re(r"<script\b")
+
+
+def _entetes(brut: Mapping[str, object] | None) -> dict[str, str]:
+    return {str(k).lower(): str(v) for k, v in (brut or {}).items()}
+
+
+def _texte_visible(html: str) -> str:
+    sans = _BALISES.sub(" ", _COMMENTAIRES.sub(" ", _SCRIPTS.sub(" ", html)))
+    return " ".join(_html.unescape(sans).split())
+
+
+def _ressemble_a_du_html(corps: str, entetes: Mapping[str, str]) -> bool:
+    genre = entetes.get("content-type", "").lower()
+    if "html" in genre:
+        return True
+    if genre:  # un autre type déclaré (JSON, XML, texte) : des données, pas une page
+        return False
+    debut = corps.lstrip()
+    return not debut or debut.startswith("<")  # sans type déclaré : du balisage, ou rien du tout
+
+
+def _est_json(corps: str) -> bool:
+    debut = corps.lstrip()
+    if not debut or debut[0] not in "{[":
+        return False
+    try:
+        json.loads(debut)
+    except ValueError:
+        return False
+    return True
+
+
+def _selecteurs_valides(attendu: Iterable[str] | str | None) -> list[str]:
+    if attendu is None:
+        return []
+    return [attendu] if isinstance(attendu, str) else [s for s in attendu if s]
+
+
+def _contenu_attendu(html: str, attendu: list[str]) -> bool | None:
+    """Vrai si l'un des sélecteurs trouve un élément, faux si aucun, None si aucun sélecteur n'est utilisable."""
+    try:
+        racine = Selector(text=html or "<html></html>")
+    except Exception:  # noqa: BLE001 — un HTML illisible n'est pas un blocage de plus : le contrôle de structure suivra
+        return None
+    utilisables = 0
+    for selecteur in attendu:
+        try:
+            trouves = racine.css(selecteur)
+        except Exception:  # noqa: BLE001 — sélecteur de recette invalide : ignoré ici (la recette le refuse ailleurs)
+            continue
+        utilisables += 1
+        if trouves:
+            return True
+    return False if utilisables else None
+
+
+def _signature(table: Iterable[_Signature], balisage: str, texte: str) -> Verdict | None:
+    for fournisseur, etat, motif, expression, dans_le_texte in table:
+        if expression.search(texte if dans_le_texte else balisage):
+            return Verdict(etat, motif, fournisseur or None)
+    return None
+
+
+def _mot_generique(texte: str, balisage: str, longueur_visible: int, taille: int, en_erreur: bool) -> Verdict | None:
+    if not en_erreur and taille >= TAILLE_MOTS_MAX:
+        return None
+    fenetre = texte[:FENETRE_MOTS]
+    titres = " ".join(_TITRES.findall(balisage))
+    for etat, fournisseur, motif, expression in MOTS:
+        if expression.search(fenetre) and (en_erreur or longueur_visible < TEXTE_COURT or expression.search(titres)):
+            return Verdict(etat, f"mot générique {motif}", fournisseur or None)
+    return None
+
+
+def _structure(corps: str, taille: int) -> str | None:
+    """Les signes d'une coquille vide (couche 3) : le motif, ou None si la page tient debout."""
+    visible = _texte_visible(corps)
+    signes = []
+    if not _CORPS.search(corps):
+        signes.append("pas de corps")
+    if len(visible) < 50:
+        signes.append(f"{len(visible)} caractères de texte")
+    if not _CONTENU.search(corps):
+        signes.append("aucun élément de contenu")
+        if _SCRIPT.search(corps) and len(visible) < 100:
+            signes.append("coquille de scripts")
+    if len(signes) >= 2 or (len(signes) == 1 and taille < TAILLE_PETITE):
+        return "page vide : " + ", ".join(signes)
+    return None
+
+
+def juger(
+    statut: int | None,
+    entetes: Mapping[str, object] | None,
+    html: str | None,
+    *,
+    attendu: Iterable[str] | str | None = None,
+    integrite: bool = True,
+) -> Verdict:
+    """Le verdict sur une réponse. `attendu` : les sélecteurs CSS dont l'un au moins doit se trouver dans une vraie page
+    (le `requis` de la recette) ; `integrite=False` : ne pas juger le vide (robots.txt)."""
+    en = _entetes(entetes)
+    corps = html or ""
+    taille = len(corps)
+
+    # Couche 0 : ce que dit la réponse hors du corps.
+    if en.get("cf-mitigated", "").strip().lower() == "challenge":
+        return Verdict("defi", "en-tête cf-mitigated: challenge", "cloudflare")
+    refus = en.get(ENTETE_REFUS, "").strip()
+    if refus:
+        return Verdict("bloque", f"refus annoncé par le site ({refus})")
+    action = en.get("x-amzn-waf-action", "").strip().lower()
+    if action in ("captcha", "challenge"):
+        return Verdict("defi", f"en-tête x-amzn-waf-action: {action}", "awswaf")
+    if action == "block":
+        return Verdict("bloque", "en-tête x-amzn-waf-action: block", "awswaf")
+
+    # Un corps JSON de refus (motif rendu par un site de test) : défi pour un motif de défi, refus franc sinon.
+    motif_json = motif_de_refus(corps) if corps else None
+    if motif_json is not None:
+        nature = _MOTIFS_DEFI_ARENA.get(motif_json)
+        if nature is not None:
+            return Verdict("defi", f"défi motivé « {motif_json} »")
+        return Verdict("bloque", f"refus motivé « {motif_json} »")
+
+    # Couche 2 : signatures de fournisseurs, hors blocs de code cité.
+    balisage = _CODE.sub(" ", corps)
+    texte = _html.unescape(balisage)
+    verdict = _signature(SIGNATURES, balisage, texte)
+    if verdict is not None:
+        return verdict
+    code = _CODE_CLOUDFLARE.search(balisage)
+    if code is not None:
+        numero = code.group(1)
+        if numero == "1015":
+            return Verdict("limite", "erreur Cloudflare 1015 (limitation de débit)", "cloudflare")
+        return Verdict("bloque", f"erreur Cloudflare {numero}", "cloudflare")
+
+    succes = statut is not None and 200 <= statut < 300
+    en_erreur = statut is not None and statut >= 400
+    contenu = _contenu_attendu(corps, _selecteurs_valides(attendu)) if succes else None
+    sans_contenu_attendu = contenu is False
+
+    nature = detecter_defi(corps, en) if corps else None
+    if nature is not None:
+        if nature in ("turnstile", "recaptcha", "hcaptcha"):
+            if not (succes and contenu):  # le widget d'un formulaire, devant le contenu attendu, n'est pas un défi
+                return Verdict("defi", f"widget {nature} dans la page", nature)
+        else:
+            return Verdict("defi", f"page de défi ({nature})", None if nature == "arena" else nature)
+
+    # Texte visible, utile aux signatures faibles et aux mots génériques.
+    visible = _texte_visible(balisage)
+    courte = taille < TAILLE_MOTS_MAX and len(visible) < TEXTE_COURT
+    for fournisseur, etat, motif, expression, _ in FAIBLES:
+        if (courte or en_erreur or sans_contenu_attendu) and expression.search(balisage):
+            return Verdict(etat, motif, fournisseur)
+
+    # Couche 3, mots génériques : sur une page en erreur, courte, ou dont le titre les porte.
+    mot = _mot_generique(texte, balisage, len(visible), taille, en_erreur)
+    if mot is not None and mot.etat == "defi":
+        return mot
+    if statut == 429 or (statut == 503 and "retry-after" in en):
+        return Verdict("limite", f"statut {statut}" + (" avec Retry-After" if statut == 503 else ""))
+    if mot is not None and (en_erreur or not (succes and contenu)):
+        return mot
+    if statut in STATUTS_REFUS or statut == 503:
+        genre = "avec du HTML" if _ressemble_a_du_html(corps, en) and corps.strip() else "sans page"
+        return Verdict("bloque", f"statut {statut} {genre}")
+
+    # Pas une réponse de succès : rien d'autre à juger (redirection, 404, 410, erreur serveur : le parcours les traite).
+    if not succes or statut in (204, 205):
+        return Verdict("ok", f"statut {statut} : pas un blocage" if statut else "sans statut : rien à juger")
+
+    # Contrôle d'intégrité (blocages silencieux), sur une page de succès.
+    if not integrite and not corps.strip():
+        return Verdict("ok", "corps vide admis (ressource sans page)")
+    if corps.strip() and (_est_json(corps) or not _ressemble_a_du_html(corps, en)):
+        return Verdict("ok", "données (JSON, XML ou texte), pas une page")
+    if not corps.strip():
+        if "html" not in en.get("content-type", "html").lower():
+            return Verdict("ok", "corps vide d'un contenu qui n'est pas une page")
+        return Verdict("vide", "corps vide")
+    if contenu is True:
+        return Verdict("ok", "contenu attendu présent")
+    if contenu is False:
+        return Verdict("vide", "contenu attendu absent : " + ", ".join(_selecteurs_valides(attendu)))
+    if integrite and taille < TAILLE_INTEGRITE_MAX:
+        motif = _structure(corps, taille)
+        if motif is not None:
+            return Verdict("vide", motif)
+    return Verdict("ok", "aucun signe de blocage")
