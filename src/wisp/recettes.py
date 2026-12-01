@@ -864,6 +864,9 @@ def chemin_et_parametres(adresse: str, ignores: Iterable[str] = ()) -> str:
 
 _MILLIERS = " \u00a0\u202f"  # espace, espace insécable, espace fine insécable
 _AVANT = r"(?:(?P<avant>[^\d\s,.+\-]+)\s*)?"  # ce qui précède le nombre ; seuls un symbole monétaire et un code passent
+CHIFFRES_MAX = (
+    30  # au-delà, un nombre écrit en texte est hostile (« 999…9 » vaut `inf`, 4 300 chiffres font lever `int`)
+)
 _RE_CODE_MONNAIE = re.compile(r"[A-Z]{3}")
 _MOINS = str.maketrans({"−": "-", "–": "-", "‒": "-"})  # signe moins, demi-cadratin, tiret numérique
 _APRES = r"(?:\s*[^\d\s,.+\-][^\d]*)?"  # une unité ou un symbole après le nombre (« km », « € »), sans chiffre
@@ -898,6 +901,8 @@ def _entier(valeur: str, decimale: str = "virgule") -> int | None:
     if trouve is None or not _avant_permis(trouve.group("avant")):
         return None
     signe, chiffres = trouve.group(2, 3)
+    if sum(c.isdigit() for c in chiffres) > CHIFFRES_MAX:
+        return None
     return int(signe + re.sub(f"[{_MILLIERS},]", "", chiffres))
 
 
@@ -915,6 +920,8 @@ def _nombre(valeur: str, decimale: str = "virgule") -> float | None:
     if trouve is None or not _avant_permis(trouve.group("avant")):
         return None
     signe, entiere, fraction = trouve.group(2, 3, 4)
+    if sum(c.isdigit() for c in entiere + (fraction or "")) > CHIFFRES_MAX:
+        return None
     return float(signe + re.sub(_SEPARATEURS[decimale], "", entiere) + (f".{fraction}" if fraction else ""))
 
 
@@ -1210,8 +1217,11 @@ class _Lecteur:
             converti = _CONVERSIONS[champ.format](valeur, champ.decimale)
         else:
             converti = _CONVERSIONS[champ.format](valeur)
+        if _nombre_hors_limites(converti):
+            self.alerter(f"champ « {nom} » : nombre non fini ou trop grand, ignoré")
+            return None
         if converti is None:
-            self.alerter(f"champ « {nom} » : « {valeur} » n'est pas lisible en {champ.format}")
+            self.alerter(f"champ « {nom} » : « {valeur[:60]} » n'est pas lisible en {champ.format}")
         return converti
 
     def _convertir_natif(self, champ: Champ, nom: str, brut: bool | int | float) -> Any:

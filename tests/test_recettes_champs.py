@@ -203,3 +203,50 @@ def test_symbole_monetaire_et_code_de_trois_lettres_toujours_lus():
     assert nombre("£51.77", ", decimale: point") == (51.77, [])
     assert nombre("€ 12", format="entier") == (12, [])
     assert nombre("CHF 12", format="entier") == (12, [])
+
+
+# --- Nombres hostiles écrits en texte ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("format", "chiffres"), [("nombre", 400), ("entier", 5000), ("entier", 31), ("nombre", 31)])
+def test_trop_de_chiffres_vide_le_champ_avec_une_alerte_sans_perdre_la_page(format, chiffres):
+    html = f"<p class='ref'>R1</p><p class='v'>{'9' * chiffres}</p>"
+    valeur, alertes = lire_champ(f"{{css: '.v', format: {format}}}", html)
+    assert valeur is None
+    assert len(alertes) == 1
+
+
+@pytest.mark.parametrize("format", ["entier", "nombre"])
+def test_trente_chiffres_restent_lus(format):
+    valeur, alertes = nombre("1" * 30, format=format)
+    assert valeur == (int("1" * 30) if format == "entier" else float("1" * 30))
+    assert alertes == []
+
+
+@pytest.mark.parametrize("format", ["entier", "nombre"])
+def test_chaine_json_de_milliers_de_chiffres_vide_le_champ(format):
+    recette = lire_texte(
+        MODELE_JSON.format(format=format),
+    )
+    html = '<html><script>var d = [{"ref": "R1", "surface": "' + "1" * 5000 + '"}];</script></html>'
+    resultat = extraire(recette, html, ADRESSE, "fiche")
+    assert resultat.enregistrements[0].donnees["surface"] is None
+    assert len(resultat.alertes) == 1
+
+
+MODELE_JSON = """
+recette: 1
+nom: essai
+hotes: [127.0.0.1]
+depart: [{{url: 'http://127.0.0.1:8765/fiche', type: fiche}}]
+pages:
+  fiche:
+    url: '^/fiche'
+    enregistrements:
+      - collection: biens
+        cle: ref
+        json: {{bloc: "variable:d", elements: "[*]"}}
+        champs:
+          ref: {{json: "ref"}}
+          surface: {{json: "surface", format: {format}}}
+"""
