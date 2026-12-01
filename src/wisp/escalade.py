@@ -174,7 +174,9 @@ class MoteurAuto:
         return dict(self._usines)[nom]()
 
     def _actif(self) -> Moteur:
-        nom = self._noms[self._niveau]
+        return self._ouvert(self._noms[self._niveau])
+
+    def _ouvert(self, nom: str) -> Moteur:
         if nom not in self._ouverts:
             cran = self.creer(nom)
             cran.ouvrir()
@@ -194,6 +196,7 @@ class MoteurAuto:
 
     def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict) -> None:
         quitte = self._noms[self._niveau]
+        self._ouvert(self._noms[self._niveau + 1])  # un refus (identité, navigateur absent) laisse le niveau en place
         self._niveau += 1
         montee = {
             "adresse": adresse,
