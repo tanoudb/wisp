@@ -173,3 +173,15 @@ type: note
 **Essais réels** (`docs/essais/profiler-2026-12-01.md`) : books et quotes → `http` ; quotes `/js/` → `json` (`variable:data`), et avec `--navigateur` le texte passe de 91 à 1512 caractères ; scrapethissite `simple` → `http` ; `ajax-javascript` → `http` alors que les données ne s'y trouvent pas (chargées après un clic).
 
 **Reste / non vérifié.** La recommandation dit que la page est lisible, pas que les données voulues y sont (cas `ajax-javascript`). Aucun site réel protégé (défi, 403) n'a été profilé : ces cas ne sont couverts que par le faux site. Pas d'essai de `--navigateur` sur un site à défi. Le sitemap annoncé n'a pas été vu en réel (aucun des cinq n'en annonce).
+## 2026-12-01 — Nombres JSON hostiles : plus de plantage ni d'`Infinity` dans l'export (branche `json-nombres`)
+
+**Avant (constaté par un test de bout en bout, page locale servie par un petit serveur du test).** Un entier de 401 chiffres dans le bloc JSON faisait planter **toute la commande** (`Erreur : int too large to convert to float`, code 1) : `float()` levait `OverflowError`, et rien n'attrapait une exception de `extraire` (seule la lecture réseau est protégée dans `_traiter`). `1e400` / `-1e400` (lus comme `inf` / `-inf`) passaient : la passe finissait en 0, mais le JSON Lines contenait `Infinity` (JSON invalide).
+
+**Fait.** Tests d'abord (15 échecs avant, 23 verts après).
+1. `recettes.py` : `_nombre_hors_limites` ; `Lecteur._convertir` rend une valeur vide **et** une alerte de lecture (`champ « x » : nombre non fini ou trop grand, ignoré`) pour un nombre JSON `inf`, `-inf`, `nan` ou trop grand pour un `float`, quel que soit le format (`texte`, `entier`, `nombre`).
+2. `parcours.py` : filet dans `_lire_la_page` — une exception inattendue de `extraire` marque **cette page** en échec (événement `echec`, motif `extraction : …`) et la passe continue ; `DestinationRefusee`, `IdentiteRefusee`, `RefusParcours` repartent comme avant. Il n'existait aucun filet à cet endroit (ceux de `_traiter` et `_relire` ne couvrent que la lecture).
+3. `export.py` : JSON Lines écrit avec `allow_nan=False` ; si une ligne porte tout de même un non-fini (venu d'ailleurs), il devient `null` (récursif) au lieu de faire planter l'export ou d'écrire du faux JSON. Choix : neutraliser plutôt que refuser, car l'export est réécrit à chaque arrêt de passe et un refus perdrait toutes les données de la passe pour une valeur.
+
+**Fichiers.** `src/wisp/recettes.py`, `parcours.py`, `export.py` ; `tests/test_json_nombres_hostiles.py` (nouveau).
+
+**Reste.** Les nombres de plus de 4300 chiffres sont déjà écartés par `lire_bloc` (le bloc entier est refusé avec un motif). Le CSV n'est pas touché (un non-fini y serait du texte, pas du JSON invalide).
