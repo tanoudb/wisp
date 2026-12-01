@@ -99,6 +99,17 @@ cran `http` (nommé `rapide` dans les comptes rendus).
 
 `robots.txt` n'entre dans aucun des deux.
 
+### Lire le JSON que la page contient déjà
+
+Beaucoup de pages livrent leurs données en JSON dans le HTML (`<script type="application/ld+json">`,
+`__NEXT_DATA__`, `window.__INITIAL_STATE__ = {…}`, `var data = […]`). Un enregistrement de recette peut les lire
+(`json:` dans la recette, voir [`docs/recettes.md`](docs/recettes.md)) : **sans navigateur et sans jamais exécuter de
+JavaScript**. Pour un type de page lu ainsi, le contenu attendu est la présence du bloc JSON : s'il est là, la page HTTP
+n'est pas « vide » et `auto` ne monte pas ; s'il manque ou ne se décode pas, le verdict est `vide` et `auto` monte comme
+avant. Exemple réel, [`exemples/quotes-toscrape-json.yaml`](exemples/quotes-toscrape-json.yaml) : les 100 citations de
+`quotes.toscrape.com/js/` en 10 pages, `lectures_par_niveau` navigateur 0, en 9,8 s (la version qui lit le DOM monte au
+navigateur : 70 s). Chaque enregistrement exporté porte `_source` : `json` ou `dom`.
+
 ## Les défis
 
 Un *défi* est une page de vérification (case Turnstile, contrôle JavaScript…) servie à la place de la page demandée.
@@ -200,6 +211,9 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
 - La récolte partagée entre identités (`--identites`) n'est pas essayée de bout en bout dans ce dépôt (elle demande
   Chrome) ; ses refus d'usage sont testés.
 - La clé `attendre` d'un type de page est lue mais ne fait rien pour l'instant.
+- Le JSON embarqué n'est lu que dans les `<script>` du HTML reçu : ni `JSON.parse('…')`, ni données réparties sur
+  plusieurs affectations, ni bloc rempli par une requête ultérieure de la page. Essayé sur un seul site réel
+  (`quotes.toscrape.com/js/`, forme `var`).
 
 ## Provenance
 
