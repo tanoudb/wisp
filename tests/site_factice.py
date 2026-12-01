@@ -12,6 +12,9 @@ rendre, et `SiteFactice.recette()` le texte de la recette qui lit ce site. Aucun
 Réglages d'essai : `delai_fiche` (secondes d'attente avant de servir une fiche : de quoi couper une récolte en route),
 `robots` (texte de `/robots.txt`), `defi_apres` (à partir de la N-ième fiche demandée, le site sert une page de défi
 au lieu de la fiche).
+
+Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (port 8765) :
+`uv run python tests/site_factice.py` (Ctrl-C pour l'arrêter).
 """
 
 from __future__ import annotations
@@ -54,7 +57,9 @@ class SiteFactice:
         delai_fiche: float = 0.0,
         robots: str = "User-agent: *\nAllow: /\n",
         defi_apres: int | None = None,
+        port: int = 0,
     ) -> None:
+        self._port_voulu = port
         self.annonces, self.par_page = annonces, par_page
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
         self.requetes: list[str] = []
@@ -176,7 +181,7 @@ pages:
             def log_message(self, *_args: Any) -> None:  # aucun bruit dans la sortie des tests
                 pass
 
-        self._serveur = ThreadingHTTPServer(("127.0.0.1", 0), Gestionnaire)
+        self._serveur = ThreadingHTTPServer(("127.0.0.1", self._port_voulu), Gestionnaire)
         self._serveur.daemon_threads = True
         self.port = self._serveur.server_address[1]
         threading.Thread(target=self._serveur.serve_forever, name="site-factice", daemon=True).start()
@@ -197,3 +202,16 @@ pages:
 
     def __exit__(self, *_exc: object) -> None:
         self.arreter()
+
+
+if __name__ == "__main__":
+    import sys
+
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    with SiteFactice(port=port) as demo:
+        print(f"Site de démonstration : {demo.racine}/annonces?page=1 (12 annonces, 3 pages). Ctrl-C pour arrêter.")
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
