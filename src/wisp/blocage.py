@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import html as _html
 import json
+import logging
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -68,6 +69,7 @@ class Verdict:
 
 
 _I = re.IGNORECASE
+_JOURNAL = logging.getLogger("wisp.blocage")
 
 
 def _re(motif: str, drapeaux: int = _I) -> re.Pattern[str]:
@@ -82,15 +84,8 @@ SIGNATURES: tuple[_Signature, ...] = (
     (
         "cloudflare",
         "defi",
-        "formulaire de défi Cloudflare (__cf_chl_f_tk)",
-        _re(r"<form\b(?=[^>]{0,2000}challenge-form)(?=[^>]{0,2000}__cf_chl_f_tk=)"),
-        False,
-    ),
-    (
-        "cloudflare",
-        "defi",
         "script de défi Cloudflare (/cdn-cgi/challenge-platform/…/orchestrate)",
-        _re(r"/cdn-cgi/challenge-platform/[^\s\"'<>]{0,500}orchestrate"),
+        _re(r"/cdn-cgi/challenge-platform/[^\s\"'<>]{0,100}orchestrate"),
         False,
     ),
     (
@@ -109,13 +104,6 @@ SIGNATURES: tuple[_Signature, ...] = (
     ),
     ("akamai", "bloque", "page d'erreur Akamai (errors.edgesuite.net)", _re(r"errors\.edgesuite\.net"), False),
     (
-        "akamai",
-        "defi",
-        "interstitiel « Pardon Our Interruption »",
-        _re(r"<(?:title|h[1-3])\b[^>]{0,2000}>\s*Pardon\s+Our\s+Interruption"),
-        False,
-    ),
-    (
         "datadome",
         "defi",
         "CAPTCHA DataDome (captcha-delivery.com)",
@@ -125,13 +113,6 @@ SIGNATURES: tuple[_Signature, ...] = (
         False,
     ),
     ("perimeterx", "defi", "CAPTCHA PerimeterX / HUMAN (captcha.px-cdn.net)", _re(r"captcha\.px-cdn\.net"), False),
-    (
-        "perimeterx",
-        "defi",
-        "conteneur de CAPTCHA PerimeterX (px-captcha)",
-        _re(r"<div\b[^>]{0,2000}\bid\s*=\s*[\"']px-captcha[\"']"),
-        False,
-    ),
     (
         "perimeterx",
         "bloque",
@@ -144,7 +125,7 @@ SIGNATURES: tuple[_Signature, ...] = (
         "awswaf",
         "defi",
         "défi AWS WAF (AwsWafIntegration, gokuProps ou script awswaf.com)",
-        _re(r"AwsWafIntegration|window\.gokuProps|awswaf\.com/[^\s\"'<>]{0,500}(?:challenge|captcha)\.js"),
+        _re(r"AwsWafIntegration|window\.gokuProps|awswaf\.com/[^\s\"'<>]{0,100}(?:challenge|captcha)\.js"),
         False,
     ),
     (
@@ -152,13 +133,6 @@ SIGNATURES: tuple[_Signature, ...] = (
         "bloque",
         "page d'erreur CloudFront (The request could not be satisfied)",
         _re(r"<title>\s*ERROR:\s*The\s+request\s+could\s+not\s+be\s+satisfied|Generated\s+by\s+cloudfront"),
-        False,
-    ),
-    (
-        "sucuri",
-        "bloque",
-        "pare-feu Sucuri",
-        _re(r"<(?:title|h[1-3])\b[^>]{0,2000}>[^<]{0,500}Sucuri\s+WebSite\s+Firewall"),
         False,
     ),
     ("kasada", "defi", "défi Kasada (KPSDK)", _re(r"KPSDK\.scriptStart\s*=\s*KPSDK\.now\(\)", 0), False),
@@ -301,7 +275,7 @@ def _est_json(corps: str) -> bool:
         return False
     try:
         json.loads(debut)
-    except ValueError:
+    except (ValueError, RecursionError):  # un corps de milliers de `[` imbriqués n'est pas du JSON qu'on lit
         return False
     return True
 
@@ -328,6 +302,51 @@ def _contenu_attendu(html: str, attendu: list[str]) -> bool | None:
         if trouves:
             return True
     return False if utilisables else None
+
+
+# Signatures portées par une balise (formulaire, titre, conteneur) : cherchées à partir d'un littéral rare, puis la
+# balise qui le précède est vérifiée sur un texte court. Une expression « `<form` puis n'importe quoi jusqu'à `>` »
+# lancée sur une page de millions de `<form ` sans `>` serait lente ; ici chaque littéral est cherché une fois, et au
+# plus OCCURRENCES_MAX fois vérifié.
+OCCURRENCES_MAX = 200
+_FORM_DEFI = _re(r"<form\b[^>]{0,2000}")
+_TITRE = _re(r"<(?:title|h[1-3])\b[^>]{0,2000}>[^<]*")
+_DIV_PX = _re(r"<div\b[^>]{0,2000}\bid\s*=\s*[\"']px-captcha[\"'][^>]{0,2000}")
+_LITTERAL_JETON_CLOUDFLARE = re.compile(r"__cf_chl_f_tk=")
+_LITTERAL_PX = _re(r"\bid\s*=\s*[\"']px-captcha[\"']")
+_LITTERAL_PARDON = _re(r"Pardon\s+Our\s+Interruption")
+_LITTERAL_SUCURI = _re(r"Sucuri\s+WebSite\s+Firewall")
+
+
+def _balise_avant(texte: str, position: int, motif: re.Pattern[str]) -> re.Match[str] | None:
+    """La balise ouverte juste avant `position` (la dernière `<` avant elle), si elle correspond en entier à `motif`
+    et que `position` tombe dans son texte : lecture sur au plus quelques milliers de caractères."""
+    debut = texte.rfind("<", max(0, position - 3000), position)
+    if debut == -1:
+        return None
+    return motif.fullmatch(texte, debut, position)
+
+
+def _signatures_de_balises(texte: str) -> Verdict | None:
+    for occurrence, _ in zip(_LITTERAL_JETON_CLOUDFLARE.finditer(texte), range(OCCURRENCES_MAX), strict=False):
+        debut = texte.rfind("<", max(0, occurrence.start() - 2000), occurrence.start())
+        balise = _FORM_DEFI.match(texte, debut) if debut != -1 else None
+        if balise is not None and "challenge-form" in balise.group(0) and balise.end() > occurrence.start():
+            return Verdict("defi", "formulaire de défi Cloudflare (__cf_chl_f_tk)", "cloudflare")
+    for occurrence, _ in zip(_LITTERAL_PARDON.finditer(texte), range(OCCURRENCES_MAX), strict=False):
+        if _balise_avant(texte, occurrence.start(), _re(r"<(?:title|h[1-3])\b[^>]{0,2000}>\s*")) is not None:
+            return Verdict("defi", "interstitiel « Pardon Our Interruption »", "akamai")
+    for occurrence, _ in zip(_LITTERAL_PX.finditer(texte), range(OCCURRENCES_MAX), strict=False):
+        debut = texte.rfind("<", max(0, occurrence.start() - 2000), occurrence.start())
+        if debut != -1 and _DIV_PX.match(texte, debut) is not None:
+            return Verdict("defi", "conteneur de CAPTCHA PerimeterX (px-captcha)", "perimeterx")
+    for occurrence, _ in zip(_LITTERAL_SUCURI.finditer(texte), range(OCCURRENCES_MAX), strict=False):
+        if _balise_avant(texte, occurrence.start(), _TITRE_SUCURI) is not None:
+            return Verdict("bloque", "pare-feu Sucuri", "sucuri")
+    return None
+
+
+_TITRE_SUCURI = _re(r"<(?:title|h[1-3])\b[^>]{0,2000}>[^<]{0,500}")
 
 
 def _signature(table: Iterable[_Signature], balisage: str, texte: str) -> Verdict | None:
@@ -374,6 +393,25 @@ def juger(
     integrite: bool = True,
 ) -> Verdict:
     """Le verdict sur une réponse. `attendu` : les sélecteurs CSS dont l'un au moins doit se trouver dans une vraie page
+    (le `requis` de la recette) ; `integrite=False` : ne pas juger le vide (robots.txt). Ne lève jamais : une erreur
+    interne du détecteur est journalisée et rendue comme un refus (un faux positif est bon marché, une exception
+    ferait redemander la page)."""
+    try:
+        return _juger(statut, entetes, html, attendu=attendu, integrite=integrite)
+    except Exception:  # noqa: BLE001 — filet de sécurité : ce module tourne sur chaque réponse de chaque moteur
+        _JOURNAL.exception("juger : erreur interne, la réponse est traitée comme un refus")
+        return Verdict("bloque", "page illisible par le détecteur (erreur interne)")
+
+
+def _juger(
+    statut: int | None,
+    entetes: Mapping[str, object] | None,
+    html: str | None,
+    *,
+    attendu: Iterable[str] | str | None = None,
+    integrite: bool = True,
+) -> Verdict:
+    """Le verdict sur une réponse. `attendu` : les sélecteurs CSS dont l'un au moins doit se trouver dans une vraie page
     (le `requis` de la recette) ; `integrite=False` : ne pas juger le vide (robots.txt)."""
     en = _entetes(entetes)
     corps = html or ""
@@ -392,7 +430,10 @@ def juger(
         return Verdict("bloque", "en-tête x-amzn-waf-action: block", "awswaf")
 
     # Un corps JSON de refus (motif rendu par un site de test) : défi pour un motif de défi, refus franc sinon.
-    motif_json = motif_de_refus(corps) if corps else None
+    try:
+        motif_json = motif_de_refus(corps) if corps else None
+    except RecursionError:
+        motif_json = None
     if motif_json is not None:
         nature = _MOTIFS_DEFI_ARENA.get(motif_json)
         if nature is not None:
@@ -408,7 +449,7 @@ def juger(
         borne = tete + " " + queue
         balisage = tete + " " + corps[FENETRE_ANALYSE:-FENETRE_ANALYSE] + " " + queue
     texte = _html.unescape(balisage) if "&" in balisage else balisage
-    verdict = _signature(SIGNATURES, balisage, texte)
+    verdict = _signature(SIGNATURES, balisage, texte) or _signatures_de_balises(balisage)
     if verdict is not None:
         return verdict
     code = _CODE_CLOUDFLARE.search(balisage)

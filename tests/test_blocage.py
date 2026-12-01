@@ -149,6 +149,13 @@ _PATHOLOGIQUES = {
     "chevrons_sans_fin": "<" * 2_000_000 + "<script <script <iframe src=" * 20_000,
     "formulaires_sans_fin": '<form id="challenge-form" ' * 30_000 + "a" * 3_000_000,
     "titres_jamais_fermes": "<title>" * 50_000 + "<h1>" * 50_000 + "a" * 3_000_000,
+    "div_sans_fin": "<div " * 1_000_000,
+    "form_sans_fin": "<form " * 1_000_000,
+    "h1_sans_fin": "<h1 " * 1_000_000,
+    "title_sans_fin": "<title " * 1_000_000,
+    "div_au_milieu": "<p>x</p>" * 200_000 + "<div " * 600_000 + "<p>y</p>" * 200_000,
+    "plateformes_repetees": "/cdn-cgi/challenge-platform/" * 100_000 + "awswaf.com/" * 100_000,
+    "crochets_imbriques": "[" * 200_000,
 }
 
 
@@ -193,3 +200,29 @@ def test_une_signature_au_milieu_d_une_page_enorme_est_trouvee():
 def test_une_balise_de_code_jamais_fermee_ne_cache_pas_une_signature_qui_la_suit():
     page = '<html><body><pre>exemple <span class="cf-error-code">1020</span></body></html>'
     assert juger(200, {}, page).etat == "bloque"
+
+
+def test_juger_ne_leve_jamais_meme_sur_un_json_profondement_imbrique():
+    assert juger(200, {"content-type": "application/json"}, "[" * 200_000).etat in {"ok", "bloque", "vide"}
+    assert juger(200, {}, '{"bloque_par":' * 100_000).etat in {"ok", "bloque", "vide"}
+
+
+def test_les_signatures_a_balise_sont_trouvees_au_milieu_d_une_page_enorme():
+    gros = "<p>texte ordinaire</p>" * 80_000
+    pages = {
+        "defi": '<form id="challenge-form" action="/a?__cf_chl_f_tk=zz" method="POST"></form>',
+        "bloque": "<title>Sucuri WebSite Firewall - Access Denied</title>",
+        "defi ": "<h1>Pardon Our Interruption</h1>",
+        "defi  ": '<div class="x" id="px-captcha"></div>',
+    }
+    for attendu, balise in pages.items():
+        assert juger(200, {}, gros + balise + gros).etat == attendu.strip()
+
+
+def test_ces_memes_textes_hors_balise_ne_sont_pas_des_signatures():
+    texte = (
+        "<p>"
+        + "mot " * 400
+        + 'Sucuri WebSite Firewall, Pardon Our Interruption, __cf_chl_f_tk= et id="px-captcha".</p>'
+    )
+    assert juger(200, {}, "<html><body>" + texte + "</body></html>").etat == "ok"
