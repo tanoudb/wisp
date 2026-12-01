@@ -1,0 +1,30 @@
+# Recette d'essai réel : quotes.toscrape.com/js/, la même liste de citations mais écrite par JavaScript.
+#   uv run wisp recolte lancer exemples/quotes-toscrape-js.yaml
+# En HTTP la page est vide : le `requis` (.quote) manque, le moteur `auto` le voit et monte au navigateur.
+
+recette: 1
+nom: quotes-toscrape-js
+autorisation: "toscrape.com : sites bac à sable publiés pour l'entraînement au scraping"
+moteur: auto
+hotes: [quotes.toscrape.com]
+depart:
+  - {url: 'https://quotes.toscrape.com/js/', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+  pages_par_heure_max: 2000
+
+pages:
+  liste:
+    url: '^/js/(page/\d+/)?$'
+    requis: ".quote"
+    suivre:
+      - {liens: "li.next a", vers: liste}
+    enregistrements:
+      - collection: citations
+        similaires: ".quote"
+        cle: texte
+        champs:
+          texte: "span.text"
+          auteur: "small.author"
+          etiquettes: {css: "a.tag", tous: true}
