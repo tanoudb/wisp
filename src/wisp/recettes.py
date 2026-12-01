@@ -47,6 +47,7 @@ _HOTES_LOCAUX = {"127.0.0.1", "localhost", "::1", "[::1]"}
 # d'un temps de calcul qui double à chaque caractère. Un autre motif mal écrit (alternatives qui se recouvrent,
 # `(a|a)*`…) peut encore être lent, même sur 10 000 caractères : c'est à l'auteur de la recette de l'éviter.
 BORNE_TEXTE = 10_000
+LIENS_JSON_MAX = 10_000  # liens retenus par page dans une réponse JSON (les suivants sont ignorés, avec une alerte)
 _RE_IMBRIQUE = re.compile(r"[+*]\??\)\s*(?:[+*]|\{)")
 
 
@@ -1220,7 +1221,11 @@ class _Lecteur:
         valeur absente, nulle ou vide est la fin de la liste ; une valeur qui n'est pas un texte est une alerte."""
         lecture = lire_bloc(self.html, BLOC_REPONSE)
         liens: list[Lien] = []
+        vues: set[str] = set()
         for valeur in evaluer(lecture.valeur, regle.chemin_json) if lecture.trouve else []:
+            if len(liens) >= LIENS_JSON_MAX:
+                self.alerter(f"lien à suivre « {regle.chemin_json} » : liens au-delà de {LIENS_JSON_MAX} ignorés")
+                break
             if not isinstance(valeur, str):
                 self.alerter(f"lien à suivre « {regle.chemin_json} » : une valeur qui n'est pas un texte, ignorée")
                 continue
@@ -1232,7 +1237,8 @@ class _Lecteur:
             if (urlsplit(adresse).hostname or "").lower() not in self.recette.hotes:
                 self.hors_site += 1
                 continue
-            if all(lien.adresse != adresse for lien in liens):
+            if adresse not in vues:
+                vues.add(adresse)
                 liens.append(Lien(adresse, regle.vers, ""))
         return liens
 
