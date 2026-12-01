@@ -31,7 +31,7 @@ from .blocage import Verdict, juger
 from .navigateur import MoteurNavigateur
 from .parcours import Moteur, RefusParcours, Reponse, type_de_page
 from .rapide import MoteurRapide
-from .recettes import Recette, _est_local
+from .recettes import Recette, _est_local, contenu_json
 from .reglage_defis import ReglageDefis, defis_effectifs
 from .reglages import Reglages
 from .rythme import DebitHote, Penalite
@@ -54,6 +54,7 @@ class MoteurAuto:
         crans: Sequence[Usine],
         *,
         attendu_de: Callable[[str], list[str] | None] | None = None,
+        json_de: Callable[[str], Callable[[str], bool] | None] | None = None,
         porte_declaree: bool = False,
         attend_l_humain: bool = False,
         identite: str | None = None,
@@ -63,6 +64,7 @@ class MoteurAuto:
         self._usines = list(crans)
         self._noms = [nom for nom, _ in self._usines]
         self._attendu_de = attendu_de or (lambda adresse: None)
+        self._json_de = json_de or (lambda adresse: None)  # le bloc JSON attendu d'une adresse (type lu en JSON)
         self._porte_declaree = porte_declaree
         self._attend_l_humain = attend_l_humain
         self._identite_demandee = identite  # gardée au compte rendu : une reprise doit être le même visiteur
@@ -100,8 +102,9 @@ class MoteurAuto:
         robots = morceaux.path == "/robots.txt"  # robots.txt vide ou texte n'est pas un blocage silencieux
         try:
             attendu = None if robots else self._attendu_de(adresse)
+            json_attendu = None if robots else self._json_de(adresse)
         except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
-            attendu = None
+            attendu = json_attendu = None
         while True:
             cran = self._actif()
             if self._debit is not None:
@@ -109,7 +112,14 @@ class MoteurAuto:
             reponse = cran.lire(adresse)
             if not robots:
                 self._lectures[self._noms[self._niveau]] += 1
-            verdict = juger(reponse.statut, reponse.entetes, reponse.html, attendu=attendu, integrite=not robots)
+            verdict = juger(
+                reponse.statut,
+                reponse.entetes,
+                reponse.html,
+                attendu=attendu,
+                integrite=not robots,
+                contenu_json=json_attendu,
+            )
             if self._debit is not None:
                 self.derniere_penalite = self._debit.noter(
                     hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
@@ -252,6 +262,12 @@ def moteur_auto_de(
             return None
         return [requis] if requis else None
 
+    def json_attendu(adresse: str) -> Callable[[str], bool] | None:
+        try:
+            return contenu_json(recette.pages[type_de_page(recette, adresse)])
+        except RefusParcours:
+            return None
+
     crans: list[Usine] = [
         (CRAN_RAPIDE, lambda: MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)),
         (CRAN_NAVIGATEUR, lambda: MoteurNavigateur.depuis(recette, reglages, resoudre_defis=defis.resoudre)),
@@ -266,6 +282,7 @@ def moteur_auto_de(
     return MoteurAuto(
         crans,
         attendu_de=attendu,
+        json_de=json_attendu,
         porte_declaree=recette.porte_entree is not None,
         attend_l_humain=defis.attend_l_humain,
         identite=identite,

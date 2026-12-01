@@ -15,8 +15,9 @@ Format : `docs/recherche/recolte-generale-2026-11-12.md` § 4. Rappels qui compt
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -25,10 +26,11 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 
 import yaml
 from parsel import Selector
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
+from .json_embarque import analyser_chemin, evaluer, lire_bloc, valider_bloc
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
 
 # ═══ Lecture et contrôle d'une recette ═════════════════════════════════════════════════════════
@@ -101,6 +103,8 @@ class Champ(_Modele):
     decimale: Literal["virgule", "point"] = "virgule"
     correspondance: dict[str, Any] | None = None
     adresse_page: bool = False
+    # `json` : chemin dans l'élément du bloc JSON de l'enregistrement (json_embarque.py) ; `json` est pris par pydantic
+    chemin_json: str | None = Field(default=None, alias="json")
     vide_si: list[str] = []
     tous: bool = False
     lien: bool = False
@@ -116,6 +120,13 @@ class Champ(_Modele):
     @classmethod
     def css_lisible(cls, valeur: str | None) -> str | None:
         return None if valeur is None else _css_valide(valeur)
+
+    @field_validator("chemin_json")
+    @classmethod
+    def chemin_json_lisible(cls, valeur: str | None) -> str | None:
+        if valeur is not None:
+            analyser_chemin(valeur)  # ErreurChemin est une ValueError : le message nomme le chemin fautif
+        return valeur
 
     @field_validator("attribut")
     @classmethod
@@ -161,13 +172,18 @@ class Champ(_Modele):
 
     @model_validator(mode="after")
     def coherent(self) -> Champ:
+        if self.chemin_json is not None:
+            autres = [n for n in ("css", "colonne", "attribut", "adresse") if getattr(self, n) is not None]
+            autres += [n for n in ("adaptatif", "adresse_page") if getattr(self, n)]
+            if autres:
+                raise ValueError(f"json ne se combine pas avec {', '.join(autres)}")
         if self.adresse_page:
             autres = sorted(self.model_fields_set - {"adresse_page"})
             if autres:
                 raise ValueError(f"adresse_page ne se combine pas avec {', '.join(autres)}")
             return self
-        if self.css is None and self.adresse is None and self.colonne is None:
-            raise ValueError("champ sans moyen de le lire : donner css, adresse, adresse_page ou colonne")
+        if self.chemin_json is None and self.css is None and self.adresse is None and self.colonne is None:
+            raise ValueError("champ sans moyen de le lire : donner css, json, adresse, adresse_page ou colonne")
         if self.adresse is not None:
             autres = [n for n in ("css", "colonne", "attribut") if getattr(self, n) is not None]
             autres += [n for n in ("tous", "present", "adaptatif", "lien") if getattr(self, n)]
@@ -193,19 +209,44 @@ class Champ(_Modele):
                 raise ValueError(f"correspondance ne se combine pas avec {', '.join(autres)}")
         if "decimale" in self.model_fields_set and self.format not in ("entier", "nombre"):
             raise ValueError("decimale demande un format numérique (entier ou nombre)")
-        if self.lien and self.attribut is None:
+        if self.lien and self.attribut is None and self.chemin_json is None:
             raise ValueError("lien demande un attribut (href, src…) : c'est son adresse qu'on rend absolue")
         return self
 
 
+class SourceJson(_Modele):
+    """Le bloc JSON de la page où se lit un enregistrement, et le chemin de ses éléments (json_embarque.py).
+
+    Sans `elements`, le bloc entier est l'enregistrement (un par page) ; avec, chaque valeur que le chemin désigne
+    en est un (`[*]` : chaque élément d'un tableau).
+    """
+
+    bloc: str
+    elements: str | None = None
+
+    @field_validator("bloc")
+    @classmethod
+    def bloc_lisible(cls, valeur: str) -> str:
+        return valider_bloc(valeur)
+
+    @field_validator("elements")
+    @classmethod
+    def elements_lisibles(cls, valeur: str | None) -> str | None:
+        if valeur is not None:
+            analyser_chemin(valeur)
+        return valeur
+
+
 class RegleEnregistrement(_Modele):
-    """Un enregistrement par page, ou un par ligne de tableau (`lignes`), ou un par bloc (`similaires`)."""
+    """Un enregistrement par page, ou un par ligne de tableau (`lignes`), ou un par bloc (`similaires`), ou un par
+    élément d'un bloc JSON de la page (`json`)."""
 
     collection: str
     cle: list[str]
     champs: dict[str, Champ]
     lignes: str | None = None
     similaires: str | None = None
+    source_json: SourceJson | None = Field(default=None, alias="json")
 
     @field_validator("collection")
     @classmethod
@@ -245,6 +286,16 @@ class RegleEnregistrement(_Modele):
     def coherent(self) -> RegleEnregistrement:
         if self.lignes and self.similaires:
             raise ValueError("lignes et similaires s'excluent : un seul des deux")
+        if self.source_json is not None and (self.lignes or self.similaires):
+            raise ValueError("json ne se combine pas avec lignes ni similaires : un seul moyen de découper la page")
+        for nom, champ in self.champs.items():
+            if self.source_json is None and champ.chemin_json is not None:
+                raise ValueError(f"champ « {nom} » : json n'a de sens que dans un enregistrement qui a une clé json")
+            if self.source_json is not None and champ.chemin_json is None and not (champ.adresse or champ.adresse_page):
+                raise ValueError(
+                    f"champ « {nom} » : un enregistrement lu en JSON ne lit que des champs json, adresse ou "
+                    "adresse_page (pas css ni colonne)"
+                )
         for nom in self.cle:
             if nom not in self.champs:
                 raise ValueError(f"cle : le champ « {nom} » n'existe pas dans champs")
@@ -636,6 +687,7 @@ class Enregistrement:
     cle: tuple[Any, ...]
     donnees: dict[str, Any]
     relocalises: tuple[str, ...] = ()  # champs `adaptatif` retrouvés par ressemblance : à signaler
+    source: Literal["dom", "json"] = "dom"  # où la page a été lue : le DOM, ou un bloc JSON qu'elle embarque
 
 
 @dataclass
@@ -745,18 +797,42 @@ def _element(noeud: Any) -> Element:
 class _Portee:
     """Où se lisent les champs d'un enregistrement : la page, un bloc, ou une ligne de tableau."""
 
-    contexte: Any  # Analyseur ou Element : tous deux ont `.elements(css)`
+    contexte: Any  # Analyseur ou Element : tous deux ont `.elements(css)` ; None pour un élément de bloc JSON
     cellules: list[Element] | None = None
     entetes: list[str] | None = None
+    element_json: Any = None  # la valeur du bloc JSON où les chemins `json` des champs se lisent
+
+
+def _elements_json(valeur: Any, source: SourceJson) -> list[Any]:
+    return [valeur] if source.elements is None else evaluer(valeur, source.elements)
+
+
+def contenu_json(page: TypePage) -> Callable[[str], bool] | None:
+    """Pour un type de page dont des enregistrements se lisent en JSON : la fonction qui dit si une page (son HTML)
+    porte le bloc JSON attendu, avec au moins un élément. C'est son contenu attendu (`blocage.juger`). `None` si
+    aucun enregistrement du type ne se lit en JSON."""
+    sources = [r.source_json for r in page.enregistrements if r.source_json is not None]
+    if not sources:
+        return None
+
+    def present(html: str) -> bool:
+        for source in sources:
+            lecture = lire_bloc(html, source.bloc)
+            if lecture.trouve and _elements_json(lecture.valeur, source):
+                return True
+        return False
+
+    return present
 
 
 class _Lecteur:
-    def __init__(self, recette: Recette, type_page: str, adresse: str, analyseur: Analyseur) -> None:
+    def __init__(self, recette: Recette, type_page: str, adresse: str, analyseur: Analyseur, html: str = "") -> None:
         self.recette = recette
         self.type = type_page
         self.adresse = adresse
         self.cible = chemin_et_parametres(adresse, recette.parametres_ignores)
         self.analyseur = analyseur
+        self.html = html
         self.alertes: list[str] = []
         self.hors_site = 0
         self._relocalises: list[str] = []
@@ -783,10 +859,25 @@ class _Lecteur:
             if vides:
                 self.alerter(f"enregistrement « {regle.collection} » ignoré : clé « {vides[0]} » sans valeur")
                 continue
-            lus.append(Enregistrement(regle.collection, cle, donnees, tuple(self._relocalises)))
+            source = "dom" if regle.source_json is None else "json"
+            lus.append(Enregistrement(regle.collection, cle, donnees, tuple(self._relocalises), source))
         return lus
 
+    def _portees_json(self, source: SourceJson) -> list[_Portee]:
+        lecture = lire_bloc(self.html, source.bloc)
+        for motif in lecture.ecartes:
+            self.alerter(f"bloc JSON écarté : {motif}")
+        if not lecture.trouve:
+            self.alerter(f"bloc JSON « {source.bloc} » absent de la page")
+            return []
+        elements = _elements_json(lecture.valeur, source)
+        if not elements:
+            self.alerter(f"bloc JSON « {source.bloc} » : aucun élément à « {source.elements or 'la racine'} »")
+        return [_Portee(None, element_json=element) for element in elements]
+
     def _portees(self, regle: RegleEnregistrement) -> list[_Portee]:
+        if regle.source_json is not None:
+            return self._portees_json(regle.source_json)
         if regle.lignes:
             return self._lignes(regle.lignes)
         if regle.similaires:
@@ -855,6 +946,8 @@ class _Lecteur:
         if champ.adresse is not None:
             trouve = re.search(champ.adresse, self.borner(self.cible, "adresse de la page"))
             return self._finir(champ, nom, [trouve.group(1)] if trouve and trouve.group(1) else [])
+        if champ.chemin_json is not None:
+            return self._champ_json(champ, nom, portee)
         if champ.adaptatif:
             return self._finir(champ, nom, self._adaptatif(champ, nom, regle))
         if champ.colonne is not None:
@@ -876,6 +969,20 @@ class _Lecteur:
                 brutes.append(valeur)
         return self._finir(champ, nom, brutes)
 
+    def _champ_json(self, champ: Champ, nom: str, portee: _Portee) -> Any:
+        valeurs = evaluer(portee.element_json, champ.chemin_json)
+        if champ.present:
+            return bool(valeurs)
+        if not champ.tous:
+            valeurs = valeurs[:1]
+        brutes = []
+        for valeur in valeurs:
+            if isinstance(valeur, dict | list):
+                self.alerter(f"champ « {nom} » : « {champ.chemin_json} » désigne un objet ou une liste, pas une valeur")
+                continue
+            brutes.append(valeur)
+        return self._finir(champ, nom, brutes)
+
     def _adaptatif(self, champ: Champ, nom: str, regle: RegleEnregistrement) -> list[str]:
         existe = bool(self.analyseur.elements(champ.css))
         texte = self.analyseur.extraire_adaptatif(champ.css, f"{self.type}/{regle.collection}/{nom}")
@@ -889,17 +996,26 @@ class _Lecteur:
             self._relocalises.append(nom)
         return [texte]
 
-    def _finir(self, champ: Champ, nom: str, brutes: list[str]) -> Any:
+    def _finir(self, champ: Champ, nom: str, brutes: list[Any]) -> Any:
         valeurs = [v for v in (self._convertir(champ, nom, b) for b in brutes) if v is not None]
         if champ.tous:
             return valeurs
         return valeurs[0] if valeurs else None
 
-    def _convertir(self, champ: Champ, nom: str, brut: str) -> Any:
-        """Nettoyage, valeurs « vides », adresse absolue, motif, puis format."""
-        valeur = _nettoyer(brut)
+    def _convertir(self, champ: Champ, nom: str, brut: Any) -> Any:
+        """Nettoyage, valeurs « vides », adresse absolue, motif, puis format.
+
+        `brut` est un texte, ou (valeur d'un bloc JSON) un nombre ou un booléen : sans motif, correspondance ni
+        lien, il est converti directement (un nombre reste un nombre) ; sinon on le lit par son texte JSON.
+        """
+        natif = not isinstance(brut, str)
+        valeur = _nettoyer(json.dumps(brut) if natif else brut)
         if not valeur or valeur in {_nettoyer(v) for v in champ.vide_si}:
             return None
+        if natif and not (champ.motif or champ.correspondance is not None or champ.lien):
+            direct = self._convertir_natif(champ, nom, brut)
+            if direct is not NotImplemented:
+                return direct
         if champ.lien:
             valeur = urldefrag(urljoin(self.adresse, valeur))[0]
         if champ.motif:
@@ -927,6 +1043,19 @@ class _Lecteur:
         if converti is None:
             self.alerter(f"champ « {nom} » : « {valeur} » n'est pas lisible en {champ.format}")
         return converti
+
+    def _convertir_natif(self, champ: Champ, nom: str, brut: bool | int | float) -> Any:
+        """Un nombre ou un booléen JSON, sans passer par du texte. `NotImplemented` : à lire par son texte."""
+        if champ.format == "texte":
+            return brut
+        if isinstance(brut, bool) or champ.format == "duree_ms":
+            return NotImplemented
+        if champ.format == "nombre":
+            return float(brut)
+        if isinstance(brut, int) or float(brut).is_integer():
+            return int(brut)
+        self.alerter(f"champ « {nom} » : « {json.dumps(brut)} » n'est pas lisible en entier")
+        return None
 
     # ── Liens ───────────────────────────────────────────────────────────
     def liens(self, regle: RegleSuivre, variables: Mapping[str, str]) -> list[Lien]:
@@ -989,7 +1118,7 @@ def extraire(
 
     page = recette.pages[type_page]
     analyseur = Analyseur(html, url=adresse, signatures=signatures)
-    lecteur = _Lecteur(recette, type_page, adresse, analyseur)
+    lecteur = _Lecteur(recette, type_page, adresse, analyseur, html)
     resultat = Resultat()
     if len(lecteur.cible) > BORNE_TEXTE or not re.search(page.url, lecteur.cible):
         resultat.conforme = False
