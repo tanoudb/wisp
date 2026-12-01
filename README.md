@@ -67,6 +67,7 @@ wisp recolte reprendre <nom>           continuer la dernière passe (coupée, ar
 wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
 wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
+wisp profiler <url> [--json] [--navigateur]   le profil d'un site avant de le récolter (lecture seule)
 ```
 
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
@@ -77,6 +78,30 @@ wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vé
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
 interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erreur d'usage, refusée avant toute requête
 (option, recette invalide, autorisation absente, `robots.txt`, verrou pris, récolte inconnue).
+
+## Profiler un site avant d'écrire la recette
+
+`wisp profiler <url>` dit à quoi on a affaire, en lecture seule et **en trois requêtes au plus** : `robots.txt`, la page
+(moteur HTTP, redirections non suivies), puis le premier sitemap annoncé s'il y en a un (on ne fait que compter ses
+`<loc>`). Il rend :
+
+- `robots.txt` : présent ou non, règles du groupe de l'agent `wisp` qui touchent l'adresse, `Crawl-delay`, `Sitemap:` ;
+- la page : statut, taille, durée, fournisseurs reconnus par leurs en-têtes (Cloudflare, Akamai, DataDome…), verdict du
+  détecteur de blocage (`ok`, `bloque`, `defi`, `limite`, `vide`) et son motif ;
+- le JSON embarqué : chaque bloc trouvé (`ld+json` avec ses `@type`, `next_data`, `etat:NOM`, `variable:NOM`), sa taille
+  et ses premières clés, et les blocs écartés avec leur motif ;
+- les signes d'une page écrite par JavaScript (texte presque absent, `#root` ou `#app` vide, nombre de scripts) ;
+- une **recommandation** et sa raison : `http` (contenu lisible en HTTP), `json` (données dans un bloc : le bloc est
+  nommé, prêt à copier dans la recette), `navigateur` (page vide sans bloc JSON, ou page de défi), `arret` (refus,
+  limite de débit, redirection, page absente, `robots.txt` interdit ou inaccessible).
+
+`--navigateur` ajoute une lecture : la même page rendue par Chrome, comparée à la lecture HTTP (taille, texte visible,
+liens, le contenu apparaît-il ?). `--json` écrit le profil pour un programme. Jamais de contournement : aucun clic, aucune
+résolution de défi, aucun nouvel essai après un refus ; si `robots.txt` interdit l'adresse, la page n'est pas demandée ;
+après un refus, ni sitemap ni navigateur. La commande rend `0` dès que le profil est établi (c'est la recommandation qui
+décide) et `2` pour une adresse qui n'en est pas une. Limite : le profil ne voit que ce que la page livre ; un contenu
+chargé après un clic ou un défilement (appel de données déclenché par la personne) n'apparaît ni dans le HTML ni dans un
+bloc JSON, et la recommandation reste `http`. Exemples réels : `docs/essais/profiler-2026-12-01.md`.
 
 ## Les trois moteurs
 

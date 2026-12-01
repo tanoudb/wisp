@@ -225,7 +225,8 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.json:
         print(json.dumps(profil.en_dict(), ensure_ascii=False, indent=2))
     else:
-        print(nettoyer(profil_texte(profil)))
+        for ligne in profil_texte(profil).splitlines():  # `nettoyer` : une ligne à la fois (texte venu du site)
+            print(nettoyer(ligne))
     return OK
 
 

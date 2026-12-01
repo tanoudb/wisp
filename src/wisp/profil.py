@@ -305,7 +305,7 @@ def comparer(http: Reponse, rendu: Reponse) -> Comparaison:
         contenu_apparait=apparait,
         verdict_navigateur=verdict.etat,
         motif_navigateur=verdict.motif,
-        duree_ms=rendu.duree_ms,
+        duree_ms=round(rendu.duree_ms, 1),
         blocs_json_navigateur=len(inventaire(rendu.html).blocs),
     )
 
