@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS pages (
     liens_hors_site INTEGER NOT NULL DEFAULT 0, liens_exclus INTEGER NOT NULL DEFAULT 0,
     relocalisations INTEGER NOT NULL DEFAULT 0,
     lastmod TEXT, depuis_lastmod INTEGER NOT NULL DEFAULT 0,
+    etag TEXT, last_modified TEXT, octets INTEGER,
     UNIQUE (passe, canon)
 );
 CREATE INDEX IF NOT EXISTS pages_file ON pages (passe, etat, seq);
@@ -98,6 +99,9 @@ CREATE TABLE IF NOT EXISTS enregistrements (
     source TEXT NOT NULL DEFAULT 'dom',
     premiere_passe INTEGER NOT NULL, derniere_passe INTEGER NOT NULL, vu_le TEXT NOT NULL,
     UNIQUE (collection, cle)
+);
+CREATE TABLE IF NOT EXISTS liens_pages (
+    canon TEXT PRIMARY KEY, liens TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS changements (
     passe INTEGER NOT NULL, collection TEXT NOT NULL, cle TEXT NOT NULL,
@@ -181,9 +185,15 @@ class Etat:
                 colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(pages)")}  # un autre a pu le faire
                 if "identite" not in colonnes:
                     self._cx.execute("ALTER TABLE pages ADD COLUMN identite TEXT")
-        for colonne, definition in (("lastmod", "TEXT"), ("depuis_lastmod", "INTEGER NOT NULL DEFAULT 0")):
+        for colonne, definition in (
+            ("lastmod", "TEXT"),
+            ("depuis_lastmod", "INTEGER NOT NULL DEFAULT 0"),
+            ("etag", "TEXT"),
+            ("last_modified", "TEXT"),
+            ("octets", "INTEGER"),
+        ):
             colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(pages)")}
-            if colonne not in colonnes:  # écrite avant le départ par sitemap : aucune date de modification connue
+            if colonne not in colonnes:  # écrite avant le sitemap ou le cache : ni date de modification ni validateur
                 with self.transaction():
                     colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(pages)")}
                     if colonne not in colonnes:
@@ -546,8 +556,12 @@ class Etat:
         plafonds: Mapping[str, int] | None = None,
         hors_site: int = 0,
         exclus: int = 0,
+        etag: str | None = None,
+        last_modified: str | None = None,
+        octets: int | None = None,
     ) -> Empilement:
-        """Écrit en une transaction : l'état de la page, ses enregistrements et ses liens neufs."""
+        """Écrit en une transaction : l'état de la page, ses enregistrements et ses liens neufs. `etag`,
+        `last_modified`, `octets` : les validateurs reçus et la taille de la lecture (cache, `validateurs`)."""
         with self.transaction():
             for e in enregistrements:
                 self._ecrire_enregistrement(page, e, quand)
@@ -561,7 +575,7 @@ class Etat:
             self._cx.execute(
                 "UPDATE pages SET etat = ?, statut = ?, decision = ?, duree_chargement_ms = ?, duree_totale_ms = ?,"
                 " lu_le = ?, rang_lecture = ?, enregistrements = ?, liens_neufs = ?, liens_hors_site = ?,"
-                " liens_exclus = ?, relocalisations = ? WHERE id = ?",
+                " liens_exclus = ?, relocalisations = ?, etag = ?, last_modified = ?, octets = ? WHERE id = ?",
                 (
                     etat,
                     statut,
@@ -575,6 +589,9 @@ class Etat:
                     hors_site,
                     exclus + empilement.exclus,
                     sum(len(e.relocalises) for e in enregistrements),
+                    etag,
+                    last_modified,
+                    octets,
                     page.id,
                 ),
             )
@@ -690,6 +707,45 @@ class Etat:
         ).fetchone()
         return (False, None) if ligne is None else (True, ligne["lastmod"])
 
+    # ── Cache conditionnel (ETag, Last-Modified) ────────────────────────
+    def garder_liens(self, canon: str, liens: Sequence[tuple[str, str]]) -> None:
+        """Les liens (adresse, type) que la dernière lecture de cette page a trouvés : sans corps stocké, c'est ce qui
+        permet de les suivre quand le serveur répond « inchangée » (304). Remplace ceux de la lecture d'avant."""
+        with self.transaction():
+            self._cx.execute(
+                "INSERT INTO liens_pages (canon, liens) VALUES (?, ?)"
+                " ON CONFLICT (canon) DO UPDATE SET liens = excluded.liens",
+                (canon, _json([list(lien) for lien in liens])),
+            )
+
+    def liens_gardes(self, canon: str) -> list[tuple[str, str]] | None:
+        """Les liens gardés de cette page, ou `None` si aucune lecture ne les a gardés."""
+        ligne = self._cx.execute("SELECT liens FROM liens_pages WHERE canon = ?", (canon,)).fetchone()
+        return None if ligne is None else [(a, t) for a, t in json.loads(ligne["liens"])]
+
+    def validateurs(self, canon: str, base: int, avant: int) -> tuple[str | None, str | None, int | None] | None:
+        """(ETag, Last-Modified, octets) de la dernière lecture réussie de cette adresse dans les passes `base` à
+        `avant - 1` ; `None` si elle n'a jamais été lue, si le serveur n'a donné aucun validateur ce jour-là, ou si
+        ses liens n'ont pas été gardés (il faut alors relire la page, pas la demander conditionnellement)."""
+        ligne = self._cx.execute(
+            "SELECT etag, last_modified, octets FROM pages WHERE canon = ? AND passe >= ? AND passe < ?"
+            " AND etat = 'faite' AND decision = 'ok' ORDER BY passe DESC, rang_lecture DESC LIMIT 1",
+            (canon, base, avant),
+        ).fetchone()
+        if ligne is None or (ligne["etag"] is None and ligne["last_modified"] is None):
+            return None
+        if self._cx.execute("SELECT 1 FROM liens_pages WHERE canon = ?", (canon,)).fetchone() is None:
+            return None
+        return ligne["etag"], ligne["last_modified"], ligne["octets"]
+
+    def pages_non_modifiees(self, passe: int) -> tuple[int, int]:
+        """(pages que le serveur a dites inchangées (304), octets évités : taille de leur dernière lecture)."""
+        ligne = self._cx.execute(
+            "SELECT COUNT(*), COALESCE(SUM(octets), 0) FROM pages WHERE passe = ? AND etat = 'faite' AND statut = 304",
+            (passe,),
+        ).fetchone()
+        return int(ligne[0]), int(ligne[1])
+
     def pages_relues(self, passe: int, base: int) -> int:
         """Pages lues dans cette passe qui l'avaient déjà été (réussies) dans une passe de `base` à `passe - 1`."""
         return self._cx.execute(
@@ -708,7 +764,8 @@ class Etat:
     def adresses_lues(self, passe: int) -> list[str]:
         """Adresses des pages faites : ce que `noter_pages` compare aux pages attendues."""
         lignes = self._cx.execute(
-            "SELECT adresse FROM pages WHERE passe = ? AND etat = 'faite' AND statut = 200 ORDER BY rang_lecture",
+            "SELECT adresse FROM pages WHERE passe = ? AND etat = 'faite' AND statut IN (200, 304)"
+            " ORDER BY rang_lecture",
             (passe,),
         )
         return [r[0] for r in lignes]

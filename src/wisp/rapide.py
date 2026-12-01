@@ -11,7 +11,7 @@ est contrôlé par `verifier_url`, jamais suivi à l'aveugle.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -94,6 +94,7 @@ class MoteurRapide:
 
     nom = "rapide"
     reessaie_les_limites = False
+    accepte_conditionnel = True  # `lire(adresse, conditionnel)` : le parcours peut demander « inchangée ? » (304)
 
     def __init__(
         self,
@@ -120,12 +121,20 @@ class MoteurRapide:
             self._session.close()
             self._session = None
 
-    def lire(self, adresse: str) -> Reponse:
+    def lire(self, adresse: str, conditionnel: Mapping[str, str] | None = None) -> Reponse:
+        """`conditionnel` : les en-têtes `If-None-Match` / `If-Modified-Since` d'une page déjà lue ; le serveur peut
+        répondre 304 (sans corps, `html` vide) : la page n'a pas changé."""
         verifier_url(adresse, self.hotes_autorises)
         if self._session is None:
             self.ouvrir()
         debut = time.perf_counter()
-        reponse = self._session.get(adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False)
+        reponse = self._session.get(
+            adresse,
+            timeout=self._timeout,
+            verify=self._verifier_tls,
+            allow_redirects=False,
+            **({"headers": dict(conditionnel)} if conditionnel else {}),
+        )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
