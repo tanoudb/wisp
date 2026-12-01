@@ -210,19 +210,28 @@ def _demi_fermer(sock: socket.socket) -> None:
         pass
 
 
+_TRANCHE_ATTENTE_S = 0.5  # durée max d'un `select` : voir `_attendre_lisible`
+
+
 def _attendre_lisible(sock: socket.socket, fin: float) -> None:
     """Attend de la donnée jusqu'à `fin` (`time.monotonic`), sinon `TimeoutError`. Un délai de socket ne convient pas :
-    il s'appliquerait aussi aux envois de l'autre fil, qui peuvent légitimement durer (corps de requête)."""
-    reste = fin - time.monotonic()
-    try:
-        if reste > 0:
+    il s'appliquerait aussi aux envois de l'autre fil, qui peuvent légitimement durer (corps de requête).
+
+    On attend par tranches courtes en réinscrivant la socket : sur kqueue (macOS), fermer un descripteur pendant un
+    `select` retire l'inscription sans réveiller le fil, qui resterait bloqué jusqu'à `fin`."""
+    while True:
+        reste = fin - time.monotonic()
+        if reste <= 0:
+            raise TimeoutError("le proxy de l'identité n'a pas répondu à temps")
+        try:
+            if sock.fileno() == -1:
+                raise ValueError("socket fermée")
             with selectors.DefaultSelector() as selecteur:
                 selecteur.register(sock, selectors.EVENT_READ)
-                if selecteur.select(reste):
+                if selecteur.select(min(reste, _TRANCHE_ATTENTE_S)):
                     return
-    except ValueError:  # socket fermée par `arreter()` pendant l'attente
-        raise ConnectionError("relais arrêté") from None
-    raise TimeoutError("le proxy de l'identité n'a pas répondu à temps")
+        except (ValueError, OSError):  # socket fermée par `arreter()` pendant l'attente
+            raise ConnectionError("relais arrêté") from None
 
 
 def _recevoir_exactement(sock: socket.socket, nombre: int, fin: float) -> bytes:
