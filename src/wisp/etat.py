@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS enregistrements (
     id INTEGER PRIMARY KEY,
     collection TEXT NOT NULL, cle TEXT NOT NULL,
     donnees TEXT NOT NULL, empreinte TEXT NOT NULL, page TEXT NOT NULL, relocalises TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'dom',
     premiere_passe INTEGER NOT NULL, derniere_passe INTEGER NOT NULL, vu_le TEXT NOT NULL,
     UNIQUE (collection, cle)
 );
@@ -177,6 +178,12 @@ class Etat:
                 colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(pages)")}  # un autre a pu le faire
                 if "identite" not in colonnes:
                     self._cx.execute("ALTER TABLE pages ADD COLUMN identite TEXT")
+        colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(enregistrements)")}
+        if "source" not in colonnes:  # écrite avant `_source` : ces enregistrements ont été lus dans le DOM
+            with self.transaction():
+                colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(enregistrements)")}
+                if "source" not in colonnes:
+                    self._cx.execute("ALTER TABLE enregistrements ADD COLUMN source TEXT NOT NULL DEFAULT 'dom'")
 
     def fermer(self) -> None:
         self._cx.close()
@@ -563,11 +570,11 @@ class Etat:
                 (page.passe, e.collection, cle, ancien["donnees"], ancien["empreinte"]),
             )
         self._cx.execute(
-            "INSERT INTO enregistrements (collection, cle, donnees, empreinte, page, relocalises, premiere_passe,"
-            " derniere_passe, vu_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO enregistrements (collection, cle, donnees, empreinte, page, relocalises, source,"
+            " premiere_passe, derniere_passe, vu_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT (collection, cle) DO UPDATE SET donnees = excluded.donnees, empreinte = excluded.empreinte,"
-            " page = excluded.page, relocalises = excluded.relocalises, derniere_passe = excluded.derniere_passe,"
-            " vu_le = excluded.vu_le",
+            " page = excluded.page, relocalises = excluded.relocalises, source = excluded.source,"
+            " derniere_passe = excluded.derniere_passe, vu_le = excluded.vu_le",
             (
                 e.collection,
                 cle,
@@ -575,6 +582,7 @@ class Etat:
                 empreinte,
                 page.adresse,
                 _json(list(e.relocalises)),
+                e.source,
                 page.passe,
                 page.passe,
                 quand,
@@ -690,8 +698,8 @@ class Etat:
         return dict(lignes)
 
     def enregistrements(self, collection: str | None = None) -> list[dict[str, Any]]:
-        """Les enregistrements connus, dans l'ordre de première lecture, avec les clés `_page`, `_vu_le`, `_passe`
-        (et `_relocalises` s'il y en a eu)."""
+        """Les enregistrements connus, dans l'ordre de première lecture, avec les clés `_page`, `_vu_le`, `_passe`,
+        `_source` (`dom` ou `json` : où la page a été lue) et `_relocalises` s'il y en a eu."""
         requete = "SELECT * FROM enregistrements" + (" WHERE collection = ?" if collection else "") + " ORDER BY id"
         return [self._forme(ligne) for ligne in self._cx.execute(requete, (collection,) if collection else ())]
 
@@ -701,6 +709,7 @@ class Etat:
         donnees["_page"] = ligne["page"]
         donnees["_vu_le"] = ligne["vu_le"]
         donnees["_passe"] = ligne["derniere_passe"]
+        donnees["_source"] = ligne["source"]
         relocalises = json.loads(ligne["relocalises"])
         if relocalises:
             donnees["_relocalises"] = relocalises
