@@ -264,3 +264,34 @@ def test_la_normalisation_ne_garde_pas_tous_les_jetons_en_memoire():
         tracemalloc.stop()
     assert any("identifiant JavaScript" in m for m in lecture.ecartes)
     assert pic < 25_000_000, f"pic {pic / 1e6:.0f} Mo"
+
+
+# --- lire_reponse : mémoire ------------------------------------------------------------------------------
+
+
+def test_lire_reponse_ne_garde_pas_les_gros_corps():
+    import gc
+    import tracemalloc
+
+    from wisp.json_embarque import MEMOIRE_REPONSE_MAX, lire_reponse
+
+    tracemalloc.start()
+    try:
+        for _ in range(3):
+            corps = (
+                "[" + ",".join(["{}"] * (MEMOIRE_REPONSE_MAX // 2)) + "]"
+            )  # plusieurs fois la limite de mémorisation
+            assert lire_reponse(corps).trouve
+            del corps
+        gc.collect()
+        tenu, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert tenu < 5_000_000, f"encore tenu : {tenu / 1e6:.0f} Mo"
+
+
+def test_lire_reponse_decode_une_fois_un_petit_corps():
+    from wisp.json_embarque import lire_reponse
+
+    corps = '{"a": [1, 2, 3]}'
+    assert lire_reponse(corps) is lire_reponse(corps)
