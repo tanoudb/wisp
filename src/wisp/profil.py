@@ -334,13 +334,14 @@ def comparer(http: Reponse, rendu: Reponse) -> Comparaison:
 Lecteur = Callable[[str], Reponse]
 
 
-def _lire_robots(adresse: str, lire: Lecteur) -> tuple[ProfilRobots, str]:
+def _lire_robots(adresse: str, lire: Lecteur) -> tuple[ProfilRobots, Robots | None]:
+    """Le robots.txt vu par le profil, et les règles qui en sont lues (None si le fichier n'a pas pu être demandé)."""
     url = f"{origine(adresse)}/robots.txt"
     chemin = chemin_et_requete(adresse)
     try:
         reponse = lire(url)
     except Exception as erreur:  # noqa: BLE001 — pas de réponse : robots.txt inaccessible, rien de permis
-        return ProfilRobots("inaccessible", None, False, erreur=f"{type(erreur).__name__}: {erreur}"), ""
+        return ProfilRobots("inaccessible", None, False, erreur=f"{type(erreur).__name__}: {erreur}"), None
     robots = Robots.depuis_reponse(reponse.statut or 0, reponse.html, AGENT)
     sitemaps = sitemaps_annonces(reponse.html, url) if robots.etat == "lu" else ()
     return (
@@ -353,7 +354,7 @@ def _lire_robots(adresse: str, lire: Lecteur) -> tuple[ProfilRobots, str]:
             crawl_delay=robots.crawl_delay,
             sitemaps=sitemaps,
         ),
-        reponse.html,
+        robots,
     )
 
 
@@ -377,15 +378,21 @@ def _profil_page(reponse: Reponse) -> ProfilPage:
 
 
 def _lire_sitemap(
-    adresse: str, lire: Lecteur, lire_borne: Callable[[str, int], Reponse] | None = None
+    adresse: str,
+    lire: Lecteur,
+    lire_borne: Callable[[str, int], Reponse] | None = None,
+    regles: Robots | None = None,
 ) -> ProfilSitemap:
     """Le sitemap annoncé : le premier fichier seulement (un index : lui, puis son premier enfant, pour mesurer la part
-    des adresses qui portent un `lastmod`). Compressé ou non ; borné comme à la récolte (`sitemap.py`)."""
+    des adresses qui portent un `lastmod`). Compressé ou non ; borné comme à la récolte (`sitemap.py`). Un fichier
+    que robots.txt interdit n'est pas demandé (comme à la récolte) : « interdit par robots.txt »."""
     requetes = 0
     statut: int | None = None
 
     def lecteur(cible: str) -> Lecture:
         nonlocal requetes, statut
+        if regles is not None and not regles.permis(chemin_et_requete(cible)):
+            return Lecture(None, motif="interdit par robots.txt")
         requetes += 1
         try:
             reponse = lire_borne(cible, OCTETS_MAX + 1) if lire_borne is not None else lire(cible)
@@ -478,7 +485,7 @@ def profiler(
     `cliquer` (un sélecteur) ajoute UN clic sur un élément de la page, puis le relevé de ce qu'il a déclenché. Quand
     une réponse JSON porte des données, la recommandation devient `api` (sauf `arret`)."""
     requetes = 0
-    robots, _ = _lire_robots(adresse, lire)
+    robots, regles_robots = _lire_robots(adresse, lire)
     requetes += 1
     if robots.etat == "inaccessible" or not robots.permis:
         recommandation, raison, _ = recommander(robots, None, ProfilJson(), None)
@@ -505,7 +512,7 @@ def profiler(
     refus = recommandation == "arret" or (page is not None and page.verdict in ("bloque", "limite"))
     sitemap: ProfilSitemap | None = None
     if robots.sitemaps and not refus:  # après un refus, plus aucune requête au site
-        sitemap = _lire_sitemap(robots.sitemaps[0], lire, lire_borne)
+        sitemap = _lire_sitemap(robots.sitemaps[0], lire, lire_borne, regles_robots)
         requetes += sitemap.requetes
 
     comparaison: Comparaison | None = None
