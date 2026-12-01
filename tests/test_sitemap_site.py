@@ -254,3 +254,17 @@ def test_bombe_annoncee_par_content_encoding_est_coupee_a_la_borne_par_le_moteur
     assert duree < 10
     octets = 1 if sys.platform == "darwin" else 1024  # ru_maxrss : octets sous macOS, Kio sous Linux
     assert (apres - avant) * octets < 400 * 1024 * 1024  # loin des 2 Go de la bombe
+
+
+def test_le_budget_d_adresses_est_partage_par_tous_les_sitemaps_annonces(tmp_path, site, monkeypatch):
+    from wisp import parcours
+
+    monkeypatch.setattr(parcours, "ADRESSES_TOTAL_MAX", 8)
+    site.sitemaps_annonces = ["/sm/a.xml", "/sm/tout.xml", "/sm/ce.xml"]  # 6 + 13 + 13 adresses
+    texte = f"sitemap: robots, site: '{site.racine}', type: fiche, {FILTRE}"
+    assert lancer(tmp_path, site, texte) == 0
+    depart_resume = resume(tmp_path)["sitemaps"]["departs"][0]
+    assert depart_resume["adresses_lues"] == 8
+    assert len(references(tmp_path)) <= 8
+    assert any("adresses en tout" in f["motif"] for f in depart_resume["fichiers"] if f["motif"])
+    assert "/sm/ce.xml" not in site.requetes  # le budget est épuisé : le troisième fichier n'est pas demandé
