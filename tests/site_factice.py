@@ -28,6 +28,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 VILLES = ("Lyon", "Nantes", "Lille", "Bordeaux")
+PAR_PAGE_API = 3  # citations par page de l'API JSON (`/api/citations?page=N`)
 DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
     'action="/annonces?__cf_chl_f_tk=zz"></form></body></html>'
@@ -64,6 +65,7 @@ class SiteFactice:
         self.annonces, self.par_page = annonces, par_page
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
         self.requetes: list[str] = []
+        self.api_externe: str | None = None  # l'adresse d'un autre hôte que `/spa/chargement` appelle aussi
         self._fiches = 0
         self._verrou = threading.Lock()
         self._serveur: ThreadingHTTPServer | None = None
@@ -167,7 +169,67 @@ pages:
             return None
         return f"<html><head><title>Citations</title></head><body><h1>Citations</h1>{scripts[forme]}</body></html>"
 
-    # ── Serveur ─────────────────────────────────────────────────────────
+    # ── Pages qui chargent leurs données par `fetch` et l'API JSON paginée (`/spa/…`, `/api/…`) ──
+    @staticmethod
+    def citations_api() -> list[dict[str, Any]]:
+        """Les citations que livre l'API (7, à raison de `PAR_PAGE_API` par page) : la vérité à retrouver."""
+        return [
+            {"id": i, "texte": f"Citation {i}", "auteur": {"nom": VILLES[i % len(VILLES)]}, "note": 1 + i % 5}
+            for i in range(1, 8)
+        ]
+
+    def api_citations(self, numero: int, absolu: bool = False) -> dict[str, Any] | None:
+        """Une page de l'API : `results` et `next` (adresse relative, ou absolue avec `absolu`), `null` à la dernière."""
+        toutes = self.citations_api()
+        debut = (numero - 1) * PAR_PAGE_API
+        if numero < 1 or debut >= len(toutes):
+            return None
+        suivante = f"/api/citations?page={numero + 1}" + ("&absolu=1" if absolu else "")
+        return {
+            "count": len(toutes),
+            "results": toutes[debut : debut + PAR_PAGE_API],
+            "next": (self.racine + suivante if absolu else suivante) if debut + PAR_PAGE_API < len(toutes) else None,
+        }
+
+    def page_spa(self, nom: str) -> str | None:
+        """`chargement` : la page appelle l'API dès son chargement (et un autre hôte, s'il y en a un : `api_externe`) ;
+        `clic` : elle ne l'appelle qu'au clic sur `#charger` ; `rien` : aucun appel de données."""
+        rendu = (
+            "fetch(%s).then(r => r.json()).then(d => { document.getElementById('liste').innerHTML ="
+            " d.results.map(c => '<li class=\"citation\">' + c.texte + '</li>').join(''); });"
+        )
+        charge = rendu % "'/api/citations?page=1'"
+        externe = f"fetch('{self.api_externe}/api/citations?page=1');" if self.api_externe else ""
+        scripts = {
+            "chargement": f"{charge}{externe} fetch('/api/texte');",
+            "clic": f"document.getElementById('charger').addEventListener('click', () => {{ {charge} }});",
+            "rien": "",
+        }
+        if nom not in scripts:
+            return None
+        bouton = '<button id="charger" type="button">Charger les citations</button>' if nom == "clic" else ""
+        return (
+            f"<html><head><title>Citations ({nom})</title></head><body><h1>Citations</h1>{bouton}"
+            f'<ul id="liste"></ul><script>{scripts[nom]}</script></body></html>'
+        )
+
+    def _api(self, chemin: str, requete: str) -> tuple[int, str, str]:
+        """Les réponses de `/api/…` : `citations` (paginée), `liste` (un tableau à la racine), `casse` (JSON coupé),
+        `vide` (aucun élément), `texte` (du texte, pas du JSON)."""
+        options = parse_qs(requete)
+        if chemin == "/api/citations":
+            donnees = self.api_citations(int((options.get("page") or ["1"])[0] or 1), "absolu" in options)
+            return (200, "application/json", json.dumps(donnees)) if donnees else (404, "application/json", "{}")
+        if chemin == "/api/liste":
+            return 200, "application/json", json.dumps(self.citations_api())
+        if chemin == "/api/casse":
+            return 200, "application/json", '{"results": [{"id": 1, "texte": "coupé'
+        if chemin == "/api/vide":
+            return 200, "application/json", '{"count": 0, "results": [], "next": null}'
+        if chemin == "/api/texte":
+            return 200, "text/plain; charset=utf-8", "pas du JSON"
+        return 404, "application/json", "{}"
+
     # ── Pages pour le profil d'un site (`/profil/<nom>`) ─────────────────
     @staticmethod
     def page_profil(nom: str) -> tuple[int, str, dict[str, str]] | None:
@@ -212,6 +274,13 @@ pages:
             return 200, "text/plain; charset=utf-8", self.robots
         if morceaux.path == "/sitemap.xml":
             return 200, "application/xml", self.sitemap()
+        if morceaux.path.startswith("/api/"):
+            return self._api(morceaux.path, morceaux.query)
+        if morceaux.path.startswith("/spa/"):
+            page = self.page_spa(morceaux.path.removeprefix("/spa/"))
+            if page is None:
+                return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
+            return 200, "text/html; charset=utf-8", page
         if morceaux.path.startswith("/profil/"):
             profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
             if profil is None:
@@ -252,6 +321,7 @@ pages:
                 for nom, valeur in (plus[0] if plus else {}).items():
                     self.send_header(nom, valeur)
                 self.send_header("Content-Type", genre)
+                self.send_header("Access-Control-Allow-Origin", "*")  # un appel d'un autre hôte (`api_externe`)
                 self.send_header("Content-Length", str(len(donnees)))
                 self.end_headers()
                 self.wfile.write(donnees)
