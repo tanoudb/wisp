@@ -25,7 +25,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from .api_json import Releve, ReponseJson
 from .blocage import Verdict, _texte_visible, juger
@@ -33,9 +33,9 @@ from .json_embarque import BlocTrouve, inventaire
 from .parcours import Reponse
 from .robots import Robots
 from .sentinelle import ENTETE_REFUS
+from .sitemap import OCTETS_MAX, Lecture, lire_sitemap, sitemaps_annonces
 
 AGENT = "wisp"
-SITEMAPS_MAX = 10  # lignes `Sitemap:` gardées
 TAILLE_JSON_UTILE = 100  # un bloc JSON plus petit n'est pas un jeu de données (fil d'Ariane, marque, drapeau)
 TEXTE_PAUVRE = 200  # texte visible sous lequel la page est une coquille si elle porte des scripts
 SCRIPTS_NOMBREUX = 15
@@ -74,7 +74,6 @@ _RACINE_VIDE = re.compile(
 )
 _SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
 _LIEN = re.compile(r"<a\b[^>]{0,500}\bhref\s*=", re.IGNORECASE)
-_LOC = re.compile(r"<loc\b", re.IGNORECASE)
 
 
 # ═══ Les morceaux du profil ═══════════════════════════════════════════════════════════════════════
@@ -127,8 +126,16 @@ class SignesJs:
 class ProfilSitemap:
     adresse: str
     statut: int | None
-    locs: int | None  # nombre de `<loc>`, None si non lu
+    locs: int | None  # nombre de `<loc>` du premier fichier, None si non lu
     erreur: str | None = None
+    forme: str | None = None  # `urlset` ou `sitemapindex`
+    fichiers: int | None = None  # un index : le nombre de fichiers de sitemap qu'il annonce
+    adresses: int | None = (
+        None  # les adresses du fichier d'adresses lu (le premier ; pour un index, son premier enfant)
+    )
+    avec_lastmod: int | None = None  # dont autant portent un `lastmod`
+    fichier_lu: str | None = None  # le fichier d'adresses lu (le sitemap lui-même, ou le premier enfant d'un index)
+    requetes: int = 1  # requêtes faites au site pour ce sitemap
 
 
 @dataclass(frozen=True)
@@ -204,24 +211,6 @@ def origine(adresse: str) -> str:
 def chemin_et_requete(adresse: str) -> str:
     morceaux = urlsplit(adresse)
     return (morceaux.path or "/") + (f"?{morceaux.query}" if morceaux.query else "")
-
-
-def sitemaps_annonces(texte: str, base: str) -> tuple[str, ...]:
-    """Les lignes `Sitemap:` d'un robots.txt (adresses http(s) du même hôte seulement, au plus `SITEMAPS_MAX`)."""
-    hote = urlsplit(base).netloc.lower()
-    trouves: list[str] = []
-    for brute in texte.splitlines():
-        ligne = brute.split("#", 1)[0].strip()
-        nom, _, valeur = ligne.partition(":")
-        if nom.strip().lower() != "sitemap" or not valeur.strip():
-            continue
-        adresse = urljoin(base, valeur.strip())
-        morceaux = urlsplit(adresse)
-        if morceaux.scheme in ("http", "https") and morceaux.netloc.lower() == hote and adresse not in trouves:
-            trouves.append(adresse)
-        if len(trouves) >= SITEMAPS_MAX:
-            break
-    return tuple(trouves)
 
 
 def fournisseurs_des_entetes(entetes: Mapping[str, str]) -> tuple[str, ...]:
@@ -387,14 +376,58 @@ def _profil_page(reponse: Reponse) -> ProfilPage:
     )
 
 
-def _lire_sitemap(adresse: str, lire: Lecteur) -> ProfilSitemap:
-    try:
-        reponse = lire(adresse)
-    except Exception as erreur:  # noqa: BLE001
-        return ProfilSitemap(adresse, None, None, f"{type(erreur).__name__}: {erreur}")
-    if reponse.statut is None or not 200 <= reponse.statut < 300:
-        return ProfilSitemap(adresse, reponse.statut, None, f"statut {reponse.statut}")
-    return ProfilSitemap(adresse, reponse.statut, len(_LOC.findall(reponse.html)))
+def _lire_sitemap(
+    adresse: str, lire: Lecteur, lire_borne: Callable[[str, int], Reponse] | None = None
+) -> ProfilSitemap:
+    """Le sitemap annoncé : le premier fichier seulement (un index : lui, puis son premier enfant, pour mesurer la part
+    des adresses qui portent un `lastmod`). Compressé ou non ; borné comme à la récolte (`sitemap.py`)."""
+    requetes = 0
+    statut: int | None = None
+
+    def lecteur(cible: str) -> Lecture:
+        nonlocal requetes, statut
+        requetes += 1
+        try:
+            reponse = lire_borne(cible, OCTETS_MAX + 1) if lire_borne is not None else lire(cible)
+        except Exception as erreur:  # noqa: BLE001 — réseau coupé, périmètre refusé : un motif, pas un plantage
+            return Lecture(None, motif=f"{type(erreur).__name__}: {erreur}")
+        statut = statut if statut is not None else reponse.statut
+        corps = reponse.corps if reponse.corps is not None else reponse.html.encode("utf-8")
+        return Lecture(reponse.statut, corps, tronque=reponse.tronque)
+
+    hote = (urlsplit(adresse).hostname or "").lower()
+    lu = lire_sitemap(adresse, lecteur, {hote}, fichiers_max=2)
+    premier = lu.fichiers[0]
+    if premier.forme is None:
+        raison = premier.motif or "illisible"
+        return ProfilSitemap(adresse, statut, None, raison, requetes=requetes)
+    enfants = lu.fichiers[1] if premier.forme == "sitemapindex" and len(lu.fichiers) > 1 else None
+    lu_aussi = enfants if enfants is not None else premier
+    erreur = None
+    if enfants is not None and enfants.forme is None:
+        erreur = f"premier fichier de l'index non lu ({enfants.motif})"
+    elif premier.forme == "urlset" and premier.motif:
+        erreur = premier.motif
+    ecartees = lu.hors_hotes + lu.invalides if premier.forme == "urlset" else 0  # `<loc>` d'un autre hôte, illisibles
+    return ProfilSitemap(
+        adresse,
+        statut,
+        premier.adresses + ecartees,
+        erreur,
+        premier.forme,
+        premier.adresses if premier.forme == "sitemapindex" else None,
+        lu_aussi.adresses if lu_aussi.forme == "urlset" else None,
+        lu_aussi.avec_lastmod if lu_aussi.forme == "urlset" else None,
+        lu_aussi.adresse if lu_aussi.forme == "urlset" else None,
+        requetes,
+    )
+
+
+def _part_lastmod(s: ProfilSitemap) -> str:
+    """La part des adresses du fichier lu qui portent un `lastmod` (« 90 % avec lastmod »)."""
+    if not s.adresses:
+        return "aucune adresse"
+    return f"{round(100 * (s.avec_lastmod or 0) / s.adresses)} % avec lastmod ({s.avec_lastmod} sur {s.adresses})"
 
 
 def _observer(observateur: Observateur, adresse: str, comparaison: Comparaison, cliquer: str | None) -> ProfilApi:
@@ -436,6 +469,7 @@ def profiler(
     lire_navigateur: Lecteur | None = None,
     observateur: Observateur | None = None,
     cliquer: str | None = None,
+    lire_borne: Callable[[str, int], Reponse] | None = None,
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
@@ -471,8 +505,8 @@ def profiler(
     refus = recommandation == "arret" or (page is not None and page.verdict in ("bloque", "limite"))
     sitemap: ProfilSitemap | None = None
     if robots.sitemaps and not refus:  # après un refus, plus aucune requête au site
-        sitemap = _lire_sitemap(robots.sitemaps[0], lire)
-        requetes += 1
+        sitemap = _lire_sitemap(robots.sitemaps[0], lire, lire_borne)
+        requetes += sitemap.requetes
 
     comparaison: Comparaison | None = None
     if lire_navigateur is not None and reponse is not None and not refus:
@@ -600,7 +634,16 @@ def texte(profil: Profil) -> str:
             lignes.append(f"  écarté : {motif}")
     if profil.sitemap is not None:
         s = profil.sitemap
-        lue = f"{s.locs} <loc>" if s.locs is not None else f"non lu ({s.erreur})"
+        if s.locs is None:
+            lue = f"non lu ({s.erreur})"
+        elif s.forme == "sitemapindex":
+            lue = f"index de {s.fichiers} fichier(s)"
+            if s.adresses is not None:
+                lue += f" ; premier fichier {s.fichier_lu} : {s.adresses} adresse(s), {_part_lastmod(s)}"
+            elif s.erreur:
+                lue += f" ; {s.erreur}"
+        else:
+            lue = f"{s.locs} <loc>, {_part_lastmod(s)}" + (f" ; {s.erreur}" if s.erreur else "")
         lignes += ["", f"Sitemap {s.adresse} : {lue}"]
     c = profil.comparaison
     if c is not None:

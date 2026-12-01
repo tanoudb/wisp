@@ -1,0 +1,41 @@
+# Les fiches produit de web-scraping.dev, trouvées par le sitemap (sans parcourir aucune liste).
+#
+# web-scraping.dev est un site publié par Scrapfly pour s'entraîner au scraping ; son robots.txt annonce deux sitemaps
+# (`sitemap.xml` : 37 adresses, toutes avec `lastmod` ; `sitemap-index.xml` : un index de pages de démonstration).
+# Ici : le premier, filtré sur `/product/<n>` (28 fiches), plafonné à 25 par prudence. Le `Crawl-delay: 2` du
+# robots.txt l'emporte sur le rythme demandé (le plus long des deux gagne).
+#
+#   uv run wisp recolte lancer exemples/web-scraping-dev-sitemap.yaml
+#
+# Chaque fiche livre son produit dans un bloc `ld+json` : lu sans navigateur et sans JavaScript. À la passe suivante,
+# `depuis_lastmod` ne relit que les fiches dont le `lastmod` du sitemap a changé.
+recette: 1
+nom: web-scraping-dev-sitemap
+autorisation: "web-scraping.dev est un site publié pour l'entraînement au scraping ; robots.txt respecté"
+hotes: [web-scraping.dev]
+depart:
+  - sitemap: "https://web-scraping.dev/sitemap.xml"
+    type: fiche
+    filtre: '^/product/\d+$'
+    depuis_lastmod: true
+rythme:
+  delai_s: [0.5, 1, 3]
+bornes:
+  par_type:
+    fiche: 25
+pages:
+  fiche:
+    url: '^/product/\d+$'
+    enregistrements:
+      - collection: produits
+        cle: reference
+        json: {bloc: "ld+json", elements: "[*]"}
+        champs:
+          reference: {adresse: '^/product/(\d+)$', format: entier}
+          nom: {json: "name"}
+          prix_min: {json: "offers.lowPrice", format: nombre, decimale: point}
+          prix_max: {json: "offers.highPrice", format: nombre, decimale: point}
+          devise: {json: "offers.priceCurrency"}
+          note: {json: "aggregateRating.ratingValue", format: nombre, decimale: point}
+          avis: {json: "aggregateRating.reviewCount", format: entier}
+          lien: {adresse_page: true}
