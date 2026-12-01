@@ -56,7 +56,8 @@ def test_les_autres_visiteurs_ne_sont_pas_touches_et_robots_ne_compte_pas():
 def test_sans_cookie_le_site_en_donne_un_et_sans_mode_rien_ne_change():
     with SiteFactice(annonces=12, par_page=5, bannir_apres=3) as site:
         statut, entetes = demander(site, "/annonces?page=1")
-        assert statut == 200 and entetes["Set-Cookie"].startswith("visiteur=v1")
+        assert statut == 200 and entetes["Set-Cookie"].startswith("visiteur=v1") and "Max-Age" in entetes["Set-Cookie"]
+        assert "Set-Cookie" not in demander(site, "/robots.txt")[1]  # robots.txt ne crée aucun visiteur
     with SiteFactice(annonces=12, par_page=5) as site:
         for _ in range(8):
             assert demander(site, "/annonces?page=1", "v-a")[0] == 200

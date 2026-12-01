@@ -1,0 +1,67 @@
+"""Le renouvellement avec un VRAI Chrome (le seul test de ce genre) : le site bannit un visiteur au bout de K pages, le
+visiteur est reconnu à son cookie, gardé par le profil Chrome de l'identité. Une identité bannie est remplacée par une
+neuve : un profil Chrome neuf, donc un autre visiteur pour le site. Chaque identité vit dans son processus (`spawn`),
+comme en production. Faux site local, aucun réseau hors de la machine ; une fenêtre Chrome s'ouvre à chaque visite."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+from site_factice import ANONYME, SiteFactice
+
+from wisp import DriverWisp, cli
+from wisp.lecture import LectureHumaine
+
+CHROME_MAC = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+
+
+def _chrome_installe() -> bool:
+    if sys.platform == "darwin":
+        return CHROME_MAC.exists()
+    return any(shutil.which(nom) for nom in ("google-chrome", "google-chrome-stable", "chrome"))
+
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(DriverWisp.manque() is not None, reason="patchright non installé"),
+    pytest.mark.skipif(not _chrome_installe(), reason="Google Chrome non installé (identité native)"),
+]
+
+
+def test_une_identite_bannie_est_remplacee_par_une_identite_neuve_dans_un_vrai_chrome(tmp_path, monkeypatch):
+    racine = tmp_path / "identites"
+    monkeypatch.setenv("WISP_IDENTITES", str(racine))
+    monkeypatch.setattr(cli, "ATTENTE_FILE_S", 0.1)
+    # pas d'attente de lecture de 1,5 à 30 s par page, ni de retours aléatoires à la liste : le nombre de requêtes d'une
+    # visite est celui du test ; le Chrome, lui, est le vrai (interaction légère comprise)
+    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
+    with SiteFactice(annonces=2, par_page=5, bannir_apres=2) as site:
+        (tmp_path / "recette.yaml").write_text(site.recette(extra="rythme: libre"), encoding="utf-8")
+        code = cli.main(
+            [
+                "recolte", "lancer", str(tmp_path / "recette.yaml"), "--sortie", str(tmp_path / "sortie"),
+                "--moteur", "navigateur", "--identites", "ident-a", "--renouveler", "4",
+                "--pages-visite", "1", "--ecart", "0.001", "--plage", "0-24",
+            ]
+        )  # fmt: skip
+        resume = json.loads((tmp_path / "sortie" / "passe-001" / "resume.json").read_text(encoding="utf-8"))
+        assert code == 0 and resume["statut"] == "terminee"
+        assert resume["pages"]["faites"] == 3 and resume["enregistrements"] == {"annonces": 2}  # liste + 2 fiches
+        renouvellement = resume["renouvellement"]
+        assert renouvellement["utilise"] == len(renouvellement["creees"]) >= 1
+        assert len(resume["identites"]) == 1 + renouvellement["utilise"]
+        # chaque identité a SON profil Chrome, donc son visiteur ; chaque visiteur banni est une identité bannie
+        visiteurs = {v for v, _chemin, statut in site.journal_visiteurs if statut == 200} - {ANONYME}
+        assert len(visiteurs) == len(resume["identites"])
+        assert len(site.visiteurs_bannis) == len(renouvellement["bannies"]) >= 1
+        # un banni ne redemande aucune page (le favicon est demandé par Chrome lui-même, pas par la récolte)
+        for visiteur in site.visiteurs_bannis:
+            apres = [r for r in site.requetes_apres_bannissement(visiteur) if r != "/favicon.ico"]
+            assert apres == [], visiteur
+        for nom in renouvellement["creees"]:
+            assert (racine / nom / "chrome").is_dir() and (racine / nom).resolve() != (racine / "ident-a").resolve()
+        assert json.loads((racine / "ident-a" / "identite.json").read_text())["etat"] == "banni"
