@@ -249,3 +249,27 @@ def test_filtre_sur_chemin_et_parametres():
     gardees, ecartees = filtrer(resultat.entrees, re.compile(r"^/produit/\d+$"))
     assert [e.adresse for e in gardees] == [f"{RACINE}/produit/12"] and ecartees == 2
     assert filtrer(resultat.entrees, None) == (resultat.entrees, 0)
+
+
+def test_un_commentaire_ouvert_dans_un_cdata_n_efface_pas_la_suite():
+    xml = (
+        "<urlset>"
+        f"<url><loc><![CDATA[{RACINE}/recherche?q=<!--x]]></loc></url>"
+        f"<url><loc>{RACINE}/b</loc></url>"
+        f"<url><loc>{RACINE}/c</loc></url>"
+        "</urlset>"
+    ).encode()
+    resultat, _ = lire({f"{RACINE}/sitemap.xml": xml})
+    assert [e.adresse for e in resultat.entrees] == [f"{RACINE}/recherche?q=<!--x", f"{RACINE}/b", f"{RACINE}/c"]
+
+
+def test_un_vrai_commentaire_est_toujours_retire():
+    xml = f"<urlset><!-- <url><loc>{RACINE}/non</loc></url> --><url><loc>{RACINE}/oui</loc></url></urlset>".encode()
+    resultat, _ = lire({f"{RACINE}/sitemap.xml": xml})
+    assert [e.adresse for e in resultat.entrees] == [f"{RACINE}/oui"]
+
+
+def test_urlset_sans_aucune_adresse_pose_un_motif():
+    resultat, _ = lire({f"{RACINE}/sitemap.xml": b"<urlset></urlset>"})
+    assert resultat.entrees == []
+    assert any("urlset sans aucune adresse" in m for m in resultat.motifs)

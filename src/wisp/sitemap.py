@@ -42,7 +42,9 @@ _MORCEAU = 1024 * 1024
 _GZIP = b"\x1f\x8b"
 
 _RE_OUVERTURE = re.compile(r"<(urlset|sitemapindex)(?=[\s>/])")
-_RE_COMMENTAIRE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+# Un seul passage : les sections CDATA sont reconnues (et gardées) avant les commentaires, donc un `<!--` écrit dans
+# un CDATA n'ouvre aucun commentaire.
+_RE_COMMENTAIRE = re.compile(r"<!\[CDATA\[.*?(?:\]\]>|\Z)|<!--.*?(?:-->|\Z)", re.DOTALL)
 _RE_ENTITE = re.compile(r"&(amp|lt|gt|quot|apos);")
 _ENTITES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
 _RE_CDATA = re.compile(r"\s*<!\[CDATA\[(.*?)\]\]>\s*", re.DOTALL)
@@ -257,7 +259,7 @@ def _lire_fichier(
     adresses_total_max: int,
 ) -> None:
     if "<!--" in texte:
-        texte = _RE_COMMENTAIRE.sub("", texte)
+        texte = _RE_COMMENTAIRE.sub(lambda m: m.group() if m.group().startswith("<![") else "", texte)
     ouverture = _RE_OUVERTURE.search(texte)
     if ouverture is None:
         fichier.motif = "illisible : ni <urlset> ni <sitemapindex>"
@@ -265,7 +267,9 @@ def _lire_fichier(
     fichier.forme = ouverture.group(1)
     index = fichier.forme == "sitemapindex"
     balise = "sitemap" if index else "url"
+    blocs_vus = 0
     for bloc in _blocs(texte, balise, ouverture.end()):
+        blocs_vus += 1
         if fichier.adresses >= adresses_max:
             fichier.motif = f"plus de {adresses_max} {'sitemaps' if index else 'adresses'} : lecture arrêtée"
             return
@@ -297,6 +301,8 @@ def _lire_fichier(
         if lastmod:
             fichier.avec_lastmod += 1
         resultat.entrees.append(Entree(adresse, lastmod or None))
+    if blocs_vus == 0 and not index and not fichier.motif:
+        fichier.motif = "urlset sans aucune adresse"
 
 
 def filtrer(entrees: list[Entree], filtre: re.Pattern[str] | None) -> tuple[list[Entree], int]:
