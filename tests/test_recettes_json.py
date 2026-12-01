@@ -271,3 +271,13 @@ def test_requis_du_dom_ou_bloc_json_l_un_des_deux_suffit():
     verifier = contenu_json(recette().pages["liste"])
     avec_dom = '<html><body><div class="q">Un</div></body></html>'
     assert juger(200, {}, avec_dom, attendu=[".q"], contenu_json=verifier).etat == "ok"
+
+
+def test_bloc_json_apres_3_mo_est_vu_par_le_detecteur():
+    """Un `__NEXT_DATA__` en fin de page de 4 Mo : le détecteur lit le corps entier (json_embarque se borne seul)."""
+    verifier = contenu_json(recette().pages["liste"])
+    remplissage = "<p>Un texte de remplissage assez long pour peser. </p>" * 80_000
+    html = f"<html><body>{remplissage}<script>var data = {DONNEES};</script></body></html>"
+    assert len(html) > 4_000_000
+    assert juger(200, {}, html, contenu_json=verifier).etat == "ok"
+    assert contenu_attendu_present(200, html, None, verifier) is True

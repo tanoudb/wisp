@@ -314,9 +314,10 @@ def contenu_attendu_present(
     ou, pour un type dont les enregistrements se lisent en JSON, le bloc JSON (`contenu_json`)."""
     if (not requis and contenu_json is None) or statut is None or not 200 <= statut < 300:
         return False
-    texte = (html or "")[:TAILLE_SELECTEURS_MAX]
-    return _contenu_attendu(texte, _selecteurs_valides(requis)) is True or (
-        contenu_json is not None and contenu_json(texte)
+    corps = html or ""
+    # le bloc JSON se lit sur le corps entier : `json_embarque` se borne lui-même (5 Mo), et le bloc est souvent en fin
+    return _contenu_attendu(corps[:TAILLE_SELECTEURS_MAX], _selecteurs_valides(requis)) is True or (
+        contenu_json is not None and contenu_json(corps)
     )
 
 
@@ -482,7 +483,7 @@ def _juger(
     en_erreur = statut is not None and statut >= 400
     contenu = _contenu_attendu(corps[:TAILLE_SELECTEURS_MAX], _selecteurs_valides(attendu)) if succes else None
     if succes and contenu_json is not None:  # type lu en JSON : le bloc est un contenu attendu, son absence aussi
-        contenu = contenu is True or contenu_json(corps[:TAILLE_SELECTEURS_MAX])
+        contenu = contenu is True or contenu_json(corps)  # corps entier : le bloc est souvent en fin de page
     sans_contenu_attendu = contenu is False
 
     nature = detecter_defi(borne, en) if corps else None
