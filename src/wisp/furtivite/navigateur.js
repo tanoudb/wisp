@@ -9,28 +9,40 @@
   // ─── toString() natif : tous nos overrides passent /native code/.test() ───
   const _ts = Function.prototype.toString;
   const _natifs = new WeakMap();
-  function natif(fn, nom, cible) {
+  function natif(fn, nom, cible, constructeur) {
     // cible : le constructeur attendu pour les getters (Navigator, Screen…).
-    // Si présent, appeler le getter avec un this non conforme lance TypeError
-    // comme un vrai getter natif C++.
-    const wrapped = cible
-      ? function() {
-          if (!(this instanceof cible)) throw new TypeError('Illegal invocation');
-          return fn.call(this);
-        }
-      : fn;
+    // Si présent, appeler le getter avec un this non conforme lance TypeError comme un vrai getter natif C++.
+    // constructeur : fn sert de constructeur (appelé avec `new`, p. ex. Worker, RTCPeerConnection). Voir plus bas.
+    //
+    // Un getter/méthode natif n'a AUCUN `.prototype` propre. Une fonction classique en a un, non configurable, que
+    // `delete` ne retire pas (rebrowser `nativeTampering` le détecte : « has own prototype » — il ne vise QUE les
+    // méthodes et accesseurs). On les enveloppe donc dans une MÉTHODE CONCISE, qui n'a pas de `.prototype`.
+    // MAIS une méthode concise n'est pas constructible (`new` lève) : un vrai constructeur natif, lui, a un
+    // `.prototype` propre ET se construit. On garde donc la fonction classique telle quelle pour un constructeur.
+    // Une fonction déjà sans prototype (flèche, méthode concise) est gardée en place (ex. Function.prototype.toString).
+    let wrapped;
+    if (constructeur) {
+      wrapped = fn;
+    } else if (cible) {
+      wrapped = ({ [nom]() {
+        if (!(this instanceof cible)) throw new TypeError('Illegal invocation');
+        return fn.apply(this, arguments);
+      } })[nom];
+    } else if (Object.prototype.hasOwnProperty.call(fn, 'prototype')) {
+      wrapped = ({ [nom]() { return fn.apply(this, arguments); } })[nom];
+    } else {
+      wrapped = fn;
+    }
     _natifs.set(wrapped, nom);
-    // Un getter natif C++ n'a pas de .prototype et a length=0.
-    // Sans ce nettoyage, Object.getOwnPropertyDescriptor(Navigator.prototype, prop).get
-    // révèle une fonction JS au lieu d'un getter natif.
-    delete wrapped.prototype;
     try {
+      // La clé calculée pose déjà `name = nom` ; on le refixe pour les cas `wrapped = fn`.
       Object.defineProperty(wrapped, 'name', { value: nom, writable: false, configurable: true });
     } catch(e) {}
-    // Getters/setters natifs ont length=0 ; les méthodes gardent leur longueur déclarée
-    if (nom.startsWith('get ') || nom.startsWith('set ') || nom === 'toString') {
+    // Getters/setters natifs ont length=0 ; méthodes et constructeurs gardent leur longueur déclarée.
+    if (!constructeur) {
+      const estAccesseur = nom.startsWith('get ') || nom.startsWith('set ') || nom === 'toString';
       try {
-        Object.defineProperty(wrapped, 'length', { value: 0, writable: false, configurable: true });
+        Object.defineProperty(wrapped, 'length', { value: estAccesseur ? 0 : fn.length, writable: false, configurable: true });
       } catch(e) {}
     }
     return wrapped;

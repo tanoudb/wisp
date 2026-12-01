@@ -132,9 +132,9 @@ def test_configuration_declare_le_partitionnement_en_identite_native_persistante
     assert _pilote(options).configuration()["stockage_tiers_partitionne"] is True
 
 
-def test_configuration_de_l_identite_reecrite_dit_que_rien_n_a_change():
-    # Réglage par défaut de Patchright : le partitionnement reste coupé (un seul réglage change, en identité native).
-    assert _pilote({"headless": True}).configuration()["stockage_tiers_partitionne"] is False
+def test_configuration_de_l_identite_reecrite_declare_le_partitionnement():
+    # Le partitionnement est désormais rétabli aussi pour l'identité réécrite.
+    assert _pilote({"headless": True}).configuration()["stockage_tiers_partitionne"] is True
 
 
 # ── Chrome réel ────────────────────────────────────────────────────────────
@@ -169,13 +169,13 @@ def test_vrai_chrome_en_identite_persistante_partitionne_le_stockage_d_une_ifram
 
 
 @pytest.mark.integration
-def test_identite_reecrite_garde_son_reglage_par_defaut(sites):
-    """Garde : le réglage par défaut (identité réécrite, Chromium de Patchright) ne change pas dans cette étape. Si un
-    jour on le change, ce test se change exprès : il ne dit pas que le partitionnement coupé est un bien."""
+def test_identite_reecrite_partitionne_le_stockage_d_une_iframe_tierce(sites):
+    """L'identité réécrite partitionne désormais le stockage tiers, comme un vrai Chrome — une iframe de 127.0.0.1 dans
+    une page de localhost ne lit plus le stockage de 127.0.0.1 (rebrowser `storagePartitioning` passe au vert)."""
     pilote = _pilote({"headless": True})
     pilote.open()
     try:
-        assert _lu_par_l_iframe(pilote, sites.port) == f"lu={VALEUR}"
+        assert _lu_par_l_iframe(pilote, sites.port) == "lu=null"
     finally:
         pilote.close()
 

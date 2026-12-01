@@ -18,13 +18,15 @@ SELECTEUR_IFRAME = 'iframe[src*="recaptcha"]'
 SELECTEUR_FORM = 'form[action*="recaptcha/verifier"]'
 
 
-def resoudre(page, souris=None, timeout: float = TIMEOUT_RECAPTCHA_S) -> bool:
+def resoudre(page, souris=None, timeout: float = TIMEOUT_RECAPTCHA_S, avant_envoi=None) -> bool:
     """Clique sur la checkbox reCAPTCHA, attend la validation, soumet.
 
     Args:
         page: Page Playwright/Patchright.
         souris: SimulateurSouris optionnel.
         timeout: Temps maximum d'attente.
+        avant_envoi: appelé une fois le token prêt, juste avant l'envoi (le moteur y règle la durée de la page,
+            `defis/duree.py`).
     """
     debut = time.monotonic()
 
@@ -84,6 +86,8 @@ def resoudre(page, souris=None, timeout: float = TIMEOUT_RECAPTCHA_S) -> bool:
         return False
 
     # Soumettre
+    if avant_envoi is not None:
+        avant_envoi()
     time.sleep(0.2 + __import__("random").uniform(0.1, 0.3))
     try:
         if souris:
