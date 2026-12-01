@@ -82,8 +82,9 @@ interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erre
 ## Profiler un site avant d'écrire la recette
 
 `wisp profiler <url>` dit à quoi on a affaire, en lecture seule et **en trois requêtes au plus** : `robots.txt`, la page
-(moteur HTTP, redirections non suivies), puis le premier sitemap annoncé s'il y en a un (on ne fait que compter ses
-`<loc>`). Il rend :
+(moteur HTTP, redirections non suivies), puis le premier sitemap annoncé s'il y en a un (le premier fichier seulement :
+combien de `<loc>`, et la part qui porte un `lastmod` ; un index : le nombre de fichiers qu'il annonce, plus la lecture
+de son premier enfant pour cette part, soit **quatre requêtes** dans ce seul cas). Il rend :
 
 - `robots.txt` : présent ou non, règles du groupe de l'agent `wisp` qui touchent l'adresse, `Crawl-delay`, `Sitemap:` ;
 - la page : statut, taille, durée, fournisseurs reconnus par leurs en-têtes (Cloudflare, Akamai, DataDome…), verdict du
@@ -124,6 +125,25 @@ sur un élément de la page elle-même (lien, bouton), puis relève les réponse
 page qui est un défi, un refus ou une limite ; l'élément doit exister, être visible et ne pas être un cadre
 (`iframe`) : un cadre d'un autre site n'est jamais cliqué. Quand une réponse porte des données (succès, au moins
 100 octets, une liste non vide), la recommandation devient `api`, avec l'adresse et le chemin des éléments.
+
+### Partir du sitemap d'un site
+
+Quand le profil annonce un sitemap, une recette peut partir de lui : toutes les adresses du site d'un coup, sans parcourir
+de liste, et une passe suivante ne relit que ce dont le `lastmod` a changé.
+
+```yaml
+depart:
+  - {sitemap: "https://exemple.test/sitemap.xml", type: fiche, filtre: '^/produit/\d+$', depuis_lastmod: true}
+```
+
+`sitemap: robots` (avec `site: https://exemple.test`) lit les lignes `Sitemap:` du `robots.txt`. Un sitemap, un index de
+sitemaps imbriqués, compressé ou non : lu **sans analyseur XML** (aucune entité externe), borné (50 000 adresses et 50 Mo
+décompressés par fichier, 3 niveaux d'index, 50 fichiers au plus par défaut) ; une adresse d'un autre hôte est écartée et
+comptée. Chaque fichier est une requête comptée comme une page pour le rythme, le débit et `robots.txt`, mais ce n'est pas
+une page de récolte. Moteur `http` seulement. Exemple réel,
+[`exemples/web-scraping-dev-sitemap.yaml`](exemples/web-scraping-dev-sitemap.yaml) : 25 fiches de `web-scraping.dev` (28 au
+sitemap) en 52 s, puis une seconde passe sans relire aucune fiche (25 « inchangées »). Voir
+[`docs/recettes.md`](docs/recettes.md) et [`docs/essais/sitemap-2026-12-01.md`](docs/essais/sitemap-2026-12-01.md).
 
 ## Les trois moteurs
 
@@ -249,7 +269,7 @@ exports sont réécrits en entier à chaque arrêt.
 ## Tests
 
 ```bash
-uv run pytest -q                       # toute la suite (760 tests, environ 2 minutes)
+uv run pytest -q                       # toute la suite (1 138 tests, environ 3 minutes et demie)
 uv run pytest -q -m "not integration"  # sans les tests qui lancent un vrai navigateur
 uv run ruff check src tests && uv run ruff format --check src tests
 ```
@@ -276,6 +296,12 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
 - Un type `reponse: json` se lit avec le moteur `http` (ou `auto`) : Chrome affiche un JSON dans une page HTML, que ce
   type ne lit pas (non essayé ici ; seul un refus ou un défi fait monter `auto`). Essayé sur un seul site réel (`scrapethissite.com`, appel `GET` sans en-tête ni
   authentification) ; une API qui demande un jeton, un `POST` ou des en-têtes propres n'est pas couverte.
+- Un départ par sitemap n'est essayé en réel que sur `web-scraping.dev` (un `urlset` de 37 adresses, toutes avec
+  `lastmod`) : jamais sur un index réel, un fichier compressé réel, un sitemap qui dépasse les bornes ni un site qui
+  protège ses sitemaps. Ces cas ne sont couverts que par le faux site local (une bombe gzip de 2 Go est servie et bornée).
+  La borne mémoire se mesure sur la décompression ; un client HTTP qui décompresse seul un `Content-Encoding` trompeur
+  est borné à la lecture (50 Mo lus au plus), pas à sa propre mémoire interne. Le moteur `navigateur` et `auto` ne lisent
+  pas de sitemap.
 - La découverte d'API ne relève que les appels `fetch` et XHR de la page (même hôte) : pas les WebSocket, pas les
   requêtes d'un autre hôte, pas une réponse de plus de 20 Mo. Un seul clic par profil.
 

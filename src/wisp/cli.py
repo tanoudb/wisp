@@ -225,6 +225,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                 navigateur.lire if navigateur is not None else None,
                 observateur=navigateur,
                 cliquer=args.cliquer,
+                lire_borne=http.lire_borne,
             )
         finally:
             if navigateur is not None:
