@@ -203,6 +203,9 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     if morceaux.scheme not in ("http", "https") or not morceaux.hostname or "'" in adresse or "\n" in adresse:
         _err(f"Refus : adresse http(s) complète attendue, reçu « {nettoyer(adresse)} »")
         return USAGE
+    if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
+        _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
+        return USAGE
     recette = _recette_de_profil(adresse)
     local = _est_local(recette.hotes[0])
     http = MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
@@ -216,7 +219,13 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
         if navigateur is not None:
             navigateur.ouvrir()
         try:
-            profil = profiler(adresse, http.lire, navigateur.lire if navigateur is not None else None)
+            profil = profiler(
+                adresse,
+                http.lire,
+                navigateur.lire if navigateur is not None else None,
+                observateur=navigateur,
+                cliquer=args.cliquer,
+            )
         finally:
             if navigateur is not None:
                 navigateur.fermer()
@@ -911,9 +920,9 @@ def construire_parser() -> argparse.ArgumentParser:
         help="le profil d'un site avant de le récolter",
         description="Lit UNE adresse en lecture seule (au plus 3 requêtes : robots.txt, la page, un sitemap annoncé) "
         "et dit à quoi on a affaire : robots.txt, fournisseur, verdict du détecteur, JSON embarqué, signes de JS, "
-        "puis une recommandation : http, json, navigateur ou arret. Jamais de contournement : aucun clic, aucun "
-        "nouvel essai après un refus ; si robots.txt interdit l'adresse, la page n'est pas demandée. Rend toujours 0 "
-        "quand le profil est établi (la recommandation est dans la sortie).",
+        "puis une recommandation : api, http, json, navigateur ou arret. Jamais de contournement : aucun clic "
+        "(sauf l'unique --cliquer demandé), aucun nouvel essai après un refus ; si robots.txt interdit l'adresse, la "
+        "page n'est pas demandée. Rend toujours 0 quand le profil est établi (la recommandation est dans la sortie).",
         epilog=EPILOGUE,
     )
     profil.add_argument("adresse", metavar="URL", help="l'adresse à profiler")
@@ -921,7 +930,14 @@ def construire_parser() -> argparse.ArgumentParser:
     profil.add_argument(
         "--navigateur",
         action="store_true",
-        help="lire aussi la page rendue par le navigateur (une requête de plus) et la comparer à la lecture HTTP",
+        help="lire aussi la page rendue par le navigateur (une requête de plus), la comparer à la lecture HTTP et "
+        "relever les réponses JSON que la page reçoit (appels fetch et XHR du même hôte)",
+    )
+    profil.add_argument(
+        "--cliquer",
+        metavar="SÉLECTEUR",
+        help="avec --navigateur : UN clic sur cet élément de la page elle-même (lien, bouton ; jamais un défi ni un "
+        "cadre d'un autre site), puis le relevé des réponses JSON qui suivent",
     )
     recolte = groupes.add_parser(
         "recolte",

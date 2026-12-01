@@ -1,0 +1,91 @@
+"""Les réponses JSON qu'une page reçoit pendant son rendu : décrites pour le profil (`wisp profiler --navigateur`).
+
+Logique pure : le navigateur relève (adresse, méthode, statut, `Content-Type`, corps) ; ce module en tire la forme du
+JSON, ses premières clés, le nombre d'éléments de sa liste principale et son chemin (`results[*]`, celui d'une recette
+`reponse: json`). Une réponse « porte des données » quand elle réussit, pèse au moins `TAILLE_DONNEES` octets et
+contient une liste non vide : c'est ce qui fait recommander `api`. Le texte venu du site (clés, adresses) n'est pas
+nettoyé ici : l'écriture du profil le fait.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .json_embarque import CLES_MAX, REPONSE_MAX, lire_reponse
+
+TAILLE_DONNEES = 100  # octets : en dessous, un drapeau ou une version, pas un jeu de données
+_RE_CLE_SIMPLE = re.compile(r"[^.\[\]\s]+")  # une clé que `json_embarque.evaluer` sait écrire dans un chemin
+
+
+@dataclass(frozen=True)
+class ReponseJson:
+    adresse: str
+    methode: str
+    statut: int | None
+    type_contenu: str
+    octets: int
+    forme: str  # « objet », « tableau de N éléments », « JSON illisible », « trop gros pour être lu »
+    lisible: bool
+    cles: tuple[str, ...] = ()  # premières clés (de l'objet, ou du premier élément d'un tableau)
+    elements: int | None = None  # éléments de la liste principale (la plus longue)
+    liste: str | None = None  # son chemin dans une recette : `[*]`, `results[*]` ; None si la clé n'est pas écrivable
+    donnees: bool = False
+
+
+@dataclass(frozen=True)
+class Releve:
+    """Ce que le navigateur a reçu depuis le dernier relevé : les réponses JSON du même hôte que la page (décrites),
+    et le nombre de celles d'un autre hôte (comptées, jamais listées ni lues)."""
+
+    reponses: tuple[ReponseJson, ...] = ()
+    autres_hotes: int = 0
+
+
+def _liste_principale(valeur: Any) -> tuple[int | None, str | None, tuple[str, ...]]:
+    """(éléments, chemin, premières clés) de la liste principale d'un JSON : lui-même si c'est un tableau, sinon la
+    plus longue des listes de ses clés."""
+    if isinstance(valeur, list):
+        premier = next((v for v in valeur if isinstance(v, dict)), None)
+        return len(valeur), "[*]", tuple(list(premier)[:CLES_MAX]) if premier else ()
+    if isinstance(valeur, dict):
+        listes = [(cle, v) for cle, v in valeur.items() if isinstance(v, list)]
+        if not listes:
+            return None, None, tuple(list(valeur)[:CLES_MAX])
+        cle, liste = max(listes, key=lambda paire: len(paire[1]))
+        return len(liste), (f"{cle}[*]" if _RE_CLE_SIMPLE.fullmatch(cle) else None), tuple(list(valeur)[:CLES_MAX])
+    return None, None, ()
+
+
+def decrire(
+    adresse: str,
+    methode: str,
+    statut: int | None,
+    type_contenu: str,
+    corps: str | bytes | None,
+    *,
+    octets: int | None = None,
+) -> ReponseJson:
+    """Décrit une réponse. `corps` None (trop gros pour être demandé au navigateur) : `octets` dit sa taille. Ne
+    lève jamais : un JSON illisible est une réponse décrite comme telle."""
+    brut = corps.encode("utf-8") if isinstance(corps, str) else corps
+    taille = octets if octets is not None else len(brut or b"")
+    base: dict[str, Any] = {"adresse": adresse, "methode": methode, "statut": statut, "type_contenu": type_contenu}
+    if brut is None or taille > REPONSE_MAX:
+        return ReponseJson(**base, octets=taille, forme="trop gros pour être lu", lisible=False)
+    lecture = lire_reponse(brut.decode("utf-8", errors="replace"))
+    if not lecture.trouve:
+        return ReponseJson(**base, octets=taille, forme="JSON illisible", lisible=False)
+    elements, liste, cles = _liste_principale(lecture.valeur)
+    if isinstance(lecture.valeur, list):
+        forme = f"tableau de {len(lecture.valeur)} élément{'s' if len(lecture.valeur) > 1 else ''}"
+    elif isinstance(lecture.valeur, dict):
+        forme = "objet"
+    else:
+        forme = type(lecture.valeur).__name__
+    succes = statut is not None and 200 <= statut < 300
+    donnees = succes and taille >= TAILLE_DONNEES and bool(elements)
+    return ReponseJson(
+        **base, octets=taille, forme=forme, lisible=True, cles=cles, elements=elements, liste=liste, donnees=donnees
+    )

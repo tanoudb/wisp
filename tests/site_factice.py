@@ -179,7 +179,7 @@ pages:
         ]
 
     def api_citations(self, numero: int, absolu: bool = False) -> dict[str, Any] | None:
-        """Une page de l'API : `results` et `next` (adresse relative, ou absolue avec `absolu`), `null` à la dernière."""
+        """Une page de l'API : `results` et `next` (relatif, ou absolu avec `absolu`), `null` à la dernière."""
         toutes = self.citations_api()
         debut = (numero - 1) * PAR_PAGE_API
         if numero < 1 or debut >= len(toutes):
