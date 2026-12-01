@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
-from .json_embarque import analyser_chemin, evaluer, lire_bloc, valider_bloc
+from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, valider_bloc
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
 
 # ═══ Lecture et contrôle d'une recette ═════════════════════════════════════════════════════════
@@ -321,7 +321,11 @@ class GarderSi(_Modele):
 
 
 class RegleSuivre(_Modele):
-    liens: str
+    """Un lien à suivre : `liens` (sélecteur CSS, page HTML) ou `json` (chemin de l'adresse dans la réponse JSON d'un
+    type `reponse: json` ; `json` est pris par pydantic, d'où `chemin_json`). L'un ou l'autre, pas les deux."""
+
+    liens: str | None = None
+    chemin_json: str | None = Field(default=None, alias="json")
     vers: str
     garder_si: GarderSi | None = None
 
@@ -335,12 +339,30 @@ class RegleSuivre(_Modele):
 
     @field_validator("liens")
     @classmethod
-    def liens_lisibles(cls, valeur: str) -> str:
-        return _css_valide(valeur)
+    def liens_lisibles(cls, valeur: str | None) -> str | None:
+        return None if valeur is None else _css_valide(valeur)
+
+    @field_validator("chemin_json")
+    @classmethod
+    def chemin_json_lisible(cls, valeur: str | None) -> str | None:
+        if valeur is not None:
+            analyser_chemin(valeur)
+        return valeur
+
+    @model_validator(mode="after")
+    def liens_ou_json(self) -> RegleSuivre:
+        if self.liens is not None and self.chemin_json is not None:
+            raise ValueError("liens (page HTML) ou json (réponse JSON), pas les deux")
+        if self.liens is None and self.chemin_json is None:
+            raise ValueError("liens (sélecteur CSS) ou json (chemin dans la réponse JSON) attendu")
+        if self.chemin_json is not None and self.garder_si is not None:
+            raise ValueError("garder_si ne se combine pas avec json : il lit le texte d'un lien d'une page HTML")
+        return self
 
 
 class TypePage(_Modele):
     url: str
+    reponse: Literal["html", "json"] = "html"  # `json` : le corps de la réponse est du JSON (une API), pas une page
     requis: str | None = None
     attendre: str | None = None
     revisiter: str | None = None
@@ -524,6 +546,70 @@ class _Faute:
     plein: bool = False  # vrai : afficher le chemin en entier, même si la clé n'existe pas dans le fichier
 
 
+def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
+    """Un type `reponse: json` ne lit que du JSON, un type HTML que du HTML : chaque combinaison fautive est refusée à
+    la clé qui la porte."""
+    fautes: list[_Faute] = []
+    json_ = page.reponse == "json"
+    if json_:
+        for cle in ("requis", "attendre"):
+            if getattr(page, cle) is not None:
+                fautes.append(
+                    _Faute(
+                        ("pages", nom, cle),
+                        f"{cle} n'a pas de sens avec reponse: json : le contenu attendu est un JSON valide qui "
+                        "donne au moins un élément",
+                    )
+                )
+    for i, regle in enumerate(page.enregistrements):
+        if regle.source_json is None:
+            if json_:
+                fautes.append(
+                    _Faute(
+                        ("pages", nom, "enregistrements", i),
+                        "un type reponse: json ne lit que du JSON : ajouter json: {bloc: reponse, elements: …}",
+                        plein=True,
+                    )
+                )
+            continue
+        if json_ and regle.source_json.bloc != BLOC_REPONSE:
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "enregistrements", i, "json", "bloc"),
+                    f"un type reponse: json lit le bloc « {BLOC_REPONSE} » (le corps de la réponse), pas "
+                    f"« {regle.source_json.bloc} »",
+                    plein=True,
+                )
+            )
+        if not json_ and regle.source_json.bloc == BLOC_REPONSE:
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "enregistrements", i, "json", "bloc"),
+                    f"le bloc « {BLOC_REPONSE} » (le corps de la réponse) demande reponse: json sur ce type de page",
+                    plein=True,
+                )
+            )
+    for i, regle in enumerate(page.suivre):
+        if json_ and regle.liens is not None:
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "suivre", i, "liens"),
+                    "des liens CSS ne se lisent pas dans une réponse JSON : utiliser json: « chemin » "
+                    "(le type est reponse: json)",
+                    plein=True,
+                )
+            )
+        if not json_ and regle.chemin_json is not None:
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "suivre", i, "json"),
+                    "json lit l'adresse suivante dans une réponse JSON : ce type de page demande reponse: json",
+                    plein=True,
+                )
+            )
+    return fautes
+
+
 def _controles_croises(recette: Recette) -> list[_Faute]:
     """Ce que la validation clé par clé ne voit pas : renvois d'un type à l'autre, hôtes, variables."""
     fautes: list[_Faute] = []
@@ -545,6 +631,7 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
         if type_page not in recette.pages:
             fautes.append(_Faute(("bornes", "par_type", type_page), "type de page absent de pages"))
     for nom, page in recette.pages.items():
+        fautes += _controles_reponse(nom, page)
         for i, regle in enumerate(page.suivre):
             if regle.vers not in recette.pages:
                 fautes.append(
@@ -819,22 +906,32 @@ def _elements_json(valeur: Any, source: SourceJson) -> list[Any]:
     return [valeur] if source.elements is None else evaluer(valeur, source.elements)
 
 
-def contenu_json(page: TypePage) -> Callable[[str], bool] | None:
-    """Pour un type de page dont des enregistrements se lisent en JSON : la fonction qui dit si une page (son HTML)
-    porte le bloc JSON attendu, avec au moins un élément. C'est son contenu attendu (`blocage.juger`). `None` si
-    aucun enregistrement du type ne se lit en JSON."""
-    sources = [r.source_json for r in page.enregistrements if r.source_json is not None]
-    if not sources:
-        return None
+class ContenuJson:
+    """Le contenu attendu d'un type de page lu en JSON : `self(corps)` dit si le corps porte le bloc JSON attendu, avec
+    au moins un élément. `reponse` : le type est `reponse: json`, le corps est du JSON et non une page (`blocage.juger`
+    en tire un verdict `vide` qui n'escalade pas : un navigateur ne rend pas plus de JSON)."""
 
-    def present(html: str) -> bool:
-        for source in sources:
+    def __init__(self, sources: list[SourceJson], reponse: bool) -> None:
+        self.sources = sources
+        self.reponse = reponse
+
+    def __call__(self, html: str) -> bool:
+        if not self.sources:  # un type `reponse: json` qui ne fait que suivre des liens : un JSON lisible suffit
+            return lire_bloc(html, BLOC_REPONSE).trouve
+        for source in self.sources:
             lecture = lire_bloc(html, source.bloc)
             if lecture.trouve and _elements_json(lecture.valeur, source):
                 return True
         return False
 
-    return present
+
+def contenu_json(page: TypePage) -> ContenuJson | None:
+    """Pour un type de page dont des enregistrements se lisent en JSON (ou dont la réponse est du JSON) : le contenu
+    attendu (`ContenuJson`), un bloc JSON avec au moins un élément (`blocage.juger`). `None` sinon."""
+    sources = [r.source_json for r in page.enregistrements if r.source_json is not None]
+    if not sources and page.reponse != "json":
+        return None
+    return ContenuJson(sources, page.reponse == "json")
 
 
 class _Lecteur:
@@ -1073,7 +1170,32 @@ class _Lecteur:
         return None
 
     # ── Liens ───────────────────────────────────────────────────────────
+    def liens_json(self, regle: RegleSuivre) -> list[Lien]:
+        """Les adresses que le chemin `json` désigne dans la réponse : relatives (à l'adresse de la page) ou absolues,
+        sans fragment, http(s) seulement, et d'un hôte de la recette (les autres sont comptés, jamais suivis). Une
+        valeur absente, nulle ou vide est la fin de la liste ; une valeur qui n'est pas un texte est une alerte."""
+        lecture = lire_bloc(self.html, BLOC_REPONSE)
+        liens: list[Lien] = []
+        for valeur in evaluer(lecture.valeur, regle.chemin_json) if lecture.trouve else []:
+            if not isinstance(valeur, str):
+                self.alerter(f"lien à suivre « {regle.chemin_json} » : une valeur qui n'est pas un texte, ignorée")
+                continue
+            if not valeur.strip():
+                continue
+            adresse = urldefrag(urljoin(self.adresse, valeur.strip()))[0]
+            if urlsplit(adresse).scheme not in ("http", "https"):
+                continue
+            if (urlsplit(adresse).hostname or "").lower() not in self.recette.hotes:
+                self.hors_site += 1
+                continue
+            if all(lien.adresse != adresse for lien in liens):
+                liens.append(Lien(adresse, regle.vers, ""))
+        return liens
+
     def liens(self, regle: RegleSuivre, variables: Mapping[str, str]) -> list[Lien]:
+        if regle.chemin_json is not None:
+            return self.liens_json(regle)
+        assert regle.liens is not None  # une règle a liens ou json (RegleSuivre.liens_ou_json)
         attendu = self._attendu(regle, variables)
         contexte = regle.garder_si.contexte if regle.garder_si else None
         contextes = {_noeud(c): c for c in self.analyseur.elements(contexte)} if contexte else {}
@@ -1132,14 +1254,26 @@ def extraire(
         valeurs[nom] = valeur
 
     page = recette.pages[type_page]
-    analyseur = Analyseur(html, url=adresse, signatures=signatures)
+    json_ = page.reponse == "json"
+    # Une réponse JSON n'est pas du HTML : aucun DOM à construire (le corps ne sert qu'au bloc `reponse`).
+    analyseur = Analyseur("<html></html>" if json_ else html, url=adresse, signatures=signatures)
     lecteur = _Lecteur(recette, type_page, adresse, analyseur, html)
     resultat = Resultat()
     if len(lecteur.cible) > BORNE_TEXTE or not re.search(page.url, lecteur.cible):
         resultat.conforme = False
         resultat.alertes.append(f"adresse {lecteur.cible} hors du motif url du type « {type_page} » ({page.url})")
         return resultat
-    if page.requis and not analyseur.elements(page.requis):
+    if json_:
+        attendu = contenu_json(page)
+        if attendu is not None and not attendu(html):  # le contenu attendu d'une API : un JSON valide avec un élément
+            resultat.conforme = False
+            motifs = lire_bloc(html, BLOC_REPONSE).ecartes
+            resultat.alertes.append(
+                f"réponse JSON attendue absente de la page « {type_page} » : "
+                + (motifs[0] if motifs else "aucun élément")
+            )
+            return resultat
+    elif page.requis and not analyseur.elements(page.requis):
         resultat.conforme = False
         resultat.alertes.append(f"sélecteur requis absent de la page « {type_page} » : {page.requis}")
         return resultat
