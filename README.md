@@ -109,7 +109,7 @@ L'option `resoudre_defis` règle ce que fait Wisp :
 Où la régler : dans la recette (`resoudre_defis`, `intervention_humaine`, `attente_humain_s`), ou en ligne de commande
 (`--defis oui|non`, `--sans-defis`, `--humain`, `--attente-humain S`), qui l'emporte. La valeur est enregistrée dans
 l'état de la passe, dans `resume.json` (clé `defis`, avec chaque pause humaine) et dans la configuration du pilote ; une
-reprise garde la valeur de la passe.
+reprise garde la valeur de la passe (la changer demande de relancer avec `lancer`).
 
 Limites : la pause humaine ne marche qu'avec un moteur à fenêtre (`navigateur`, ou `auto` une fois monté au navigateur) ;
 avec `http` ou une fenêtre cachée, un défi arrête la récolte. Seuls les défis servis à la place d'une *page* sont traités
@@ -172,7 +172,7 @@ exports sont réécrits en entier à chaque arrêt.
 ## Tests
 
 ```bash
-uv run pytest -q                       # toute la suite (756 tests, environ 2 minutes)
+uv run pytest -q                       # toute la suite (760 tests, environ 2 minutes)
 uv run pytest -q -m "not integration"  # sans les tests qui lancent un vrai navigateur
 uv run ruff check src tests && uv run ruff format --check src tests
 ```
@@ -187,6 +187,8 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
   sur un corpus écrit à la main d'après les signatures documentées des fournisseurs.
 - Le clic automatique sur un défi et la pause humaine sont testés avec de faux moteurs (et le détecteur de défis sur des
   pages écrites à la main), pas avec un vrai Chrome devant un vrai défi.
+- La pause humaine sur un vrai Chrome n'est pas vérifiée : elle suppose que l'état de la page (`etat_page`) reflète la
+  navigation qui suit la résolution du défi.
 - La récolte partagée entre identités (`--identites`) n'est pas essayée de bout en bout dans ce dépôt (elle demande
   Chrome) ; ses refus d'usage sont testés.
 - La clé `attendre` d'un type de page est lue mais ne fait rien pour l'instant.

@@ -16,7 +16,7 @@ ligne dans un éditeur.
 
 Ce qui est à nous et ne vient pas de ces projets : les crans `rapide` → `navigateur` → `navigateur-identite` et leur
 règle de montée (jamais sur `limite`, cran gardé pour la suite de la passe, arrêt avec alerte sur un défi au dernier
-cran, jamais de clic) ; la garde par le contenu attendu de la recette (un widget de formulaire n'est pas un défi quand le
+cran, aucun nouvel essai ; le clic sur la case d'un défi suit l'option `resoudre_defis`, vraie par défaut) ; la garde par le contenu attendu de la recette (un widget de formulaire n'est pas un défi quand le
 contenu attendu est là) ; le retrait du texte cité dans `<pre>` et `<code>` ; les signatures « faibles » (`_pxAppId`,
 `_Incapsula_Resource`) qui ne comptent que sur une page courte ou en erreur ; la lecture linéaire et bornée des pages
 hostiles ; l'en-tête `X-Wisp-Refus`.
