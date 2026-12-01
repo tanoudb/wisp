@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -862,7 +863,9 @@ def chemin_et_parametres(adresse: str, ignores: Iterable[str] = ()) -> str:
 
 
 _MILLIERS = " \u00a0\u202f"  # espace, espace insécable, espace fine insécable
-_AVANT = r"(?:[^\d\s,.+\-]+\s*)?"  # un symbole ou des lettres avant le nombre (« £ », « EUR »)
+_AVANT = r"(?:(?P<avant>[^\d\s,.+\-]+)\s*)?"  # ce qui précède le nombre ; seuls un symbole monétaire et un code passent
+_RE_CODE_MONNAIE = re.compile(r"[A-Z]{3}")
+_MOINS = str.maketrans({"−": "-", "–": "-", "‒": "-"})  # signe moins, demi-cadratin, tiret numérique
 _APRES = r"(?:\s*[^\d\s,.+\-][^\d]*)?"  # une unité ou un symbole après le nombre (« km », « € »), sans chiffre
 _RE_ENTIER = {
     "virgule": re.compile(rf"{_AVANT}([+-]?)(\d+(?:[{_MILLIERS}]\d{{3}})*){_APRES}"),
@@ -875,17 +878,26 @@ _RE_NOMBRE = {
 _SEPARATEURS = {"virgule": f"[{_MILLIERS}.]", "point": f"[{_MILLIERS},]"}
 
 
+def _avant_permis(avant: str | None) -> bool:
+    """Ce qui précède le nombre : rien, des symboles monétaires (catégorie Unicode `Sc` : « £ », « € »), ou un code
+    de 3 lettres majuscules (« EUR »). Tout autre texte (« Page 3 », « x12 ») n'est pas un montant."""
+    if not avant:
+        return True
+    return _RE_CODE_MONNAIE.fullmatch(avant) is not None or all(unicodedata.category(c) == "Sc" for c in avant)
+
+
 def _entier(valeur: str, decimale: str = "virgule") -> int | None:
     """« 401 500 € » → 401500. Un entier seulement : signe facultatif, chiffres, milliers par espace, unité après.
 
-    Un symbole ou des lettres collés avant (« £12 », « EUR 12 ») ou après sont ignorés. Avec `decimale="point"`,
+    Un symbole monétaire ou un code de 3 majuscules avant (« £12 », « EUR 12 ») et une unité après sont ignorés ;
+    « − » et « – » valent « - ». Avec `decimale="point"`,
     la virgule sépare aussi les milliers (« 1,200 » → 1200). « 12,5 km », « 3-4 », « 1e3 », « 4 500,00 » ne sont
     pas des entiers : `None` (et une alerte de l'appelant).
     """
-    trouve = _RE_ENTIER[decimale].fullmatch(valeur)
-    if trouve is None:
+    trouve = _RE_ENTIER[decimale].fullmatch(valeur.translate(_MOINS))
+    if trouve is None or not _avant_permis(trouve.group("avant")):
         return None
-    signe, chiffres = trouve.groups()
+    signe, chiffres = trouve.group(2, 3)
     return int(signe + re.sub(f"[{_MILLIERS},]", "", chiffres))
 
 
@@ -894,14 +906,15 @@ def _nombre(valeur: str, decimale: str = "virgule") -> float | None:
 
     Par défaut (`virgule`, convention française) la virgule est le séparateur décimal ; espace ou point séparent
     des milliers (groupes de 3 chiffres). Avec `point`, c'est l'inverse : le point est la virgule décimale, espace
-    ou virgule séparent des milliers. Un symbole ou des lettres collés avant ou après sont ignorés. Le mélange des
+    ou virgule séparent des milliers. Un symbole monétaire ou un code de 3 majuscules
+    avant, une unité après, sont ignorés. Le mélange des
     deux conventions, un groupe de milliers mal formé (« 1,23 » en `point`) et la notation « 1e3 » sont ambigus ou
     contradictoires : `None` (et une alerte de l'appelant), jamais une valeur devinée.
     """
-    trouve = _RE_NOMBRE[decimale].fullmatch(valeur)
-    if trouve is None:
+    trouve = _RE_NOMBRE[decimale].fullmatch(valeur.translate(_MOINS))
+    if trouve is None or not _avant_permis(trouve.group("avant")):
         return None
-    signe, entiere, fraction = trouve.groups()
+    signe, entiere, fraction = trouve.group(2, 3, 4)
     return float(signe + re.sub(_SEPARATEURS[decimale], "", entiere) + (f".{fraction}" if fraction else ""))
 
 
