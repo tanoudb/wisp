@@ -59,6 +59,16 @@ _CAPTCHAS = (
 )
 
 
+NATURES_WIDGET = frozenset({"turnstile", "recaptcha", "hcaptcha"})
+
+
+def defi_retenu(nature: str | None, contenu_attendu: bool) -> bool:
+    """La règle unique (`blocage.juger` et `Sentinelle.examiner`) : un widget turnstile, recaptcha ou hcaptcha est celui
+    d'un formulaire, pas un défi, quand la page de succès porte le contenu attendu de son type. Toute autre nature de
+    défi, ou un widget sans le contenu attendu, en est un."""
+    return nature is not None and (nature not in NATURES_WIDGET or not contenu_attendu)
+
+
 def detecter_defi(html: str, entetes: Mapping[str, str] | None = None) -> str | None:
     """Nature de la page de défi (`arena`, `cloudflare`, `turnstile`, `recaptcha`, `hcaptcha`), ou None.
 
@@ -172,9 +182,12 @@ class Sentinelle:
         dans_le_motif: bool,
         html: str | None = None,
         entetes: Mapping[str, str] | None = None,
+        contenu_attendu: bool = False,
     ) -> Alerte | None:
         """Signes 1, 3 et 2 (si le contenu est donné), avant de lire le contenu. Un 403 dont l'en-tête dit
-        `bannissement` porte ce motif : un bannissement à toute page de la passe (`verdict_identite`)."""
+        `bannissement` porte ce motif : un bannissement à toute page de la passe (`verdict_identite`).
+        `contenu_attendu` : la page de succès porte le `requis` de son type (`blocage.contenu_attendu_present`) ; un
+        widget de formulaire n'est alors pas un défi (`defi_retenu`)."""
         if statut in STATUTS_ALERTE:
             motif = _motif_de_page(statut, entetes)
             detail = f"statut {statut}" + (" (motif bannissement)" if motif else "")
@@ -183,7 +196,9 @@ class Sentinelle:
         if hote not in self._hotes:
             return Alerte("hors_site", f"redirection vers un autre hôte : {hote or adresse_finale}", adresse, statut)
         defi = detecter_defi(html, entetes) if html is not None else None
-        if defi is not None:  # avant le motif : un défi servi à la place de la page est d'abord un défi
+        if defi_retenu(
+            defi, contenu_attendu
+        ):  # avant le motif : un défi servi à la place de la page est d'abord un défi
             return Alerte("defi", f"page de défi ({defi})", adresse, statut)
         if not dans_le_motif:
             return Alerte(

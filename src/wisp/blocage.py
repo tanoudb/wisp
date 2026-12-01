@@ -32,7 +32,7 @@ from dataclasses import dataclass
 
 from parsel import Selector
 
-from .sentinelle import _MOTIFS_DEFI_ARENA, ENTETE_REFUS, detecter_defi, motif_de_refus
+from .sentinelle import _MOTIFS_DEFI_ARENA, ENTETE_REFUS, NATURES_WIDGET, defi_retenu, detecter_defi, motif_de_refus
 
 ETATS = ("ok", "bloque", "defi", "limite", "vide")
 # Les verdicts qui font monter d'un cran (`escalade.py`). `limite` ne monte pas : un moteur plus lourd ne change pas le
@@ -304,6 +304,13 @@ def _contenu_attendu(html: str, attendu: list[str]) -> bool | None:
     return False if utilisables else None
 
 
+def contenu_attendu_present(statut: int | None, html: str | None, requis: str | None) -> bool:
+    """La page de succès (2xx) porte-t-elle le contenu attendu `requis` de son type ? (même lecture que `juger`)"""
+    if not requis or statut is None or not 200 <= statut < 300:
+        return False
+    return _contenu_attendu((html or "")[:TAILLE_SELECTEURS_MAX], _selecteurs_valides(requis)) is True
+
+
 # Signatures portées par une balise (formulaire, titre, conteneur) : cherchées à partir d'un littéral rare, puis la
 # balise qui le précède est vérifiée sur un texte court. Une expression « `<form` puis n'importe quoi jusqu'à `>` »
 # lancée sur une page de millions de `<form ` sans `>` serait lente ; ici chaque littéral est cherché une fois, et au
@@ -465,12 +472,12 @@ def _juger(
     sans_contenu_attendu = contenu is False
 
     nature = detecter_defi(borne, en) if corps else None
-    if nature is not None:
-        if nature in ("turnstile", "recaptcha", "hcaptcha"):
-            if not (succes and contenu):  # le widget d'un formulaire, devant le contenu attendu, n'est pas un défi
-                return Verdict("defi", f"widget {nature} dans la page", nature)
-        else:
-            return Verdict("defi", f"page de défi ({nature})", None if nature == "arena" else nature)
+    if defi_retenu(
+        nature, bool(succes and contenu)
+    ):  # le widget d'un formulaire, devant le contenu attendu, n'en est pas un
+        if nature in NATURES_WIDGET:
+            return Verdict("defi", f"widget {nature} dans la page", nature)
+        return Verdict("defi", f"page de défi ({nature})", None if nature == "arena" else nature)
 
     # Texte visible, utile aux signatures faibles et aux mots génériques.
     visible = _texte_visible(borne)

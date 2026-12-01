@@ -313,6 +313,30 @@ def test_un_retry_after_trop_long_ne_fait_ni_monter_ni_dormir(retry_after):
     assert dormi == [] and moteur.derniere_penalite.trop_longue  # fmt: skip
 
 
+WIDGETS = {
+    "recaptcha": '<div class="g-recaptcha" data-sitekey="x"></div><script src="https://www.google.com/recaptcha/api.js"></script>',
+    "hcaptcha": '<div class="h-captcha" data-sitekey="x"></div><script src="https://js.hcaptcha.com/1/api.js"></script>',
+    "turnstile": '<div class="cf-turnstile" data-sitekey="x"></div>',
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("widget", WIDGETS)
+def test_le_widget_d_un_formulaire_devant_le_contenu_attendu_n_arrete_pas_la_passe(tmp_path, widget):
+    fiche = '<ul><li class="annonce">T2 Lyon</li></ul><p>Une annonce.</p>'
+    page = f"<html><body>{fiche}<form>{WIDGETS[widget]}</form></body></html>"
+    moteur = auto(Cran("rapide", [(200, page)]), Cran("navigateur", [(200, page)]))
+    bilan = parcours(tmp_path, moteur).lancer()
+    assert bilan.code == 0 and bilan.arret is None and bilan.resume["pages"]["faites"] == 1  # fmt: skip
+
+
+@pytest.mark.parametrize("widget", WIDGETS)
+def test_une_vraie_page_de_defi_sans_le_contenu_attendu_arrete_toujours_la_passe(tmp_path, widget):
+    page = f"<html><body><p>Vérification en cours.</p><form>{WIDGETS[widget]}</form></body></html>"
+    moteur = auto(Cran("rapide", [(200, page)]), Cran("navigateur", [(200, page)]))
+    bilan = parcours(tmp_path, moteur).lancer()
+    assert bilan.code == 3 and bilan.arret["signe"] == "defi"  # fmt: skip
+
+
 REFUS_A_LA_MONTEE = [
     IdentiteRefusee("identité 'x' bannie : elle ne sert plus jamais"),
     RefusParcours("moteur navigateur indisponible"),
