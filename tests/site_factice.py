@@ -40,6 +40,9 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 VILLES = ("Lyon", "Nantes", "Lille", "Bordeaux")
+ANONYME = (
+    "(anonyme)"  # mode `bannir_apres` : une requête sans cookie hors des pages (robots.txt) n'est d'aucun visiteur
+)
 PAR_PAGE_API = 3  # citations par page de l'API JSON (`/api/citations?page=N`)
 DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
@@ -451,12 +454,14 @@ pages:
         chemin = urlsplit(chemin_complet).path
         refus = (403, "text/html; charset=utf-8", "<html><body><h1>Interdit</h1></body></html>")
         with self._verrou:
-            nouveau = trouve is None
-            if trouve is None:
+            nouveau = trouve is None and chemin.startswith("/annonces")  # robots.txt : aucun visiteur n'est créé
+            if trouve is not None:
+                visiteur = trouve.group(1)
+            elif nouveau:
                 self._nb_visiteurs += 1
                 visiteur = f"v{self._nb_visiteurs}"
             else:
-                visiteur = trouve.group(1)
+                visiteur = ANONYME  # sans cookie, hors des pages : jamais compté ni banni
             interdit = visiteur in self.visiteurs_bannis
             if interdit:
                 self._apres_bannissement.setdefault(visiteur, []).append(chemin_complet)
@@ -476,7 +481,7 @@ pages:
             statut, genre, corps, *plus = self._repondre_page(chemin_complet, entetes_requete)
             entetes = dict(plus[0]) if plus else {}
         if nouveau:
-            entetes["Set-Cookie"] = f"visiteur={visiteur}; Path=/"
+            entetes["Set-Cookie"] = f"visiteur={visiteur}; Path=/; Max-Age=86400"  # durable : le profil Chrome le garde
         with self._verrou:
             self.journal_visiteurs.append((visiteur, chemin_complet, statut))
         return statut, genre, corps, entetes
