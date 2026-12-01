@@ -223,7 +223,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     finally:
         http.fermer()
     if args.json:
-        print(json.dumps(profil.en_dict(), ensure_ascii=False, indent=2))
+        print(json.dumps(profil.en_dict(), ensure_ascii=True, indent=2))  # ASCII : un texte hostile ne sort jamais brut
     else:
         for ligne in profil_texte(profil).splitlines():  # `nettoyer` : une ligne à la fois (texte venu du site)
             print(nettoyer(ligne))
@@ -623,7 +623,7 @@ def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
     dossier, passe = _passe_de(args)
     d = donnees_etat(dossier, passe, avec_pages=args.pages)
     if args.json:
-        print(json.dumps(d, ensure_ascii=False, indent=2, default=str))
+        print(json.dumps(d, ensure_ascii=True, indent=2, default=str))  # ASCII : jamais de contrôle brut au terminal
         return OK
     c = d["pages"]
     par_type = ", ".join(f"{n} {t}" for t, n in d["pages_par_type"].items())
