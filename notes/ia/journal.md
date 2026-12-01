@@ -33,3 +33,10 @@ type: note
 **Tests.** `tests/test_parcours_redirection.py` (faux moteur : autre hôte, schéma ftp, hôte voisin, même hôte, sans adresse finale), `tests/test_proxy_identite.py` (sans jeton, mauvais jeton, bon jeton, jeton jamais transmis à l'amont, jetons distincts) ; vus rouges avant correctif. Aides : `outils_proxy.avec_jeton`, `ouvrir_connexion(sans_jeton=)`, fixture automatique de `conftest.py`.
 **Fichiers.** `src/wisp/{parcours,proxy_identite,moteur}.py` et les tests ci-dessus.
 **Reste.** Le jeton avec un vrai Chrome n'est pas essayé dans ce dépôt (les tests Chrome de proxy n'y sont pas portés).
+
+## 2026-12-01 — Workers cohérents avec la page, UA alignée sur le Chromium lancé
+
+**Fait.** (1) `furtivite/workers.js` : le prologue des workers pose `languages` / `language` (depuis la locale du profil) et aligne `userAgentData` (marques, plateforme, version de plateforme, liste complète des versions), pour un worker dédié comme pour un worker partagé ; `furtivite/patches.py` passe ces trois valeurs au profil injecté. (2) `profils/generateur.py` : UA macOS figée `Mac OS X 10_15_7`, version réduite `Chrome/<major>.0.0.0`, version d'OS en notation pointée pour `platformVersion`, méthode `reconcilier_chrome()` ; `profils/coherence.py` vérifie `Chrome/<major>.0.0.0`. (3) `moteur.py` : `version_chromium_depuis_sortie()` et `_aligner_profil_sur_chromium()` lisent `--version` du Chromium embarqué avant le lancement et alignent le profil dessus (échec = UA du profil gardée, journalisée).
+**Tests.** `tests/test_ua_coherence_workers.py` (9 tests, dont un vrai navigateur sur une page locale en 127.0.0.1). Suite : 533 verts ; ruff propre.
+**Limite connue.** Le service worker reste non injectable (`register()` refuse un blob).
+**Reste.** Mesure contre des détecteurs publics non refaite dans ce dépôt.
