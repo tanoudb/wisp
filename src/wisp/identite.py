@@ -16,6 +16,10 @@ option de campagne : une option ne doit pas pouvoir pointer vers le profil d'une
 
 Après un signe d'alerte (I6, § 5.5) : `alerte` refuse l'identité pendant `ATTENTE_ALERTE_S` (1 h) sauf `maintenant` ;
 `banni` la refuse pour toujours et rien ne l'efface. La sentinelle ne fait que s'arrêter : ici, on ne fait que noter.
+
+Usure (`usure.py`) : `identite.json` garde les compteurs de l'identité (`usure` : défis, alertes, refus de ressource,
+pages lues). Au-delà d'un seuil, la récolte la retire AVANT le bannissement : état `retiree`, refusée pour toujours
+comme une bannie, jamais effacée (son dossier et son profil restent).
 """
 
 from __future__ import annotations
@@ -30,18 +34,19 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import usure
 from .proxy_identite import ProxyIdentite, ProxyInvalide, analyser
 from .reglages import RACINE
 
 NOM_VALIDE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
-ETATS = ("ok", "alerte", "banni")
+ETATS = ("ok", "alerte", "banni", "retiree")
 VERDICTS = ("alerte", "banni")
 ATTENTE_ALERTE_S = 3600  # une identité en alerte ne sert pas avant 1 h (comme `parcours.ATTENTE_APRES_ALERTE_S`)
 FICHIER_PROXY = "proxy.json"
 
 
 class IdentiteRefusee(RuntimeError):
-    """L'identité ne peut pas servir maintenant (bannie, ou déjà prise par un autre lancement)."""
+    """L'identité ne peut pas servir maintenant (bannie, retirée, ou déjà prise par un autre lancement)."""
 
 
 def verifier_nom(nom: str) -> str:
@@ -111,6 +116,8 @@ def controler_etat(
     etat = donnees.get("etat", "ok")
     if etat == "banni":
         raise IdentiteRefusee(f"identité {nom!r} bannie : elle ne sert plus jamais")
+    if etat == "retiree":
+        raise IdentiteRefusee(f"identité {nom!r} retirée (usure) : elle ne sert plus jamais")
     if etat == "alerte" and not maintenant:
         depuis = _date(donnees.get("alerte_le"))
         ecoule = (horloge() - depuis).total_seconds() if depuis else 0.0
@@ -166,8 +173,31 @@ class Identite:
         donnees = self.etat()
         if donnees.get("etat") != "banni":
             donnees.update({"etat": verdict, f"{verdict}_le": quand.isoformat(timespec="seconds"), "raison": raison})
+            donnees["usure"] = _plus(donnees, "alertes", 1)
             self._ecrire(donnees)
         self._verdict = "banni" if donnees.get("etat") == "banni" else verdict
+
+    def compter(self, compteur: str, n: int = 1) -> None:
+        """Ajoute `n` au compteur d'usure `compteur` (`usure.COMPTEURS`) : défi rencontré, refus de ressource…"""
+        if compteur not in usure.COMPTEURS:
+            raise ValueError(f"compteur d'usure inconnu : {compteur!r} (admis : {', '.join(usure.COMPTEURS)})")
+        donnees = self.etat()
+        self._ecrire({**donnees, "usure": _plus(donnees, compteur, n)})
+
+    def usure(self) -> dict[str, Any]:
+        """Les compteurs, l'âge et le score d'usure de l'identité (`usure.detail`)."""
+        return usure.detail(self.etat())
+
+    def retirer(self, raison: str, quand: datetime | None = None) -> bool:
+        """Retire l'identité (état `retiree`, avec sa date et sa raison) : elle ne sert plus jamais ; rien n'est effacé.
+        Une identité bannie reste bannie (rend False)."""
+        donnees = self.etat()
+        if donnees.get("etat") == "banni":
+            return False
+        quand = _aware(quand or self._horloge())
+        donnees.update({"etat": "retiree", "retiree_le": quand.isoformat(timespec="seconds"), "raison": raison})
+        self._ecrire(donnees)
+        return True
 
     def noter_porte(self, quand: datetime) -> None:
         """Date du dernier passage de la porte d'entrée du site (défi franchi)."""
@@ -199,9 +229,12 @@ class Identite:
         sur une identité qui sortait d'une alerte la remet à l'état `ok` : l'attente est derrière elle."""
         statut = statut or self._verdict or "ok"
         self._verdict = None
-        if statut == "ok" and self.etat().get("etat") == "alerte":
-            donnees = {k: v for k, v in self.etat().items() if k not in ("alerte_le", "raison")}
-            self._ecrire({**donnees, "etat": "ok"})
+        donnees = self.etat()
+        if pages > 0:
+            donnees["usure"] = _plus(donnees, "pages", pages)
+        if statut == "ok" and donnees.get("etat") == "alerte":
+            donnees = {k: v for k, v in donnees.items() if k not in ("alerte_le", "raison")} | {"etat": "ok"}
+        self._ecrire(donnees)
         if self._visite is None:
             return
         ligne = {**self._visite, "fin": _maintenant(), "pages": pages, "statut": statut}
@@ -247,6 +280,25 @@ def ouvrir(nom: str, *, horloge: Callable[[], datetime] | None = None, maintenan
         verrou.close()
         raise
     return Identite(nom, dossier, verrou, horloge)
+
+
+def _plus(donnees: dict[str, Any], compteur: str, n: int) -> dict[str, Any]:
+    """Les compteurs d'usure de `donnees`, avec `n` de plus sur `compteur` (les autres clés de `usure` sont gardées)."""
+    notes = donnees.get("usure") if isinstance(donnees.get("usure"), dict) else {}
+    return {**notes, compteur: usure.compteurs(donnees)[compteur] + n}
+
+
+def retirer(nom: str, raison: str, horloge: Callable[[], datetime] | None = None) -> bool:
+    """Retire l'identité `nom` (état `retiree`) : à appeler entre deux visites, quand personne ne la tient. Rend False
+    si elle ne peut pas être retirée (bannie, déjà retirée, ou tenue par un autre processus) : rien n'est changé."""
+    try:
+        ouverte = ouvrir(nom, horloge=horloge, maintenant=True)
+    except IdentiteRefusee:
+        return False
+    try:
+        return ouverte.retirer(raison)
+    finally:
+        ouverte.liberer()
 
 
 def declarer_proxy(

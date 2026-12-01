@@ -425,6 +425,7 @@ class Parcours:
         # Récolte partagée entre identités (`visiter_partage`, étape 4.2) : l'identité de la visite, la page prise avant
         # d'ouvrir le navigateur, l'heure du début de la visite, ses pages lues et échecs au début de la visite.
         self._identite_partage: str | None = None
+        self._refus_ressource_vu: Alerte | None = None  # le dernier refus franc d'une ressource (compteur d'usure)
         self._reservee: Page | None = None
         self._debut_visite = ""
         self._lues_identite_debut = (0, 0)
@@ -1299,6 +1300,8 @@ class Parcours:
         if relever is None:
             return None
         alerte = self._sentinelle.examiner_ressources(relever())
+        if alerte is not None and alerte.defi is None:
+            self._refus_ressource_vu = alerte  # un refus franc : `_noter_alerte_identite` le compte à part
         if alerte is not None and alerte.defi == "arena":  # le moins grave en dernier : il n'y a que des défis de porte
             return self._defi_de_porte_sur_ressource(alerte)
         return alerte
@@ -1514,11 +1517,17 @@ class Parcours:
         if identite is not None:
             verdict = verdict_identite(alerte, self._alerte_en_premiere)
             identite.marquer(verdict, f"{alerte.signe} : {alerte.detail}", datetime.fromisoformat(self._horodatage()))
+            # Usure (`usure.py`) : l'alerte est comptée par `marquer` ; ici, sa nature (défi, refus de ressource).
+            if alerte.signe in ("defi", "porte_revenue"):
+                identite.compter("defis")
+            elif alerte is self._refus_ressource_vu:
+                identite.compter("refus_ressources")
 
     def _noter_porte_identite(self) -> None:
         identite = getattr(self.moteur, "identite", None)
         if identite is not None:
             identite.noter_porte(datetime.fromisoformat(self._horodatage()))
+            identite.compter("defis")  # un défi franchi use l'identité comme un défi qui l'arrête (`usure.py`)
 
     def _arret(self, alerte: Alerte) -> dict[str, Any]:
         return {
