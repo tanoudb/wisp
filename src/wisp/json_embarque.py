@@ -1,0 +1,359 @@
+"""Le JSON que la page livre déjà dans son HTML, lu sans navigateur et sans jamais exécuter de JavaScript.
+
+Quatre formes de bloc, désignées par un texte (`valider_bloc`) :
+
+- `ld+json` : les `<script type="application/ld+json">` ; la valeur est la liste de leurs contenus (un tableau
+  racine est aplati) ;
+- `next_data` : `<script id="__NEXT_DATA__" type="application/json">` ;
+- `etat:NOM` : une affectation `window.NOM = {…}` ou `window.NOM = […]` dans un script ;
+- `variable:NOM` : `var NOM = […]` (ou `let`, `const`) dans un script.
+
+Rien n'est exécuté : le bloc est découpé à crochets et accolades équilibrés en respectant les chaînes, puis décodé
+par `json.loads`. Un littéral JavaScript qui n'est pas du JSON (apostrophes, clés sans guillemets, virgule finale,
+échappements `\\xHH`) est normalisé jeton par jeton ; tout ce qui n'est pas un littéral sans ambiguïté
+(`undefined`, `NaN`, appel de fonction, opérateur, commentaire, gabarit entre accents graves…) est écarté, avec un
+motif lisible (`Lecture.ecartes`). Le HTML est hostile par hypothèse : la page n'est lue que sur ses
+`TAILLE_MAX` premiers caractères, l'imbrication est plafonnée à `PROFONDEUR_MAX`, et chaque balayage est linéaire.
+
+Un chemin (`evaluer`) est une suite de clés séparées par des points, d'indices `[n]` et de `[*]` (tous les
+éléments) : `author.name`, `tags[*]`, `[*].@graph[*]`. Une clé ne contient ni `.`, ni crochet, ni espace.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+TAILLE_MAX = 5_000_000  # caractères lus d'une page ; au-delà, le reste est ignoré (et le motif le dit)
+PROFONDEUR_MAX = 100  # imbrication de crochets et d'accolades acceptée
+TENTATIVES_MAX = 20  # affectations d'un même nom essayées dans une page
+LONGUEUR_BALISE_MAX = 2_000  # une balise `<script …>` plus longue n'est pas lue
+
+_ETOILE = "*"
+
+_RE_BLOC = re.compile(r"ld\+json|next_data|(?:etat|variable):[A-Za-z_$][\w$]*")
+_RE_SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
+_RE_FIN_SCRIPT = re.compile(r"</script", re.IGNORECASE)
+_RE_TYPE = re.compile(r"""(?<![\w-])type\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
+_RE_ID = re.compile(r"""(?<![\w-])id\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
+
+# Balayage : une chaîne entière, un crochet ou une accolade, une suite de tout le reste, ou un guillemet seul (chaîne
+# non terminée) ou un accent grave (gabarit JavaScript).
+_RE_BALAYAGE = re.compile(
+    r"\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*'|[\[\]{}]|[^\[\]{}\"'`]+|[\"'`]", re.DOTALL
+)
+# Normalisation : chaîne, ponctuation, espaces, nombre JSON, identifiant, ou autre chose (écarté).
+_RE_JETON = re.compile(
+    r"(?P<chaine>\"[^\"\\]*(?:\\.[^\"\\]*)*\"|'[^'\\]*(?:\\.[^'\\]*)*')"
+    r"|(?P<ponct>[\[\]{},:])"
+    r"|(?P<espace>\s+)"
+    r"|(?P<nombre>-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)"
+    r"|(?P<ident>[A-Za-z_$][\w$]*)"
+    r"|(?P<autre>.)",
+    re.DOTALL,
+)
+_RE_ECHAPPEMENT = re.compile(r"\\(.)", re.DOTALL)
+_ECHAPPEMENTS_JSON = frozenset('"\\/bfnrtu')
+
+
+class ErreurChemin(ValueError):
+    """Chemin illisible : le message dit pourquoi."""
+
+
+class _Ecarte(Exception):
+    """Un bloc qui ne se lit pas ; le message est le motif."""
+
+
+@dataclass(frozen=True)
+class Lecture:
+    """Ce que dit une page pour un bloc : sa valeur décodée, et les motifs des blocs trouvés mais écartés."""
+
+    valeur: Any = None
+    trouve: bool = False
+    ecartes: tuple[str, ...] = ()
+
+
+# ═══ Désignation et chemins ═══════════════════════════════════════════════════════════════════════
+
+
+def valider_bloc(bloc: str) -> str:
+    """Contrôle la désignation d'un bloc : `ld+json`, `next_data`, `etat:NOM` ou `variable:NOM`."""
+    if not isinstance(bloc, str) or not _RE_BLOC.fullmatch(bloc):
+        raise ValueError(
+            f"bloc « {bloc} » : ld+json, next_data, etat:NOM (window.NOM = …) ou variable:NOM (var NOM = …) attendu"
+        )
+    return bloc
+
+
+def analyser_chemin(chemin: str) -> tuple[str | int, ...]:
+    """Les étapes d'un chemin : clés (texte), indices (entier) et `*` (tous les éléments). `ErreurChemin` sinon."""
+    if not isinstance(chemin, str) or not chemin:
+        raise ErreurChemin("chemin vide")
+    etapes: list[str | int] = []
+    i, n = 0, len(chemin)
+    while i < n:
+        c = chemin[i]
+        if c == "[":
+            fin = chemin.find("]", i)
+            if fin < 0:
+                raise ErreurChemin(f"chemin « {chemin} » : crochet non fermé")
+            contenu = chemin[i + 1 : fin]
+            if contenu == _ETOILE:
+                etapes.append(_ETOILE)
+            elif contenu.isascii() and contenu.isdigit():
+                etapes.append(int(contenu))
+            else:
+                raise ErreurChemin(f"chemin « {chemin} » : « [{contenu}] » n'est ni un indice ni [*]")
+            i = fin + 1
+        else:
+            if c == ".":
+                if not etapes:
+                    raise ErreurChemin(f"chemin « {chemin} » : point en tête")
+                i += 1
+            debut = i
+            while i < n and chemin[i] not in ".[":
+                i += 1
+            nom = chemin[debut:i]
+            if not nom or "]" in nom or any(ch.isspace() for ch in nom):
+                raise ErreurChemin(f"chemin « {chemin} » : clé « {nom} » vide ou illisible")
+            etapes.append(nom)
+        if i < n and chemin[i] not in ".[":
+            raise ErreurChemin(f"chemin « {chemin} » : « {chemin[i]} » inattendu après un crochet")
+    return tuple(etapes)
+
+
+def evaluer(valeur: Any, chemin: str | tuple[str | int, ...]) -> list[Any]:
+    """Les valeurs que le chemin désigne dans `valeur` (liste vide si rien ; `null` n'est jamais rendu)."""
+    etapes = analyser_chemin(chemin) if isinstance(chemin, str) else chemin
+    courants = [valeur]
+    for etape in etapes:
+        suivants: list[Any] = []
+        for noeud in courants:
+            if etape == _ETOILE:
+                if isinstance(noeud, list):
+                    suivants.extend(noeud)
+            elif isinstance(etape, int):
+                if isinstance(noeud, list) and etape < len(noeud):
+                    suivants.append(noeud[etape])
+            elif isinstance(noeud, dict) and etape in noeud:
+                suivants.append(noeud[etape])
+        courants = suivants
+    return [v for v in courants if v is not None]
+
+
+# ═══ Décodage d'un bloc ═══════════════════════════════════════════════════════════════════════════
+
+
+def _refuser_constante(nom: str) -> Any:
+    raise ValueError(f"constante « {nom} » hors JSON")
+
+
+def _charger(texte: str) -> Any:
+    try:
+        return json.loads(texte, strict=False, parse_constant=_refuser_constante)
+    except RecursionError as erreur:
+        raise ValueError("imbrication trop profonde") from erreur
+
+
+def _echappement(trouve: re.Match[str]) -> str:
+    c = trouve.group(1)
+    if c in _ECHAPPEMENTS_JSON:
+        return trouve.group(0)
+    if c == "'":
+        return "'"
+    raise _Ecarte(f"échappement « \\{c} » ambigu")
+
+
+def _chaine_json(litteral: str) -> str:
+    """Une chaîne JavaScript (entre `"` ou `'`) en chaîne JSON."""
+    corps = litteral[1:-1]
+    if litteral[0] == "'":
+        corps = corps.replace('"', '\\"') if "\\" not in corps else _guillemets_doubles(corps)
+    corps = re.sub(r"\\x([0-9A-Fa-f]{2})", r"\\u00\1", corps) if "\\x" in corps else corps
+    corps = _RE_ECHAPPEMENT.sub(_echappement, corps) if "\\" in corps else corps
+    return f'"{corps}"'
+
+
+def _guillemets_doubles(corps: str) -> str:
+    """Dans une chaîne à apostrophes, protège les `"` bruts sans toucher aux `\\"` déjà échappés."""
+    sortie, i = [], 0
+    while i < len(corps):
+        c = corps[i]
+        if c == "\\" and i + 1 < len(corps):
+            sortie.append(corps[i : i + 2])
+            i += 2
+            continue
+        sortie.append('\\"' if c == '"' else c)
+        i += 1
+    return "".join(sortie)
+
+
+def _normaliser(source: str) -> str:
+    """Un littéral JavaScript en JSON, sans rien deviner : `_Ecarte` dès qu'un jeton n'est pas un littéral."""
+    jetons = [(m.lastgroup, m.group()) for m in _RE_JETON.finditer(source) if m.lastgroup != "espace"]
+    sortie: list[str] = []
+    for i, (genre, texte) in enumerate(jetons):
+        suivant = jetons[i + 1][1] if i + 1 < len(jetons) else ""
+        if genre == "chaine":
+            sortie.append(_chaine_json(texte))
+        elif genre == "ident":
+            if texte in ("true", "false", "null"):
+                sortie.append(texte)
+            elif suivant == ":" and i > 0 and jetons[i - 1][1] in "{,":
+                sortie.append(f'"{texte}"')  # clé sans guillemets
+            else:
+                raise _Ecarte(f"identifiant JavaScript « {texte} » : pas un littéral")
+        elif genre == "autre":
+            raise _Ecarte(f"jeton « {texte} » : pas un littéral JSON ni JavaScript simple")
+        elif genre == "ponct" and texte in "]}" and sortie and sortie[-1] == ",":
+            sortie[-1] = texte  # virgule finale
+        else:
+            sortie.append(texte)
+    return "".join(sortie)
+
+
+def _decouper(texte: str, debut: int) -> int:
+    """Position de la fin (exclue) du tableau ou de l'objet qui commence à `debut`, crochets et accolades équilibrés,
+    chaînes respectées. `_Ecarte` si non fermé, mal apparié, trop profond, ou s'il contient un gabarit."""
+    pile: list[str] = []
+    fermant = {"[": "]", "{": "}"}
+    for trouve in _RE_BALAYAGE.finditer(texte, debut):
+        jeton = trouve.group()
+        if jeton in fermant:
+            pile.append(fermant[jeton])
+            if len(pile) > PROFONDEUR_MAX:
+                raise _Ecarte(f"imbrication au-delà de {PROFONDEUR_MAX} niveaux")
+        elif jeton in ("]", "}"):
+            if not pile or pile.pop() != jeton:
+                raise _Ecarte("crochets ou accolades mal appariés")
+            if not pile:
+                return trouve.end()
+        elif jeton in ("'", '"', "`"):
+            raise _Ecarte("gabarit entre accents graves" if jeton == "`" else "chaîne non terminée")
+    raise _Ecarte("bloc jamais fermé")
+
+
+def _decoder(texte: str) -> Any:
+    """Le texte d'un tableau ou d'un objet en valeur : JSON d'abord, sinon littéral JavaScript normalisé."""
+    try:
+        return _charger(texte)
+    except ValueError as premiere:
+        try:
+            return _charger(_normaliser(texte))
+        except _Ecarte:
+            raise
+        except ValueError:
+            raise _Ecarte(f"ni JSON ni littéral JavaScript simple ({str(premiere)[:80]})") from premiere
+
+
+def _affectation(corps: str, motif: re.Pattern[str]) -> tuple[list[Any], list[str]]:
+    """La première valeur décodable des affectations de `motif` dans le corps d'un script (liste vide si aucune),
+    et les motifs des affectations essayées avant elle sans se lire."""
+    valeurs: list[Any] = []
+    refus: list[str] = []
+    for tentative, trouve in enumerate(motif.finditer(corps)):
+        if tentative >= TENTATIVES_MAX:
+            refus.append(f"plus de {TENTATIVES_MAX} affectations essayées")
+            break
+        debut = trouve.end()
+        while debut < len(corps) and corps[debut].isspace():
+            debut += 1
+        if debut >= len(corps) or corps[debut] not in "[{":
+            refus.append("la valeur n'est ni un tableau ni un objet")
+            continue
+        try:
+            valeurs.append(_decoder(corps[debut : _decouper(corps, debut)]))
+            break
+        except _Ecarte as erreur:
+            refus.append(str(erreur))
+    return valeurs, refus
+
+
+# ═══ Lecture d'une page ═══════════════════════════════════════════════════════════════════════════
+
+
+def _scripts(html: str) -> list[tuple[str, str]]:
+    """(attributs, corps) de chaque `<script>` : un seul balayage, linéaire. Un script jamais fermé court jusqu'à la fin
+    de la page, et c'est le dernier."""
+    trouves: list[tuple[str, str]] = []
+    position = 0
+    fin_balise = -2  # dernière position de `>` connue (-1 : plus aucune)
+    while True:
+        debut = _RE_SCRIPT.search(html, position)
+        if debut is None:
+            return trouves
+        position = debut.end()
+        if fin_balise != -1 and fin_balise < position:
+            fin_balise = html.find(">", position)
+        if fin_balise == -1:
+            return trouves
+        if fin_balise - position > LONGUEUR_BALISE_MAX:
+            continue
+        attributs = html[position:fin_balise]
+        fermeture = _RE_FIN_SCRIPT.search(html, fin_balise)
+        if fermeture is None:
+            trouves.append((attributs, html[fin_balise + 1 :]))
+            return trouves
+        trouves.append((attributs, html[fin_balise + 1 : fermeture.start()]))
+        position = fermeture.end()
+
+
+def _motif_affectation(bloc: str) -> re.Pattern[str]:
+    genre, nom = bloc.split(":", 1)
+    nom = re.escape(nom)
+    if genre == "variable":
+        return re.compile(rf"(?<![\w$.])(?:var|let|const)\s+{nom}(?![\w$])\s*=(?![=>])")
+    return re.compile(rf"(?<![\w$.])window\s*\.\s*{nom}(?![\w$])\s*=(?![=>])")
+
+
+def lire_bloc(html: str, bloc: str) -> Lecture:
+    """Cherche le bloc dans la page et le décode. Pur : aucune requête, aucun JavaScript exécuté.
+
+    Un bloc trouvé mais illisible n'arrête rien : il est écarté avec son motif dans `ecartes`, les autres blocs
+    sont lus (`ld+json` : un script cassé n'empêche pas les suivants).
+    """
+    valider_bloc(bloc)
+    coupee = len(html) > TAILLE_MAX
+    scripts = _scripts(html[:TAILLE_MAX])
+    ecartes: list[str] = []
+    trouve, valeur = False, None
+
+    if bloc == "ld+json":
+        blocs: list[Any] = []
+        for attributs, corps in scripts:
+            genre = _RE_TYPE.search(attributs)
+            if genre is None or genre.group(1).lower() != "application/ld+json":
+                continue
+            try:
+                lu = _charger(corps)
+            except ValueError as erreur:
+                ecartes.append(f"ld+json n°{len(blocs) + len(ecartes) + 1} : JSON invalide ({str(erreur)[:80]})")
+                continue
+            blocs.extend(lu if isinstance(lu, list) else [lu])
+        trouve, valeur = bool(blocs), blocs or None
+    elif bloc == "next_data":
+        for attributs, corps in scripts:
+            identifiant = _RE_ID.search(attributs)
+            if identifiant is None or identifiant.group(1) != "__NEXT_DATA__":
+                continue
+            try:
+                valeur, trouve = _charger(corps), True
+                break
+            except ValueError as erreur:
+                ecartes.append(f"next_data : JSON invalide ({str(erreur)[:80]})")
+    else:
+        motif = _motif_affectation(bloc)
+        for attributs, corps in scripts:
+            genre = _RE_TYPE.search(attributs)
+            if genre is not None and "json" in genre.group(1).lower():
+                continue  # un bloc de données, pas du code
+            valeurs, refus = _affectation(corps, motif)
+            ecartes += [f"{bloc} : {m}" for m in refus]
+            if valeurs:
+                valeur, trouve = valeurs[0], True
+                break
+    if not trouve and coupee:
+        ecartes.append(f"{bloc} : page lue sur ses {TAILLE_MAX} premiers caractères seulement (plafond)")
+    return Lecture(valeur, trouve, tuple(ecartes))
