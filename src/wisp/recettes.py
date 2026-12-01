@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, mo
 
 from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
+from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S
 
 # ═══ Lecture et contrôle d'une recette ═════════════════════════════════════════════════════════
 
@@ -363,7 +364,19 @@ class Recette(_Modele):
     robots: Robots = Robots()
     porte_entree: PorteEntree | None = None
     bornes: Bornes = Bornes()
+    # Défis (reglage_defis.py) : cliquer la case d'un défi (vrai par défaut, sur toute cible) ; sinon, laisser une
+    # personne le résoudre dans la fenêtre visible (`intervention_humaine`, `attente_humain_s` au plus).
+    resoudre_defis: bool = True
+    intervention_humaine: bool = False
+    attente_humain_s: float = ATTENTE_HUMAIN_DEFAUT_S
     pages: dict[str, TypePage]
+
+    @field_validator("attente_humain_s")
+    @classmethod
+    def attente_positive(cls, valeur: float) -> float:
+        if valeur <= 0:
+            raise ValueError("attente_humain_s : un nombre de secondes positif")
+        return valeur
 
     @field_validator("nom")
     @classmethod
