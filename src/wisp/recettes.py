@@ -99,6 +99,7 @@ class Champ(_Modele):
     motif: str | None = None
     format: Literal["texte", "entier", "nombre", "duree_ms"] = "texte"
     decimale: Literal["virgule", "point"] = "virgule"
+    correspondance: dict[str, Any] | None = None
     vide_si: list[str] = []
     tous: bool = False
     lien: bool = False
@@ -132,6 +133,22 @@ class Champ(_Modele):
     def motif_lisible(cls, valeur: str | None) -> str | None:
         return None if valeur is None else _motif_valide(valeur, "de valeur")
 
+    @field_validator("correspondance", mode="before")
+    @classmethod
+    def correspondance_lisible(cls, valeur: Any) -> Any:
+        if valeur is None:
+            return None
+        if not isinstance(valeur, dict):
+            raise ValueError("correspondance : une table {texte lu: valeur}")
+        if not valeur:
+            raise ValueError("correspondance vide : au moins un texte")
+        table = {}
+        for cle, rendue in valeur.items():
+            if isinstance(rendue, bool) or not isinstance(rendue, str | int | float):
+                raise ValueError(f"correspondance : la valeur de « {cle} » doit être un texte ou un nombre")
+            table[str(cle)] = rendue
+        return table
+
     @field_validator("colonne")
     @classmethod
     def colonne_lisible(cls, valeur: str | int | None) -> str | int | None:
@@ -163,6 +180,11 @@ class Champ(_Modele):
             autres += ["tous"] if self.tous else []
             if autres:
                 raise ValueError(f"adaptatif ne lit que le texte d'un élément : pas {', '.join(autres)}")
+        if self.correspondance is not None:
+            autres = [n for n in ("tous", "present") if getattr(self, n)]
+            autres += ["adresse"] if self.adresse is not None else []
+            if autres:
+                raise ValueError(f"correspondance ne se combine pas avec {', '.join(autres)}")
         if "decimale" in self.model_fields_set and self.format not in ("entier", "nombre"):
             raise ValueError("decimale demande un format numérique (entier ou nombre)")
         if self.lien and self.attribut is None:
@@ -879,6 +901,15 @@ class _Lecteur:
             valeur = (trouve.group(1) or "") if trouve else ""
             if not valeur:
                 return None
+        rendue: Any = valeur
+        if champ.correspondance is not None:
+            if valeur not in champ.correspondance:
+                self.alerter(f"champ « {nom} » : « {valeur[:60]} » absent de la correspondance")
+                return None
+            rendue = champ.correspondance[valeur]
+            if champ.format == "texte":
+                return rendue
+            valeur = str(rendue)
         if champ.format == "texte":
             return valeur
         if champ.format in ("entier", "nombre"):
