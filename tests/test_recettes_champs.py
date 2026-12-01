@@ -84,3 +84,72 @@ def test_decimale_sans_format_numerique_refusee():
         lire_texte(MODELE.format(champ="{css: '.v', decimale: point}"))
     with pytest.raises(RecetteInvalide, match="decimale"):
         lire_texte(MODELE.format(champ="{css: '.v', format: duree_ms, decimale: point}"))
+
+
+# --- Point 2 : correspondance --------------------------------------------------------------------
+
+NOTE = "<p class='ref'>R1</p><p class='note One'>x</p><p class='v' data-c='{valeur}'>x</p>"
+TABLE = "{One: 1, Two: 2, Three: 3}"
+
+
+def avec_correspondance(valeur: str, options: str = ""):
+    html = NOTE.format(valeur=valeur)
+    champ = f"{{css: '.v', attribut: data-c, correspondance: {TABLE}{options}}}"
+    return lire_champ(champ, html)
+
+
+def test_correspondance_traduit_le_texte_lu():
+    assert avec_correspondance("Two") == (2, [])
+
+
+def test_correspondance_s_applique_apres_le_motif():
+    html = "<p class='ref'>R1</p><p class='v' data-c='star-rating Three'>x</p>"
+    champ = f"{{css: '.v', attribut: data-c, motif: 'star-rating (\\w+)', correspondance: {TABLE}}}"
+    assert lire_champ(champ, html) == (3, [])
+
+
+def test_correspondance_puis_format_prend_la_valeur_en_texte():
+    assert avec_correspondance("Two", ", format: entier") == (2, [])
+    valeur, alertes = lire_champ(
+        "{css: '.v', attribut: data-c, correspondance: {A: '1,5', B: 7}, format: nombre}",
+        "<p class='ref'>R1</p><p class='v' data-c='A'>x</p>",
+    )
+    assert (valeur, alertes) == (1.5, [])
+
+
+def test_correspondance_sans_format_garde_la_valeur_yaml():
+    valeur, _ = lire_champ(
+        "{css: '.v', attribut: data-c, correspondance: {A: oui_texte, B: 7}}",
+        "<p class='ref'>R1</p><p class='v' data-c='A'>x</p>",
+    )
+    assert valeur == "oui_texte"
+
+
+def test_correspondance_texte_inconnu_vide_et_alerte():
+    valeur, alertes = avec_correspondance("Six")
+    assert valeur is None
+    assert len(alertes) == 1
+    assert "Six" in alertes[0]
+
+
+def test_correspondance_valeur_non_lisible_par_le_format_vide_et_alerte():
+    valeur, alertes = lire_champ(
+        "{css: '.v', attribut: data-c, correspondance: {A: trois}, format: entier}",
+        "<p class='ref'>R1</p><p class='v' data-c='A'>x</p>",
+    )
+    assert valeur is None
+    assert len(alertes) == 1
+
+
+@pytest.mark.parametrize("autre", ["tous: true", "present: true", "adresse: '^(.*)$'"])
+def test_correspondance_refusee_avec_tous_present_adresse(autre):
+    css = "" if autre.startswith("adresse") else "css: '.v', "
+    with pytest.raises(RecetteInvalide, match="correspondance ne se combine pas"):
+        lire_texte(MODELE.format(champ=f"{{{css}{autre}, correspondance: {{A: 1}}}}"))
+
+
+def test_correspondance_vide_ou_a_valeur_composee_refusee():
+    with pytest.raises(RecetteInvalide, match="correspondance vide"):
+        lire_texte(MODELE.format(champ="{css: '.v', correspondance: {}}"))
+    with pytest.raises(RecetteInvalide, match="correspondance : la valeur de"):
+        lire_texte(MODELE.format(champ="{css: '.v', correspondance: {A: [1, 2]}}"))

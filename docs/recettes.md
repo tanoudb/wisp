@@ -90,6 +90,7 @@ enregistrements:
 | `motif` | Expression régulière appliquée au texte lu ; le **groupe 1** est la valeur gardée. Sans correspondance : valeur vide **et** alerte de lecture. |
 | `format` | `texte` (défaut), `entier` (`« 401 500 € »` → `401500`), `nombre` (convention française par défaut : virgule décimale), `duree_ms` (`9:58.7` → `598700`). Un symbole ou des lettres collés avant ou après le nombre (`£51.77`, `12 €`, `EUR 12`) sont ignorés. Une valeur illisible donne une valeur vide et une alerte, jamais une valeur devinée. |
 | `decimale` | Avec `format: entier` ou `nombre` : `virgule` (défaut : `1 234,5` et `1.234,5` → `1234.5`, `1.234` → `1234`) ou `point` (le point est la virgule décimale, la virgule sépare les milliers : `1,234.56` → `1234.56`, `£51.77` → `51.77`). Refusé sans format numérique. |
+| `correspondance` | Table `{texte lu: valeur}` (`{One: 1, Two: 2}`), appliquée après `motif` et avant `format`. Sans `format`, la valeur de la table est rendue telle quelle (`1` reste un nombre) ; avec un `format`, elle est prise en texte et lue par lui. Un texte absent de la table donne une valeur vide et une alerte. Refusée avec `tous`, `present`, `adresse`. |
 | `vide_si` | Textes qui valent « pas de valeur ». |
 | `tous` | Rendre la liste de toutes les valeurs au lieu de la première. |
 | `lien` | Avec `attribut` : rendre l'adresse absolue et sans `#fragment`. |
