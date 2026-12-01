@@ -158,3 +158,16 @@ type: note
 **Décisions.** `_source` n'entre pas dans l'empreinte (changer de source n'est pas une modification de la donnée). `requis` d'un type lu en JSON : non refusé, mais `extraire` le contrôle toujours dans le DOM de la page reçue : à ne pas mettre si le sélecteur n'existe que rendu. Pas de filtre `@type` pour `ld+json` (non demandé) : `elements: "[*]"` rend tous les blocs.
 
 **Reste / non vérifié.** Un seul site réel essayé, forme `var` ; les trois autres formes ne le sont que sur le faux site local et des pages écrites à la main. `JSON.parse('…')` n'est pas lu. Après une montée au navigateur, la page rendue contient toujours le `<script>` d'origine (non essayé en vrai : le navigateur n'a pas été lancé avec cette recette).
+
+## 2026-12-01 — Nombres JSON hostiles : plus de plantage ni d'`Infinity` dans l'export (branche `json-nombres`)
+
+**Avant (constaté par un test de bout en bout, page locale servie par un petit serveur du test).** Un entier de 401 chiffres dans le bloc JSON faisait planter **toute la commande** (`Erreur : int too large to convert to float`, code 1) : `float()` levait `OverflowError`, et rien n'attrapait une exception de `extraire` (seule la lecture réseau est protégée dans `_traiter`). `1e400` / `-1e400` (lus comme `inf` / `-inf`) passaient : la passe finissait en 0, mais le JSON Lines contenait `Infinity` (JSON invalide).
+
+**Fait.** Tests d'abord (15 échecs avant, 23 verts après).
+1. `recettes.py` : `_nombre_hors_limites` ; `Lecteur._convertir` rend une valeur vide **et** une alerte de lecture (`champ « x » : nombre non fini ou trop grand, ignoré`) pour un nombre JSON `inf`, `-inf`, `nan` ou trop grand pour un `float`, quel que soit le format (`texte`, `entier`, `nombre`).
+2. `parcours.py` : filet dans `_lire_la_page` — une exception inattendue de `extraire` marque **cette page** en échec (événement `echec`, motif `extraction : …`) et la passe continue ; `DestinationRefusee`, `IdentiteRefusee`, `RefusParcours` repartent comme avant. Il n'existait aucun filet à cet endroit (ceux de `_traiter` et `_relire` ne couvrent que la lecture).
+3. `export.py` : JSON Lines écrit avec `allow_nan=False` ; si une ligne porte tout de même un non-fini (venu d'ailleurs), il devient `null` (récursif) au lieu de faire planter l'export ou d'écrire du faux JSON. Choix : neutraliser plutôt que refuser, car l'export est réécrit à chaque arrêt de passe et un refus perdrait toutes les données de la passe pour une valeur.
+
+**Fichiers.** `src/wisp/recettes.py`, `parcours.py`, `export.py` ; `tests/test_json_nombres_hostiles.py` (nouveau).
+
+**Reste.** Les nombres de plus de 4300 chiffres sont déjà écartés par `lire_bloc` (le bloc entier est refusé avec un motif). Le CSV n'est pas touché (un non-fini y serait du texte, pas du JSON invalide).
