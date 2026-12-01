@@ -203,21 +203,29 @@ class MoteurDriver:
         self.driver.verifier(adresse)
         navigation = self.driver.navigate(adresse)
         etat_page = getattr(self.driver, "etat_page", None)
+        entetes = dict(etat_page()[2]) if etat_page is not None else {}
         return Reponse(
             navigation.status,
             navigation.url,
-            self.driver.dom(),
+            self._corps_de_page(entetes),
             navigation.duration_ms,
             getattr(self.driver, "location", None),
-            dict(etat_page()[2]) if etat_page is not None else {},
+            entetes,
         )
+
+    def _corps_de_page(self, entetes: dict[str, str]) -> str:
+        """Le texte de la page : son DOM rendu, sauf pour une réponse JSON, que le navigateur enveloppe dans du HTML
+        (`<pre>`) et échappe : le corps brut de la réponse de navigation est alors rendu (`Driver.content`)."""
+        if "json" in entetes.get("content-type", "").lower():
+            return self.driver.content()
+        return self.driver.dom()
 
     def relire(self) -> Reponse | None:
         etat_page = getattr(self.driver, "etat_page", None)
         if etat_page is None or not self.driver.executes_javascript:
             return None
         statut, adresse, entetes = etat_page()
-        return Reponse(statut, adresse, self.driver.dom(), 0.0, None, dict(entetes))
+        return Reponse(statut, adresse, self._corps_de_page(dict(entetes)), 0.0, None, dict(entetes))
 
     def regler_lecture(self, legere: bool) -> None:
         """Dit au pilote comment lire la prochaine page : vite (interaction légère) ou en entier. Sans effet pour un
