@@ -209,6 +209,24 @@ def test_jamais_plus_de_trois_requetes_sans_navigateur(site):
     assert profil.requetes == 3 and len(site.requetes) == 3
 
 
+def test_un_sitemap_interdit_par_robots_n_est_pas_demande(site):
+    site.sitemaps_annonces = ["/sm/index.xml"]
+    site.robots = f"User-agent: *\nDisallow: /sm/\nSitemap: {site.racine}/sm/index.xml\n"
+    profil = profil_borne(site, "/profil/texte")
+    s = profil.sitemap
+    assert s is not None and s.locs is None and "interdit par robots.txt" in s.erreur
+    assert site.requetes == ["/robots.txt", "/profil/texte"]
+    assert "non lu (interdit par robots.txt)" in texte(profil)
+
+
+def test_un_enfant_d_index_interdit_par_robots_n_est_pas_demande(site):
+    site.sitemaps_annonces = ["/sm/index.xml"]
+    site.robots = f"User-agent: *\nDisallow: /sm/a.xml\nSitemap: {site.racine}/sm/index.xml\n"
+    s = profil_borne(site, "/profil/texte").sitemap
+    assert s is not None and s.forme == "sitemapindex"
+    assert "/sm/a.xml" not in site.requetes and "/sm/index.xml" in site.requetes
+
+
 def test_apres_un_refus_le_sitemap_n_est_pas_demande(site):
     site.robots = f"User-agent: *\nAllow: /\nSitemap: {site.racine}/sitemap.xml\n"
     profil = profil_de(site, "/profil/refus")
