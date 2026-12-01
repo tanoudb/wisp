@@ -4,11 +4,13 @@ liens à suivre lus dans le JSON ; contenu attendu (verdict `vide`) ; contrôle 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
 from wisp.blocage import contenu_attendu_present, juger
 from wisp.recettes import RecetteInvalide, contenu_json, extraire, lire_texte
+from wisp.recettes import lire as lire_fichier
 
 ADRESSE = "http://127.0.0.1:8765/api/citations?page=1"
 
@@ -259,3 +261,20 @@ def test_suivre_veut_liens_ou_json_mais_pas_les_deux_ni_aucun():
 def test_suivre_json_refuse_garder_si_et_un_chemin_illisible():
     assert "garder_si" in refus('{json: "next", vers: api}', '{json: "next", vers: api, garder_si: {contient: "x"}}')
     assert "pages.api.suivre[0].json" in refus('json: "next"', 'json: "a["')
+
+
+def test_l_exemple_des_oscars_est_valide_et_lit_la_forme_de_l_api_reelle():
+    """`exemples/oscars-scrapethissite.yaml` : six départs, un type `reponse: json`, le film primé en booléen."""
+    exemple = lire_fichier(Path(__file__).parent.parent / "exemples" / "oscars-scrapethissite.yaml")
+    assert len(exemple.depart) == 6 and exemple.pages["annee"].reponse == "json"
+    corps = [
+        {"title": "Spotlight  ", "year": 2015, "awards": 2, "nominations": 6, "best_picture": True},
+        {"title": "Mad Max: Fury Road ", "year": 2015, "awards": 6, "nominations": 10},
+    ]
+    adresse = "https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2015"
+    resultat = extraire(exemple, json.dumps(corps), adresse, "annee")
+    assert resultat.conforme and resultat.alertes == []
+    assert [(e.donnees["titre"], e.donnees["annee"], e.donnees["meilleur_film"]) for e in resultat.enregistrements] == [
+        ("Spotlight", 2015, True),
+        ("Mad Max: Fury Road", 2015, None),
+    ]

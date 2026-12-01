@@ -1,0 +1,40 @@
+# Recette d'essai réel : les films primés aux Oscars de scrapethissite.com, lus par l'appel JSON de la page.
+#   uv run wisp recolte lancer exemples/oscars-scrapethissite.yaml
+# La page /pages/ajax-javascript/ ne contient aucun film : ils arrivent par un appel de données quand on clique sur une
+# année. `uv run wisp profiler <url> --navigateur --cliquer "a.year-link"` trouve l'adresse de cet appel
+# (`?ajax=true&year=2015`) ; la recette lit ce JSON directement, sans navigateur (`reponse: json`).
+# Départ : l'appel de chaque année que la page propose (2010 à 2015, ses six liens `a.year-link`).
+# robots.txt du site : seuls /lessons/ et /faq/ sont interdits.
+
+recette: 1
+nom: oscars-scrapethissite
+autorisation: "scrapethissite.com : site bac à sable publié pour l'entraînement au scraping"
+moteur: http
+hotes: [www.scrapethissite.com]
+depart:
+  - {url: 'https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2015', type: annee}
+  - {url: 'https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2014', type: annee}
+  - {url: 'https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2013', type: annee}
+  - {url: 'https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2012', type: annee}
+  - {url: 'https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2011', type: annee}
+  - {url: 'https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2010', type: annee}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+  pages_par_heure_max: 2000
+
+pages:
+  annee:
+    url: '^/pages/ajax-javascript/\?ajax=true&year=\d{4}$'
+    reponse: json
+    enregistrements:
+      - collection: films
+        json: {bloc: "reponse", elements: "[*]"}
+        cle: [annee, titre]
+        champs:
+          annee: {json: "year", format: entier}
+          titre: {json: "title"}
+          nominations: {json: "nominations", format: entier}
+          recompenses: {json: "awards", format: entier}
+          # présent (vrai) seulement pour le film primé de l'année ; absent pour les autres
+          meilleur_film: {json: "best_picture"}
