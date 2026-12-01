@@ -56,8 +56,8 @@ def recuperer(
         hotes = charger().hotes_autorises
     from curl_cffi import requests
 
-    finale, reponse, reprises = url, None, 0
-    for _ in range(REDIRECTIONS_MAX + 1 + essais_limite):
+    finale, reprises, sauts = url, 0, 0
+    while True:
         verifier_url(finale, hotes)
         hote = urlsplit(finale).hostname or ""
         if debit is not None:
@@ -78,11 +78,12 @@ def recuperer(
                 continue  # l'attente de l'échéance se fait en tête de boucle
         cible = reponse.headers.get("location")
         if reponse.status_code in (301, 302, 303, 307, 308) and cible:
+            sauts += 1
+            if sauts > REDIRECTIONS_MAX:
+                raise RuntimeError(f"trop de redirections ({finale})")
             finale = urljoin(finale, cible)
             continue
         break
-    else:
-        raise RuntimeError(f"trop de redirections ({finale})")
     return Analyseur(reponse.text, url=finale, signatures=signatures)
 
 
