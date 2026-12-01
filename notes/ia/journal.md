@@ -125,3 +125,19 @@ type: note
 **Fichiers.** `exemples/*toscrape*.yaml`, `docs/essais/toscrape-2026-12-01.md`. Rien sous `src/` ni `tests/`.
 **Défauts trouvés (non corrigés ; essais dans `_claudette/essais-toscrape/`).** `format: nombre` refuse le point décimal (`recettes.py:657`) et lit `1.234` comme 1234 ; pas de correspondance mot → nombre (note « Three ») ; `adresse` rend le chemin sans hôte ; `pages_par_niveau` ne compte pas la page qui déclenche la montée. Détails et correctifs proposés dans le rapport.
 **Reste.** Corriger ces défauts ; essayer un site avec une vraie protection ; passe incrémentale sur un vrai site.
+
+## 2026-12-01 — Les quatre manques de la première récolte réelle (branche `recettes-formats`)
+
+**Fait.** Quatre commits, test écrit d'abord et vu rouge à chaque fois.
+1. `decimale: virgule | point` sur les champs `entier` / `nombre` (défaut `virgule` : comportement inchangé, `1.234` → 1234). Un symbole ou des lettres collés avant ou après (`£51.77`, `$1,200`, `12 €`, `EUR 12`) sont ignorés. Ambigu ou illisible : valeur vide et alerte. `decimale` sans format numérique est refusé.
+2. `correspondance: {One: 1, …}` après `motif`, avant `format` (valeur YAML prise en texte puis lue par `format` ; sans `format`, gardée telle quelle). Texte absent : vide et alerte. Refusée avec `tous`, `present`, `adresse`.
+3. `adresse_page: true` : adresse absolue de la page sans `#fragment`, exclusive de toute autre clé.
+4. `lectures_par_niveau` (chaque lecture, montée comprise) ajouté à `pages_par_niveau` (cran qui a rendu la page, sens inchangé, documenté dans le README). `wisp recolte etat` (texte et `--json`) les lit dans `resume.json` de la passe.
+
+**Fichiers.** `src/wisp/recettes.py`, `escalade.py`, `cli.py` ; `tests/test_recettes_champs.py` (nouveau), `tests/test_escalade.py` ; `docs/recettes.md`, `README.md`, `exemples/books-toscrape.yaml` (prix `nombre` + `decimale: point`, note 1 à 5, `adresse_page`).
+
+**Décisions.** `robots.txt` n'est compté dans aucun des deux comptes par cran. Les comptes par cran sont ceux du dernier lancement (une reprise repart de zéro, comme avant). `etat` ne les montre qu'une fois `resume.json` écrit. Les décimales d'une table `correspondance` passent par `str()` avant `format`.
+
+**Vérifié.** `wisp recolte essayer` sur 3 pages de books.toscrape.com : prix 51.77 et 53.74 (nombre), note 3 et 1 (entier), adresse complète, aucune alerte. Suite complète : 864 verts ; ruff propre.
+
+**Reste / non vérifié.** Pas de nouvelle récolte complète. Les deux essais `_claudette/essais-toscrape/` testent les fonctions internes en mode par défaut (inchangé) : leur assertion passe encore ; le défaut est levé par les nouvelles clés (tests et recette). Documents d'essai `docs/essais/toscrape-2026-12-01.md` non réécrits.
