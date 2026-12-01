@@ -34,8 +34,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO
 
-from . import visites
-from .identite import IdentiteRefusee, fin_d_alerte, lire_etat, lire_proxy, ouvrir, racine_identites, verifier_nom
+from . import usure, visites
+from .identite import (
+    IdentiteRefusee,
+    fin_d_alerte,
+    lire_etat,
+    lire_proxy,
+    ouvrir,
+    racine_identites,
+    retirer,
+    verifier_nom,
+)
 from .parcours import Bilan, RefusParcours
 from .proxy_identite import ProxyIdentite, ProxyInvalide
 from .recettes import Recette, _est_local
@@ -48,7 +57,8 @@ MARQUEUR_PROFIL = ".identite-recolte.json"
 ATTENTE_FILE_S = 30.0  # rien à prendre (les autres identités tiennent les dernières pages) : la file est relue après
 PAS_ARRET_S = 5.0  # une attente longue (écart, alerte) regarde la demande d'arrêt à ce rythme
 # Fin d'une identité dans une récolte partagée, et code de sortie de son processus.
-FINS = {"fini": 0, "bannie": 3, "interrompue": 4}
+FINS = {"fini": 0, "bannie": 3, "interrompue": 4, "retiree": 5}
+TOMBEES = ("bannie", "retiree")  # une identité qui ne servira plus jamais : de quoi la remplacer
 
 
 class PartageRefuse(RefusParcours):
@@ -82,9 +92,7 @@ def preparer_identite(nom: str, *, accepter_bannie: bool = False) -> IdentiteDeR
     try:
         ouverte = ouvrir(nom, maintenant=True)
     except IdentiteRefusee as erreur:
-        if "bannie" in str(erreur):
-            raise PartageRefuse(f"identité {nom!r} bannie : elle ne sert plus jamais") from None
-        raise PartageRefuse(str(erreur)) from None
+        raise PartageRefuse(str(erreur)) from None  # bannie, retirée ou prise : le message de l'identité
     try:
         donnees = ouverte.etat()
         if donnees.get("etat") == "banni" and not accepter_bannie:
@@ -112,8 +120,9 @@ def _etat_note(nom: str) -> str | None:
 def controler_identites(
     noms: Sequence[str], recette: Recette, *, ecarter_bannies: bool = False
 ) -> tuple[list[IdentiteDeRecolte], list[str]]:
-    """Les identités d'une récolte partagée, prêtes, et celles écartées parce que bannies (`ecarter_bannies`, une
-    reprise : une identité tombée en route ne resservira jamais ; au lancement, une bannie est un refus). Lève
+    """Les identités d'une récolte partagée, prêtes, et celles écartées parce que bannies ou retirées
+    (`ecarter_bannies`, une reprise : une identité tombée en route ne resservira jamais ; au lancement, c'est un
+    refus). Lève
     `PartageRefuse` avant toute requête si quelque chose serait partagé ou si une identité ne peut pas servir."""
     if not noms:
         raise PartageRefuse("aucune identité (`--identites a,b,c`)")
@@ -125,7 +134,7 @@ def controler_identites(
     doubles = sorted({n for n in noms if list(noms).count(n) > 1})
     if doubles:
         raise PartageRefuse(f"identité nommée deux fois : {', '.join(doubles)}")
-    ecartees = [n for n in noms if ecarter_bannies and _etat_note(n) == "banni"]
+    ecartees = [n for n in noms if ecarter_bannies and _etat_note(n) in ("banni", "retiree")]
     gardees = [preparer_identite(n) for n in noms if n not in ecartees]
     _controler_graines(gardees)  # d'abord : une identité copiée en entier a aussi le profil de l'autre
     _controler_profils([i.nom for i in gardees])
@@ -283,12 +292,15 @@ def vie_d_une_identite(
     arret: Callable[[], bool] = lambda: False,
     attente_file_s: float = ATTENTE_FILE_S,
     ecran: Callable[[str], None] = lambda _message: None,
+    seuil_usure: float | None = usure.SEUIL_DEFAUT,
 ) -> str:
     """Les visites d'une identité dans une récolte partagée, jusqu'à la fin. Rend `fini` (plus rien à faire pour
-    personne), `bannie` ou `interrompue`.
+    personne), `bannie`, `retiree` (usée) ou `interrompue`.
 
-    Avant chaque visite, l'état de l'identité est relu : bannie, elle ne visite plus jamais ; en alerte, elle attend la
-    fin de l'alerte (`identite.ATTENTE_ALERTE_S`). Chaque visite commence à l'heure de son ordonnanceur (tiré de
+    Avant chaque visite, l'état de l'identité est relu : bannie ou retirée, elle ne visite plus jamais ; dont le score
+    d'usure (`usure.py`) atteint `seuil_usure` (None : jamais), elle est retirée (état `retiree`, jamais effacée) avant
+    que le site ne la bannisse ; en alerte, elle attend la fin de l'alerte (`identite.ATTENTE_ALERTE_S`). Chaque visite
+    commence à l'heure de son ordonnanceur (tiré de
     SA graine) et lit au plus le nombre de pages qu'il donne : `visiter(pages, alea)`, où `alea` vient aussi de sa
     graine. Une visite qui n'a rien pu prendre (les autres tiennent les dernières pages) n'est pas comptée : la file
     est relue après `attente_file_s`."""
@@ -313,6 +325,15 @@ def vie_d_une_identite(
             if donnees.get("etat") == "banni":
                 ecran(f"identité {nom} bannie : plus aucune visite ({donnees.get('raison', '')})")
                 return "bannie"
+            if donnees.get("etat") == "retiree":
+                ecran(f"identité {nom} retirée : plus aucune visite ({donnees.get('raison', '')})")
+                return "retiree"
+            if usure.depasse(donnees, seuil_usure, horloge()):
+                score = usure.score(donnees, horloge())
+                raison = f"usure : score {score:g} au seuil {seuil_usure:g}"
+                if retirer(nom, raison):
+                    ecran(f"identité {nom} retirée ({raison}) : plus aucune visite")
+                    return "retiree"
             fin = fin_d_alerte(donnees, horloge())
             if fin is not None and fin > horloge():
                 ecran(f"identité {nom} en alerte : aucune visite avant {fin.isoformat(timespec='seconds')}")
