@@ -111,7 +111,8 @@ class MoteurAuto:
                 self.derniere_penalite = self._debit.noter(
                     hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
                 )
-            if self._doit_monter(verdict):
+            trop_longue = self.derniere_penalite is not None and self.derniere_penalite.trop_longue
+            if self._doit_monter(verdict) and not trop_longue:  # attente > max : on rend la main, on ne monte pas
                 self._monter(adresse, reponse, verdict)
                 continue
             self.dernier_verdict, self.derniere_reponse = verdict, reponse
