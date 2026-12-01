@@ -254,3 +254,19 @@ def test_retour_au_rythme_normal_dans_la_cadence():
         c.debit.noter("a", 200, {}, 0.1)
     assert attentes[0] > 0 and attentes[-1] == 0.0
     assert attentes == sorted(attentes, reverse=True)
+
+
+def test_l_attente_d_un_hote_est_bornee_meme_pour_un_retry_after_d_un_jour():
+    h = Horloge()
+    d = debit(h, attente_max_s=600.0)
+    d.noter("a", 429, {"retry-after": "86400"}, 0.1)
+    assert d.attente("a") <= 600.0
+
+
+@pytest.mark.parametrize("valeur", ["inf", "nan", "1e308", "86401", "999999999"])
+def test_retry_after_au_dela_d_un_jour_ou_non_fini_est_ignore(valeur):
+    assert lire_retry_after(valeur, MURALE0) is None
+
+
+def test_retry_after_d_un_jour_exactement_est_garde():
+    assert lire_retry_after("86400", MURALE0) == 86400.0

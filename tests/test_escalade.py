@@ -293,3 +293,20 @@ def test_les_crans_navigateur_de_auto_suivent_l_option_des_defis():
     assert "identite" not in moteur.creer("navigateur").driver.options
     sans_identite = moteur_auto_de(recette(), Reglages(hotes_autorises=("*",)))
     assert sans_identite.description()["crans"] == ["rapide", "navigateur"]
+
+
+@pytest.mark.parametrize("retry_after", ["3600", "86400"])
+def test_un_retry_after_trop_long_ne_fait_ni_monter_ni_dormir(retry_after):
+    horloge, dormi = [1000.0], []
+
+    def dormir(secondes):
+        dormi.append(secondes)
+        horloge[0] += secondes
+
+    rapide = Cran("rapide", [(403, "<html><body>Forbidden</body></html>", {"retry-after": retry_after})])
+    nav = Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    moteur.brancher_debit(DebitHote(horloge=lambda: horloge[0]), dormir)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.statut == 403 and not nav.ouvert and moteur.bilan_escalade()["montees"] == []  # fmt: skip
+    assert dormi == [] and moteur.derniere_penalite.trop_longue  # fmt: skip
