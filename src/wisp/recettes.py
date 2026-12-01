@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, mo
 
 from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
-from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S
+from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
 
 # ═══ Lecture et contrôle d'une recette ═════════════════════════════════════════════════════════
 
@@ -374,9 +374,7 @@ class Recette(_Modele):
     @field_validator("attente_humain_s")
     @classmethod
     def attente_positive(cls, valeur: float) -> float:
-        if valeur <= 0:
-            raise ValueError("attente_humain_s : un nombre de secondes positif")
-        return valeur
+        return controler_attente_humain(valeur)
 
     @field_validator("nom")
     @classmethod

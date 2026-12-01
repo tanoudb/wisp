@@ -14,6 +14,7 @@ Ce module ne dépend d'aucun autre module du moteur (la recette, les options et 
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +22,16 @@ if TYPE_CHECKING:
     from .recettes import Recette
 
 ATTENTE_HUMAIN_DEFAUT_S = 300.0
+ATTENTE_HUMAIN_MAX_S = 3600.0  # une heure : au-delà, la pause n'est plus une attente de défi
 MOTIF_OPTION_DESACTIVEE = "défi non résolu (option désactivée)"
+
+
+def controler_attente_humain(valeur: float, nom: str = "attente_humain_s") -> float:
+    """La seule règle de `attente_humain_s` (recette, ligne de commande, état d'une passe) : un nombre fini, positif,
+    d'une heure au plus. `nan` et `inf` échappent à `<= 0` et rendraient la pause sans fin. Lève `ValueError`."""
+    if not math.isfinite(valeur) or not 0 < valeur <= ATTENTE_HUMAIN_MAX_S:
+        raise ValueError(f"{nom} : un nombre de secondes fini, positif et d'au plus {ATTENTE_HUMAIN_MAX_S:g}")
+    return valeur
 
 
 @dataclass(frozen=True)
@@ -43,7 +53,7 @@ class ReglageDefis:
         return cls(
             resoudre=bool(donnees.get("resoudre", True)),
             humain=bool(donnees.get("humain", False)),
-            attente_humain_s=float(donnees.get("attente_humain_s", ATTENTE_HUMAIN_DEFAUT_S)),
+            attente_humain_s=controler_attente_humain(float(donnees.get("attente_humain_s", ATTENTE_HUMAIN_DEFAUT_S))),
         )
 
 
