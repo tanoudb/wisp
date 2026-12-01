@@ -115,10 +115,30 @@ def test_la_recette_regle_l_option_et_la_ligne_de_commande_la_surcharge():
     assert defis_effectifs(r, humain=False, attente_s=12) == ReglageDefis(False, False, 12.0)
 
 
-@pytest.mark.parametrize("ligne", ["attente_humain_s: 0", "attente_humain_s: -5", "resoudre_defis: peut-etre"])
+@pytest.mark.parametrize(
+    "ligne",
+    [
+        "attente_humain_s: 0",
+        "attente_humain_s: -5",
+        "attente_humain_s: .nan",
+        "attente_humain_s: .inf",
+        "attente_humain_s: 3601",
+        "resoudre_defis: peut-etre",
+    ],
+)
 def test_une_recette_fautive_sur_les_defis_est_refusee(ligne):
     with pytest.raises(RecetteInvalide):
         recette(ligne)
+
+
+def test_une_attente_humaine_d_une_heure_est_admise():
+    assert recette("attente_humain_s: 3600").attente_humain_s == 3600
+
+
+@pytest.mark.parametrize("valeur", [float("nan"), float("inf"), 0.0, -1.0, 3601.0])
+def test_l_etat_d_une_passe_a_l_attente_humaine_fautive_est_refuse(valeur):
+    with pytest.raises(ValueError, match="attente_humain_s"):
+        ReglageDefis.depuis_dict({"attente_humain_s": valeur})
 
 
 def test_le_pilote_enregistre_la_valeur_dans_sa_configuration():
