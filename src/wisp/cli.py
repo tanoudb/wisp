@@ -1,0 +1,954 @@
+"""La commande `wisp` : `wisp recolte lancer | reprendre | etat | essayer | noter`.
+
+Un branchement fin sur `parcours.py` (le travail) : lecture de la recette, choix du moteur, affichage, codes de sortie.
+
+Codes de sortie :
+- 0 : tout s'est bien passé (récolte terminée ou limite de pages atteinte, état affiché, page lue, notation
+  réussie) ;
+- 1 : alerte ou arrêt (récolte arrêtée sur un signe d'alerte, interrompue, notation sous le seuil, page non lue,
+  erreur inattendue) : l'état est gardé, `wisp recolte reprendre <nom>` continue ;
+- 2 : erreur d'usage, refusée avant toute requête (option inconnue ou incompatible, recette invalide ou sans
+  autorisation, `robots.txt`, verrou pris, récolte introuvable, identité refusée).
+
+Où vont les fichiers : `outputs/recoltes/<nom de la recette>/` à la racine du dépôt (`--sortie` pour un autre dossier).
+Format de la recette : `docs/recettes.md`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+import functools
+import json
+import os
+import random
+import shlex
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from . import __version__, gestionnaire
+from .escalade import moteur_auto_de
+from .etat import Etat
+from .identite import IdentiteRefusee, lire_etat
+from .identite import verifier_nom as verifier_nom_identite
+from .lecture import LectureHumaine
+from .navigateur import MoteurNavigateur
+from .parcours import (
+    Bilan,
+    Moteur,
+    Options,
+    Parcours,
+    RefusParcours,
+    Verrou,
+    essayer,
+    lignes_alertes,
+    nettoyer,
+    pages_faites,
+)
+from .rapide import MoteurRapide
+from .recettes import Recette, RecetteInvalide, _est_local, lire_texte
+from .reglage_defis import ReglageDefis, defis_effectifs
+from .reglages import RACINE, Reglages, charger
+
+MOTEURS = ("http", "navigateur", "auto")
+OK, ALERTE, USAGE = 0, 1, 2
+# Récolte partagée entre identités (`--identites`).
+EN_FILS = False  # tests : les identités dans des fils au lieu de processus neufs
+ATTENTE_FILE_S = gestionnaire.ATTENTE_FILE_S  # rien à prendre : la file est relue après
+LECTURE_PARTAGEE = LectureHumaine()  # chaque visite lit avec des durées de page dispersées et des retours à la liste
+
+
+def _err(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def _lignes_nettoyees(texte: str) -> str:
+    """Une ligne reste une ligne ; ce qui n'est pas imprimable devient « ? »."""
+    return "\n".join(nettoyer(ligne) for ligne in str(texte).split("\n"))
+
+
+def _fermer_la_sortie() -> None:
+    """Le lecteur du tube est parti (`… | head`) : la sortie va dans le vide, pour que l'arrêt de Python se taise."""
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def _pourcent(valeur: float | None) -> str:
+    return "—" if valeur is None else f"{valeur * 100:.1f} %".replace(".", ",")
+
+
+def _code(bilan: Bilan) -> int:
+    """Le code de sortie d'un bilan du parcours : 0 terminée ou limitée ; 1 arrêtée sur alerte ou interrompue."""
+    return OK if bilan.code == 0 else ALERTE
+
+
+# ═══ Moteur, recette, dossier ══════════════════════════════════════════════════════════════════
+
+
+def _controler_identite(nom_moteur: str, identite: str | None) -> None:
+    """`--identite` ne va qu'avec un moteur à navigateur, et son nom doit être valide : sinon un refus (code 2)."""
+    if identite is None:
+        return
+    if nom_moteur == "http":
+        raise RefusParcours("--identite ne va pas avec le moteur http : un client HTTP n'a pas de profil de navigateur")
+    try:
+        verifier_nom_identite(identite)
+    except ValueError as erreur:
+        raise RefusParcours(str(erreur)) from erreur
+
+
+def construire_moteur(
+    nom: str,
+    recette: Recette,
+    reglages: Reglages,
+    identite: str | None = None,
+    defis: ReglageDefis | None = None,
+) -> Moteur:
+    """Le moteur de la passe (rien n'est lancé avant `ouvrir()`). `defis` : l'option des défis, sinon celle de la
+    recette ; le moteur `http` n'a pas de défi à résoudre."""
+    if nom not in MOTEURS:
+        raise RefusParcours(f"moteur inconnu : « {nom} » (disponibles : {', '.join(MOTEURS)})")
+    _controler_identite(nom, identite)
+    defis = defis or defis_effectifs(recette)
+    if nom == "navigateur":
+        return MoteurNavigateur.depuis(recette, reglages, identite=identite, resoudre_defis=defis.resoudre)
+    if nom == "auto":
+        return moteur_auto_de(recette, reglages, identite, defis=defis)
+    local = all(_est_local(h) for h in recette.hotes)
+    return MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
+
+
+def identite_de_la_passe(passe: dict[str, Any]) -> str | None:
+    """L'identité persistante dont la passe s'est servie (gardée dans la description du moteur au lancement), ou None :
+    une reprise doit être le même visiteur, pas un nouveau."""
+    moteur = passe.get("moteur") or {}
+    return (
+        (moteur.get("options") or {}).get("identite")
+        or (moteur.get("configuration") or {}).get("identite")
+        or moteur.get("identite_demandee")
+    )
+
+
+def _lire_recette(chemin: Path) -> tuple[Recette, str]:
+    try:
+        texte = chemin.read_text(encoding="utf-8")
+    except OSError as erreur:
+        raise RecetteInvalide(f"recette introuvable ou illisible : {chemin} ({erreur})") from erreur
+    return lire_texte(texte, source=str(chemin)), texte
+
+
+def _dossier(args: argparse.Namespace, nom: str) -> Path:
+    return Path(args.sortie) if args.sortie else RACINE / "outputs" / "recoltes" / nom
+
+
+def _options_reprise(args: argparse.Namespace) -> str:
+    """Ce qu'il faut rappeler à `reprendre` pour qu'il retrouve la récolte : `--sortie` quand elle a servi."""
+    return f" --sortie {shlex.quote(str(args.sortie))}" if args.sortie else ""
+
+
+def _tranche(valeurs: list[str]) -> dict[str, str]:
+    tranche: dict[str, str] = {}
+    for valeur in valeurs:
+        nom, egal, contenu = valeur.partition("=")
+        if not egal or not nom.strip():
+            raise RefusParcours(f"--tranche attend nom=valeur, reçu « {valeur} »")
+        tranche[nom.strip()] = contenu.strip()
+    return tranche
+
+
+def _types_exclus(valeur: str) -> tuple[str, ...]:
+    return tuple(t.strip() for t in valeur.split(",") if t.strip())
+
+
+def _defis_de_la_ligne(args: argparse.Namespace, recette: Recette) -> ReglageDefis:
+    """L'option des défis : la recette, surchargée par `--defis oui|non` (ou `--sans-defis`), `--humain` et
+    `--attente-humain`. Valeurs incohérentes : un refus (code 2)."""
+    if args.sans_defis and args.defis == "oui":
+        raise RefusParcours("--sans-defis et --defis oui se contredisent")
+    resoudre = False if args.sans_defis else None if args.defis is None else args.defis == "oui"
+    if args.attente_humain is not None and args.attente_humain <= 0:
+        raise RefusParcours("--attente-humain : un nombre de secondes positif")
+    reglage = defis_effectifs(
+        recette, resoudre=resoudre, humain=True if args.humain else None, attente_s=args.attente_humain
+    )
+    if (args.humain or args.attente_humain is not None) and reglage.resoudre:
+        _err("Avertissement : --humain et --attente-humain ne servent que sans clic automatique (--defis non).")
+    return reglage
+
+
+# ═══ Actions ═══════════════════════════════════════════════════════════════════════════════════
+
+
+def executer(args: argparse.Namespace, reglages: Reglages) -> int:
+    actions = {
+        "lancer": _lancer,
+        "reprendre": _reprendre,
+        "etat": _etat,
+        "essayer": _essayer,
+        "noter": _noter,
+    }
+    try:
+        return actions[args.action](args, reglages)
+    except IdentiteRefusee as erreur:  # bannie, en alerte depuis moins d'une heure, ou prise : un refus
+        _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
+    except (RefusParcours, RecetteInvalide) as erreur:
+        texte = _lignes_nettoyees(str(erreur))
+        _err(texte if isinstance(erreur, RecetteInvalide) else f"Refus : {texte}")
+        return USAGE
+    except BrokenPipeError:  # `wisp recolte etat --pages | head` : le lecteur a fermé le tube, ce n'est pas une erreur
+        _fermer_la_sortie()
+        return OK
+    except Exception as erreur:  # noqa: BLE001 — la commande rend un code, jamais une trace
+        _err(f"Erreur : {nettoyer(str(erreur))}")
+        return ALERTE
+
+
+def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
+    chemin = Path(args.recette)
+    recette, texte = _lire_recette(chemin)
+    if args.pages_max is not None and args.pages_max < 1:
+        raise RefusParcours("--pages-max : au moins 1")
+    defis = _defis_de_la_ligne(args, recette)
+    if args.identites is not None:
+        return _lancer_partage(args, reglages, chemin, recette, texte, defis)
+    _sans_identites(args)
+    nom_moteur = args.moteur or recette.moteur
+    options = Options(
+        tranche=_tranche(args.tranche),
+        pages_max=args.pages_max,
+        sans=_types_exclus(args.sans),
+        tout_refaire=args.tout_refaire,
+        ignorer_robots=args.ignorer_robots,
+        defis=defis,
+    )
+    moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
+    parcours = Parcours(
+        recette, texte, str(chemin.resolve()), moteur, _dossier(args, recette.nom), options,
+        options_reprise=_options_reprise(args),
+    )  # fmt: skip
+    parcours.verifier_avant_lancer()  # tous les refus qui n'ont pas besoin du site, avant d'ouvrir quoi que ce soit
+    return _code(parcours.lancer())
+
+
+def _sans_identites(args: argparse.Namespace) -> None:
+    """Les réglages du rythme d'une identité ne vont qu'avec `--identites` : sans, un refus (rien d'ignoré)."""
+    for option, valeur in (("--pages-visite", args.pages_visite), ("--ecart", args.ecart), ("--plage", args.plage)):
+        if valeur is not None:
+            raise RefusParcours(f"{option} ne va qu'avec `--identites` (récolte partagée entre identités)")
+
+
+def _noms_identites(valeur: str) -> list[str]:
+    return [nom.strip() for nom in valeur.split(",") if nom.strip()]
+
+
+def _rythme(args: argparse.Namespace) -> gestionnaire.Rythme:
+    """Le rythme des identités : l'ordonnanceur de visites par défaut ; `--pages-visite`, `--ecart` (minutes) et
+    `--plage` (heures « 8-23 », « 0-24 » : à toute heure) le fixent pour un essai. Les plafonds par heure et par jour
+    restent."""
+    if args.pages_visite is not None and args.pages_visite < 1:
+        raise RefusParcours("--pages-visite : au moins 1")
+    if args.ecart is not None and args.ecart < 0:
+        raise RefusParcours("--ecart : un nombre de minutes, positif")
+    plage = None
+    if args.plage is not None:
+        debut, tiret, fin = args.plage.partition("-")
+        try:
+            plage = (int(debut), int(fin))
+        except ValueError:
+            plage = None
+        if not tiret or plage is None or not 0 <= plage[0] < plage[1] <= 24:
+            raise RefusParcours(f"--plage attend deux heures « A-B » (0 ≤ A < B ≤ 24), reçu « {args.plage} »")
+    return gestionnaire.Rythme(pages=args.pages_visite, ecart_min=args.ecart, plage=plage)
+
+
+def _refus_partage(args: argparse.Namespace, nom_moteur: str) -> None:
+    if args.identite is not None:
+        raise RefusParcours("--identite (une seule identité) et --identites (récolte partagée) ne vont pas ensemble")
+    if nom_moteur != "navigateur":
+        raise RefusParcours(
+            "--identites ne va qu'avec le moteur navigateur (`--moteur navigateur`) : chaque identité est un profil "
+            "Chrome à elle"
+        )
+    if args.pages_max is not None:
+        raise RefusParcours(
+            "--pages-max ne va pas avec --identites : `--pages-visite N` borne une visite, `bornes.pages_max` de la "
+            "recette borne toute la récolte"
+        )
+
+
+def _lancer_partage(
+    args: argparse.Namespace, reglages: Reglages, chemin: Path, recette: Recette, texte: str, defis: ReglageDefis
+) -> int:
+    """`wisp recolte lancer <recette> --moteur navigateur --identites a,b,c` : une passe neuve, partagée par les
+    identités, chacune dans son processus, à son rythme, jusqu'à la fin de la récolte."""
+    _refus_partage(args, args.moteur or recette.moteur)
+    rythme = _rythme(args)
+    identites, _ = gestionnaire.controler_identites(_noms_identites(args.identites), recette)
+    options = Options(
+        tranche=_tranche(args.tranche),
+        sans=_types_exclus(args.sans),
+        tout_refaire=args.tout_refaire,
+        ignorer_robots=args.ignorer_robots,
+        lecture=LECTURE_PARTAGEE,
+        defis=defis,
+    )
+    modele = Parcours(
+        recette,
+        texte,
+        str(chemin.resolve()),
+        construire_moteur("navigateur", recette, reglages, defis=defis),  # sa seule description : rien n'est lancé
+        _dossier(args, recette.nom),
+        options,
+        options_reprise=_options_reprise(args),
+    )
+    verrou = modele.ouvrir_passe_partagee({i.nom: i.proxy_masque for i in identites})
+    return _faire_vivre(modele, verrou, identites, rythme, reglages, args)
+
+
+def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Path, passe: dict[str, Any]) -> int:
+    """`wisp recolte reprendre <nom>` d'une passe partagée : avec les identités de la passe (ou `--identites`), sans les
+    bannies, qui ne resservent jamais."""
+    _refus_partage(args, "navigateur")
+    rythme = _rythme(args)
+    recette, texte = _recette_de_la_passe(passe)
+    if args.identites is not None:
+        noms = _noms_identites(args.identites)
+    else:
+        etat = Etat(dossier / "etat.sqlite3")
+        try:
+            noms = [i["nom"] for i in etat.identites(passe["numero"])]
+        finally:
+            etat.fermer()
+    identites, ecartees = gestionnaire.controler_identites(noms, recette, ecarter_bannies=True)
+    if not identites:
+        raise RefusParcours(
+            f"toutes les identités sont bannies ({', '.join(ecartees)}) : une identité bannie ne resservira jamais ; "
+            f"`uv run wisp recolte reprendre {passe['recette']}{_options_reprise(args)} --identites <nouvelles>`"
+        )
+    gardees = passe["options"] or {}
+    defis = _defis_de_la_passe(passe, recette)
+    options = Options(
+        tranche=dict(gardees.get("tranche", {})),
+        sans=tuple(gardees.get("sans", ())),
+        ignorer_robots=bool(gardees.get("ignorer_robots", False)),
+        tout_refaire=bool(gardees.get("tout_refaire", False)),
+        lecture=LECTURE_PARTAGEE,
+        defis=defis,
+    )
+    modele = Parcours(
+        recette,
+        texte,
+        passe["chemin_recette"],
+        construire_moteur("navigateur", recette, reglages, defis=defis),
+        dossier,
+        options,
+        options_reprise=_options_reprise(args),
+    )
+    verrou = modele.reprendre_passe_partagee({i.nom: i.proxy_masque for i in identites})
+    for nom in ecartees:
+        print(f"Identité {nom} écartée : bannie, elle ne resservira jamais.", flush=True)
+    return _faire_vivre(modele, verrou, identites, rythme, reglages, args)
+
+
+def _faire_vivre(
+    modele: Parcours,
+    verrou: Verrou,
+    identites: list[gestionnaire.IdentiteDeRecolte],
+    rythme: gestionnaire.Rythme,
+    reglages: Reglages,
+    args: argparse.Namespace,
+) -> int:
+    """Chaque identité dans son processus (`gestionnaire.superviser`), le verrou de la récolte tenu jusqu'au bout ;
+    puis la passe est close (pages encore tenues remises en file, exports, `resume.json`)."""
+    try:
+        taches = {
+            i.nom: functools.partial(
+                _travailleur_identite,
+                modele.chemin_recette,
+                modele.texte_recette,
+                str(modele.dossier),
+                modele.options,
+                i.nom,
+                i.graine,
+                rythme,
+                ATTENTE_FILE_S,
+                reglages,
+                _options_reprise(args),
+            )
+            for i in identites
+        }
+        print(
+            f"Récolte partagée : {len(identites)} identité(s) ({', '.join(taches)}), une file commune, une page à "
+            "une seule identité à la fois.",
+            flush=True,
+        )
+        try:
+            fins = gestionnaire.superviser(taches, en_fils=EN_FILS)
+        except KeyboardInterrupt:
+            fins = {nom: "interrompue" for nom in taches}
+        return _code(modele.cloturer_partage(fins))
+    finally:
+        verrou.liberer()
+
+
+def _travailleur_identite(
+    chemin_recette: str,
+    texte: str,
+    dossier: str,
+    options: Options,
+    nom: str,
+    graine: int,
+    rythme: gestionnaire.Rythme,
+    attente_file_s: float,
+    reglages: Reglages,
+    options_reprise: str,
+) -> str:
+    """La vie d'une identité (dans son processus) : chaque visite construit SON moteur (son profil Chrome, son proxy) et
+    lit la file commune ; ses hasards viennent de SA graine."""
+    recette = lire_texte(texte, source=chemin_recette)
+
+    def ecran(message: str) -> None:
+        print(f"[{nom}] {message}", flush=True)
+
+    def visiter(pages: int, alea: random.Random) -> Bilan:
+        moteur = construire_moteur("navigateur", recette, reglages, identite=nom, defis=options.defis)
+        parcours = Parcours(
+            recette,
+            texte,
+            chemin_recette,
+            moteur,
+            Path(dossier),
+            dataclasses.replace(options),
+            ecran=ecran,
+            alea=alea,
+            options_reprise=options_reprise,
+        )
+        return parcours.visiter_partage(nom, pages)
+
+    return gestionnaire.vie_d_une_identite(nom, graine, visiter, rythme, attente_file_s=attente_file_s, ecran=ecran)
+
+
+def _passe_de(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
+    """Dossier et dernière passe de la récolte nommée, ou refus."""
+    dossier = _dossier(args, args.nom)
+    if not (dossier / "etat.sqlite3").is_file():
+        raise RefusParcours(f"aucune récolte « {args.nom} » dans {dossier} (`--sortie` si elle est ailleurs)")
+    etat = Etat(dossier / "etat.sqlite3")
+    try:
+        passe = etat.derniere_passe()
+    finally:
+        etat.fermer()
+    if passe is None:
+        raise RefusParcours(f"aucune passe dans l'état de « {args.nom} »")
+    return dossier, passe
+
+
+def _recette_de_la_passe(passe: dict[str, Any]) -> tuple[Recette, str]:
+    chemin = Path(passe["chemin_recette"])
+    if chemin.is_file():
+        return _lire_recette(chemin)
+    print(f"Recette d'origine absente ({chemin}) : copie gardée au début de la passe.", flush=True)
+    texte = passe["texte_recette"]
+    return lire_texte(texte, source="copie de la passe"), texte
+
+
+def _defis_de_la_passe(passe: dict[str, Any], recette: Recette) -> ReglageDefis:
+    """Le réglage des défis de la passe (gardé dans son état), sinon celui de la recette (passe plus ancienne)."""
+    gardee = (passe["options"] or {}).get("defis")
+    return ReglageDefis.depuis_dict(gardee) if gardee else defis_effectifs(recette)
+
+
+def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
+    dossier, passe = _passe_de(args)
+    if (passe["options"] or {}).get("partagee"):
+        return _reprendre_partage(args, reglages, dossier, passe)
+    if args.identites is not None:
+        raise RefusParcours(
+            f"--identites : la passe {passe['numero']} n'est pas partagée entre identités (lancée sans `--identites`)"
+        )
+    _sans_identites(args)
+    recette, texte = _recette_de_la_passe(passe)
+    nom_moteur = {"rapide": "http"}.get(passe["moteur"]["nom"], passe["moteur"]["nom"])
+    defis = _defis_de_la_passe(passe, recette)
+    moteur = construire_moteur(nom_moteur, recette, reglages, identite_de_la_passe(passe), defis)  # même identité
+    parcours = Parcours(
+        recette, texte, passe["chemin_recette"], moteur, dossier, Options(defis=defis),
+        options_reprise=_options_reprise(args),
+    )  # fmt: skip
+    parcours.verifier_avant_reprendre(maintenant=args.maintenant, recette_modifiee=args.recette_modifiee)
+    bilan = parcours.reprendre(
+        maintenant=args.maintenant, recette_modifiee=args.recette_modifiee, pages_max=args.pages_max
+    )
+    return _code(bilan)
+
+
+def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = False) -> dict[str, Any]:
+    """Tout ce que `wisp recolte etat` dit d'une récolte, en données (`--json` l'écrit tel quel)."""
+    etat = Etat(dossier / "etat.sqlite3")
+    try:
+        numero = passe["numero"]
+        base = etat.passe_de_base(numero)
+        donnees: dict[str, Any] = {
+            "recette": passe["recette"],
+            "dossier": str(dossier),
+            "passe": numero,
+            "statut": passe["statut"],
+            "debut": passe["debut"],
+            "fin": passe["fin"],
+            "tourne": Verrou(dossier / "verrou").pris(),
+            "moteur": (passe["moteur"] or {}).get("nom"),
+            "defis": (passe["options"] or {}).get("defis"),
+            "pages": etat.compteurs(numero),
+            "pages_par_type": etat.faites_par_type(numero),
+            "enregistrements": etat.nb_enregistrements(),
+            "alertes_lecture": etat.alertes_lecture(numero),
+            "arret": passe["arret"],
+            "escalade": [e["detail"] for e in etat.evenements(numero) if e["genre"] == "escalade"],
+            "pauses_humaines": [
+                e["detail"]
+                for e in etat.evenements(numero)
+                if e["genre"] == "defi_attente_humaine" and e["detail"].get("phase") == "fin"
+            ],
+            "passe_de_base": base,
+            "incrementale": None,
+        }
+        if numero > base and not (passe["options"] or {}).get("tout_refaire"):
+            relues = etat.pages_relues(numero, base)
+            lues = donnees["pages"]["lues"]
+            donnees["incrementale"] = {
+                "lues": lues,
+                "relues": relues,
+                "neuves": lues - relues,
+                "evitees": donnees["pages"]["evitees"],
+            }
+        if (passe["options"] or {}).get("partagee"):
+            pages = etat.pages_par_identite(numero)
+            tenues = etat.en_cours_par_identite(numero)
+            a_faire, en_cours = etat.pages_restantes(numero)
+            donnees["partage"] = {
+                "file": {"a_faire": a_faire, "en_cours": en_cours},
+                "identites": [
+                    {
+                        "nom": i["nom"],
+                        "etat": (lire_etat(i["nom"]) or {}).get("etat", "inconnue"),
+                        "lues": pages.get(i["nom"], {}).get("lues", 0),
+                        "echecs": pages.get(i["nom"], {}).get("echecs", 0),
+                        "en_cours": tenues.get(i["nom"], 0),
+                        "visites": i["visites"],
+                        "derniere_visite": i["derniere_visite"],
+                        "proxy": i["proxy"],
+                        "travaille": gestionnaire.travailleur_vivant(dossier, i["nom"]),
+                    }
+                    for i in etat.identites(numero)
+                ],
+            }
+        if avec_pages:
+            donnees["journal_pages"] = etat.lignes_pages(numero)
+    finally:
+        etat.fermer()
+    return donnees
+
+
+def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
+    dossier, passe = _passe_de(args)
+    d = donnees_etat(dossier, passe, avec_pages=args.pages)
+    if args.json:
+        print(json.dumps(d, ensure_ascii=False, indent=2, default=str))
+        return OK
+    c = d["pages"]
+    par_type = ", ".join(f"{n} {t}" for t, n in d["pages_par_type"].items())
+    enregistrements = ", ".join(f"{n} {nom}" for nom, n in d["enregistrements"].items()) or "aucun"
+    print(f"Récolte {d['recette']} · dossier {d['dossier']}")
+    print(
+        f"passe {d['passe']} · {d['statut']} · début {d['debut']}"
+        + (f" · fin {d['fin']}" if d["fin"] else "")
+        + (" · une passe tourne en ce moment (verrou pris)" if d["tourne"] else "")
+    )
+    print(
+        f"  {pages_faites(c['faites'])} ({par_type or 'aucune'}), {c['a_faire']} à faire, {c['echecs']} échec(s), "
+        f"{c['interdites_robots']} interdite(s) par robots.txt, {c['anormales']} anormale(s), "
+        f"{c['introuvables']} introuvable(s), {c['hors_site']} lien(s) hors site"
+    )
+    if d["incrementale"]:
+        i = d["incrementale"]
+        print(
+            f"  incrémentale : {i['lues']} lue(s) ({i['relues']} relue(s), {i['neuves']} neuve(s)), "
+            f"{i['evitees']} évitée(s) car déjà lues"
+        )
+    print(f"  enregistrements : {enregistrements}")
+    if d["defis"]:
+        g = d["defis"]
+        suite = f", pause humaine {g['attente_humain_s']:g} s au plus" if g["humain"] and not g["resoudre"] else ""
+        print(f"  défis : clic automatique {'oui' if g['resoudre'] else 'non'}{suite}")
+    for montee in d["escalade"]:
+        print(nettoyer(f"  escalade : {montee['de']} → {montee['vers']} sur {montee['adresse']} ({montee['motif']})"))
+    for pause in d["pauses_humaines"]:
+        issue = "levée" if pause["levee"] else "non levée"
+        print(nettoyer(f"  pause humaine sur {pause['adresse']} : {issue} après {pause['attente_s']:g} s"))
+    for ligne in lignes_alertes(d["alertes_lecture"]):
+        print(f"  {ligne}")
+    if d["arret"]:
+        a = d["arret"]
+        print(nettoyer(f"  arrêt : signe d'alerte ({a['detail']}) sur {a['adresse']} à {a['quand']}"))
+    if "partage" in d:
+        _etat_partage(d["partage"])
+    if args.pages:
+        print("\nJournal des pages (n°, heure, statut, type, durées, enregistrements, liens neufs, décision) :")
+        for ligne in d["journal_pages"]:
+            print(
+                nettoyer(
+                    f"{ligne['rang_lecture']:>5} {ligne['lu_le']} {ligne['statut']} {ligne['type']:<10} "
+                    f"{ligne['duree_chargement_ms'] or 0:>7.0f} ms {ligne['duree_totale_ms'] or 0:>7.0f} ms "
+                    f"{ligne['enregistrements']:>3} enreg. {ligne['liens_neufs']:>3} liens {ligne['decision']:<11} "
+                    f"{ligne['adresse']}"
+                )
+            )
+    return OK
+
+
+def _etat_partage(partage: dict[str, Any]) -> None:
+    """Récolte partagée : chaque identité (son état, ses pages, ses visites) et la file commune."""
+    print(f"  identités : {len(partage['identites'])}")
+    for i in partage["identites"]:
+        ligne = (
+            f"    {i['nom']} · {i['etat']} · {i['lues']} lue(s), {i['echecs']} échec(s), {i['en_cours']} en cours · "
+            f"{i['visites']} visite(s)"
+        )
+        derniere = i["derniere_visite"]
+        if derniere:
+            ligne += f", dernière le {derniere['debut']} ({derniere['statut']}, {derniere['pages']} page(s))"
+        if i["proxy"]:
+            ligne += f" · proxy {i['proxy']}"
+        if i["travaille"]:
+            ligne += " · en visite en ce moment"
+        print(nettoyer(ligne))
+    print(f"  file : {partage['file']['a_faire']} à faire, {partage['file']['en_cours']} en cours")
+
+
+def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
+    recette, _ = _lire_recette(Path(args.recette))
+    defis = _defis_de_la_ligne(args, recette)
+    moteur = construire_moteur(args.moteur or recette.moteur, recette, reglages, defis=defis)
+    essai = essayer(
+        recette, moteur, args.adresse, type_page=args.type, tranche=_tranche(args.tranche),
+        ignorer_robots=args.ignorer_robots,
+    )  # fmt: skip
+    print(nettoyer(f"Page {essai.adresse_finale} · statut {essai.statut or '(aucun)'} · type {essai.type}"))
+    if essai.resultat is None:
+        raison = "aucune réponse" if essai.statut is None else f"statut {essai.statut} (hors 2xx)"
+        _err(f"Page non lue : {raison}.")
+        return ALERTE
+    resultat = essai.resultat
+    if not resultat.conforme:
+        _err(nettoyer(f"Page non conforme au type « {essai.type} » : {'; '.join(resultat.alertes)}"))
+        return ALERTE
+    print(f"Enregistrements ({len(resultat.enregistrements)}) :")
+    for e in resultat.enregistrements:
+        print(
+            nettoyer(
+                f"  {e.collection} {list(e.cle)}"
+                + (f" · relocalisés : {', '.join(e.relocalises)}" if e.relocalises else "")
+            )
+        )
+        for nom, valeur in e.donnees.items():
+            print(nettoyer(f"    {nom}: {valeur!r}"[:200]))
+    print(f"Liens à suivre ({len(resultat.liens)}) :")
+    for lien in resultat.liens[:20]:
+        print(nettoyer(f"  {lien.type:<10} {lien.adresse}"))
+    if len(resultat.liens) > 20:
+        print(f"  … et {len(resultat.liens) - 20} autres")
+    for alerte in resultat.alertes:
+        print(nettoyer(f"Alerte : {alerte}"))
+    return OK
+
+
+# ═══ Notation contre une vérité ════════════════════════════════════════════════════════════════
+
+
+def _cles_par_collection(recette: Recette) -> dict[str, list[str]]:
+    """Les champs qui font la clé de chaque collection de la recette."""
+    cles: dict[str, list[str]] = {}
+    for page in recette.pages.values():
+        for regle in page.enregistrements:
+            cles[regle.collection] = list(regle.cle)
+    return cles
+
+
+def _lire_verite(chemin: Path) -> list[dict[str, Any]]:
+    """Le JSON Lines de vérité : une ligne par enregistrement attendu, `collection` + les champs attendus."""
+    try:
+        lignes = chemin.read_text(encoding="utf-8").splitlines()
+    except OSError as erreur:
+        raise RefusParcours(f"vérité introuvable ou illisible : {chemin} ({erreur})") from erreur
+    verite: list[dict[str, Any]] = []
+    for rang, ligne in enumerate(lignes, 1):
+        if not ligne.strip():
+            continue
+        try:
+            donnees = json.loads(ligne)
+        except ValueError as erreur:
+            raise RefusParcours(f"vérité : ligne {rang} n'est pas du JSON ({erreur})") from erreur
+        if not isinstance(donnees, dict) or not isinstance(donnees.get("collection"), str):
+            raise RefusParcours(f"vérité : ligne {rang} : un objet avec une clé « collection » est attendu")
+        verite.append(donnees)
+    if not verite:
+        raise RefusParcours(f"vérité vide : {chemin}")
+    return verite
+
+
+def noter_recolte(
+    recoltes: dict[str, list[dict[str, Any]]], verite: list[dict[str, Any]], cles: dict[str, list[str]]
+) -> dict[str, dict[str, Any]]:
+    """Compare les enregistrements récoltés (par collection) à la vérité : combien d'enregistrements attendus sont
+    retrouvés (par leur clé), combien de leurs champs sont exacts, combien d'enregistrements sont en trop. Un champ
+    absent de la vérité n'est pas noté ; une valeur se compare telle quelle (type compris)."""
+    notes: dict[str, dict[str, Any]] = {}
+    for collection in sorted({v["collection"] for v in verite}):
+        cle = cles.get(collection)
+        if cle is None:
+            raise RefusParcours(f"vérité : la collection « {collection} » n'existe pas dans la recette")
+        attendus = [v for v in verite if v["collection"] == collection]
+        absents = sorted({c for v in attendus for c in cle if c not in v})
+        if absents:
+            raise RefusParcours(f"vérité : la clé « {', '.join(absents)} » manque à des lignes de « {collection} »")
+        trouves = {tuple(r.get(c) for c in cle): r for r in recoltes.get(collection, [])}
+        retrouves = champs_attendus = champs_exacts = 0
+        fautes: dict[str, int] = {}
+        for attendu in attendus:
+            recolte = trouves.get(tuple(attendu[c] for c in cle))
+            champs = [c for c in attendu if c != "collection"]
+            champs_attendus += len(champs)
+            if recolte is None:
+                continue
+            retrouves += 1
+            for champ in champs:
+                if recolte.get(champ) == attendu[champ]:
+                    champs_exacts += 1
+                else:
+                    fautes[champ] = fautes.get(champ, 0) + 1
+        cles_attendues = {tuple(a[c] for c in cle) for a in attendus}
+        notes[collection] = {
+            "attendus": len(attendus),
+            "retrouves": retrouves,
+            "en_trop": sum(1 for k in trouves if k not in cles_attendues),
+            "champs_attendus": champs_attendus,
+            "champs_exacts": champs_exacts,
+            "erreurs_par_champ": dict(sorted(fautes.items())),
+        }
+    return notes
+
+
+def _noter(args: argparse.Namespace, reglages: Reglages) -> int:
+    if not 0 < args.seuil <= 1:
+        raise RefusParcours("--seuil : un nombre entre 0 (exclu) et 1")
+    dossier, passe = _passe_de(args)
+    recette, _ = _recette_de_la_passe(passe)
+    verite = _lire_verite(Path(args.verite))
+    etat = Etat(dossier / "etat.sqlite3")
+    try:
+        recoltes = {nom: etat.enregistrements(nom) for nom in etat.collections()}
+    finally:
+        etat.fermer()
+    notes = noter_recolte(recoltes, verite, _cles_par_collection(recette))
+    attendus = sum(n["attendus"] for n in notes.values())
+    retrouves = sum(n["retrouves"] for n in notes.values())
+    champs_attendus = sum(n["champs_attendus"] for n in notes.values())
+    champs_exacts = sum(n["champs_exacts"] for n in notes.values())
+    completude = retrouves / attendus
+    exactitude = champs_exacts / champs_attendus if champs_attendus else None
+    print(f"Notation de {passe['recette']} (passe {passe['numero']}) contre {args.verite}")
+    print(f"  enregistrements {retrouves}/{attendus} ({_pourcent(completude)})")
+    for nom, n in notes.items():
+        print(
+            f"    {nom} {n['retrouves']}/{n['attendus']} · champs {n['champs_exacts']}/{n['champs_attendus']}"
+            + (f" · {n['en_trop']} en trop" if n["en_trop"] else "")
+            + (f" · erreurs {n['erreurs_par_champ']}" if n["erreurs_par_champ"] else "")
+        )
+    if exactitude is None:
+        print("  champs : rien à comparer, ce n'est pas un succès")
+    else:
+        print(f"  champs {champs_exacts}/{champs_attendus} ({_pourcent(exactitude)})")
+    mesures = {"enregistrements": completude, "champs": exactitude or 0.0}
+    sous = [nom for nom, valeur in mesures.items() if valeur < args.seuil]
+    if sous:
+        print(f"Sous le seuil de {args.seuil * 100:.0f} % : {', '.join(sous)}.")
+        return ALERTE
+    print(f"Seuil de {args.seuil * 100:.0f} % atteint sur les enregistrements et les champs.")
+    return OK
+
+
+# ═══ Ligne de commande ═════════════════════════════════════════════════════════════════════════
+
+EPILOGUE = """codes de sortie :
+  0  tout s'est bien passé (récolte terminée ou limitée, état affiché, page lue, notation réussie)
+  1  alerte ou arrêt : récolte arrêtée ou interrompue (l'état est gardé : `wisp recolte reprendre <nom>`),
+     page non lue, notation sous le seuil, erreur inattendue
+  2  erreur d'usage, refusée avant toute requête (option, recette, autorisation, robots.txt, verrou, récolte inconnue)
+"""
+
+
+def _formatter(prog: str) -> argparse.HelpFormatter:
+    return argparse.RawDescriptionHelpFormatter(prog, max_help_position=34, width=110)
+
+
+def _ajouter_sortie(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--sortie",
+        metavar="DOSSIER",
+        help="dossier de la récolte (défaut : outputs/recoltes/<nom> à la racine du dépôt)",
+    )
+
+
+def _ajouter_defis(parser: argparse.ArgumentParser, *, humain: bool = True) -> None:
+    groupe = parser.add_argument_group("défis (la recette fixe la valeur de départ ; le clic est vrai par défaut)")
+    groupe.add_argument(
+        "--defis", choices=("oui", "non"), help="oui : le moteur clique la case d'un défi ; non : jamais"
+    )
+    groupe.add_argument("--sans-defis", action="store_true", help="comme --defis non")
+    if humain:
+        groupe.add_argument(
+            "--humain",
+            action="store_true",
+            help="avec --defis non et une fenêtre visible : pause, une personne résout le défi, la récolte reprend",
+        )
+        groupe.add_argument(
+            "--attente-humain", type=float, metavar="S", help="durée maximale de la pause, en secondes (300 par défaut)"
+        )
+
+
+def _ajouter_rythme(parser: argparse.ArgumentParser) -> None:
+    groupe = parser.add_argument_group("rythme des identités (avec --identites seulement)")
+    groupe.add_argument("--pages-visite", type=int, metavar="N", help="pages par visite (défaut : l'ordonnanceur)")
+    groupe.add_argument("--ecart", type=float, metavar="MIN", help="écart entre deux visites, en minutes")
+    groupe.add_argument("--plage", metavar="A-B", help="plage horaire des visites, ex. 8-23 ; 0-24 : à toute heure")
+
+
+def construire_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="wisp",
+        formatter_class=_formatter,
+        description="Wisp : moteur d'acquisition de données furtif et adaptatif.",
+        epilog=EPILOGUE,
+    )
+    parser.add_argument("--version", action="version", version=f"wisp {__version__}")
+    groupes = parser.add_subparsers(dest="groupe", metavar="<groupe>", required=True)
+    recolte = groupes.add_parser(
+        "recolte",
+        formatter_class=_formatter,
+        help="récolter un site à partir d'une recette",
+        description="Récolter un site à partir d'une recette YAML (format : docs/recettes.md).",
+        epilog=EPILOGUE,
+    )
+    actions = recolte.add_subparsers(dest="action", metavar="<action>", required=True)
+
+    lancer = actions.add_parser(
+        "lancer",
+        formatter_class=_formatter,
+        help="lancer une récolte",
+        description="Lance une passe neuve. Les refus (recette, autorisation, robots.txt, verrou) viennent avant "
+        "toute requête (code 2).",
+        epilog=EPILOGUE,
+    )
+    lancer.add_argument("recette", metavar="RECETTE.yaml", help="la recette du site")
+    lancer.add_argument(
+        "--moteur", choices=MOTEURS, help="http (rapide), navigateur (Chrome) ou auto (monte d'un cran sur blocage)"
+    )
+    lancer.add_argument(
+        "--identite", metavar="NOM", help="une identité persistante : le même profil Chrome d'une passe à l'autre"
+    )
+    lancer.add_argument(
+        "--identites", metavar="a,b,c", help="plusieurs identités se partagent la récolte (moteur navigateur)"
+    )
+    _ajouter_defis(lancer)
+    _ajouter_rythme(lancer)
+    lancer.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues (échecs compris)")
+    lancer.add_argument(
+        "--tranche", action="append", default=[], metavar="NOM=VALEUR", help="valeur d'une variable de la recette"
+    )
+    lancer.add_argument("--sans", default="", metavar="TYPE,TYPE", help="types de page à ne pas suivre")
+    lancer.add_argument(
+        "--tout-refaire", action="store_true", help="repartir de zéro : efface les enregistrements connus"
+    )
+    lancer.add_argument(
+        "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (à réserver à ses propres sites)"
+    )
+    _ajouter_sortie(lancer)
+
+    reprendre = actions.add_parser(
+        "reprendre",
+        formatter_class=_formatter,
+        help="continuer la dernière passe (coupée, arrêtée ou limitée)",
+        description="Continue la dernière passe avec ses options de départ (moteur, identité, défis).",
+        epilog=EPILOGUE,
+    )
+    reprendre.add_argument("nom", help="le nom de la récolte (le `nom` de la recette)")
+    reprendre.add_argument(
+        "--maintenant", action="store_true", help="sans attendre la fin du délai qui suit une alerte"
+    )
+    reprendre.add_argument(
+        "--recette-modifiee", action="store_true", help="accepter une recette changée depuis le début de la passe"
+    )
+    reprendre.add_argument("--pages-max", type=int, metavar="N", help="lire N pages de plus, puis s'arrêter")
+    reprendre.add_argument(
+        "--identites", metavar="a,b,c", help="récolte partagée : d'autres identités (les bannies sont écartées)"
+    )
+    _ajouter_rythme(reprendre)
+    _ajouter_sortie(reprendre)
+
+    etat = actions.add_parser(
+        "etat",
+        formatter_class=_formatter,
+        help="décrire une récolte",
+        description="Décrit la dernière passe d'une récolte : pages, enregistrements, alertes, arrêt, escalade.",
+        epilog=EPILOGUE,
+    )
+    etat.add_argument("nom", help="le nom de la récolte")
+    etat.add_argument("--json", action="store_true", help="écrire l'état en JSON")
+    etat.add_argument("--pages", action="store_true", help="ajouter le journal des pages")
+    _ajouter_sortie(etat)
+
+    essai = actions.add_parser(
+        "essayer",
+        formatter_class=_formatter,
+        help="lire une page pour voir ce que la recette y trouve",
+        description="Lit UNE page et montre ses enregistrements et ses liens. N'écrit rien.",
+        epilog=EPILOGUE,
+    )
+    essai.add_argument("recette", metavar="RECETTE.yaml")
+    essai.add_argument("adresse", help="l'adresse de la page")
+    essai.add_argument("--moteur", choices=MOTEURS)
+    essai.add_argument(
+        "--type", metavar="TYPE", help="imposer le type de page (sinon : celui dont le motif correspond)"
+    )
+    essai.add_argument("--tranche", action="append", default=[], metavar="NOM=VALEUR")
+    essai.add_argument("--ignorer-robots", action="store_true")
+    _ajouter_defis(essai, humain=False)
+
+    noter = actions.add_parser(
+        "noter",
+        formatter_class=_formatter,
+        help="comparer une récolte à une vérité connue",
+        description="Compare les enregistrements d'une récolte à un fichier de vérité (JSON Lines, une ligne par "
+        'enregistrement attendu : {"collection": "annonces", "reference": "A-001", "prix": 245000}). Les '
+        "enregistrements se retrouvent par la clé de la recette ; les champs écrits dans la vérité sont comparés tels "
+        "quels.",
+        epilog=EPILOGUE,
+    )
+    noter.add_argument("nom", help="le nom de la récolte")
+    noter.add_argument("--verite", required=True, metavar="FICHIER.jsonl", help="le fichier de vérité")
+    noter.add_argument("--seuil", type=float, default=1.0, metavar="X", help="taux à atteindre, de 0 à 1 (défaut : 1)")
+    _ajouter_sortie(noter)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = construire_parser().parse_args(argv)
+    return executer(args, charger())
+
+
+if __name__ == "__main__":
+    sys.exit(main())
