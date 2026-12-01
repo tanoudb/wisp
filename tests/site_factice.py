@@ -187,6 +187,10 @@ pages:
             return 200, texte, {"Server": "cloudflare", "CF-RAY": "8a1b2c3d4e5f-CDG"}
         if nom == "defi":
             return 200, DEFI, {}
+        if nom == "hostile":  # un titre et des clés JSON porteurs de caractères de contrôle C1 et de direction
+            donnees = json.dumps([{"titre\x9b‮": "x" * 120, "autre": 1}])
+            hostile = f"<html><head><title>Titre\x9b‮</title></head><body><script>var data = {donnees};</script>"
+            return 200, hostile + "<p>Texte</p></body></html>", {}
         if nom == "refus":
             return 403, "<html><body><h1>Interdit</h1></body></html>", {}
         if nom == "limite":

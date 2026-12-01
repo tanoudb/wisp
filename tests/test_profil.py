@@ -239,6 +239,16 @@ def test_commande_json(site, capsys):
     assert sortie["requetes"] == 2 and sortie["robots"]["etat"] == "lu"
 
 
+def test_commande_json_n_ecrit_jamais_de_caractere_de_controle_brut(site, capsys):
+    """Un texte hostile (C1, direction) venu de la page arrive échappé : la sortie reste ASCII et du JSON valide."""
+    code = cli.main(["profiler", f"{site.racine}/profil/hostile", "--json"])
+    sortie = capsys.readouterr().out
+    assert code == 0 and sortie.isascii()
+    assert "\x9b" not in sortie and "‮" not in sortie
+    cles = next(b for b in json.loads(sortie)["json"]["blocs"] if b["bloc"] == "variable:data")["cles"]
+    assert cles == ["titre\x9b‮", "autre"]  # rien n'est perdu : le JSON redonne le texte exact
+
+
 def test_commande_texte_sur_un_refus_rend_zero(site, capsys):
     code = cli.main(["profiler", f"{site.racine}/profil/refus"])
     sortie = capsys.readouterr().out
