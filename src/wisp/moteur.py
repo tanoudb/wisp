@@ -260,6 +260,7 @@ class DriverWisp(Driver):
         # corps de celles du même hôte qui sont du JSON ; et l'`id` des requêtes qui ont fini.
         self._reponses_donnees: list[Any] = []
         self._donnees_finies: set[int] = set()
+        self._autres_donnees = 0  # réponses JSON d'appels de données d'un autre hôte, comptées sans être gardées
         self._signatures = extraction.Signatures(RACINE / "outputs" / "signatures_adaptatives.json")
         self._profil: ProfilNavigateur | None = None
         self._pw = None
@@ -727,8 +728,13 @@ class DriverWisp(Driver):
             route.abort("blockedbyclient")
 
     def _noter_reponse(self, reponse) -> None:
-        if reponse.request.resource_type in ("fetch", "xhr") and len(self._reponses_donnees) < RELEVE_MAX:
-            self._reponses_donnees.append(reponse)  # le corps se lit plus tard, hors du gestionnaire (`releve_json`)
+        if reponse.request.resource_type in ("fetch", "xhr"):
+            if not self._meme_hote(reponse.url):
+                # un autre hôte (mesure, publicité) : seulement compté, il ne prend aucune des places de la liste
+                if "json" in str(reponse.headers.get("content-type", "")).lower():
+                    self._autres_donnees += 1
+            elif len(self._reponses_donnees) < RELEVE_MAX:
+                self._reponses_donnees.append(reponse)  # le corps se lit plus tard, hors du gestionnaire
         if reponse.request.is_navigation_request() and reponse.frame == self._page.main_frame:
             self._reponse = reponse
             self._pages_visite += 1
@@ -789,7 +795,7 @@ class DriverWisp(Driver):
         reponses, self._reponses_donnees = self._reponses_donnees, []
         finies, self._donnees_finies = self._donnees_finies, set()
         decrites: list[ReponseJson] = []
-        autres = 0
+        autres, self._autres_donnees = self._autres_donnees, 0
         for r in reponses:
             entetes = {str(k).lower(): str(v) for k, v in r.headers.items()}
             genre = entetes.get("content-type", "")
@@ -928,6 +934,7 @@ class DriverWisp(Driver):
         self._refus_ressources = []  # ceux de la page d'avant ont déjà été lus (ou n'ont plus de sens)
         self._refus_finis = set()
         self._reponses_donnees, self._donnees_finies = [], set()  # ceux de la page d'avant, idem
+        self._autres_donnees = 0
         debut = time.perf_counter()
         # Mode rapide : DOM prêt suffit (on n'attend pas les ressources, déjà coupées).
         attente = "domcontentloaded" if self._bloquer_ressources else "load"
