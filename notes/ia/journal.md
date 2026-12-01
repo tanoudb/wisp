@@ -79,3 +79,16 @@ type: note
 - Le clic du moteur `navigateur` était déjà vrai ; le moteur `auto` clique désormais lui aussi par défaut (écart assumé avec la règle précédente « `auto` ne clique jamais », sur décision d'Ethan).
 
 **Reste / non vérifié.** Aucun vrai Chrome devant un vrai défi (clic et pause testés avec de faux moteurs). La récolte partagée entre identités n'est pas essayée de bout en bout (Chrome) : seuls ses refus d'usage sont testés. Les défis servis à une ressource (photo, appel de données) ne passent pas par la pause. `reprendre` ne change pas le réglage des défis (il garde celui de la passe) : après un arrêt « défi non résolu », la commande de reprise conseillée rejoue le même réglage et s'arrête de nouveau ; ajouter `--defis`/`--humain`/`--attente-humain` à `reprendre` demande de réécrire le réglage gardé dans l'état de la passe (non fait). La pause sur un vrai Chrome n'est pas vérifiée : elle suppose que `etat_page()` reflète la navigation qui suit le défi (non lu). La clé `attendre` d'un type de page n'est pas branchée. Le cran atteint de `auto` n'est toujours pas rejoué à la reprise (la reprise repart de `rapide`). Les tests du parcours restés côté laboratoire sont à rapatrier avec le faux site.
+
+## 2026-12-01 — Report de trois correctifs de furtivité et de rythme (branche `port-d113`)
+
+**Fait.** Correctif venu du laboratoire de mesure (rebrowser-bot-detector 0 rouge, deviceandbrowserinfo `isBot: false`, Arena 90 sur 90 aux niveaux 02 à 07), reporté à la main :
+(1) **Trois signaux de rebrowser** : `navigator.webdriver` rend `false` avec un getter natif présent (`furtivite/headless.js`) ; `natif()` enveloppe méthodes et accesseurs dans une méthode concise (sans `.prototype`) mais garde les constructeurs constructibles (paramètre `constructeur: true` sur `Worker`, `SharedWorker`, `PerformanceObserver`, `RTCPeerConnection`, `Intl.DateTimeFormat`, `Intl.NumberFormat`) ; `iframes.js` n'est plus injecté (fichier devenu mort, non supprimé) ; le stockage tiers partitionné s'applique aussi à l'identité réécrite (`moteur.py`, `configuration()` le déclare toujours).
+(2) **Durée des pages de défi dispersée** : `defis/duree.py` (nouveau), crochet `avant_envoi` de `turnstile.py` et `recaptcha.py`, `moteur.py` (`_noter_navigation`, `_patienter_sur_defi`, `_debuts_pages` remis à zéro par `_nouvelle_visite`, clé `duree_pages_defi` de `configuration()`).
+(3) **Tests** : `tests/test_furtivite_rebrowser.py`, `tests/test_duree_defis.py`, `tests/test_stockage_tiers_partitionne.py` adapté.
+
+**Fusion de `moteur.py`.** Changements ajoutés à la main autour de l'existant (jeton du relais de proxy, débit adaptatif et `Retry-After`, option `resoudre_defis` gardant l'appel à `_resoudre_defis`) : rien n'a été écrasé.
+
+**Tests.** 786 verts (760 + 26), ruff propre.
+
+**Reste / non vérifié.** Aucune mesure rejouée contre rebrowser ni l'Arena dans ce dépôt. `iframes.js` reste dans l'arbre sans être chargé (à supprimer si Ethan est d'accord).
