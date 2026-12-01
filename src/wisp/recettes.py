@@ -354,7 +354,7 @@ class Recette(_Modele):
     recette: Literal[1]
     nom: str
     autorisation: str | None = None
-    moteur: Literal["http", "navigateur"] = "http"
+    moteur: Literal["http", "navigateur", "auto"] = "http"  # `auto` : escalade (escalade.py)
     hotes: list[str]
     depart: list[Depart]
     variables: dict[str, str] = {}

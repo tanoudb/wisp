@@ -41,10 +41,11 @@ CHARGE_DE_LUI_MEME = (
 )
 
 
-def options_navigateur(recette: Recette, identite: str | None = None) -> dict[str, Any]:
+def options_navigateur(recette: Recette, identite: str | None = None, *, resoudre_defis: bool = True) -> dict[str, Any]:
     """Les options du moteur : identité native, comportement humain gardé, TLS et défis selon que le site est local.
     `identite` : le nom d'une identité persistante (palier 2, § 5.6) : le même profil Chrome, donc le même visiteur,
-    d'une passe à l'autre."""
+    d'une passe à l'autre. `resoudre_defis` : faux pour le moteur `auto` (`escalade.py`), qui ne clique jamais sur un
+    défi ; vrai (inchangé) pour le moteur `navigateur`."""
     local = all(_est_local(h) for h in recette.hotes)
     options = {
         "headless": False,
@@ -52,7 +53,7 @@ def options_navigateur(recette: Recette, identite: str | None = None) -> dict[st
         "identite_native": True,
         "interaction_post_page": True,
         "verifier_tls": not local,  # un site qui n'est pas à nous : le certificat est vérifié
-        "resoudre_defis": True,
+        "resoudre_defis": resoudre_defis,
     }
     if identite is not None:
         options["identite"] = identite
@@ -75,10 +76,18 @@ class MoteurNavigateur(MoteurDriver):
 
     @classmethod
     def depuis(
-        cls, recette: Recette, reglages: Reglages, *, empecher_veille: bool = True, identite: str | None = None
+        cls,
+        recette: Recette,
+        reglages: Reglages,
+        *,
+        empecher_veille: bool = True,
+        identite: str | None = None,
+        resoudre_defis: bool = True,
     ) -> MoteurNavigateur:
         """Construit le moteur (aucun navigateur lancé) avec le périmètre du labo (`WISP_HOTES_AUTORISES`)."""
-        pilote = DriverWisp(reglages.hotes_autorises, options_navigateur(recette, identite))
+        pilote = DriverWisp(
+            reglages.hotes_autorises, options_navigateur(recette, identite, resoudre_defis=resoudre_defis)
+        )
         return cls(pilote, tuple(recette.hotes), empecher_veille=empecher_veille)
 
     def ouvrir(self) -> None:

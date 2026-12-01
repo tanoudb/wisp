@@ -1,0 +1,230 @@
+"""Escalade automatique : le moteur `auto` enchaîne les crans `rapide` (HTTP) → `navigateur` → `navigateur-identite`.
+
+Chaque page est lue au cran atteint, jugée par `blocage.juger`, et le cran monte d'un cran quand le verdict est
+`bloque`, `defi` ou `vide` (jamais sur `limite` : un moteur plus lourd ne change pas le débit que le site tolère,
+c'est `rythme.DebitHote` qui répond). La page refusée est alors relue, à la même adresse, au cran suivant. Le cran
+atteint est gardé pour les pages suivantes de la passe (monter coûte un navigateur ; redescendre rejouerait le refus
+à chaque page).
+
+Ce que ce moteur ne fait jamais : cliquer sur un défi ou le résoudre. Les crans navigateur sont construits sans
+`resoudre_defis` ; un `defi` (ou un `bloque`) au dernier cran n'est pas escaladé : `parcours.py` l'arrête proprement
+avec une alerte. Si la recette déclare une `porte_entree` (un défi qui se valide seul, attendu sans action), un `defi`
+rendu par un cran navigateur n'est pas escaladé non plus : c'est la porte qui l'attend.
+
+Le compte rendu (`bilan_escalade`, écrit dans `resume.json` sous `escalade`) nomme le cran atteint, les montées
+(adresse, cran quitté et gagné, verdict, motif, fournisseur) et le nombre de pages lues à chaque cran. Provenance du
+mécanisme : `PROVENANCE.md`.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Sequence
+from typing import Any
+from urllib.parse import urlsplit
+
+from .blocage import Verdict, juger
+from .navigateur import MoteurNavigateur
+from .parcours import Moteur, RefusParcours, Reponse, type_de_page
+from .rapide import MoteurRapide
+from .recettes import Recette, _est_local
+from .reglages import Reglages
+from .rythme import DebitHote, Penalite
+
+CRAN_RAPIDE = "rapide"
+CRAN_NAVIGATEUR = "navigateur"
+CRAN_IDENTITE = "navigateur-identite"
+
+Usine = tuple[str, Callable[[], Moteur]]
+
+
+class MoteurAuto:
+    """Un `Moteur` du parcours fait de plusieurs crans, du plus léger au plus lourd (voir le module)."""
+
+    nom = "auto"
+    reessaie_les_limites = False  # c'est le parcours qui possède la reprise sur 429 (voir `Parcours._lire_une`)
+
+    def __init__(
+        self,
+        crans: Sequence[Usine],
+        *,
+        attendu_de: Callable[[str], list[str] | None] | None = None,
+        porte_declaree: bool = False,
+    ) -> None:
+        if not crans:
+            raise ValueError("au moins un cran")
+        self._usines = list(crans)
+        self._noms = [nom for nom, _ in self._usines]
+        self._attendu_de = attendu_de or (lambda adresse: None)
+        self._porte_declaree = porte_declaree
+        self._ouverts: dict[str, Moteur] = {}
+        self._niveau = 0
+        self._legere: bool | None = None
+        self._montees: list[dict[str, Any]] = []
+        self._a_noter: list[dict[str, Any]] = []
+        self._pages = {nom: 0 for nom in self._noms}
+        self._debit: DebitHote | None = None
+        self._dormir: Callable[[float], None] = time.sleep
+        self.dernier_verdict: Verdict | None = None
+        self.derniere_reponse: Reponse | None = None
+        self.derniere_penalite: Penalite | None = None
+
+    # ── Interface `Moteur` ──────────────────────────────────────────────
+    def ouvrir(self) -> None:
+        self._actif()
+
+    def fermer(self) -> None:
+        ouverts, self._ouverts = list(self._ouverts.values()), {}
+        erreur: BaseException | None = None
+        for cran in ouverts:
+            try:
+                cran.fermer()
+            except Exception as e:  # noqa: BLE001 — on ferme tous les crans, la première erreur est relevée
+                erreur = erreur or e
+        if erreur is not None:
+            raise erreur
+
+    def lire(self, adresse: str) -> Reponse:
+        morceaux = urlsplit(adresse)
+        hote = (morceaux.hostname or "").lower()
+        robots = morceaux.path == "/robots.txt"  # robots.txt vide ou texte n'est pas un blocage silencieux
+        try:
+            attendu = None if robots else self._attendu_de(adresse)
+        except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
+            attendu = None
+        while True:
+            cran = self._actif()
+            if self._debit is not None:
+                self._debit.attendre(hote, self._dormir)  # même état de débit pour tous les crans
+            reponse = cran.lire(adresse)
+            verdict = juger(reponse.statut, reponse.entetes, reponse.html, attendu=attendu, integrite=not robots)
+            if self._debit is not None:
+                self.derniere_penalite = self._debit.noter(
+                    hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
+                )
+            if self._doit_monter(verdict):
+                self._monter(adresse, reponse, verdict)
+                continue
+            self.dernier_verdict, self.derniere_reponse = verdict, reponse
+            if not robots:
+                self._pages[self._noms[self._niveau]] += 1
+            return reponse
+
+    def relire(self) -> Reponse | None:
+        cran = self._ouverts.get(self._noms[self._niveau])
+        return None if cran is None else cran.relire()
+
+    def regler_lecture(self, legere: bool) -> None:
+        self._legere = legere
+        for cran in self._ouverts.values():
+            regler = getattr(cran, "regler_lecture", None)
+            if regler is not None:
+                regler(legere)
+
+    def refus_ressources(self) -> list[tuple]:
+        cran = self._ouverts.get(self._noms[self._niveau])
+        relever = getattr(cran, "refus_ressources", None)
+        return list(relever()) if relever is not None else []
+
+    @property
+    def identite(self):
+        """L'identité persistante du cran actif (seul le cran `navigateur-identite` en a une), ou None."""
+        return getattr(self._ouverts.get(self._noms[self._niveau]), "identite", None)
+
+    def description(self) -> dict[str, Any]:
+        actif = self._ouverts.get(self._noms[self._niveau])
+        description: dict[str, Any] = {"nom": self.nom, "crans": list(self._noms), "niveau": self._noms[self._niveau]}
+        if actif is not None:
+            description["cran_actif"] = actif.description()
+        return description
+
+    # ── Débit partagé ───────────────────────────────────────────────────
+    def brancher_debit(self, debit: DebitHote, dormir: Callable[[float], None]) -> None:
+        """Le parcours donne son état de débit : chaque requête, montées comprises, l'attend et le met à jour."""
+        self._debit, self._dormir = debit, dormir
+
+    @property
+    def note_son_debit(self) -> bool:
+        return self._debit is not None
+
+    # ── Escalade ────────────────────────────────────────────────────────
+    @property
+    def au_dernier_cran(self) -> bool:
+        return self._niveau == len(self._noms) - 1
+
+    def creer(self, nom: str) -> Moteur:
+        """Une instance neuve du cran `nom` (aucun navigateur lancé tant qu'on ne l'ouvre pas)."""
+        return dict(self._usines)[nom]()
+
+    def _actif(self) -> Moteur:
+        nom = self._noms[self._niveau]
+        if nom not in self._ouverts:
+            cran = self.creer(nom)
+            cran.ouvrir()
+            self._ouverts[nom] = cran
+            regler = getattr(cran, "regler_lecture", None)
+            if self._legere is not None and regler is not None:
+                regler(self._legere)
+        return self._ouverts[nom]
+
+    def _doit_monter(self, verdict: Verdict) -> bool:
+        if not verdict.escalade or self.au_dernier_cran:
+            return False
+        # La porte d'entrée attend sans action un défi qui se valide seul : sur un cran navigateur, le laisser faire.
+        return not (self._porte_declaree and verdict.etat == "defi" and self._niveau >= 1)
+
+    def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict) -> None:
+        quitte = self._noms[self._niveau]
+        self._niveau += 1
+        montee = {
+            "adresse": adresse,
+            "de": quitte,
+            "vers": self._noms[self._niveau],
+            "statut": reponse.statut,
+            "verdict": verdict.etat,
+            "motif": verdict.motif,
+            "fournisseur": verdict.fournisseur,
+        }
+        self._montees.append(montee)
+        self._a_noter.append(montee)
+        ancien = self._ouverts.pop(quitte, None)  # le cran quitté n'est plus utile : un navigateur de moins ouvert
+        if ancien is not None:
+            ancien.fermer()
+
+    def montees_a_noter(self) -> list[dict[str, Any]]:
+        """Les montées faites depuis le dernier appel (le parcours les écrit dans l'état de la passe)."""
+        notees, self._a_noter = self._a_noter, []
+        return notees
+
+    def bilan_escalade(self) -> dict[str, Any]:
+        verdict = self.dernier_verdict
+        return {
+            "crans": list(self._noms),
+            "niveau_atteint": self._noms[self._niveau],
+            "montees": list(self._montees),
+            "pages_par_niveau": dict(self._pages),
+            "dernier_verdict": None if verdict is None else {"etat": verdict.etat, "motif": verdict.motif},
+        }
+
+
+def moteur_auto_de(recette: Recette, reglages: Reglages, identite: str | None = None) -> MoteurAuto:
+    """Le moteur `auto` d'une recette : `rapide`, `navigateur`, puis `navigateur-identite` si une identité est donnée.
+    Aucun cran ne résout de défi."""
+    local = all(_est_local(h) for h in recette.hotes)
+
+    def attendu(adresse: str) -> list[str] | None:
+        try:
+            requis = recette.pages[type_de_page(recette, adresse)].requis
+        except RefusParcours:
+            return None
+        return [requis] if requis else None
+
+    crans: list[Usine] = [
+        (CRAN_RAPIDE, lambda: MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)),
+        (CRAN_NAVIGATEUR, lambda: MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False)),
+    ]
+    if identite is not None:
+        crans.append(
+            (CRAN_IDENTITE, lambda: MoteurNavigateur.depuis(recette, reglages, identite=identite, resoudre_defis=False))
+        )
+    return MoteurAuto(crans, attendu_de=attendu, porte_declaree=recette.porte_entree is not None)

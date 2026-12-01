@@ -1,0 +1,295 @@
+"""Escalade automatique (moteur `auto`) : rapide → navigateur → navigateur avec identité, avec de faux moteurs.
+
+Aucun réseau, aucun navigateur. Le contrat : monter d'un cran sur `bloque`, `defi` ou `vide` (jamais sur `limite`),
+rester au cran atteint, nommer niveau et motif au compte rendu, ne jamais cliquer, s'arrêter proprement sur un défi au
+dernier cran.
+"""
+
+from __future__ import annotations
+
+import random
+from types import SimpleNamespace
+
+import pytest
+
+from wisp.escalade import MoteurAuto, moteur_auto_de
+from wisp.navigateur import MoteurNavigateur, options_navigateur
+from wisp.parcours import Options, Parcours, Reponse
+from wisp.recettes import RecetteInvalide, lire_texte
+from wisp.reglages import Reglages
+from wisp.rythme import DebitHote
+
+TEXTE = """
+recette: 1
+nom: essai
+moteur: auto
+autorisation: accord écrit de Exemple SA le 01/01/2026
+hotes: [exemple.test]
+depart: [{url: 'http://exemple.test/a', type: p}]
+{porte}
+pages: {p: {url: '^/a$', requis: '.annonce'}}
+"""
+BONNE = '<html><body><ul><li class="annonce">T2 Lyon</li></ul><p>Une annonce ordinaire.</p></body></html>'
+DEFI_CLOUDFLARE = (
+    '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
+    'action="/a?__cf_chl_f_tk=zz"></form></body></html>'
+)
+COQUILLE = '<html><head><script src="/app.js"></script></head><body><div id="root"></div></body></html>'
+
+
+def recette(porte=""):
+    return lire_texte(TEXTE.replace("{porte}", porte))
+
+
+class Cran:
+    """Un faux moteur : rend ce que `reponses` (une liste, puis la dernière en boucle) lui fait rendre."""
+
+    def __init__(self, nom, reponses, identite=None):
+        self.nom, self.reponses, self.lectures = nom, list(reponses), []
+        self.ouvert = self.ferme = False
+        self.identite = identite
+        self.legere = None
+        self.refus = []
+
+    def ouvrir(self):
+        self.ouvert = True
+
+    def fermer(self):
+        self.ferme = True
+
+    def regler_lecture(self, legere):
+        self.legere = legere
+
+    def refus_ressources(self):
+        return list(self.refus)
+
+    def relire(self):
+        return Reponse(200, "http://exemple.test/a", "<html></html>", 0.0) if self.nom != "rapide" else None
+
+    def description(self):
+        return {"nom": self.nom}
+
+    def lire(self, adresse):
+        self.lectures.append(adresse)
+        statut, html, *reste = self.reponses.pop(0) if len(self.reponses) > 1 else self.reponses[0]
+        entetes = reste[0] if reste else {}
+        return Reponse(statut, adresse, html, 5.0, None, entetes)
+
+
+def auto(*crans, porte=False, attendu=True):
+    usines = [(c.nom, (lambda c=c: c)) for c in crans]
+    return MoteurAuto(
+        usines, attendu_de=(lambda a: [".annonce"]) if attendu else (lambda a: None), porte_declaree=porte
+    )
+
+
+def lire(moteur, *adresses):
+    moteur.ouvrir()
+    return [moteur.lire(a) for a in adresses]
+
+
+def test_une_page_normale_reste_au_premier_cran_et_n_ouvre_rien_d_autre():
+    rapide, nav = Cran("rapide", [(200, BONNE)]), Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    lire(moteur, "http://exemple.test/a", "http://exemple.test/b")
+    assert rapide.lectures and not nav.lectures and not nav.ouvert
+    bilan = moteur.bilan_escalade()
+    assert bilan["niveau_atteint"] == "rapide" and bilan["montees"] == []
+
+
+@pytest.mark.parametrize(
+    ("statut", "html", "verdict", "fournisseur"),
+    [
+        (403, DEFI_CLOUDFLARE, "defi", "cloudflare"),
+        (403, "<html><body>Forbidden</body></html>", "bloque", None),
+        (200, COQUILLE, "vide", None),
+        (200, "<html><body><p>Une page remplie de texte mais sans le contenu attendu.</p></body></html>", "vide", None),
+    ],
+)  # fmt: skip
+def test_on_monte_d_un_cran_sur_bloque_defi_ou_vide_et_le_compte_rendu_le_dit(statut, html, verdict, fournisseur):
+    rapide, nav = Cran("rapide", [(statut, html)]), Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.html == BONNE and nav.ouvert and nav.lectures == ["http://exemple.test/a"]
+    bilan = moteur.bilan_escalade()
+    assert bilan["niveau_atteint"] == "navigateur"
+    montee = bilan["montees"][0]
+    assert montee["de"] == "rapide" and montee["vers"] == "navigateur" and montee["verdict"] == verdict
+    assert montee["adresse"] == "http://exemple.test/a" and montee["motif"] and montee["fournisseur"] == fournisseur
+
+
+def test_une_limite_ne_fait_pas_monter():
+    rapide, nav = (
+        Cran("rapide", [(429, "<html><body>Slow down</body></html>", {"retry-after": "5"})]),
+        Cran("navigateur", [(200, BONNE)]),
+    )
+    moteur = auto(rapide, nav)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.statut == 429 and not nav.ouvert and moteur.bilan_escalade()["montees"] == []  # fmt: skip
+
+
+def test_le_cran_atteint_est_gardé_pour_les_pages_suivantes():
+    rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    lire(moteur, "http://exemple.test/a", "http://exemple.test/b", "http://exemple.test/c")
+    assert len(rapide.lectures) == 1 and len(nav.lectures) == 3
+    bilan = moteur.bilan_escalade()
+    assert bilan["pages_par_niveau"] == {"rapide": 0, "navigateur": 3} and len(bilan["montees"]) == 1
+
+
+def test_trois_crans_et_le_cran_quitte_est_ferme():
+    rapide = Cran("rapide", [(403, DEFI_CLOUDFLARE)])
+    nav = Cran("navigateur", [(403, "<html><body>Forbidden</body></html>")])
+    ident = Cran("navigateur-identite", [(200, BONNE)], identite=SimpleNamespace())
+    moteur = auto(rapide, nav, ident)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.html == BONNE and moteur.bilan_escalade()["niveau_atteint"] == "navigateur-identite"
+    assert [m["vers"] for m in moteur.bilan_escalade()["montees"]] == ["navigateur", "navigateur-identite"]
+    assert rapide.ferme and nav.ferme and not ident.ferme
+    moteur.fermer()
+    assert ident.ferme
+
+
+def test_un_defi_au_dernier_cran_n_est_pas_escalade_et_se_signale():
+    rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(403, DEFI_CLOUDFLARE)])
+    moteur = auto(rapide, nav)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.statut == 403 and moteur.au_dernier_cran is True
+    assert moteur.dernier_verdict.etat == "defi" and moteur.dernier_verdict.fournisseur == "cloudflare"
+    assert len(nav.lectures) == 1  # aucune seconde tentative, aucun clic
+
+
+def test_avec_une_porte_d_entree_declaree_un_defi_au_cran_navigateur_n_est_pas_escalade():
+    rapide = Cran("rapide", [(403, DEFI_CLOUDFLARE)])
+    nav = Cran("navigateur", [(200, DEFI_CLOUDFLARE)])
+    ident = Cran("navigateur-identite", [(200, BONNE)])
+    moteur = auto(rapide, nav, ident, porte=True)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.html == DEFI_CLOUDFLARE and not ident.ouvert  # la porte attend, sans action, sur ce cran
+    assert moteur.bilan_escalade()["niveau_atteint"] == "navigateur"
+
+
+def test_robots_txt_vide_ne_fait_pas_monter():
+    rapide, nav = Cran("rapide", [(200, "", {"content-type": "text/plain"})]), Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    [reponse] = lire(moteur, "http://exemple.test/robots.txt")
+    assert reponse.html == "" and not nav.ouvert
+
+
+def test_les_methodes_facultatives_vont_au_cran_actif():
+    rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
+    nav.identite = SimpleNamespace(nom="a")
+    moteur = auto(rapide, nav)
+    moteur.ouvrir()
+    assert moteur.identite is None and moteur.relire() is None  # cran rapide : pas d'identité, pas de JavaScript
+    moteur.regler_lecture(True)
+    moteur.lire("http://exemple.test/a")
+    assert moteur.identite is nav.identite and moteur.relire() is not None
+    assert nav.legere is True  # le réglage fait avant la montée a suivi le moteur
+    nav.refus = [("http://exemple.test/p.jpg", 403)]
+    assert moteur.refus_ressources() == nav.refus
+    assert moteur.description()["nom"] == "auto" and moteur.description()["crans"] == ["rapide", "navigateur"]
+
+
+def test_une_montee_passe_par_le_meme_etat_de_debit_et_attend_ce_qu_il_impose():
+    horloge = SimpleNamespace(t=1000.0, pauses=[])
+    debit = DebitHote(horloge=lambda: horloge.t, alea=random.Random(1))
+
+    def dormir(s):
+        horloge.pauses.append(s)
+        horloge.t += s
+
+    rapide = Cran("rapide", [(403, DEFI_CLOUDFLARE)])
+    nav = Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    moteur.brancher_debit(debit, dormir)
+    debit.noter("exemple.test", 429, {"retry-after": "20"}, 0.1)  # un blocage récent sur cet hôte
+    moteur.ouvrir()
+    moteur.lire("http://exemple.test/a")
+    assert sum(horloge.pauses) >= 20  # la première requête a attendu l'échéance
+    etat = debit.etat("exemple.test")
+    assert moteur.note_son_debit is True and etat.blocages_total == 1 and etat.latence_s is not None
+
+
+# --- Dans un parcours ---------------------------------------------------------------------------
+
+
+def parcours(tmp_path, moteur, **kwargs):
+    r = recette(kwargs.pop("porte", ""))
+    return Parcours(
+        r, TEXTE, "essai.yaml", moteur, tmp_path / "recolte", Options(ignorer_robots=True),
+        ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
+    )  # fmt: skip
+
+
+def test_parcours_une_recolte_monte_seule_et_le_resume_nomme_le_niveau_et_le_motif(tmp_path):
+    rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
+    bilan = parcours(tmp_path, auto(rapide, nav)).lancer()
+    assert bilan.code == 0 and bilan.resume["pages"]["faites"] == 1
+    esc = bilan.resume["escalade"]
+    assert esc["niveau_atteint"] == "navigateur" and esc["montees"][0]["verdict"] == "defi"
+    assert esc["montees"][0]["fournisseur"] == "cloudflare" and esc["pages_par_niveau"]["navigateur"] == 1
+    assert bilan.resume["moteur"]["nom"] == "auto"
+
+
+def test_parcours_un_defi_au_dernier_cran_arrete_proprement_avec_une_alerte(tmp_path):
+    rapide, nav = Cran("rapide", [(200, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, DEFI_CLOUDFLARE)])
+    bilan = parcours(tmp_path, auto(rapide, nav)).lancer()
+    assert bilan.code == 3 and bilan.arret["signe"] == "defi"
+    assert "cloudflare" in bilan.arret["detail"]
+    assert len(rapide.lectures) == 1 and len(nav.lectures) == 1  # rien après l'alerte, aucun nouvel essai
+
+
+def test_parcours_un_blocage_au_dernier_cran_arrete_aussi(tmp_path):
+    sucuri = "<html><head><title>Sucuri WebSite Firewall</title></head><body><p>Blocked</p></body></html>"
+    rapide, nav = Cran("rapide", [(200, sucuri)]), Cran("navigateur", [(200, sucuri)])
+    bilan = parcours(tmp_path, auto(rapide, nav)).lancer()
+    assert bilan.code == 3 and bilan.arret["signe"] == "blocage" and "sucuri" in bilan.arret["detail"]
+
+
+def test_parcours_les_montees_sont_notees_dans_l_etat(tmp_path):
+    rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
+    p = parcours(tmp_path, auto(rapide, nav))
+    bilan = p.lancer()
+    from wisp.etat import Etat
+
+    etat = Etat(tmp_path / "recolte" / "etat.sqlite3")
+    try:
+        genres = [e["genre"] for e in etat.evenements(bilan.passe)]
+    finally:
+        etat.fermer()
+    assert "escalade" in genres
+
+
+def test_parcours_un_moteur_sans_escalade_n_a_pas_de_cle_escalade(tmp_path):
+    bilan = parcours(tmp_path, Cran("rapide", [(200, BONNE)])).lancer()
+    assert "escalade" not in bilan.resume and bilan.code == 0
+
+
+# --- Recette, options, jamais de clic -------------------------------------------------------------
+
+
+def test_les_valeurs_de_moteur_de_la_recette():
+    for valeur in ("http", "navigateur", "auto"):
+        assert lire_texte(TEXTE.replace("{porte}", "").replace("moteur: auto", f"moteur: {valeur}")).moteur == valeur
+    with pytest.raises(RecetteInvalide):
+        lire_texte(TEXTE.replace("{porte}", "").replace("moteur: auto", "moteur: magique"))
+
+
+def test_options_navigateur_ne_change_pas_pour_la_valeur_existante_et_auto_ne_clique_jamais():
+    r = recette()
+    assert options_navigateur(r)["resoudre_defis"] is True  # la valeur `navigateur` garde son comportement
+    assert options_navigateur(r, resoudre_defis=False)["resoudre_defis"] is False
+
+
+def test_les_crans_navigateur_de_auto_ne_resolvent_aucun_defi():
+    moteur = moteur_auto_de(recette(), Reglages(hotes_autorises=("*",)), identite="ident-a")
+    assert moteur.description()["crans"] == ["rapide", "navigateur", "navigateur-identite"]
+    for nom in ("navigateur", "navigateur-identite"):
+        cran = moteur.creer(nom)
+        assert isinstance(cran, MoteurNavigateur)
+        assert cran.driver.options["resoudre_defis"] is False
+    assert moteur.creer("navigateur-identite").driver.options["identite"] == "ident-a"
+    assert "identite" not in moteur.creer("navigateur").driver.options
+    sans_identite = moteur_auto_de(recette(), Reglages(hotes_autorises=("*",)))
+    assert sans_identite.description()["crans"] == ["rapide", "navigateur"]
