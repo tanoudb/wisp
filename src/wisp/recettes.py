@@ -33,6 +33,7 @@ from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
 from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, valider_bloc
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
+from .sitemap import FICHIERS_MAX
 
 # ═══ Lecture et contrôle d'une recette ═════════════════════════════════════════════════════════
 
@@ -74,7 +75,7 @@ def _motif_valide(motif: str, nature: str) -> str:
         raise ValueError(f"motif {nature} invalide « {motif} » ({erreur})") from erreur
     if _RE_IMBRIQUE.search(motif):
         raise ValueError(f"motif {nature} à quantificateurs imbriqués « {motif} » (risque de blocage) : à réécrire")
-    if nature != "d'adresse de page" and compile_.groups < 1:
+    if nature not in ("d'adresse de page", "de filtre d'adresses") and compile_.groups < 1:
         raise ValueError(f"motif {nature} sans groupe « {motif} » : le groupe 1 donne la valeur gardée")
     return motif
 
@@ -393,9 +394,49 @@ class TypePage(_Modele):
         return self
 
 
+SITEMAP_ROBOTS = "robots"  # `sitemap: robots` : les lignes `Sitemap:` du robots.txt du site
+
+
 class Depart(_Modele):
-    url: str
+    """Un départ : une adresse (`url`) ou un sitemap (`sitemap`). Un sitemap donne d'un coup les adresses d'un site avec
+    leur date de modification (`sitemap.py`) : chacune garde le `type` du départ, si son chemin et ses paramètres
+    correspondent à `filtre`. `sitemap: robots` : les lignes `Sitemap:` du robots.txt de `site` (l'origine du site,
+    obligatoire alors). `depuis_lastmod` : à une passe suivante, une adresse dont le `lastmod` n'a pas changé n'est pas
+    relue. `fichiers_max` : le plafond de fichiers de sitemap lus pour ce départ."""
+
+    url: str | None = None
+    sitemap: str | None = None
     type: str
+    filtre: str | None = None
+    depuis_lastmod: bool = False
+    site: str | None = None
+    fichiers_max: int = FICHIERS_MAX
+
+    @field_validator("filtre")
+    @classmethod
+    def filtre_lisible(cls, valeur: str | None) -> str | None:
+        return None if valeur is None else _motif_valide(valeur, "de filtre d'adresses")
+
+    @field_validator("fichiers_max")
+    @classmethod
+    def fichiers_positifs(cls, valeur: int) -> int:
+        if not 1 <= valeur <= 1000:
+            raise ValueError("fichiers_max : entre 1 et 1000")
+        return valeur
+
+    @model_validator(mode="after")
+    def une_adresse_ou_un_sitemap(self) -> Depart:
+        if (self.url is None) == (self.sitemap is None):
+            raise ValueError("un départ a url (une adresse) OU sitemap (un sitemap, ou « robots »), pas les deux")
+        if self.sitemap is None:
+            for cle in ("filtre", "depuis_lastmod", "site"):
+                if getattr(self, cle) not in (None, False):
+                    raise ValueError(f"{cle} n'a de sens qu'avec sitemap")
+            if self.fichiers_max != FICHIERS_MAX:
+                raise ValueError("fichiers_max n'a de sens qu'avec sitemap")
+        elif (self.sitemap == SITEMAP_ROBOTS) != (self.site is not None):
+            raise ValueError("site (l'origine du site) va avec sitemap: robots, et seulement avec lui")
+        return self
 
 
 class Robots(_Modele):
@@ -618,12 +659,15 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
             if not _est_local(hote):
                 fautes.append(_Faute(("hotes", i), f"autorisation obligatoire : l'hôte « {hote} » n'est pas local"))
     for i, depart in enumerate(recette.depart):
-        morceaux = urlsplit(depart.url)
+        cle, adresse = ("url", depart.url) if depart.url is not None else ("sitemap", depart.sitemap)
+        if cle == "sitemap" and adresse == SITEMAP_ROBOTS:
+            cle, adresse = "site", depart.site
+        morceaux = urlsplit(adresse or "")
         if morceaux.scheme not in ("http", "https") or not morceaux.hostname:
-            fautes.append(_Faute(("depart", i, "url"), f"adresse http(s) complète attendue, reçu « {depart.url} »"))
+            fautes.append(_Faute(("depart", i, cle), f"adresse http(s) complète attendue, reçu « {adresse} »"))
         elif morceaux.hostname.lower() not in recette.hotes:
             fautes.append(
-                _Faute(("depart", i, "url"), f"l'hôte « {morceaux.hostname} » n'est pas dans hotes ({recette.hotes})")
+                _Faute(("depart", i, cle), f"l'hôte « {morceaux.hostname} » n'est pas dans hotes ({recette.hotes})")
             )
         if depart.type not in recette.pages:
             fautes.append(_Faute(("depart", i, "type"), f"type de page « {depart.type} » absent de pages"))
