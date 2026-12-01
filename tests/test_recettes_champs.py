@@ -173,3 +173,33 @@ def test_adresse_page_garde_adresse_inchange_chemin_seul():
 def test_adresse_page_exclusive_de_toute_autre_cle(autre):
     with pytest.raises(RecetteInvalide, match="adresse_page ne se combine pas"):
         lire_texte(MODELE.format(champ=f"{{adresse_page: true, {autre}}}"))
+
+
+# --- Signe moins typographique et texte devant le nombre ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("texte", "format", "attendu"),
+    [
+        ("−12", "entier", -12),
+        ("−5,5 %", "nombre", -5.5),
+        ("–12", "entier", -12),
+        ("‒12", "entier", -12),
+    ],
+)
+def test_signe_moins_typographique_lu_comme_un_moins(texte, format, attendu):
+    assert nombre(texte, format=format) == (attendu, [])
+
+
+@pytest.mark.parametrize("texte", ["Page 3", "x12", "abcd 12", "eur 12", "− 3 200 €"])
+@pytest.mark.parametrize("format", ["entier", "nombre"])
+def test_texte_devant_le_nombre_vide_et_alerte(texte, format):
+    valeur, alertes = nombre(texte, format=format)
+    assert valeur is None
+    assert len(alertes) == 1
+
+
+def test_symbole_monetaire_et_code_de_trois_lettres_toujours_lus():
+    assert nombre("£51.77", ", decimale: point") == (51.77, [])
+    assert nombre("€ 12", format="entier") == (12, [])
+    assert nombre("CHF 12", format="entier") == (12, [])
