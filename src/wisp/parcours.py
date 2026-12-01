@@ -27,7 +27,7 @@ from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 from .base import Driver
-from .blocage import juger
+from .blocage import contenu_attendu_present, juger
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
@@ -1235,6 +1235,9 @@ class Parcours:
             dans_le_motif=dans_le_motif,
             html=reponse.html,
             entetes=reponse.entetes,
+            contenu_attendu=contenu_attendu_present(
+                reponse.statut, reponse.html, self.recette.pages[cible.type].requis
+            ),
         )
         if alerte is not None:
             return alerte, debut, True
@@ -1374,6 +1377,7 @@ class Parcours:
                 dans_le_motif=dans_le_motif,
                 html=rep.html,
                 entetes=rep.entetes,
+                contenu_attendu=contenu_attendu_present(rep.statut, rep.html, recette.pages[page.type].requis),
             ) or self._alerte_escalade(page, rep)
 
         alerte = juger_la_reponse(reponse)
