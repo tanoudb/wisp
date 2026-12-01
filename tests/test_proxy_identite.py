@@ -1267,3 +1267,28 @@ def test_le_relais_s_arrete_sans_laisser_de_fil_vivant_et_ferme_son_port(px, cib
     finally:
         tunnel.close()
         muet.close()
+
+
+def test_une_attente_de_lecture_rend_la_main_quand_la_socket_est_fermee_sous_ses_pieds(px):
+    """Régression : sur kqueue (macOS), fermer un descripteur pendant `select` ne réveille pas le fil. L'attente doit se
+    faire par tranches courtes, sinon le relais garde un fil vivant jusqu'à l'échéance (120 s) après `arreter()`."""
+    gauche, droite = socket.socketpair()
+    resultat: list[BaseException | None] = []
+
+    def attendre_lecture() -> None:
+        try:
+            px._attendre_lisible(gauche, time.monotonic() + 30)
+            resultat.append(None)
+        except BaseException as erreur:  # noqa: BLE001 - on veut voir laquelle
+            resultat.append(erreur)
+
+    fil = threading.Thread(target=attendre_lecture, daemon=True)
+    fil.start()
+    try:
+        time.sleep(0.3)  # le fil est bloqué dans `select`
+        gauche.close()  # fermeture directe, sans `shutdown`
+        fil.join(2)
+        assert not fil.is_alive(), "le fil est resté bloqué après la fermeture de la socket"
+        assert isinstance(resultat[0], ConnectionError), resultat
+    finally:
+        droite.close()
