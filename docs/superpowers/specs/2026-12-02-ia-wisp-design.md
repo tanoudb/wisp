@@ -1,10 +1,23 @@
-# L'IA de Wisp : mémoire des sites, modèles de décision, langage courant (conception du 02/12/2026, version 2)
+# L'IA de Wisp : mémoire des sites, modèles de décision, langage courant (conception du 02/12/2026, version 3)
 
-Statut : **version 2, à faire approuver par Ethan**. Rien n'est construit tant qu'il ne l'a pas validée.
+Statut : version 2 **validée par Ethan** (02/12, partie 1 autorisée) ; **version 3** = version 2 + l'encodeur (§ 0, § 8 bis).
 Version 1 relue par un constructeur (6 questions) et par une relecture indépendante (11 points) ; Ethan a validé
 l'approche A et les fondations, et demandé les révisions intégrées ici (§ 0).
 
-## 0. Ce qui change depuis la version 1
+## 0. Ce qui change
+**Version 3 (encodeur, demandé par Ethan le 02/12)** :
+- L'**encodeur** (ce qui transforme une observation en vecteur) devient un composant **indépendant, interchangeable et
+  versionné**, sans dépendance avec le moteur ; trois familles à comparer plus tard : classique, neuronal maison,
+  hybride, avec un espace latent utilisable par le futur modèle du monde (§ 8 bis).
+- La mémoire garde des **observations brutes typées**, jamais des vecteurs encodés : tout encodeur futur se réentraîne
+  sur les mêmes données. Elle garde aussi un **bloc structurel** (nombres et énumérations sur la réponse, sans contenu)
+  qui donne de la matière à un encodeur neuronal (§ 7).
+- Les trajectoires s'exportent dans un format de séquences prêt pour les architectures temporelles (GRU, LSTM,
+  Transformer, SSM) ; l'encodeur travaille pas à pas, l'état temporel appartient au modèle temporel (§ 8 bis, § 10).
+- Aucune architecture neuronale ni taille n'est choisie d'avance : les résultats décident (§ 8 bis).
+- Partie 1 : seulement l'interface, l'encodeur classique de référence, le registre et l'export de séquences.
+
+**Version 2 (depuis la version 1)** :
 - Le bandit contextuel devient une **architecture de référence**, pas le modèle du monde de Wisp ; un vrai modèle du
   monde maison (transitions d'état, conséquences dans le temps) est l'horizon (§ 10).
 - La mémoire devient un **jeu de données évolutif** : épisodes immuables et versionnés, provenance, réel et synthétique
@@ -42,10 +55,13 @@ jusqu'au modèle du monde sans reconstruire Wisp.**
 3. Sur un site inconnu, le modèle de décision choisit mieux que les règles fixes, et s'améliore de version en version.
 4. Une consigne en langage courant donne une récolte sans recette écrite à la main.
 5. Les données recueillies dès la V1 suffisent à entraîner plus tard un modèle du monde (trajectoires complètes).
+6. Les représentations (encodeurs) sont des composants indépendants, versionnés et comparables scientifiquement.
 
 **Non-buts (V1)**
 - Pas de grand modèle maison ; pas d'entraînement d'un modèle de langue de zéro.
 - Pas de modèle du monde en V1 (seulement ses données et son interface).
+- Pas d'encodeur neuronal ni d'espace latent appris en V1 (seulement leur interface et les données qui les permettront) ;
+  aucune architecture ni nombre de paramètres choisi sans résultat expérimental.
 - Pas d'activation automatique d'un modèle : une version s'active par une commande, après évaluation.
 - Pas de calcul distribué ni de nuage : tout tourne sur le Mac.
 
@@ -106,6 +122,10 @@ serveur, `Crawl-delay`, rythme de la recette) : le modèle ne choisit qu'un mult
 | Refus (403) au cran courant | montée de cran selon les règles actuelles ; aucun retour à un cran déjà refusé dans la passe | page puis hôte |
 | Budget de pages ou de renouvellement épuisé | arrêt propre de la passe | passe |
 
+**Gardes et représentations** : aucune garde ne lit une représentation apprise (sortie d'un encodeur, espace latent,
+prédiction) ; elles ne lisent que des signaux explicites calculés par le code de Wisp. Un test de frontière d'import le
+vérifie (`wisp.gardes` n'importe ni `wisp.encodeurs` ni `wisp.ia`).
+
 **Où l'on expérimente** : l'exploration (essayer une action peu connue) n'a lieu que sur le faux site, le laboratoire de
 mesure local et les sites d'une liste explicite (`experiences/sites-autorises.yaml`, chaque ligne avec son
 `autorisation`). Sur tout autre site, le modèle actif ne fait qu'exploiter, et une vraie récolte n'est jamais une
@@ -121,10 +141,18 @@ expérience.
 et à la trajectoire de l'identité sur l'hôte, pour que les transitions soient apprenables plus tard :
 `id` unique · `version_schema` · `mission` · `passe` · `source` (`reel` | `synthetique` | `labo` | `rejeu`) ·
 `commit` de Wisp · empreinte de la recette · hôte normalisé · type de page · alias haché de l'identité · numéro de
-séquence dans la trajectoire · **état avant** (signaux figés avant d'agir, liste nommée et versionnée) · **action** ·
+séquence dans la trajectoire · **observation avant** (signaux bruts figés avant d'agir) · **action** ·
 **issue** (`ok | bloque | defi | limite | vide | 304 | erreur_reseau`) · **coût** (ms, octets, requêtes) ·
-**état après** (les mêmes signaux, juste après) · **écart de temps** avec la tentative précédente · horodatage.
-Doublons impossibles (`passe` + adresse hachée + numéro de tentative).
+**observation après** (les mêmes signaux, juste après, avec le bloc structurel de la réponse) · **écart de temps** avec
+la tentative précédente · horodatage. Doublons impossibles (`passe` + adresse hachée + numéro de tentative).
+
+**Observation brute, versionnée** (`version_observation`) : un **bloc explicite** (les signaux nommés : cran, compteurs de
+l'hôte dans la passe, débit, type de page, fournisseur reconnu…) et un **bloc structurel** de la réponse (statut,
+tailles, durées, nombre de redirections, type de contenu, présence d'en-têtes d'une liste fixe, nombre de cookies posés,
+nombre de balises d'une liste fixe — scripts, formulaires, iframes, liens, images —, ressources demandées et refusées en
+navigateur). Seulement des nombres et des énumérations à vocabulaire fixe, jamais un texte ni une valeur ; calcul borné
+(2 ms médianes par page, mesurées, sinon le champ est retiré). Aucun vecteur encodé n'est stocké comme donnée : les
+encodages sont dérivés et recalculables (§ 8 bis).
 
 **Provenance, réel et synthétique** : chaque épisode porte sa source et ses versions ; les données réelles et
 synthétiques sont dans des partitions séparées, et tout jeu d'entraînement déclare ses filtres (jamais de mélange
@@ -173,13 +201,45 @@ d'isolation sensible et de panne de la mémoire verts ; la récolte reste identi
 - **Interface stable** : un modèle reçoit (état, action permise) et rend une distribution des issues, du coût et, plus
   tard, de l'état suivant ; la décision consomme ces prédictions ; les gardes entourent les deux. Le bandit puis le
   modèle du monde se branchent sur cette même interface, sans toucher au parcours.
-- **Registre** : `outputs/modeles/<nom>/<version>/` avec un manifeste (architecture, réglages, instantané et empreinte,
-  graine, commit, rapport d'évaluation, statut `candidat | actif | retire`) ; une seule version active par nom.
+- **Registre** : `outputs/modeles/<type>/<nom>/<version>/` (`type` = `encodeur` ou `modele`) avec un manifeste
+  (architecture, réglages, instantané et empreinte, graine, commit, rapport d'évaluation, statut
+  `candidat | actif | retire`) ; un modèle cite l'encodeur (nom et version) avec lequel il a été entraîné ; une seule
+  version active par nom ; la lignée (§ 7) couvre encodeurs et modèles.
 - **Activation contrôlée** : un entraînement ne produit qu'un **candidat**. Le juge l'évalue sur des épisodes mis de
   côté (autres hôtes, période plus récente) et sur le banc rejouable ; il ne s'active que par
   `wisp modele activer <nom> <version>`, et seulement s'il égale ou bat la version active **et** les règles fixes sur
   les critères écrits d'avance, sans aucune garde franchie. `wisp modele revenir <nom>` rétablit la version précédente ;
   `wisp modele lister | evaluer` montrent l'historique.
+
+## 8 bis. Représentations : l'encodeur (fondations dès la partie 1)
+**Rôle** : transformer une observation brute (§ 7) en vecteur `z`, pas à pas, sans état. L'état temporel (ce qui s'est
+passé avant) appartient au modèle temporel ou au modèle du monde, pas à l'encodeur.
+
+**Contrat** (`wisp.encodeurs`, aucune dépendance au moteur, au parcours ni au navigateur ; test de frontière d'import) :
+nom, version, type (`classique | neuronal | hybride`), version d'observation acceptée, dimension, noms des dimensions
+quand ils existent ; `encoder(observation) → z` et `encoder_lot(observations) → matrice` ; un encodeur qui reçoit une
+version d'observation inconnue refuse au lieu de deviner ; il s'enregistre au registre (§ 8) et sa lignée suit ses
+données d'entraînement.
+
+**Les trois familles, à comparer plus tard** :
+- **classique** : des caractéristiques explicites, fiables et interprétables (chaque dimension a un nom) ; c'est la
+  référence, construite en partie 1 ;
+- **neuronal maison** : apprend sa représentation sur nos épisodes ; architecture et taille choisies par l'expérience ;
+- **hybride** : le vecteur classique et le vecteur appris, ensemble ; il garde des dimensions lisibles.
+
+**Espace latent** : la sortie d'un encodeur, avec sa dimension, sa normalisation et sa version ; c'est l'entrée du futur
+modèle du monde. Changer d'encodeur ne change ni le parcours, ni les gardes, ni le format des données.
+
+**Compatibilité temporelle** : les trajectoires s'exportent en séquences (une trajectoire par identité, hôte et passe :
+observations, actions, issues, coûts, écarts de temps, marques de début, de fin et d'incomplétude, version du schéma) ;
+le même export nourrit un GRU, un LSTM, un Transformer ou un SSM sans transformation propre à chacun.
+
+**Protocole de comparaison** (écrit avant toute expérience, § 5) : mêmes instantanés, mêmes séparations par hôte et par
+période, même tête de prédiction simple posée sur chaque représentation, mêmes graines, répétitions ; critères :
+**généralisation** (hôtes et périodes jamais vus), **précision** (perte logarithmique, Brier, calibration),
+**coût de calcul** (temps d'encodage par observation, mémoire, paramètres, temps d'entraînement), **capacité
+d'apprentissage** (courbe de performance selon le nombre d'épisodes, oubli). Les tailles essayées sont une grille
+déclarée d'avance ; une famille ne remplace la référence que si elle la bat sur ces critères.
 
 ## 9. Partie 2 — Le modèle de décision de référence
 **Le bandit contextuel est l'architecture de référence** (régression logistique par action, échantillonnage de
@@ -196,12 +256,15 @@ au plus 20 épisodes ; ablations publiées (sans mémoire, sans chaque groupe de
 chaque décision journalisée avec la version du modèle.
 
 ## 10. Horizon — un vrai modèle du monde maison (après la V1, hors de ce plan)
-Un modèle qui apprend les **transitions d'état** (état, action) → (état suivant, écart de temps) et les
+Un modèle qui apprend, dans l'espace latent d'un encodeur (§ 8 bis), les **transitions d'état** (état, action) →
+(état suivant, écart de temps) et les
 **conséquences temporelles** des actions permises (par exemple : ce rythme maintenant, un défi dans deux heures), pour
 planifier plusieurs pas à l'avance. Entraîné et évalué seulement dans nos environnements de test (faux site, laboratoire
 de mesure local) et sur les sites autorisés pour l'expérience, avec le même protocole (§ 5) et le même registre (§ 8).
-La V1 lui prépare : les trajectoires complètes (état avant, état après, écart de temps, séquence par identité et par
-hôte), les instantanés, l'interface et le juge.
+Les architectures temporelles (GRU, LSTM, Transformer, SSM) y seront comparées sur le même protocole, sans choix
+d'avance. La V1 lui prépare : les observations brutes et les trajectoires complètes (avant, après, écart de temps,
+séquence par identité et par hôte), l'export en séquences, les instantanés, l'interface d'encodeur, le registre et le
+juge.
 
 ## 11. Partie 3 — Le langage courant
 `wisp recolter "<consigne>" <url>` : le modèle local transforme la consigne et un échantillon des pages en recette
@@ -233,11 +296,20 @@ données évolutif (versions, provenance, réel et synthétique séparés, histo
 apprentissage continu contrôlé avec retour arrière ; philosophie scientifique de son projet de recherche ; gardes hors
 de l'IA ; expériences en local et sur sites autorisés ; V1 simple mais fondations durables (§ 0 à § 10).
 
+Demandé par Ethan (02/12, version 3) : encodeur indépendant, interchangeable et versionné, sans dépendance au moteur ;
+trois architectures à comparer (classique, neuronale, hybride) sur la généralisation, la précision, le coût de calcul et
+la capacité d'apprentissage ; espace latent pour le futur modèle du monde ; compatibilité avec GRU, LSTM, Transformer et
+SSM ; gardes indépendantes des représentations apprises ; aucune architecture ni taille choisie sans résultat ;
+fondations seulement (§ 0, § 7, § 8, § 8 bis, § 10).
+
 ## 13. Ce qui est décidé, ce qui est laissé au constructeur
 **Décidé** (Ethan) : approche A ; IA légère, locale ; une seule mémoire partagée avec `--sensible` ; la mémoire est un
 jeu de données qui entraîne les modèles ; bandit de référence, modèle du monde à l'horizon ; activation contrôlée et
-retour arrière ; gardes hors de l'IA.
+retour arrière ; gardes hors de l'IA ; encodeur indépendant et versionné, trois familles à comparer, aucune architecture
+neuronale ni taille choisie d'avance.
 **Décidé** (coordination, révisable) : ordre mémoire → décision → langage ; épisode = tentative ; faits dérivés ;
-partie 1 bornée aux crans et au ralentissement ; registre des modèles livré avec la partie 2 ; activation par commande.
+partie 1 bornée aux crans et au ralentissement ; activation par commande ; encodeur pas à pas sans état ; observations
+brutes avec un bloc structurel ; en partie 1 : interface d'encodeur, encodeur classique de référence, registre (encodeurs
+et modèles) et export en séquences.
 **Laissé au constructeur** : le schéma SQLite exact, la liste des signaux de l'état (versionnée), la taille de la file
 d'écriture, les hyperparamètres, la forme du journal des décisions — dans les bornes ci-dessus.
