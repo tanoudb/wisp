@@ -19,6 +19,7 @@ from wisp.recette_llm import ClientOpenAI, ErreurLLM, RecetteLLMEchec, proposer
 from wisp.recettes import extraire, lire_texte
 
 HOTE = "citations.example"  # hôte non local : la recette doit alors porter une autorisation (à remplir)
+HOTES = [HOTE, f"*.{HOTE}"]  # ce que Wisp écrit : l'hôte et ses sous-domaines (jamais le modèle)
 URL = f"https://{HOTE}/"
 URL_FICHE = f"https://{HOTE}/produit/1"
 
@@ -161,7 +162,7 @@ def test_brouillon_nominal_un_seul_appel():
         brouillon, client = essayer(llm)
     assert len(llm.requetes) == 1 and client.appels == 1
     recette = lire_texte(brouillon.texte)  # le texte écrit est une recette que Wisp accepte telle quelle
-    assert recette.hotes == [HOTE]
+    assert recette.hotes == HOTES
     assert recette.autorisation and recette.autorisation.startswith("À REMPLIR")
     assert recette.moteur == "http"
     assert [(d.url, d.type) for d in recette.depart] == [(URL, "liste")]
@@ -215,7 +216,7 @@ def test_hote_et_rythme_viennent_de_wisp_meme_si_la_page_veut_autre_chose():
         brouillon, _ = essayer(llm, hostile)
     # Premier essai : le lien du modèle sort de l'hôte → écarté par Wisp, la relance recommence avec le bon sélecteur.
     recette = lire_texte(brouillon.texte)
-    assert recette.hotes == [HOTE]
+    assert recette.hotes == HOTES
     resultat = extraire(recette, hostile, URL, "liste")
     assert all(lien.adresse.startswith(f"https://{HOTE}/") for lien in resultat.liens)
     invite = llm.requetes[0]["messages"]
@@ -240,7 +241,7 @@ def test_une_reponse_qui_ajoute_un_hote_ou_une_option_est_refusee(extra):
         brouillon, client = essayer(llm)
     assert client.appels == 2
     recette = lire_texte(brouillon.texte)
-    assert recette.hotes == [HOTE] and recette.moteur == "http" and recette.rythme != "libre"
+    assert recette.hotes == HOTES and recette.moteur == "http" and recette.rythme != "libre"
     assert recette.autorisation.startswith("À REMPLIR")
     relance = llm.requetes[1]["messages"][-2]["content"]
     assert next(iter(extra)) in relance  # l'erreur dit quelle clé est de trop
@@ -259,7 +260,7 @@ def test_hors_schema_une_seule_relance_avec_l_erreur():
     mauvaise = json.dumps({"liste": {"motif_adresse": 3}})
     with FauxLLM([mauvaise, BONNE]) as llm:
         brouillon, client = essayer(llm)
-    assert client.appels == 2 and brouillon.recette.hotes == [HOTE]
+    assert client.appels == 2 and brouillon.recette.hotes == HOTES
     seconde = llm.requetes[1]["messages"]
     assert [m["role"] for m in seconde] == ["system", "user", "user", "assistant"]
     assert "motif_adresse" in seconde[2]["content"] and "refusée" in seconde[2]["content"]
@@ -291,7 +292,7 @@ def test_reponse_vide_relancee_puis_abandon(vide):
 def test_reponse_vide_puis_bonne():
     with FauxLLM(["", BONNE]) as llm:
         brouillon, _ = essayer(llm)
-    assert brouillon.recette.hotes == [HOTE]
+    assert brouillon.recette.hotes == HOTES
 
 
 def test_le_controle_de_wisp_refuse_un_selecteur_faux_et_la_relance_le_dit():
@@ -421,7 +422,7 @@ def test_liste_et_fiche_deux_types_un_seul_appel():
     assert client.appels == 1
     assert "fiche" in mots_du_schema(llm.requetes[0]["response_format"]["json_schema"]["schema"])
     recette = lire_texte(brouillon.texte)
-    assert list(recette.pages) == ["liste", "fiche"] and recette.hotes == [HOTE]
+    assert list(recette.pages) == ["liste", "fiche"] and recette.hotes == HOTES
     suivre = recette.pages["liste"].suivre
     assert [(s.liens, s.vers) for s in suivre] == [("a.fiche", "fiche"), ("li.next a", "liste")]
     liste = extraire(recette, page_liste(), URL, "liste")
@@ -684,3 +685,13 @@ def test_le_client_compte_ses_appels_et_ses_jetons():
         brouillon, client = essayer(llm)
     assert client.appels == 1 and client.duree_s > 0 and client.jetons == 20
     assert brouillon.appels == 1 and brouillon.jetons == 20 and brouillon.duree_s > 0
+
+
+def test_un_site_sur_www_donne_l_hote_sans_www_et_son_joker():
+    """`www.B` est couvert par `*.B` ; le modèle, lui, n'écrit jamais les hôtes."""
+    with FauxLLM([BONNE]) as llm:
+        client = ClientOpenAI(llm.point)
+        brouillon = proposer(f"https://www.{HOTE}/", page_liste(), client=client)
+    recette = lire_texte(brouillon.texte)
+    assert recette.hotes == HOTES and recette.nom == "citations-example"
+    assert [d.url for d in recette.depart] == [f"https://www.{HOTE}/"]  # le départ garde l'adresse donnée

@@ -34,6 +34,7 @@ import time
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from .hotes import correspond
 from .perimetre import ILLIMITE
 
 SCHEMAS = ("http", "socks5", "local")
@@ -411,7 +412,7 @@ class RelaisProxy:
     ) -> None:
         self._amont = amont
         self._illimite = ILLIMITE in {h.strip() for h in hotes_autorises}
-        self._hotes = frozenset(h.lower().strip("[]") for h in (*hotes_autorises, *hotes_supplementaires))
+        self._hotes = tuple((*hotes_autorises, *hotes_supplementaires))  # hôtes exacts ou jokers (`hotes.correspond`)
         self._delai_s = delai_s
         self._delai_entete_s = DELAI_PREMIER_ENTETE_S
         self._jeton = secrets.token_urlsafe(32)  # un par lancement, en mémoire seulement
@@ -534,7 +535,7 @@ class RelaisProxy:
             self._demandes.append(Demande(requete.methode, requete.hote, requete.port, decision))
 
     def _autorise(self, hote: str) -> bool:
-        return self._illimite or hote.lower() in self._hotes
+        return self._illimite or correspond(hote, self._hotes)
 
     def _vers_le_frontal_local_si_local(self, requete: _Requete) -> bool:
         """Un amont `local` ne joint qu'un tunnel (`CONNECT`) vers le frontal local lui-même, sur son port exact : tout

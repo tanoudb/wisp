@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from .hotes import correspond
+
 STATUTS_ALERTE = frozenset({401, 403, 407, 429, 503})
 FENETRE = 20
 ECHECS_MAX = 5
@@ -168,7 +170,7 @@ def verdict_identite(alerte: Alerte, premiere_page: bool) -> str:
 
 class Sentinelle:
     def __init__(self, hotes: Iterable[str]) -> None:
-        self._hotes = {h.lower() for h in hotes}
+        self._hotes = tuple(hotes)
         self._recentes: deque[str] = deque(maxlen=FENETRE)  # décisions des dernières pages lues
         self._non_conformes: dict[str, int] = defaultdict(int)  # par type : pages de suite sans `requis`
 
@@ -193,7 +195,7 @@ class Sentinelle:
             detail = f"statut {statut}" + (" (motif bannissement)" if motif else "")
             return Alerte("statut", detail, adresse, statut, motif=motif)
         hote = (urlsplit(adresse_finale).hostname or "").lower()
-        if hote not in self._hotes:
+        if not correspond(hote, self._hotes):
             return Alerte("hors_site", f"redirection vers un autre hôte : {hote or adresse_finale}", adresse, statut)
         defi = detecter_defi(html, entetes) if html is not None else None
         if defi_retenu(
@@ -220,7 +222,7 @@ class Sentinelle:
         retenu: tuple[int, RefusRessource] | None = None
         for brut in refus:
             r = RefusRessource(*brut)
-            if r.statut != 403 or (urlsplit(r.adresse).hostname or "").lower() not in self._hotes:
+            if r.statut != 403 or not correspond(urlsplit(r.adresse).hostname or "", self._hotes):
                 continue
             if r.motif == MOTIF_NON_LU:
                 gravite = 3

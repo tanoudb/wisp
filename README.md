@@ -74,7 +74,11 @@ wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
 `--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
 `--renouveler N`, `--seuil-usure S` (avec `--identites`), `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
-`--ignorer-robots`, `--sans-cache`, `--sortie DOSSIER`.
+`--ignorer-robots`, `--sans-cache`, `--sortie DOSSIER`, `--hote NOM`.
+
+**`--hote NOM`** (répétable ; sur `recolte lancer`, `reprendre`, `essayer` et `recette proposer`) ajoute un hôte pour cette
+commande, **sans modifier le fichier de la recette** : `--hote livres.exemple.fr`, ou `--hote '*.exemple.fr'` pour tous les
+sous-domaines d'`exemple.fr`. Il est gardé dans l'état de la récolte : une reprise garde le même périmètre (et le dit).
 
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
 interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erreur d'usage, refusée avant toute requête
@@ -85,8 +89,8 @@ interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erre
 `wisp recette proposer <url> [--fiche <url-d-une-fiche>] [--sortie brouillon.yaml] [--modele NOM] [--point URL]` lit la
 page de liste (et une fiche), envoie un **échantillon compact** à un modèle servi **sur cette machine** (LM Studio,
 `http://127.0.0.1:1234/v1` par défaut ; tout autre hôte est refusé) et écrit un **brouillon** de recette. **Un appel par
-site, zéro par page** : le modèle ne propose que des sélecteurs, des formats et des motifs ; Wisp pose l'hôte, le départ,
-le rythme, le moteur et une `autorisation` « À REMPLIR », contrôle chaque champ sur l'échantillon (champ vide retiré avec
+site, zéro par page** : le modèle ne propose que des sélecteurs, des formats et des motifs ; Wisp pose les hôtes (celui de
+l'adresse sans `www.`, et ses sous-domaines : `[exemple.fr, "*.exemple.fr"]`), le départ, le rythme, le moteur et une `autorisation` « À REMPLIR », contrôle chaque champ sur l'échantillon (champ vide retiré avec
 alerte, une seule relance) et récolte ensuite sans modèle. Le brouillon se **relit** avant de récolter ; il est écrit par
 défaut dans `outputs/recettes-proposees/<nom>.yaml`. `python -m wisp.sans_recette <url> --llm` y mène quand l'extraction
 sans recette est peu sûre ; sans `--llm`, rien n'est jamais envoyé à un modèle. Mesures : `docs/essais/recette-llm-2026-12-02.md`.
@@ -286,6 +290,14 @@ exports sont réécrits en entier à chaque arrêt.
   qui répond une erreur serveur interdit tout. `--ignorer-robots` le désactive (à réserver à ses propres sites).
 - **Aucune redirection n'est suivie vers un autre hôte.** Chaque saut est contrôlé avant d'être demandé (moteur
   `http`) ; avec Chrome, l'adresse d'arrivée est contrôlée ensuite et la passe s'arrête sur une alerte `hors_site`.
+- **Les sites autorisés ne s'écrivent pas en dur, mais ne s'ouvrent pas tout seuls.** `hotes` d'une recette reconnaît un
+  hôte exact (`exemple.fr`) ou un joker de sous-domaines (`*.exemple.fr` : `www.`, `livres.`… mais pas `exemple.fr`
+  lui-même, à lister à part, ni `malexemple.fr`). Un joker trop large est refusé à la lecture de la recette (`*`, `*.fr`,
+  `*.co.uk`, `*.github.io`…, liste dans `src/wisp/hotes.py`). Une seule fonction décide, pour la page de départ, les liens,
+  le sitemap, les redirections, le verrou réseau du navigateur et le relais des identités. Chaque hôte a son propre
+  `robots.txt`, lu avant sa première page. Un lien hors périmètre est écarté et **compté par hôte** (fin de récolte,
+  `wisp recolte etat`, `--json`) avec la phrase à copier : `ajoutez --hote <nom>`. Mesures :
+  `docs/essais/hotes-auto-2026-12-02.md`.
 - **Un site qui n'est pas local exige une `autorisation`** dans la recette.
 - **Arrêt au premier signe d'alerte** : statut de refus, défi, page hors motif, échecs en série. Aucun nouvel essai.
 - **Périmètre** : `WISP_HOTES_AUTORISES` (liste d'hôtes séparés par des virgules) restreint les destinations

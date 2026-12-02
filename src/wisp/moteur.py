@@ -48,6 +48,7 @@ from .defis import turnstile as defi_turnstile
 from .defis.duree import DureesDesDefis
 from .furtivite import entetes as entetes_profil
 from .furtivite.patches import injecter as injecter_furtivite
+from .hotes import correspond
 from .json_embarque import REPONSE_MAX
 from .perimetre import est_autorisee
 from .profils.generateur import ProfilNavigateur, generer_profil
@@ -694,8 +695,8 @@ class DriverWisp(Driver):
         # ne sont pas concernées. Le contrôle de l'adresse où l'on atterrit est refait par le parcours.
         if self.hotes_navigation is not None and route.request.is_navigation_request():
             cadre = route.request.frame
-            hote = (urlsplit(url).hostname or "").lower()
-            if (cadre is None or cadre.parent_frame is None) and hote not in self.hotes_navigation:
+            hote = urlsplit(url).hostname or ""
+            if (cadre is None or cadre.parent_frame is None) and not correspond(hote, self.hotes_navigation):
                 self.mesures.details["requetes_bloquees"] += 1
                 route.abort("blockedbyclient")
                 return

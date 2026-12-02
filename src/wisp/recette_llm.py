@@ -5,7 +5,8 @@ un service externe) lit un échantillon court d'une page de liste (et, si on la 
 **seulement des sélecteurs** : motif d'adresse, blocs répétés, champs, liens à suivre. Wisp construit lui-même tout
 le reste de la recette, puis la contrôle contre les pages d'échantillon. Ensuite la récolte tourne sans modèle.
 
-Ce que le modèle ne décide jamais (Wisp l'écrit) : `hotes` (l'hôte de l'adresse donnée, rien d'autre), `depart`,
+Ce que le modèle ne décide jamais (Wisp l'écrit) : `hotes` (`[B, "*.B"]` : l'hôte de l'adresse donnée sans `www.`,
+et ses sous-domaines ; rien d'autre, `hotes.hotes_du_site`), `depart`,
 `rythme` (courtois), `moteur`, `autorisation` (à remplir par un humain) et toute option de défi ou de renouvellement.
 Le schéma JSON imposé au modèle n'a même pas de clé pour ça, et toute clé en trop est une réponse refusée.
 
@@ -36,6 +37,7 @@ import yaml
 from parsel import Selector
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from .hotes import correspond, hotes_du_site
 from .recettes import Recette, RecetteInvalide, chemin_et_parametres, extraire, lire_texte
 from .sans_recette import trouver_blocs
 
@@ -519,7 +521,7 @@ SONDE = "adresse_sonde"
 def _construire(
     url: str, moteur: str, reponse: ReponseListe | ReponseListeFiche, choix: _Choix, *, sonde: bool
 ) -> dict[str, Any]:
-    hote = (urlsplit(url).hostname or "").lower()
+    hotes = hotes_du_site(url)  # [B, "*.B"] : Wisp les écrit, le modèle n'en choisit aucun
     fiche = reponse.fiche if isinstance(reponse, ReponseListeFiche) else None
     pages: dict[str, Any] = {}
     for type_page, p in (("liste", reponse.liste), ("fiche", fiche)):
@@ -555,10 +557,10 @@ def _construire(
         pages[type_page] = page
     return {
         "recette": 1,
-        "nom": _nom_de_recette(hote),
+        "nom": _nom_de_recette(hotes[0]),
         "autorisation": AUTORISATION_A_REMPLIR,
         "moteur": moteur,
-        "hotes": [hote],
+        "hotes": hotes,
         "depart": [{"url": url, "type": "liste"}],
         "rythme": dict(RYTHME_COURTOIS),
         "pages": pages,
@@ -780,6 +782,7 @@ def proposer(
     client: ClientLLM,
     url_fiche: str | None = None,
     moteur: str = "http",
+    hotes_en_plus: tuple[str, ...] = (),
 ) -> Brouillon:
     """Un brouillon de recette pour le site de `url` (une page de liste, et éventuellement une fiche).
 
@@ -792,8 +795,11 @@ def proposer(
     if html_fiche is not None:
         if not url_fiche:
             raise ValueError("une page fiche demande son adresse (url_fiche)")
-        if (urlsplit(url_fiche).hostname or "").lower() != hote:
-            raise ValueError(f"la fiche doit être sur le même hôte que la liste (hôte « {hote} »)")
+        if not correspond(urlsplit(url_fiche).hostname or "", [*hotes_du_site(url), *hotes_en_plus]):
+            raise ValueError(
+                f"la fiche doit être sur le site de la liste (hôte « {hote} » et ses sous-domaines ; "
+                "`--hote` pour un autre hôte)"
+            )
     avec_fiche = html_fiche is not None
     pages = {"liste": (url, html_liste)}
     if avec_fiche:
