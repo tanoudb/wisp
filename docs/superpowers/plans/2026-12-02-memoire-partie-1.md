@@ -403,17 +403,17 @@ les métriques tiennent en code pur).
     str` (rétablit la précédente), `registre.lister(racine, type_composant, nom) -> list[dict]`.
 - Consumes: `Observation`, `VERSION_OBSERVATION`, `EXPLICITES_V1`, `STRUCTURELS_V1`.
 
-- [ ] **Step 1: Write the failing tests** — `test_classique_deterministe`, `test_noms_alignes_sur_la_dimension`,
+- [x] **Step 1: Write the failing tests** — `test_classique_deterministe`, `test_noms_alignes_sur_la_dimension`,
   `test_refuse_une_version_d_observation_inconnue`, `test_structurel_absent_marque`,
   `test_registre_une_seule_version_active`, `test_registre_revenir_retablit_la_precedente`,
   `test_registre_refuse_d_ecraser`, et dans `test_frontieres_import.py` (analyse statique des `import` des fichiers de
   `src/wisp`, transitive à l'intérieur de `wisp`) : `test_encodeurs_n_importent_pas_le_moteur` et
   `test_ia_n_importe_pas_le_moteur` (aucun de `wisp.escalade`, `wisp.parcours`, `wisp.navigateur`, `wisp.moteur`,
   `wisp.rapide`, `wisp.gestionnaire`, `wisp.cli`), `test_gardes_n_importent_ni_encodeurs_ni_ia`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_encodeurs.py tests/test_frontieres_import.py -q` → FAIL.
-- [ ] **Step 3: Implement** the three modules.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Encodeurs : contrat, encodeur classique de référence, registre versionné, frontières d'import"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_encodeurs.py tests/test_frontieres_import.py -q` → FAIL.
+- [x] **Step 3: Implement** the three modules.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Encodeurs : contrat, encodeur classique de référence, registre versionné, frontières d'import"`.
 
 ### Task 11: Banc à règles cachées et mesure du critère de fin
 
