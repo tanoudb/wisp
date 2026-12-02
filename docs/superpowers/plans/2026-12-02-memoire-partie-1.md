@@ -323,15 +323,15 @@ les métriques tiennent en code pur).
   - `regles.multiplicateur_rythme(faits: Faits | None) -> float` (≥ 1 ; 1 sans faits ; borné à 4).
 - Consumes: `base`, `Episode`.
 
-- [ ] **Step 1: Write the failing tests** — `test_cran_qui_a_suffi_choisi_au_depart`,
+- [x] **Step 1: Write the failing tests** — `test_cran_qui_a_suffi_choisi_au_depart`,
   `test_cran_avec_identite_sans_identite_retombe_sur_navigateur`, `test_fait_expire_ignore`,
   `test_recette_changee_ignore_les_faits`, `test_multiplicateur_jamais_sous_1`,
   `test_regles_inactives_sans_cerveau` (même conduite qu'aujourd'hui, octet pour octet sur le journal des requêtes),
   `test_sans_cerveau_l_emporte_sur_la_recette`, `test_privee_prime_sur_partagee`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_regles.py -q` → FAIL.
-- [ ] **Step 3: Implement** `faits.py`, `regles.py` and the two call sites (only when the rules are active).
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : faits dérivés et règles (cran de départ, ralentissement), actives sur demande"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_regles.py -q` → FAIL.
+- [x] **Step 3: Implement** `faits.py`, `regles.py` and the two call sites (only when the rules are active).
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : faits dérivés et règles (cran de départ, ralentissement), actives sur demande"`.
 
 ### Task 9: Arrêt sur refus explicite d'accès, hors de toute décision apprise
 

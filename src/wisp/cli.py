@@ -338,6 +338,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         memoire=not args.sans_memoire,
         source=args.source,
         sensible=_identifiant_sensible(args),
+        cerveau=args.cerveau,
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
     parcours = Parcours(
@@ -448,6 +449,7 @@ def _lancer_partage(
         memoire=not args.sans_memoire,
         source=args.source,
         sensible=_identifiant_sensible(args),
+        cerveau=args.cerveau,
     )
     _dire_sensible(options.sensible, ecrit=options.memoire)
     modele = Parcours(
@@ -502,6 +504,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         memoire=bool(gardees.get("memoire", True)) and not args.sans_memoire,
         source=gardees.get("source"),
         sensible=mode_sensible_de_la_reprise(gardees, args.sensible),
+        cerveau=args.cerveau if args.cerveau is not None else gardees.get("cerveau"),
     )
     if options.sensible is not None:
         print(f"Mission sensible « {options.sensible} » (mode gardé dans l'état de la passe) : la mémoire partagée "
@@ -717,7 +720,7 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
         recette, texte, passe["chemin_recette"], moteur, dossier,
         Options(
             defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux), memoire=not args.sans_memoire,
-            sensible=args.sensible,
+            sensible=args.sensible, cerveau=args.cerveau,
         ),
         options_reprise=_options_reprise(args),
     )  # fmt: skip
@@ -1293,6 +1296,21 @@ def _ajouter_memoire(parser: argparse.ArgumentParser, *, source: bool = True) ->
             choices=SOURCES_MEMOIRE,
             help="provenance des épisodes notés (sinon : synthetique pour un hôte local, reel ailleurs)",
         )
+    regles = parser.add_mutually_exclusive_group()
+    regles.add_argument(
+        "--cerveau",
+        dest="cerveau",
+        action="store_const",
+        const=True,
+        help="règles de mémoire actives : cran de départ et ralentissement tirés des faits (l'emporte sur la recette)",
+    )
+    regles.add_argument(
+        "--sans-cerveau",
+        dest="cerveau",
+        action="store_const",
+        const=False,
+        help="règles de mémoire coupées, même si la recette dit `cerveau: true`",
+    )
 
 
 def _ajouter_sensible(parser: argparse.ArgumentParser) -> None:
