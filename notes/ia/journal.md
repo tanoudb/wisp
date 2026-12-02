@@ -326,3 +326,36 @@ type: note
 **Décisions.** Le lecteur garde `agent` (nom des règles, lu par `cli` et `profil`) et gagne `user_agent` (en-tête, `None` = httpx). Test : aucun « wisp » (casse quelconque) dans les en-têtes envoyés par défaut, ni via le lecteur seul ni via une passe complète.
 
 **Reste / non vérifié.** `sans_recette.Recuperateur` envoie toujours `User-Agent: <agent>` (`wisp-sans-recette`) pour SES propres pages (hors robots.txt) : hors mission, signalé, non modifié. Pas d'essai réel sur un site (aucun accès réseau externe).
+
+## 2026-12-02 — Mémoire des sites, partie 1 (branche `memoire-p1`, Claudette)
+
+**Fait.** Les 13 tâches du plan `docs/superpowers/plans/2026-12-02-memoire-partie-1.md` (ordre 2, 1, 3 à 10, 13, 11, 12), un commit par tâche, cases cochées.
+1. Épisodes et observations versionnés, projection par liste blanche, empreintes salées ; base SQLite à deux partitions (réel, banc) ; écrivain non bloquant (pertes comptées et dites) ; producteur branché dans `escalade` et `parcours` ; `--sans-memoire`.
+2. Mode sensible (`--sensible`) : mémoire privée, partagée en lecture seule.
+3. Qualité (défauts, doublons, trajectoires incomplètes, dérive PSI et Wilson), instantanés à empreinte SHA-256, `oublier` qui réécrit les instantanés et marque la lignée.
+4. Faits dérivés et deux règles (cran de départ, ralentissement ≥ 1), actives seulement avec `--cerveau` ou la clé `cerveau` de la recette.
+5. Garde `wisp.gardes.refus_explicite` (401, 451, motif `bannissement` du corps) : arrêt de l'hôte pour la passe, ni montée ni identité neuve.
+6. `wisp memoire voir|qualite|geler|oublier|exporter|juger` ; témoins de fréquence et juge (perte log, Brier, ECE).
+7. `wisp.encodeurs` : contrat, encodeur classique version 1, registre versionné ; frontières d'import vérifiées par analyse statique.
+8. Banc à règles cachées `/rc/` dans le faux site et `scripts/mesure_memoire.py` ; mesure : `docs/essais/memoire-partie1-2026-12-02.md`.
+9. Documentation : `docs/memoire.md` (nouveau), `README.md`, `docs/recettes.md`, `AGENTS.md` (carte du code, commandes vérifiées, pièges).
+
+**Mesure (5 répétitions, graine 1, faux site local).** M1 montées inutiles : 2 sans mémoire, 0 avec `--cerveau`. M2 médiane des requêtes avant le premier enregistrement : 3 → 2 (−33,3 %). M3 10/10 enregistrements dans les deux bras. M5 identiques et conformes à la vérité du site à chaque répétition. **Critère tenu sur ce banc** ; aucun site réel mesuré.
+
+**Fichiers.** `src/wisp/memoire/` (schema, projection, base, ecrivain, producteur, qualite, instantanes, faits, regles, commandes), `src/wisp/ia/`, `src/wisp/encodeurs/`, `src/wisp/gardes.py` ; modifiés : `escalade`, `parcours`, `sentinelle`, `gestionnaire`, `identite`, `rythme`, `cli`, `recettes` ; tests `tests/test_memoire_*`, `test_gardes`, `test_cli_memoire`, `test_encodeurs`, `test_frontieres_import`, `test_banc_regles_cachees`, `site_factice` ; `scripts/mesure_memoire.py` ; docs ci-dessus.
+
+**Décisions et écarts au plan.**
+- Écart au plan : le motif `bannissement` est lu dans le corps (`motif_de_refus`) seulement ; l'en-tête `X-Wisp-Refus` reste un visiteur banni, géré par le renouvellement (sinon 16 tests du renouvellement cassaient et le sens changeait).
+- Écart au plan : l'hôte est arrêté en arrêtant la passe ; le refus se relit dans les événements `arret`. `sentinelle.verdict_identite` rend `banni` pour ce refus.
+- Écart au plan : la logique des commandes est dans `memoire/commandes.py`, `cli.py` ne fait que brancher ; `exporter` n'a pas de filtres ; `juger` refuse aussi une journée commune (commit à part, comme le protocole écrit).
+- Écart au plan : signatures un peu plus larges (`motif_code(statut)`, `Ecrivain(demarrer=)`, méthodes `avant`/`apres`/`interrompue`/`taire_identite` du producteur, champs de plus dans `RapportJuge`, `racine` facultative pour `geler`) ; `Filtres` vit dans `qualite.py`.
+- Écart au plan : `--sensible` sur `essayer`, `proposer` et `profiler` n'affiche qu'un avis (rien n'y est écrit) ; `etat.py` et `gestionnaire.py` non touchés pour ce mode.
+- Écart au plan : l'analyse des frontières d'import exclut le paquet racine `wisp/__init__` (il importe le pilote).
+- Écart au plan (tâche 11) : la zone exige un « visiteur connu d'une session précédente » (échauffement de l'identité puis `nouvelle_session`) ; M2 ne compte que les requêtes de pages `/rc/` ; la mesure a tourné en 3 lancements (`--par-lancement 2`, `--dossier`) car une répétition dure environ 3 min 30 ; plusieurs commits (code, correctif de lecture de la clé, document) au lieu d'un.
+- Défaut trouvé et corrigé hors plan : l'escalade ouvrait le Chrome à identité avant de fermer le Chrome simple (« Sync API inside the asyncio loop ») ; fermeture d'abord (`_fermer_le_cran`), test ajouté.
+- `docs/ia/objectifs-et-metriques.md` laissé tel quel : écrit avant mesure, il ne se modifie pas après.
+- Écart de méthode : pour quelques tâches, le code a été écrit avant ses tests (tests écrits dans la même tâche, avant le commit).
+
+**Chiffres.** `uv run pytest -q` : 1602 passés en 5 min 59 (vrai Chrome compris). 116 fonctions de test ajoutées depuis `master`. `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
+
+**Reste / non vérifié.** Aucun site réel ni protection réelle (banc synthétique, une règle fixe par type de page). La graine ne fixe pas le tempo de Chrome. `ressources_demandees` vaut toujours 0. L'empreinte d'adresse ne regroupe pas les adresses d'un même modèle de chemin. Dérive et juge non déclenchés automatiquement. Aucun encodeur neuronal, aucun modèle appris (hors mission).

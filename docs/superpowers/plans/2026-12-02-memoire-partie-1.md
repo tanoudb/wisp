@@ -449,8 +449,8 @@ pas tenu, le document le dit tel quel, avec la cause ; rien n'est arrondi en sa 
 - Modify: `README.md`, `docs/recettes.md` (clé `cerveau`), `AGENTS.md` (carte du code : `wisp.memoire`, `wisp.ia`,
   `wisp.encodeurs`, `wisp.gardes` ; commandes vérifiées), `notes/ia/journal.md` (entrée en ajout)
 
-- [ ] **Step 1:** write the documents (no number in them that the tests or `docs/essais/` do not show).
-- [ ] **Step 2: Run** `uv run pytest -q` (vrai navigateur compris), `uv run ruff check src tests`,
+- [x] **Step 1:** write the documents (no number in them that the tests or `docs/essais/` do not show).
+- [x] **Step 2: Run** `uv run pytest -q` (vrai navigateur compris), `uv run ruff check src tests`,
   `uv run ruff format --check src tests`, le contrôle des noms interdits (commande du brief) sur `src tests docs notes exemples
   README.md AGENTS.md` → tout vert, grep vide.
-- [ ] **Step 3: Commit** — `"Mémoire : documentation de la partie 1"`.
+- [x] **Step 3: Commit** — `"Mémoire : documentation de la partie 1"`.

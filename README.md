@@ -12,7 +12,11 @@ Ce que Wisp fait aujourd'hui :
 - un détecteur de blocage (refus, défi, page vide) qui alimente le moteur `auto` ;
 - un rythme réglable par recette, et un débit qui ralentit quand le site répond 429 ou 503 ;
 - des identités persistantes (un profil Chrome par visiteur, avec son proxy) qui peuvent se partager une récolte ;
-- des garde-fous : `robots.txt` respecté, aucune redirection suivie vers un autre hôte, arrêt au premier signe d'alerte.
+- des garde-fous : `robots.txt` respecté, aucune redirection suivie vers un autre hôte, arrêt au premier signe d'alerte,
+  arrêt de l'hôte sur un refus explicite d'accès (401, 451, bannissement) ;
+- une **mémoire des sites** : chaque tentative de lecture est notée (nombres, codes et empreintes seulement, jamais le
+  contenu), contrôlable, figeable et exportable ; deux règles simples la lisent sur demande (`--cerveau`). Voir
+  [`docs/memoire.md`](docs/memoire.md).
 
 Ce que Wisp ne fait pas : il n'a aucun solveur de CAPTCHA tiers et ne fabrique aucun jeton de validation ; il n'a jamais
 été essayé sur un site tiers dans ce dépôt (les tests visent un faux site local). Voir « Ce qui n'est pas vérifié ».
@@ -30,7 +34,7 @@ Le moteur `navigateur` lance le **Google Chrome installé sur la machine** (`cha
 (`uv run patchright install chrome` en installe un si besoin ; non essayé ici). Le moteur `http` n'a besoin d'aucun
 navigateur.
 
-Les fichiers écrits (récoltes, identités) vont sous `outputs/` à la racine du dépôt, dossier ignoré par git.
+Les fichiers écrits (récoltes, identités, mémoire des sites) vont sous `outputs/` à la racine du dépôt, dossier ignoré par git.
 
 ## Démarrage en 5 minutes
 
@@ -69,6 +73,7 @@ wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recett
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
 wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d'un site avant de le récolter
 wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL écrit un brouillon de recette (un appel par site)
+wisp memoire voir|qualite|geler|oublier|exporter|juger            la mémoire des sites (docs/memoire.md), sans réseau
 ```
 
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
@@ -76,6 +81,8 @@ wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL
 `--renouveler N`, `--seuil-usure S` (avec `--identites`), `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
 `--ignorer-robots`, `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--user-agent-robots TEXTE`, `--sortie DOSSIER`, `--hote NOM`.
 (`--proxy-robots`, `--user-agent-robots` et `--sans-cache` existent aussi sur `wisp profiler`, `wisp recette proposer` et `wisp recolte essayer`.)
+Mémoire des sites (sur `lancer` et `reprendre`) : `--sans-memoire`, `--cerveau` ou `--sans-cerveau`, `--sensible [NOM]`,
+et `--source reel|synthetique|labo|rejeu` (sur `lancer`).
 
 **`--hote NOM`** (répétable ; sur `recolte lancer`, `reprendre`, `essayer` et `recette proposer`) ajoute un hôte pour cette
 commande, **sans modifier le fichier de la recette** : `--hote livres.exemple.fr`, ou `--hote '*.exemple.fr'` pour tous les
@@ -315,6 +322,8 @@ exports sont réécrits en entier à chaque arrêt.
   `docs/essais/hotes-auto-2026-12-02.md`.
 - **Un site qui n'est pas local exige une `autorisation`** dans la recette.
 - **Arrêt au premier signe d'alerte** : statut de refus, défi, page hors motif, échecs en série. Aucun nouvel essai.
+- **Un refus explicite d'accès arrête l'hôte** (`401`, `451`, `403` au motif `bannissement`) : aucune montée de cran,
+  aucune identité neuve dans la passe, quelles que soient les règles de mémoire (`src/wisp/gardes.py`).
 - **Périmètre** : `WISP_HOTES_AUTORISES` (liste d'hôtes séparés par des virgules) restreint les destinations
   joignables ; par défaut `*` (illimité), à durcir pour la production.
 - **Rien n'est cliqué sur un défi si `resoudre_defis` est `false`**, et Wisp n'a aucun solveur de CAPTCHA.
@@ -322,7 +331,7 @@ exports sont réécrits en entier à chaque arrêt.
 ## Tests
 
 ```bash
-uv run pytest -q                       # toute la suite (1 138 tests, environ 3 minutes et demie)
+uv run pytest -q                       # toute la suite (1 602 tests, environ 6 minutes)
 uv run pytest -q -m "not integration"  # sans les tests qui lancent un vrai navigateur
 uv run ruff check src tests && uv run ruff format --check src tests
 ```
@@ -365,6 +374,8 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
   La borne mémoire se mesure sur la décompression ; un client HTTP qui décompresse seul un `Content-Encoding` trompeur
   est borné à la lecture (50 Mo lus au plus), pas à sa propre mémoire interne. Le moteur `navigateur` et `auto` ne lisent
   pas de sitemap.
+- La mémoire des sites et ses règles (`--cerveau`) ne sont mesurées que sur le faux site local à règles cachées
+  (`docs/essais/memoire-partie1-2026-12-02.md`) : aucun site réel. Aucun modèle appris ni encodeur neuronal n'existe.
 - La découverte d'API ne relève que les appels `fetch` et XHR de la page (même hôte) : pas les WebSocket, pas les
   requêtes d'un autre hôte, pas une réponse de plus de 20 Mo. Un seul clic par profil.
 
