@@ -377,4 +377,10 @@ type: note
 
 **Vérifié.** `uv run pytest -q` : 1617 passés (le test existant sur les enregistrements récoltés identiques passe) ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide. Le critère de la tâche 11 n'est pas remesuré.
 
+## 2026-12-02 (soir) — Baseline de référence, partie 1 : travail INTERROMPU (Claudette)
+
+**Fait et commité.** (1) `ressources_demandees` / `ressources_refusees` : cause (valeur en dur à 0, liste des refus jamais passée), relevé par le pilote navigateur, test avec un vrai Chrome (`tests/test_memoire_ressources.py`). (2) Faux site à 3 structures × 3 jeux de règles, `scripts/mesure_memoire.py` (10 graines, bootstrap par blocs, Wilson, ressources) : 90 unités mesurées en 15 min, section « élargie » écrite dans `docs/essais/memoire-partie1-reference-2026-12-02.md` : M1 et M5 tenus sur 9/9 combinaisons, M2 ≥ 30 % tenu sur 5/9 (non tenu : les trois `legere` et `catalogue-standard`). (3) `scripts/mesure_memoire_defaillante.py` commité ; essai à 1 graine fait (résultats non retenus : bug de fenêtre corrigé depuis).
+**Non fait.** Mesure défaillante complète (arrêtée sur `catalogue-lourde` graine 2, scénario `illisible`, passe 2 : blocage non expliqué), script de reprise `SIGKILL` (écrit, jamais exécuté, non commité au contrôle lint), couverture hors ligne (point 4), tests de mémoire défaillante, suite complète, lint, grep des noms interdits, journal complet.
+**Blocage.** Après l'arrêt de la mesure, `uv run` ne répond plus (même `print(1)`) et je n'ai ni `ps` ni `kill` : un processus resté en vie le retient probablement. À vérifier à la main (Chrome ou `python scripts/mesure_memoire_defaillante.py` orphelin).
+
 **Reste.** Aucune politique stochastique : `propension` vaut toujours 1.0 aujourd'hui, la couverture ne montrera donc que des 1.0 tant qu'une exploration n'existe pas (hors mission). Pas encore commité au moment de cette entrée.
