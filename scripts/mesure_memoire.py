@@ -522,6 +522,29 @@ def juger_le_critere(unites: list[dict]) -> dict:
     return {"combinaisons": parcombo, "tenu": all(c["tenu"] for c in parcombo.values())}
 
 
+def lecture_du_critere(c: dict) -> list[str]:
+    """Ce qui tient et ce qui ne tient pas, dit sans adoucir (le critère n'est pas modifié après la mesure)."""
+    combos = c["combinaisons"]
+    manques = {n: k for n, k in combos.items() if not k["tenu"]}
+    lignes = [
+        f"- Critère tenu sur {len(combos) - len(manques)} combinaison(s) sur {len(combos)}. M1 tenu sur "
+        f"{sum(k['M1']['tenu'] for k in combos.values())}/{len(combos)}, M2 sur {sum(k['M2']['tenu'] for k in combos.values())}/{len(combos)}, "
+        f"M5 sur {sum(k['M5']['tenu'] for k in combos.values())}/{len(combos)}."
+    ]
+    for nom, k in manques.items():
+        raisons = [m for m in ("M1", "M2", "M5") if not k[m]["tenu"]]
+        if not k["passes_terminees"]:
+            raisons.append("passes non terminées")
+        lignes.append(
+            f"  - `{nom}` : non tenu par {', '.join(raisons)} (M2 : baisse de {_pc(k['M2']['baisse'])} pour 30 % exigés)."
+        )
+    lignes.append(
+        "- Quand un intervalle se réduit à un point (`[3,0 ; 3,0]`), c'est qu'aucune graine n'a varié : la graine ne change que "
+        "les gestes de l'interaction humaine, ici coupés. L'intervalle ne dit alors rien de la variabilité d'un site réel."
+    )
+    return lignes
+
+
 def document(res: dict) -> str:
     unites = res["unites"]
     plan = res["plan"]
@@ -662,7 +685,7 @@ def document(res: dict) -> str:
         s, a, ce = u["sans_memoire"], u["apprentissage"], u["cerveau"]
         lignes.append(
             f"| `{nom_combo(u['structure'], u['regles'])}` | {u['graine']} | {s['M1']} / {ce['M1']} | {s['M2']} / {ce['M2']} "
-            f"| {'oui' if u['M5_identiques'] else 'NON'} | `{u['instantane']['empreinte'][:12]}` ({u['instantane']['episodes']}) | {u['duree_s']} "
+            f"| {'oui' if u['M5_identiques'] else 'NON'} | `{u['instantane']['empreinte'].removeprefix('sha256:')[:12]}` ({u['instantane']['episodes']}) | {_nb(u['duree_s'])} "
             f"| {s['ressources']['cpu_s']} / {a['ressources']['cpu_s']} / {ce['ressources']['cpu_s']} "
             f"| {s['ressources']['pic_rss_mo']} / {a['ressources']['pic_rss_mo']} / {ce['ressources']['pic_rss_mo']} |"
         )
@@ -670,6 +693,7 @@ def document(res: dict) -> str:
         "",
         "### Lecture et limites",
         "",
+        *lecture_du_critere(c),
         "- Ce banc est **synthétique** : des faux sites dont la règle de chaque type de page est fixe et connue. Le résultat dit "
         "ce que les règles de mémoire font sur une règle stable d'un site ; il ne dit rien d'un site réel qui change, ni d'un "
         "autre type de blocage.",
