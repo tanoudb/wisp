@@ -4,8 +4,9 @@ Pourquoi à part : un `robots.txt` n'est jamais ouvert par un visiteur humain. L
 partirait avec le navigateur, les cookies et la sortie réseau de l'identité (le site pourrait lier cette lecture à
 l'identité). Ici :
 - jamais le navigateur, jamais un profil, des cookies, le relais ou le proxy d'une identité : un client HTTP simple
-  (`httpx`), sans cookie, sans variable d'environnement de proxy, avec pour seul en-tête propre l'agent déclaré de
-  la recette (`User-Agent: wisp`) ;
+  (`httpx`), sans cookie, sans variable d'environnement de proxy. Aucun en-tête ne porte le nom du produit : le
+  `User-Agent` est celui que `httpx` envoie de lui-même (`python-httpx/<version>`), sauf `robots.user_agent`
+  (`--user-agent-robots`). Le nom sous lequel les règles sont lues (`robots.agent`) ne part jamais sur le réseau ;
 - sortie réseau : le proxy « robots » s'il est réglé (`robots: {proxy: …}` ou `--proxy-robots`), sinon l'accès direct
   (même adresse IP que la récolte, ce que la passe note une fois) ;
 - mêmes gardes qu'à la récolte : périmètre (`hotes.correspond` et `perimetre.verifier_url`), redirections suivies une
@@ -68,6 +69,15 @@ def controler_proxy(valeur: str | None) -> str | None:
             "proxy robots : http://hote:port seulement (un proxy SOCKS5 demanderait une dépendance de plus)"
         )
     return valeur
+
+
+def controler_user_agent(valeur: str | None) -> str | None:
+    """L'en-tête `User-Agent` de la lecture : une ligne non vide (None : celui de `httpx`)."""
+    if valeur is None:
+        return None
+    if not valeur.strip() or "\n" in valeur or "\r" in valeur:
+        raise ValueError("user_agent : une ligne de texte non vide")
+    return valeur.strip()
 
 
 def refuser_proxy_d_identite(proxy: str | None, proxys_identites: Iterable[str | None]) -> None:
@@ -136,6 +146,7 @@ class LecteurRobots:
         hotes_autorises: tuple[str, ...] = ("*",),
         *,
         agent: str = "wisp",
+        user_agent: str | None = None,
         proxy: str | None = None,
         cache_h: int = CACHE_H_DEFAUT,
         sans_cache: bool = False,
@@ -147,7 +158,8 @@ class LecteurRobots:
     ) -> None:
         self.hotes = tuple(hotes)
         self.hotes_autorises = hotes_autorises
-        self.agent = agent
+        self.agent = agent  # le nom sous lequel les règles sont lues : jamais envoyé au site
+        self.user_agent = controler_user_agent(user_agent)  # None : l'en-tête que httpx envoie de lui-même
         self.proxy = controler_proxy(proxy)
         self.cache_h = controler_cache_h(cache_h)
         self.sans_cache = sans_cache
@@ -268,8 +280,11 @@ class LecteurRobots:
 
         courante = f"{origine}/robots.txt"
         try:
+            entetes = {"Accept": "text/plain, */*;q=0.1"}
+            if self.user_agent:
+                entetes["User-Agent"] = self.user_agent
             with httpx.Client(
-                headers={"User-Agent": self.agent, "Accept": "text/plain, */*;q=0.1"},
+                headers=entetes,
                 timeout=DELAI_S,
                 follow_redirects=False,
                 trust_env=False,  # aucune variable HTTP_PROXY / cookie / netrc du poste

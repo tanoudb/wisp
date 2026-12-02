@@ -282,6 +282,7 @@ class Options:
     proxy_robots: str | None = (
         None  # `--proxy-robots` : sortie de la lecture de robots.txt (sinon la recette, sinon direct)
     )
+    user_agent_robots: str | None = None  # `--user-agent-robots` : en-tête User-Agent de la lecture de robots.txt
     # Lecture humaine (`lecture.py`) : durées de page dispersées et retours à la liste pris sur le budget de pages.
     # Éteinte par défaut : seul le scénario `visite` l'allume ; la récolte générale ne change pas.
     lecture: LectureHumaine | None = None
@@ -525,6 +526,7 @@ class Parcours:
                 ignorer_robots=bool(gardees.get("ignorer_robots", False)),
                 sans_cache=bool(gardees.get("sans_cache", False)),
                 proxy_robots=gardees.get("proxy_robots"),
+                user_agent_robots=gardees.get("user_agent_robots"),
                 tout_refaire=bool(gardees.get("tout_refaire", False)),  # une passe « tout refaire » reste complète
                 # la façon de lire et la porte à chaque lancement sont celles de CE lancement (non gardées dans l'état)
                 lecture=self.options.lecture,
@@ -989,6 +991,7 @@ class Parcours:
             "ignorer_robots": o.ignorer_robots,
             "sans_cache": o.sans_cache,
             "proxy_robots": o.proxy_robots,
+            "user_agent_robots": o.user_agent_robots,
             "tout_refaire": o.tout_refaire,
             "defis": self.reglage_defis.en_dict(),
             "hotes_en_plus": list(o.hotes_en_plus),
@@ -1022,6 +1025,7 @@ class Parcours:
             self._lecteur = lecteur_de_recette(
                 self.recette,
                 proxy=self._proxy_robots(),
+                user_agent=self.options.user_agent_robots,
                 sans_cache=self.options.sans_cache and self._identite_partage is None,
                 alerte=lambda message: self._ecran(f"ATTENTION : {message}"),
             )
@@ -2646,16 +2650,19 @@ def lecteur_de_recette(
     recette: Recette,
     *,
     proxy: str | None = None,
+    user_agent: str | None = None,
     sans_cache: bool = False,
     alerte: Callable[[str], None] | None = None,
 ) -> LecteurRobots:
-    """Le lecteur de robots.txt d'une recette : ses hôtes, son agent, son cache (`robots.cache_h`) et sa sortie
-    (`proxy`, sinon `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours."""
+    """Le lecteur de robots.txt d'une recette : ses hôtes, son en-tête `User-Agent` (`user_agent`, sinon
+    `robots.user_agent`, sinon celui de httpx), son cache (`robots.cache_h`) et sa sortie (`proxy`, sinon
+    `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours."""
     r = recette.robots
     return LecteurRobots(
         recette.hotes,
         charger().hotes_autorises,
         agent=r.agent,
+        user_agent=user_agent or r.user_agent,
         proxy=proxy or r.proxy,
         cache_h=r.cache_h,
         sans_cache=sans_cache,

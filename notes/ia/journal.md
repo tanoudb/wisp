@@ -316,3 +316,13 @@ type: note
 **Décisions.** Pas de proxy SOCKS5 pour robots (`httpx` demanderait `socksio`, pas de nouvelle dépendance). Une redirection de robots.txt vers un autre hôte ou plus de 5 sauts = inaccessible (avant : un 3xx était lu comme « absent, tout permis » car le moteur ne suivait pas la redirection). Le cache est global (`outputs/robots/`), pas par dossier de récolte. En récolte partagée, `--sans-cache` force la lecture une fois au lancement ; les visites ne forcent pas. L'ancien paramètre `integrite` de `blocage.juger` n'est plus utilisé par l'escalade (code mort signalé, non supprimé). Nommer le robot en en-tête `User-Agent: wisp` : c'est l'agent déclaré de la recette, pas celui d'une identité.
 
 **Reste / non vérifié.** Proxy robots jamais essayé sur un vrai proxy (faux proxy HTTP local). Pas de capture réseau indépendante de Chrome (journal du filtre du moteur). Pas d'essai réel avec `--identites`. `robots.txt` à règles non essayé sur un vrai site (books.toscrape.com : 404). `outputs/robots/` garde des entrées de tests des premières exécutions (avant `WISP_CACHE_ROBOTS`), inoffensives (ignorées par git).
+
+## 2026-12-02 — robots.txt : plus de nom du produit dans l'en-tête User-Agent (branche `robots-discret`, Claudette)
+
+**Fait.** Le lecteur envoyait `User-Agent: wisp` : chaque site lu aurait vu le nom du produit, et ce nom unique aurait permis de relier tous les sites entre eux. Deux choses sont maintenant séparées : le **nom des règles** (`robots.agent`, `wisp` par défaut, inchangé, jamais envoyé) et l'**en-tête HTTP** (par défaut celui de `httpx`, `python-httpx/<version>`, rien de propre à Wisp). Nouvelle clé `robots.user_agent` et option `--user-agent-robots` (lancer, reprendre via les options gardées, profiler, recette proposer, essayer) ; l'option l'emporte sur la recette. Valeur : une ligne non vide.
+
+**Fichiers.** `src/wisp/{robots_lecteur,recettes,parcours,cli}.py` ; `tests/{test_robots_lecteur,test_robots_proxy_et_etat}.py` ; `README.md`, `docs/recettes.md`.
+
+**Décisions.** Le lecteur garde `agent` (nom des règles, lu par `cli` et `profil`) et gagne `user_agent` (en-tête, `None` = httpx). Test : aucun « wisp » (casse quelconque) dans les en-têtes envoyés par défaut, ni via le lecteur seul ni via une passe complète.
+
+**Reste / non vérifié.** `sans_recette.Recuperateur` envoie toujours `User-Agent: <agent>` (`wisp-sans-recette`) pour SES propres pages (hors robots.txt) : hors mission, signalé, non modifié. Pas d'essai réel sur un site (aucun accès réseau externe).
