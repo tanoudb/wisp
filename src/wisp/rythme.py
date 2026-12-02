@@ -264,6 +264,9 @@ class Cadence:
         murale: Callable[[], float] = time.time,
     ) -> None:
         self.rythme = rythme
+        # Ralentissement choisi par les règles de mémoire (`memoire.regles`) : toujours ≥ 1, il allonge le délai tiré
+        # (et le `Crawl-delay`), jamais il ne le raccourcit ; 1 sans règles actives.
+        self.multiplicateur = 1.0
         self._alea = alea or random.Random()
         self._horloge = horloge
         self._dormir = dormir
@@ -287,6 +290,8 @@ class Cadence:
         attente = 0.0
         if self._debut_precedent is not None:
             delai = max(self._tirer_delai(), crawl_delay or 0.0)
+            if self.multiplicateur > 1.0:
+                delai *= self.multiplicateur
             attente = max(0.0, delai - (maintenant - self._debut_precedent))
             plafond = self.rythme.pages_par_heure_max
             if plafond and len(self._debuts) >= plafond:

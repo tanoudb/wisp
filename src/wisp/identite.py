@@ -283,6 +283,25 @@ def ouvrir(nom: str, *, horloge: Callable[[], datetime] | None = None, maintenan
     return Identite(nom, dossier, verrou, horloge)
 
 
+def marquer_sensible(nom: str, mission: str) -> bool:
+    """Note dans `identite.json` (clé `sensible`) que l'identité a servi à la mission sensible `mission` : ses
+    tentatives ne seront jamais versées à la mémoire partagée, même plus tard hors mission sensible. Rend False si
+    l'identité n'existe pas encore (rien n'est créé)."""
+    fichier = racine_identites() / verifier_nom(nom) / "identite.json"
+    try:
+        donnees = json.loads(fichier.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    missions = donnees.get("sensible") if isinstance(donnees.get("sensible"), list) else []
+    if mission in missions:
+        return True
+    temporaire = fichier.with_suffix(".sensible.tmp")
+    temporaire.write_text(json.dumps({**donnees, "sensible": [*missions, mission]}, ensure_ascii=False, indent=2),
+                          encoding="utf-8")  # fmt: skip
+    os.replace(temporaire, fichier)
+    return True
+
+
 def _plus(donnees: dict[str, Any], compteur: str, n: int) -> dict[str, Any]:
     """Les compteurs d'usure de `donnees`, avec `n` de plus sur `compteur` (les autres clés de `usure` sont gardées)."""
     notes = donnees.get("usure") if isinstance(donnees.get("usure"), dict) else {}

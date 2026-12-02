@@ -15,6 +15,9 @@ escaladé non plus : c'est la porte qui l'attend. Il en va de même quand une pe
 (`attend_l_humain` : option fausse et `intervention_humaine`) : le cran navigateur, dont la fenêtre est visible, reste
 en place et le parcours met la récolte en pause.
 
+Un refus explicite d'accès (401, 451, 403 au motif `bannissement` : `gardes.refus_explicite`) ne fait jamais monter,
+même quand les règles de mémoire ont conseillé le cran : le parcours arrête l'hôte.
+
 Le compte rendu (`bilan_escalade`, écrit dans `resume.json` sous `escalade`) nomme le cran atteint, les montées
 (adresse, cran quitté et gagné, verdict, motif, fournisseur) et le nombre de pages lues à chaque cran. Provenance du
 mécanisme : `PROVENANCE.md`.
@@ -28,8 +31,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .blocage import Verdict, juger
+from .gardes import refus_explicite
+from .identite import IdentiteRefusee
+from .memoire.producteur import Producteur
 from .navigateur import MoteurNavigateur
 from .parcours import Moteur, RefusParcours, Reponse, type_de_page
+from .perimetre import DestinationRefusee
 from .rapide import MoteurRapide
 from .recettes import Recette, _est_local, contenu_json
 from .reglage_defis import ReglageDefis, defis_effectifs
@@ -81,6 +88,10 @@ class MoteurAuto:
         self.dernier_verdict: Verdict | None = None
         self.derniere_reponse: Reponse | None = None
         self.derniere_penalite: Penalite | None = None
+        self._memoire: Producteur | None = None  # la mémoire des sites : une tentative par cran essayé
+        # Règles de mémoire actives (`--cerveau`) : le cran conseillé pour une adresse (None : règles fixes).
+        self._conseil: Callable[[str], str | None] | None = None
+        self._departs: list[dict[str, Any]] = []
 
     # ── Interface `Moteur` ──────────────────────────────────────────────
     def ouvrir(self) -> None:
@@ -107,23 +118,51 @@ class MoteurAuto:
             json_attendu = self._json_de(adresse)
         except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
             attendu = json_attendu = None
+        # Journal de décision : la première tentative d'une lecture dont les règles de mémoire ont choisi le cran de
+        # départ relève de `regles-memoire` ; les crans possibles sont ceux du niveau d'où elles sont parties (jamais
+        # de descente). Toute montée qui suit relève des règles fixes, depuis le niveau atteint.
+        niveau_du_choix = self._partir_du_cran_conseille(adresse)
+        politique = "regles-fixes" if niveau_du_choix is None else "regles-memoire"
         while True:
             cran = self._actif()
             if self._debit is not None:
                 self._debit.attendre(hote, self._dormir)  # même état de débit pour tous les crans
-            if conditionnel and getattr(cran, "accepte_conditionnel", False):
-                reponse = cran.lire(adresse, conditionnel)
-            else:
-                reponse = cran.lire(adresse)
+            memoire = self._memoire
+            avant = None
+            if memoire is not None:
+                depuis = self._niveau if niveau_du_choix is None else niveau_du_choix
+                avant = memoire.avant(
+                    adresse, self._noms[self._niveau], politique=politique, possibles=self._noms[depuis:]
+                )
+            try:
+                if conditionnel and getattr(cran, "accepte_conditionnel", False):
+                    reponse = cran.lire(adresse, conditionnel)
+                else:
+                    reponse = cran.lire(adresse)
+            except (DestinationRefusee, IdentiteRefusee, RefusParcours):
+                raise  # aucune requête n'est partie : rien à noter
+            except Exception:
+                if memoire is not None:
+                    memoire.apres(avant, None, None)  # panne réseau
+                raise
+            except BaseException:
+                if memoire is not None:
+                    memoire.interrompue(avant)  # Ctrl-C pendant la requête : tentative sans issue
+                raise
             self._lectures[self._noms[self._niveau]] += 1
             verdict = juger(reponse.statut, reponse.entetes, reponse.html, attendu=attendu, contenu_json=json_attendu)
+            if memoire is not None:
+                memoire.apres(avant, verdict, reponse)
             if self._debit is not None:
                 self.derniere_penalite = self._debit.noter(
                     hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
                 )
             trop_longue = self.derniere_penalite is not None and self.derniere_penalite.trop_longue
-            if self._doit_monter(verdict) and not trop_longue:  # attente > max : on rend la main, on ne monte pas
+            # Un refus explicite d'accès (`gardes`) n'est jamais contourné : le parcours arrête l'hôte.
+            refus = refus_explicite(reponse.statut, reponse.entetes, reponse.html)
+            if refus is None and self._doit_monter(verdict) and not trop_longue:  # attente > max : pas de montée
                 self._monter(adresse, reponse, verdict)
+                politique, niveau_du_choix = "regles-fixes", None
                 continue
             self.dernier_verdict, self.derniere_reponse = verdict, reponse
             self._pages[self._noms[self._niveau]] += 1
@@ -173,6 +212,55 @@ class MoteurAuto:
     def note_son_debit(self) -> bool:
         return self._debit is not None
 
+    # ── Mémoire des sites ───────────────────────────────────────────────
+    def brancher_memoire(
+        self, producteur: Producteur | None, conseil: Callable[[str], str | None] | None = None
+    ) -> None:
+        """Le parcours donne son producteur d'épisodes (chaque cran essayé est une tentative notée) et, règles de
+        mémoire actives, le cran conseillé pour une adresse (`memoire.regles.cran_de_depart`)."""
+        self._memoire = producteur
+        self._conseil = conseil
+
+    @property
+    def crans(self) -> list[str]:
+        return list(self._noms)
+
+    def _partir_du_cran_conseille(self, adresse: str) -> int | None:
+        """Règles de mémoire : partir directement du cran qui a suffi pour ce type de page, s'il est plus haut que le
+        cran atteint. Jamais de descente (aucun retour vers un cran refusé dans la passe), et ce n'est pas une montée
+        (aucune tentative n'a échoué). Un cran qui ne s'ouvre pas laisse les règles fixes faire.
+        Rend le niveau quitté si le départ a bougé (le choix relève alors des règles de mémoire), sinon None."""
+        if self._conseil is None:
+            return None
+        try:
+            voulu = self._conseil(adresse)
+        except Exception:  # noqa: BLE001 — un conseil illisible : règles fixes
+            return None
+        if voulu not in self._noms or self._noms.index(voulu) <= self._niveau:
+            return None
+        quitte = self._noms[self._niveau]
+        niveau_quitte = self._niveau
+        self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
+        try:
+            self._ouvert(voulu)
+        except Exception:  # noqa: BLE001 — identité refusée, navigateur absent : la montée normale le dira
+            return None  # le cran quitté se rouvre à la lecture (`_actif`)
+        self._niveau = self._noms.index(voulu)
+        self._departs.append({"adresse": adresse, "de": quitte, "vers": voulu})
+        return niveau_quitte
+
+    def _fermer_le_cran(self, nom: str) -> None:
+        """Ferme le cran `nom` AVANT d'en ouvrir un autre : deux navigateurs pilotés par Playwright en mode synchrone
+        ne cohabitent pas dans un même fil (le second refuse de démarrer). Si l'ouverture suivante échoue, le niveau
+        ne bouge pas et ce cran se rouvre à la prochaine lecture (`_actif`)."""
+        ancien = self._ouverts.pop(nom, None)
+        if ancien is not None:
+            ancien.fermer()
+
+    @property
+    def note_sa_memoire(self) -> bool:
+        return self._memoire is not None
+
     # ── Escalade ────────────────────────────────────────────────────────
     @property
     def au_dernier_cran(self) -> bool:
@@ -205,6 +293,7 @@ class MoteurAuto:
 
     def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict) -> None:
         quitte = self._noms[self._niveau]
+        self._fermer_le_cran(quitte)  # avant d'ouvrir le suivant (deux Chrome synchrones ne cohabitent pas)
         self._ouvert(self._noms[self._niveau + 1])  # un refus (identité, navigateur absent) laisse le niveau en place
         self._niveau += 1
         montee = {
@@ -218,9 +307,6 @@ class MoteurAuto:
         }
         self._montees.append(montee)
         self._a_noter.append(montee)
-        ancien = self._ouverts.pop(quitte, None)  # le cran quitté n'est plus utile : un navigateur de moins ouvert
-        if ancien is not None:
-            ancien.fermer()
 
     def montees_a_noter(self) -> list[dict[str, Any]]:
         """Les montées faites depuis le dernier appel (le parcours les écrit dans l'état de la passe)."""
@@ -239,6 +325,8 @@ class MoteurAuto:
             # les crans : le lecteur à part, `robots_lecteur.py`, le lit.)
             "pages_par_niveau": dict(self._pages),
             "lectures_par_niveau": dict(self._lectures),
+            # Règles de mémoire actives : les pages lues d'emblée à un cran plus haut (pas des montées).
+            "departs_conseilles": list(self._departs),
             "dernier_verdict": None if verdict is None else {"etat": verdict.etat, "motif": verdict.motif},
         }
 

@@ -1,4 +1,5 @@
-"""La commande `wisp` : `wisp recolte lancer | reprendre | etat | essayer | noter`, et `wisp profiler <url>`.
+"""La commande `wisp` : `wisp recolte lancer | reprendre | etat | essayer | noter`, `wisp profiler <url>`, et
+`wisp memoire voir | qualite | geler | oublier | exporter | juger` (la mémoire des sites, `memoire/commandes.py`).
 
 Un branchement fin sur `parcours.py` (le travail) : lecture de la recette, choix du moteur, affichage, codes de sortie.
 
@@ -23,6 +24,7 @@ import functools
 import json
 import os
 import random
+import re
 import shlex
 import sys
 from collections.abc import Callable, Iterable, Sequence
@@ -31,12 +33,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import __version__, gestionnaire
+from . import memoire as memoire_des_sites
 from .escalade import moteur_auto_de
 from .etat import Etat
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
 from .identite import IdentiteRefusee, lire_etat
 from .identite import verifier_nom as verifier_nom_identite
 from .lecture import LectureHumaine
+from .memoire import commandes as commandes_memoire
+from .memoire.schema import SOURCES as SOURCES_MEMOIRE
 from .navigateur import MoteurNavigateur
 from .parcours import (
     Bilan,
@@ -49,6 +54,7 @@ from .parcours import (
     essayer,
     lecteur_de_recette,
     lignes_alertes,
+    mode_sensible_de_la_reprise,
     nettoyer,
     pages_faites,
     proxy_masque_de,
@@ -64,6 +70,7 @@ from .reglages import RACINE, Reglages, charger
 from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
 
 MOTEURS = ("http", "navigateur", "auto")
+NOM_SENSIBLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 OK, ALERTE, USAGE = 0, 1, 2
 # Récolte partagée entre identités (`--identites`).
 EN_FILS = False  # tests : les identités dans des fils au lieu de processus neufs
@@ -233,6 +240,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
         _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
         return USAGE
+    _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette = _recette_de_profil(adresse)
     lecteur = _lecteur_de_la_ligne(args, recette)
     local = _est_local(recette.hotes[0])
@@ -274,7 +282,131 @@ def executer(args: argparse.Namespace, reglages: Reglages) -> int:
         return _executer_protege(lambda: _profiler(args, reglages))
     if args.groupe == "recette":
         return _executer_protege(lambda: _proposer(args, reglages))
+    if args.groupe == "memoire":
+        return _executer_protege(lambda: _action_de_memoire(args))
     return _executer_protege(lambda: _action_de_recolte(args, reglages))
+
+
+# ═══ Mémoire des sites (`wisp memoire`) ══════════════════════════════════════════════════════════
+
+
+def _json(donnees: Any) -> str:
+    return json.dumps(donnees, ensure_ascii=True, indent=2, default=str)  # ASCII : jamais de contrôle brut
+
+
+def _filtres_memoire(args: argparse.Namespace) -> Any:
+    return commandes_memoire.filtres(args.source, args.hote, args.depuis, args.jusqu_a, args.mission)
+
+
+def _action_de_memoire(args: argparse.Namespace) -> int:
+    """Le groupe `wisp memoire` : 0 succès, 2 entrée invalide (refus écrit sur la sortie d'erreur)."""
+    try:
+        return {
+            "voir": _memoire_voir,
+            "qualite": _memoire_qualite,
+            "geler": _memoire_geler,
+            "oublier": _memoire_oublier,
+            "exporter": _memoire_exporter,
+            "juger": _memoire_juger,
+        }[args.action](args)
+    except (commandes_memoire.MemoireRefusee, commandes_memoire.InstantaneRefuse) as erreur:
+        _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
+
+
+def _memoire_voir(args: argparse.Namespace) -> int:
+    d = commandes_memoire.voir(args.hote)
+    if args.json:
+        print(_json(d))
+        return OK
+    effectifs = d["effectifs"]
+    issues = ", ".join(f"{k} {v}" for k, v in effectifs["par_issue"].items()) or "aucune"
+    lignes = [f"Hôte {d['hote']} : {effectifs['total']} épisode(s) (issues : {issues})"]
+    for f in d["faits"]:
+        lignes.append(
+            f"  type « {f['type_page']} » (recette {f['empreinte_recette'][:19]}) : cran qui suffit "
+            f"{f['cran_qui_suffit'] or 'aucun'} ; crans perdants : {', '.join(f['crans_perdants']) or 'aucun'} ; "
+            f"limites {f['limites_recentes']}, défis {f['defis_recents']} ; dernier épisode il y a {f['age_j']:.1f} j"
+        )
+    if not d["faits"]:
+        lignes.append("  aucun fait de moins de 30 jours")
+    signales = d["derive"].get("signales") or []
+    lignes.append(f"Dérive : {', '.join(map(str, signales)) if signales else 'rien de signalé'}")
+    print(_lignes_nettoyees("\n".join(lignes)))
+    return OK
+
+
+def _memoire_qualite(args: argparse.Namespace) -> int:
+    d = commandes_memoire.qualite(_filtres_memoire(args))
+    if args.json:
+        print(_json(d))
+        return OK
+    signales = d["derive"].get("signales") or []
+    print(
+        _lignes_nettoyees(
+            f"{d['total']} épisode(s) ; défauts de schéma {d['defauts_schema']} ; doublons {d['doublons']} ; "
+            f"valeurs hors bornes {d['valeurs_hors_bornes']} ; trajectoires incomplètes "
+            f"{len(d['trajectoires_incompletes'])} ({_pourcent(d['taux_incompletes'])}) ; dérive : "
+            f"{', '.join(map(str, signales)) if signales else 'rien de signalé'}"
+        )
+    )
+    return OK
+
+
+def _memoire_geler(args: argparse.Namespace) -> int:
+    m = commandes_memoire.geler(args.nom, _filtres_memoire(args), avec_incompletes=args.avec_incompletes)
+    print(
+        _lignes_nettoyees(
+            f"Instantané « {m['nom']} » (version {m['version']}) : {m['effectifs']['total']} épisode(s), empreinte "
+            f"{m['empreinte']} ; trajectoires incomplètes exclues : {m['incompletes_exclues']}"
+        )
+    )
+    return OK
+
+
+def _memoire_oublier(args: argparse.Namespace) -> int:
+    d = commandes_memoire.oublier(hote=args.hote, mission=args.mission)
+    if args.json:
+        print(_json(d))
+        return OK
+    print(
+        _lignes_nettoyees(
+            f"{d['episodes_retires']} épisode(s) retiré(s) ; instantanés réécrits : "
+            f"{', '.join(d['instantanes_reecrits']) or 'aucun'} ; à réentraîner : "
+            f"{', '.join(d['composants_a_reentrainer']) or 'rien'}"
+        )
+    )
+    return OK
+
+
+def _memoire_exporter(args: argparse.Namespace) -> int:
+    objets = commandes_memoire.exporter(args.instantane, args.format, args.sensible)
+    texte = "".join(json.dumps(o, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n" for o in objets)
+    if args.sortie is None:
+        sys.stdout.write(texte)
+        return OK
+    sortie = Path(args.sortie)
+    temporaire = sortie.with_name(sortie.name + ".tmp")
+    temporaire.write_text(texte, encoding="ascii")
+    temporaire.replace(sortie)
+    print(_lignes_nettoyees(f"{len(objets)} ligne(s) écrite(s) dans {sortie}"))
+    return OK
+
+
+def _memoire_juger(args: argparse.Namespace) -> int:
+    d = commandes_memoire.juger(args.entrainement, args.evaluation)
+    if args.json:
+        print(_json(d))
+        return OK
+    e, v = d["entrainement"], d["evaluation"]
+    lignes = [
+        f"Entraînement : « {e['instantane']} » v{e['version']}, {e['effectif']} épisode(s), {', '.join(e['hotes'])}",
+        f"Évaluation : « {v['instantane']} » v{v['version']}, {v['effectif']} épisode(s), {', '.join(v['hotes'])}",
+    ]
+    for nom, r in d["temoins"].items():
+        lignes.append(f"  {nom} : perte log {r['perte_log']:.4f} ; Brier {r['brier']:.4f} ; jugés {r['effectif']}")
+    print(_lignes_nettoyees("\n".join(lignes)))
+    return OK
 
 
 def _action_de_recolte(args: argparse.Namespace, reglages: Reglages) -> int:
@@ -329,6 +461,10 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         user_agent_robots=args.user_agent_robots,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
+        memoire=not args.sans_memoire,
+        source=args.source,
+        sensible=_identifiant_sensible(args),
+        cerveau=args.cerveau,
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
     parcours = Parcours(
@@ -337,6 +473,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     )  # fmt: skip
     parcours.verifier_avant_lancer()  # tous les refus qui n'ont pas besoin du site, avant d'ouvrir quoi que ce soit
     parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
+    _dire_sensible(options.sensible, ecrit=options.memoire)
     return _code(parcours.lancer())
 
 
@@ -435,7 +572,12 @@ def _lancer_partage(
         lecture=LECTURE_PARTAGEE,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
+        memoire=not args.sans_memoire,
+        source=args.source,
+        sensible=_identifiant_sensible(args),
+        cerveau=args.cerveau,
     )
+    _dire_sensible(options.sensible, ecrit=options.memoire)
     modele = Parcours(
         recette,
         texte,
@@ -485,7 +627,14 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         lecture=LECTURE_PARTAGEE,
         defis=defis,
         hotes_en_plus=_hotes_de_la_passe(passe, nouveaux),
+        memoire=bool(gardees.get("memoire", True)) and not args.sans_memoire,
+        source=gardees.get("source"),
+        sensible=mode_sensible_de_la_reprise(gardees, args.sensible),
+        cerveau=args.cerveau if args.cerveau is not None else gardees.get("cerveau"),
     )
+    if options.sensible is not None:
+        print(f"Mission sensible « {options.sensible} » (mode gardé dans l'état de la passe) : la mémoire partagée "
+              "n'est que lue, les épisodes vont dans la mémoire à part.", flush=True)  # fmt: skip
     modele = Parcours(
         recette,
         texte,
@@ -695,7 +844,10 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
     moteur = construire_moteur(nom_moteur, recette, reglages, identite_de_la_passe(passe), defis)  # même identité
     parcours = Parcours(
         recette, texte, passe["chemin_recette"], moteur, dossier,
-        Options(defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux)),
+        Options(
+            defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux), memoire=not args.sans_memoire,
+            sensible=args.sensible, cerveau=args.cerveau,
+        ),
         options_reprise=_options_reprise(args),
     )  # fmt: skip
     parcours.verifier_avant_reprendre(maintenant=args.maintenant, recette_modifiee=args.recette_modifiee)
@@ -922,6 +1074,7 @@ def _etat_partage(partage: dict[str, Any]) -> None:
 
 
 def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
+    _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette, _ = _lire_recette(Path(args.recette))
     recette = recette_elargie(recette, _hotes_de_la_ligne(args))
     defis = _defis_de_la_ligne(args, recette)
@@ -1013,6 +1166,7 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
     sortie = Path(args.sortie) if args.sortie else None
     if sortie is not None and sortie.exists() and not args.ecraser:
         raise RefusParcours(f"{sortie} existe déjà (`--ecraser` pour le remplacer)")
+    _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette_profil = _recette_de_profil(args.adresse, en_plus)
     moteur = construire_moteur(args.moteur, recette_profil, reglages)
     pages = _lire_pour_proposer(moteur, adresses, args.ignorer_robots, _lecteur_de_la_ligne(args, recette_profil))
@@ -1255,6 +1409,71 @@ def _lecteur_de_la_ligne(args: argparse.Namespace, recette: Recette) -> LecteurR
         raise RefusParcours(str(erreur)) from None
 
 
+def _ajouter_memoire(parser: argparse.ArgumentParser, *, source: bool = True) -> None:
+    """La mémoire des sites (`docs/memoire.md`) : active par défaut, elle note chaque tentative sans rien changer."""
+    parser.add_argument(
+        "--sans-memoire",
+        action="store_true",
+        help="ne rien lire ni écrire dans la mémoire des sites (outputs/memoire/)",
+    )
+    if source:
+        parser.add_argument(
+            "--source",
+            choices=SOURCES_MEMOIRE,
+            help="provenance des épisodes notés (sinon : synthetique pour un hôte local, reel ailleurs)",
+        )
+    regles = parser.add_mutually_exclusive_group()
+    regles.add_argument(
+        "--cerveau",
+        dest="cerveau",
+        action="store_const",
+        const=True,
+        help="règles de mémoire actives : cran de départ et ralentissement tirés des faits (l'emporte sur la recette)",
+    )
+    regles.add_argument(
+        "--sans-cerveau",
+        dest="cerveau",
+        action="store_const",
+        const=False,
+        help="règles de mémoire coupées, même si la recette dit `cerveau: true`",
+    )
+
+
+def _ajouter_sensible(parser: argparse.ArgumentParser) -> None:
+    """Mission sensible (`docs/memoire.md`) : rien n'est écrit dans la mémoire partagée, qui n'est que lue."""
+    parser.add_argument(
+        "--sensible",
+        nargs="?",
+        const="",
+        metavar="NOM",
+        help="mission sensible : mémoire à part (outputs/memoire/sensible/<NOM>.sqlite3, nom tiré au hasard sans NOM), "
+        "la mémoire partagée n'est que lue",
+    )
+
+
+def _identifiant_sensible(args: argparse.Namespace) -> str | None:
+    """L'identifiant de la mission sensible de la commande : None sans `--sensible`, le nom donné, ou un nom tiré."""
+    valeur = getattr(args, "sensible", None)
+    if valeur is None:
+        return None
+    if valeur == "":
+        return memoire_des_sites.identifiant_sensible()
+    if not NOM_SENSIBLE.fullmatch(valeur):
+        raise RefusParcours("--sensible : un nom court en minuscules, chiffres, - et _ (64 caractères au plus)")
+    return valeur
+
+
+def _dire_sensible(identifiant: str | None, ecrit: bool = True) -> None:
+    if identifiant is None:
+        return
+    if ecrit:
+        chemin = memoire_des_sites.chemins(identifiant).privee
+        print(f"Mission sensible « {identifiant} » : épisodes dans {chemin}, la mémoire partagée n'est que lue.",
+              flush=True)  # fmt: skip
+    else:
+        _err(f"Mission sensible « {identifiant} » : cette commande n'écrit rien dans la mémoire des sites.")
+
+
 def _ajouter_hote(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--hote",
@@ -1321,6 +1540,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "cadre d'un autre site), puis le relevé des réponses JSON qui suivent",
     )
     _ajouter_lecture_robots(profil)
+    _ajouter_sensible(profil)
     recette = groupes.add_parser(
         "recette",
         formatter_class=_formatter,
@@ -1363,6 +1583,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (ses propres sites)"
     )
     _ajouter_lecture_robots(proposition)
+    _ajouter_sensible(proposition)
     recolte = groupes.add_parser(
         "recolte",
         formatter_class=_formatter,
@@ -1411,6 +1632,8 @@ def construire_parser() -> argparse.ArgumentParser:
         "robots.txt est relu aussi (sinon il reste en cache sur disque, `robots.cache_h` heures)",
     )
     _ajouter_proxy_robots(lancer)
+    _ajouter_memoire(lancer)
+    _ajouter_sensible(lancer)
     _ajouter_sortie(lancer)
 
     reprendre = actions.add_parser(
@@ -1433,6 +1656,8 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     _ajouter_hote(reprendre)
     _ajouter_rythme(reprendre)
+    _ajouter_memoire(reprendre, source=False)
+    _ajouter_sensible(reprendre)
     _ajouter_sortie(reprendre)
 
     etat = actions.add_parser(
@@ -1465,6 +1690,7 @@ def construire_parser() -> argparse.ArgumentParser:
     _ajouter_lecture_robots(essai)
     _ajouter_hote(essai)
     _ajouter_defis(essai, humain=False)
+    _ajouter_sensible(essai)
 
     noter = actions.add_parser(
         "noter",
@@ -1480,7 +1706,81 @@ def construire_parser() -> argparse.ArgumentParser:
     noter.add_argument("--verite", required=True, metavar="FICHIER.jsonl", help="le fichier de vérité")
     noter.add_argument("--seuil", type=float, default=1.0, metavar="X", help="taux à atteindre, de 0 à 1 (défaut : 1)")
     _ajouter_sortie(noter)
+    _ajouter_groupe_memoire(groupes)
     return parser
+
+
+def _ajouter_filtres_memoire(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--source", action="append", choices=SOURCES_MEMOIRE, help="source des épisodes (répétable)")
+    parser.add_argument("--hote", action="append", metavar="HÔTE", help="un hôte (répétable)")
+    parser.add_argument("--depuis", metavar="AAAA-MM-JJ", help="épisodes à partir de cette date (heure locale)")
+    parser.add_argument("--jusqu-a", dest="jusqu_a", metavar="AAAA-MM-JJ", help="épisodes jusqu'à cette date")
+    parser.add_argument("--mission", action="append", metavar="NOM", help="une mission (répétable)")
+
+
+def _ajouter_groupe_memoire(groupes: Any) -> None:
+    memoire = groupes.add_parser(
+        "memoire",
+        formatter_class=_formatter,
+        help="lire, contrôler, figer, oublier et exporter la mémoire des sites",
+        description="La mémoire des sites (docs/memoire.md) : un épisode par tentative. Aucune requête réseau. Codes "
+        "de sortie : 0 succès, 2 entrée invalide.",
+        epilog=EPILOGUE,
+    )
+    actions = memoire.add_subparsers(dest="action", metavar="<action>", required=True)
+    voir = actions.add_parser(
+        "voir", formatter_class=_formatter, help="les faits, effectifs et la dernière dérive d'un hôte"
+    )
+    voir.add_argument("hote", metavar="HÔTE")
+    voir.add_argument("--json", action="store_true", help="écrire en JSON")
+    qualite = actions.add_parser(
+        "qualite", formatter_class=_formatter, help="le rapport de qualité (défauts, incomplets, dérive)"
+    )
+    qualite.add_argument("--json", action="store_true", help="écrire en JSON")
+    _ajouter_filtres_memoire(qualite)
+    geler = actions.add_parser(
+        "geler",
+        formatter_class=_formatter,
+        help="figer des épisodes dans un instantané (jamais réécrit à la main)",
+        description="Fige les épisodes choisis dans outputs/memoire/instantanes/<nom>/ (épisodes triés, manifeste, "
+        "empreinte SHA-256). Refuse un nom existant et tout épisode d'une mission sensible. Les trajectoires "
+        "incomplètes sont exclues, sauf --avec-incompletes.",
+    )
+    geler.add_argument("nom", metavar="NOM")
+    geler.add_argument("--avec-incompletes", action="store_true", help="garder les trajectoires incomplètes")
+    _ajouter_filtres_memoire(geler)
+    oublier = actions.add_parser(
+        "oublier",
+        formatter_class=_formatter,
+        help="retirer un hôte ou une mission de la base et de chaque instantané",
+    )
+    portee = oublier.add_mutually_exclusive_group(required=True)
+    portee.add_argument("--hote", metavar="HÔTE")
+    portee.add_argument("--mission", metavar="NOM")
+    oublier.add_argument("--json", action="store_true", help="écrire le bilan en JSON")
+    exporter = actions.add_parser(
+        "exporter",
+        formatter_class=_formatter,
+        help="exporter des épisodes ou des trajectoires en JSON Lines",
+        description="Exporte en JSON Lines la mémoire partagée (sans aucune passe sensible) ou un instantané. "
+        "`sequences` : une trajectoire par identité, hôte et passe, épisodes ordonnés par `sequence`, avec debut, "
+        "fin, incomplete, version_schema, version_observation. --sensible <identifiant> : la mémoire privée de "
+        "cette mission seulement.",
+    )
+    exporter.add_argument("--instantane", metavar="NOM", help="exporter cet instantané")
+    exporter.add_argument("--format", choices=commandes_memoire.FORMATS, default="episodes")
+    exporter.add_argument("--sortie", metavar="FICHIER.jsonl", help="écrire dans ce fichier (défaut : la sortie)")
+    exporter.add_argument("--sensible", metavar="IDENTIFIANT", help="la mémoire privée de cette mission sensible")
+    juger = actions.add_parser(
+        "juger",
+        formatter_class=_formatter,
+        help="juger les témoins de fréquence (entraînement sur un instantané, évaluation sur un autre)",
+        description="Entraîne les témoins de fréquence (globale, par hôte) sur le premier instantané et les juge sur "
+        "le second (docs/ia/objectifs-et-metriques.md). Refuse deux instantanés qui partagent un hôte ou une période.",
+    )
+    juger.add_argument("entrainement", metavar="INSTANTANÉ_ENTRAÎNEMENT")
+    juger.add_argument("evaluation", metavar="INSTANTANÉ_ÉVALUATION")
+    juger.add_argument("--json", action="store_true", help="écrire en JSON")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
