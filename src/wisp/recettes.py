@@ -19,6 +19,7 @@ import json
 import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -32,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
+from .hotes import controler_motif, correspond
 from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, valider_bloc
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
 from .sitemap import FICHIERS_MAX
@@ -582,6 +584,10 @@ class Recette(_Modele):
     def hotes_non_vides(cls, valeur: list[str]) -> list[str]:
         if not valeur or any(not h.strip() for h in valeur):
             raise ValueError("hotes : au moins un hôte, sans élément vide")
+        for hote in valeur:
+            defaut = controler_motif(hote)
+            if defaut:
+                raise ValueError(f"hotes : {defaut}")
         return [h.strip().lower() for h in valeur]
 
     @field_validator("depart")
@@ -713,7 +719,7 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
         morceaux = urlsplit(adresse or "")
         if morceaux.scheme not in ("http", "https") or not morceaux.hostname:
             fautes.append(_Faute(("depart", i, cle), f"adresse http(s) complète attendue, reçu « {adresse} »"))
-        elif morceaux.hostname.lower() not in recette.hotes:
+        elif not correspond(morceaux.hostname, recette.hotes):
             fautes.append(
                 _Faute(("depart", i, cle), f"l'hôte « {morceaux.hostname} » n'est pas dans hotes ({recette.hotes})")
             )
@@ -879,6 +885,7 @@ class Resultat:
     alertes: list[str] = field(default_factory=list)
     conforme: bool = True
     hors_site: int = 0  # liens vers un hôte absent de `hotes` : écartés, comptés
+    hors_site_hotes: dict[str, int] = field(default_factory=dict)  # les mêmes, par hôte
 
     @property
     def relocalisations(self) -> int:
@@ -1055,7 +1062,13 @@ class _Lecteur:
         self.html = html
         self.alertes: list[str] = []
         self.hors_site = 0
+        self.hors_site_hotes: Counter[str] = Counter()
         self._relocalises: list[str] = []
+
+    def noter_hors_site(self, adresse: str) -> None:
+        """Un lien vers un hôte hors de `hotes` : écarté, compté (au total, et par hôte)."""
+        self.hors_site += 1
+        self.hors_site_hotes[(urlsplit(adresse).hostname or "").lower()] += 1
 
     def alerter(self, message: str) -> None:
         if message not in self.alertes:
@@ -1303,8 +1316,8 @@ class _Lecteur:
             adresse = urldefrag(urljoin(self.adresse, valeur.strip()))[0]
             if urlsplit(adresse).scheme not in ("http", "https"):
                 continue
-            if (urlsplit(adresse).hostname or "").lower() not in self.recette.hotes:
-                self.hors_site += 1
+            if not correspond(urlsplit(adresse).hostname or "", self.recette.hotes):
+                self.noter_hors_site(adresse)
                 continue
             if adresse not in vues:
                 vues.add(adresse)
@@ -1332,8 +1345,8 @@ class _Lecteur:
                     zone = next((contextes[a] for a in _noeud(element).iterancestors() if a in contextes), None)
                 if zone is None or attendu not in _nettoyer(zone.texte):
                     continue
-            if (urlsplit(adresse).hostname or "").lower() not in self.recette.hotes:
-                self.hors_site += 1
+            if not correspond(urlsplit(adresse).hostname or "", self.recette.hotes):
+                self.noter_hors_site(adresse)
                 continue
             liens.append(Lien(adresse, regle.vers, _nettoyer(element.texte)))
         return liens
@@ -1403,4 +1416,5 @@ def extraire(
         resultat.liens += lecteur.liens(regle, valeurs)
     resultat.alertes += lecteur.alertes
     resultat.hors_site = lecteur.hors_site
+    resultat.hors_site_hotes = dict(lecteur.hors_site_hotes)
     return resultat
