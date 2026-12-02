@@ -18,7 +18,8 @@ from wisp.blocage import Verdict, juger
 from wisp.memoire import base
 from wisp.memoire.ecrivain import Ecrivain
 from wisp.memoire.producteur import Producteur, source_par_defaut, structurel
-from wisp.memoire.schema import STRUCTURELS_ENUMERES, defauts_observation
+from wisp.memoire.regles import VERSIONS_POLITIQUE
+from wisp.memoire.schema import STRUCTURELS_ENUMERES, defauts_observation, valider
 from wisp.parcours import Reponse
 
 MARQUEUR = "MARQUEUR-7f3a"
@@ -74,6 +75,49 @@ def test_auto_ecrit_une_tentative_par_cran(tmp_path, _memoire_isolee):
     assert episodes[0].hote == "exemple.test" and episodes[0].source == "reel"  # hôte non local
     con = base.ouvrir(_memoire_isolee / "sites.sqlite3", lecture_seule=True)
     assert con.execute("SELECT count(*) FROM passes WHERE fin IS NOT NULL").fetchone() == (1,)
+
+
+def test_auto_journalise_la_decision_de_chaque_cran(tmp_path, _memoire_isolee):
+    rapide, nav = Cran("rapide", [(403, "<html><body>Forbidden</body></html>")]), Cran("navigateur", [(200, BONNE)])
+    parcours(tmp_path, auto(rapide, nav)).lancer()
+    premier, second = episodes_de(_memoire_isolee)
+    for e in (premier, second):
+        assert (e.politique, e.version_politique) == ("regles-fixes", VERSIONS_POLITIQUE["regles-fixes"])
+        assert e.propension == 1.0 and valider(e) == []
+    # Les crans disponibles à ce moment : la montée ne redescend jamais.
+    assert premier.actions_possibles == ("rapide", "navigateur")
+    assert second.actions_possibles == ("navigateur",)
+    assert premier.distribution == {"rapide": 1.0, "navigateur": 0.0}
+    assert second.distribution == {"navigateur": 1.0}
+
+
+def test_parcours_sans_auto_journalise_une_seule_action_possible(tmp_path, _memoire_isolee):
+    parcours(tmp_path, Cran("rapide", [(200, BONNE)])).lancer()
+    [e] = episodes_de(_memoire_isolee)
+    assert (e.politique, e.actions_possibles, e.propension, e.distribution) == (
+        "regles-fixes", ("rapide",), 1.0, {"rapide": 1.0},
+    )  # fmt: skip
+    assert valider(e) == []
+
+
+def test_producteur_sans_precision_est_deterministe_aux_regles_fixes():
+    p, c = producteur()
+    p.apres(p.avant("http://exemple.test/a", "navigateur"), Verdict("ok", "ok"), ok("http://exemple.test/a"))
+    [e] = c.episodes
+    assert (e.politique, e.actions_possibles, e.propension) == ("regles-fixes", ("navigateur",), 1.0)
+    assert valider(e) == []
+
+
+def test_producteur_garde_la_politique_et_les_actions_donnees():
+    p, c = producteur()
+    avant = p.avant(
+        "http://exemple.test/a", "navigateur", politique="regles-memoire", possibles=("rapide", "navigateur")
+    )
+    p.interrompue(avant)  # même une tentative interrompue porte son journal de décision
+    [e] = c.episodes
+    assert (e.politique, e.version_politique) == ("regles-memoire", VERSIONS_POLITIQUE["regles-memoire"])
+    assert e.actions_possibles == ("rapide", "navigateur") and e.distribution == {"rapide": 0.0, "navigateur": 1.0}
+    assert valider(e) == []
 
 
 def producteur(**kwargs) -> tuple[Producteur, Collecteur]:

@@ -27,6 +27,11 @@ PARTITION = {"reel": "reel", "synthetique": "banc", "labo": "banc", "rejeu": "ba
 # Les actions possibles d'une tentative (les crans du moteur `auto` ; le moteur `http` est le cran `rapide`).
 CRANS = ("rapide", "navigateur", "navigateur-identite")
 
+# La politique qui a choisi l'action : les règles fixes du moteur, ou les règles de mémoire (`--cerveau`) quand elles
+# ont choisi le cran de départ. Leur version est écrite dans le code (`regles.VERSIONS_POLITIQUE`), pas le commit.
+POLITIQUES = ("regles-fixes", "regles-memoire")
+TOLERANCE_DISTRIBUTION = 1e-9
+
 # Codes fermés du motif d'une issue : jamais le texte d'un verdict (`projection.motif_code`).
 MOTIFS = frozenset(
     {
@@ -148,6 +153,12 @@ class Episode:
     tentative: int
     observation_avant: Observation
     action: str
+    # Journal de décision (aucune décision n'en dépend ; il sert aux évaluations hors ligne, IPW et DR).
+    politique: str
+    version_politique: str
+    actions_possibles: tuple[str, ...]  # les crans disponibles au moment du choix
+    propension: float  # probabilité de l'action choisie (1.0 pour une politique déterministe)
+    distribution: dict[str, float] | None  # probabilité de chaque action possible, quand elle est connue
     issue: str | None
     motif: str
     cout_ms: int
@@ -200,6 +211,46 @@ def defauts_observation(o: Observation | None, quoi: str) -> list[str]:
     return [f"{quoi} : {d}" for d in defauts]
 
 
+def _defauts_decision(e: Episode) -> list[str]:
+    """Les défauts du journal de décision : politique, actions possibles, propension, distribution."""
+    defauts: list[str] = []
+    if e.politique not in POLITIQUES:
+        defauts.append(f"politique inconnue ({e.politique!r})")
+    version = e.version_politique
+    if not isinstance(version, str) or not version or len(version) > 64 or not version.isprintable():
+        defauts.append("version_politique : texte court imprimable attendu")
+    possibles = e.actions_possibles
+    possibles_valides = (
+        isinstance(possibles, tuple)
+        and bool(possibles)
+        and len(set(possibles)) == len(possibles)
+        and all(a in CRANS for a in possibles)
+    )
+    if not possibles_valides:
+        defauts.append("actions_possibles : crans connus, sans doublon, au moins un")
+    elif e.action not in possibles:
+        defauts.append("actions_possibles : l'action choisie n'y figure pas")
+    propension = e.propension
+    propension_valide = _nombre_valide(propension) and 0 < float(propension) <= 1
+    if not propension_valide:
+        defauts.append("propension : nombre dans ]0, 1] attendu")
+    distribution = e.distribution
+    if distribution is None:
+        return defauts
+    if not isinstance(distribution, dict):
+        return [*defauts, "distribution : dictionnaire ou vide attendu"]
+    if possibles_valides and set(distribution) != set(possibles):
+        defauts.append("distribution : les clés doivent être exactement les actions_possibles")
+    valeurs = list(distribution.values())
+    if not all(_nombre_valide(v) and float(v) <= 1 for v in valeurs):
+        defauts.append("distribution : probabilités dans [0, 1] attendues")
+    elif abs(sum(float(v) for v in valeurs) - 1) > TOLERANCE_DISTRIBUTION:
+        defauts.append("distribution : la somme doit valoir 1")
+    elif propension_valide and e.action in distribution and abs(float(distribution[e.action]) - propension) > 0:
+        defauts.append("distribution : la probabilité de l'action choisie doit égaler la propension")
+    return defauts
+
+
 def valider(e: Episode) -> list[str]:
     """Les défauts lisibles d'un épisode ; une liste vide s'il est valide. Ne lève jamais pour un épisode mal formé."""
     defauts: list[str] = []
@@ -215,6 +266,7 @@ def valider(e: Episode) -> list[str]:
         defauts.append("motif hors des codes fermés")
     if e.action not in CRANS:
         defauts.append("action hors des crans connus")
+    defauts += _defauts_decision(e)
     if not (isinstance(e.hote, str) and _HOTE.fullmatch(e.hote)):
         defauts.append("hôte non normalisé")
     if not (isinstance(e.type_page, str) and _NOM_TYPE.fullmatch(e.type_page)):

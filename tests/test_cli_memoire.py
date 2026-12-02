@@ -116,6 +116,21 @@ def test_exporter_des_episodes_en_json_lines(capsys, tmp_path):
     assert lancer(capsys, "memoire", "exporter", "--instantane", "absent")[0] == 2
 
 
+def test_export_garde_le_journal_de_decision_dans_les_deux_formats(capsys):
+    tirage = {"rapide": 0.5, "navigateur": 0.3, "navigateur-identite": 0.2}
+    remplir([episode(propension=0.5, distribution=tirage, politique="regles-memoire", version_politique="3")])
+    champs = {"politique": "regles-memoire", "version_politique": "3", "propension": 0.5, "distribution": tirage}
+    _, sortie, _ = lancer(capsys, "memoire", "exporter")
+    [un] = map(json.loads, sortie.splitlines())
+    assert {k: un[k] for k in champs} == champs
+    assert un["actions_possibles"] == ["rapide", "navigateur", "navigateur-identite"]
+    _, sortie, _ = lancer(capsys, "memoire", "exporter", "--format", "sequences")
+    [trajectoire] = map(json.loads, sortie.splitlines())
+    [dans_trajectoire] = trajectoire["episodes"]
+    assert {k: dans_trajectoire[k] for k in champs} == champs
+    assert dans_trajectoire["actions_possibles"] == ["rapide", "navigateur", "navigateur-identite"]
+
+
 def test_export_sequences_ordonne_et_marque_l_incompletude(capsys):
     remplir([
         episode(identite="v1", sequence=2, horodatage=MAINTENANT - 10),

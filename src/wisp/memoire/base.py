@@ -36,6 +36,11 @@ COLONNES = (
     "tentative",
     "observation_avant",
     "action",
+    "politique",
+    "version_politique",
+    "actions_possibles",
+    "propension",
+    "distribution",
     "issue",
     "motif",
     "cout_ms",
@@ -63,6 +68,11 @@ CREATE TABLE IF NOT EXISTS {table} (
     tentative INTEGER NOT NULL,
     observation_avant TEXT NOT NULL,
     action TEXT NOT NULL,
+    politique TEXT NOT NULL,
+    version_politique TEXT NOT NULL,
+    actions_possibles TEXT NOT NULL,
+    propension REAL NOT NULL,
+    distribution TEXT,
     issue TEXT,
     motif TEXT NOT NULL,
     cout_ms INTEGER NOT NULL,
@@ -156,6 +166,10 @@ def observation_de(texte: str | None) -> Observation | None:
     return Observation(donnees["version"], donnees["explicite"], donnees["structurel"])
 
 
+def _json(valeur: Any) -> str:
+    return json.dumps(valeur, sort_keys=True, separators=(",", ":"))
+
+
 def ligne_de(e: Episode) -> tuple[Any, ...]:
     return (
         e.id,
@@ -173,6 +187,11 @@ def ligne_de(e: Episode) -> tuple[Any, ...]:
         e.tentative,
         _observation_json(e.observation_avant),
         e.action,
+        e.politique,
+        e.version_politique,
+        _json(list(e.actions_possibles)),
+        e.propension,
+        None if e.distribution is None else _json(e.distribution),
         e.issue,
         e.motif,
         e.cout_ms,
@@ -202,6 +221,11 @@ def episode_de(ligne: Sequence[Any]) -> Episode:
         tentative=v["tentative"],
         observation_avant=observation_de(v["observation_avant"]),  # type: ignore[arg-type]
         action=v["action"],
+        politique=v["politique"],
+        version_politique=v["version_politique"],
+        actions_possibles=tuple(json.loads(v["actions_possibles"])),
+        propension=v["propension"],
+        distribution=None if v["distribution"] is None else json.loads(v["distribution"]),
         issue=v["issue"],
         motif=v["motif"],
         cout_ms=v["cout_ms"],

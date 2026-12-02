@@ -9,7 +9,8 @@ from test_escalade import BONNE, COQUILLE, TEXTE, Cran, auto, recette
 
 from wisp.memoire import base
 from wisp.memoire.faits import Faits, faits
-from wisp.memoire.regles import cran_de_depart, multiplicateur_rythme
+from wisp.memoire.regles import VERSIONS_POLITIQUE, cran_de_depart, multiplicateur_rythme
+from wisp.memoire.schema import valider
 from wisp.parcours import Options, Parcours
 from wisp.rythme import Cadence, Rythme
 
@@ -107,6 +108,28 @@ def test_cran_qui_a_suffi_choisi_au_depart(tmp_path):
     assert esc["montees"] == [] and esc["departs_conseilles"][0]["vers"] == "navigateur"
     assert journal == [("navigateur", "http://exemple.test/a")]  # aucune requête au cran perdant
     assert second.resume["memoire"]["cerveau"] is True and second.resume["pages"]["faites"] == 1
+
+
+def test_depart_conseille_journalise_la_politique_de_memoire(tmp_path, _memoire_isolee):
+    recolter(tmp_path, "a")  # sans règles : deux tentatives aux règles fixes, qui nourrissent les faits
+    recolter(tmp_path, "b", cerveau=True)
+    con = base.ouvrir(_memoire_isolee / "sites.sqlite3", lecture_seule=True)
+    episodes = sorted(base.lire_episodes(con), key=lambda e: e.horodatage)
+    fixes, conseille = episodes[:2], episodes[2]
+    assert [e.politique for e in fixes] == ["regles-fixes", "regles-fixes"]
+    assert (
+        conseille.politique == "regles-memoire" and conseille.version_politique == VERSIONS_POLITIQUE["regles-memoire"]
+    )
+    # Le cran de départ a été choisi parmi les crans disponibles à ce moment, sans descente possible.
+    assert conseille.action == "navigateur" and conseille.actions_possibles == ("rapide", "navigateur")
+    assert conseille.propension == 1.0 and conseille.distribution == {"rapide": 0.0, "navigateur": 1.0}
+    assert all(valider(e) == [] for e in episodes)
+
+
+def test_regles_actives_sans_conseil_restent_aux_regles_fixes(tmp_path, _memoire_isolee):
+    recolter(tmp_path, "a", cerveau=True)  # mémoire vide : aucun fait, la main revient aux règles fixes
+    con = base.ouvrir(_memoire_isolee / "sites.sqlite3", lecture_seule=True)
+    assert {e.politique for e in base.lire_episodes(con)} == {"regles-fixes"}
 
 
 def test_regles_inactives_sans_cerveau(tmp_path):

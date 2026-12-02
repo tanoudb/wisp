@@ -29,6 +29,28 @@ L'observation est **versionnée** à part (`VERSION_OBSERVATION`) : un bloc expl
 et un bloc structurel (la forme de la réponse : statut, octets, durée, en-têtes présents, nombre de balises). Les
 épisodes déjà écrits ne sont jamais migrés : une forme nouvelle est une version nouvelle.
 
+## Le journal de décision
+
+Chaque épisode dit aussi **qui a choisi l'action et avec quelle probabilité**. Ces champs ne servent à aucune décision
+d'aujourd'hui : ils rendent possible, plus tard, une évaluation hors ligne (IPW, DR) d'une politique autre que celle
+qui a récolté. Sans eux, elle ne le serait pas.
+
+| Champ | Sens |
+|---|---|
+| `politique` | `regles-fixes` (la montée par cran du moteur), ou `regles-memoire` quand les règles de mémoire (`--cerveau`) ont choisi le cran de départ |
+| `version_politique` | la version écrite dans le code de la politique (`memoire/regles.py`, `VERSIONS_POLITIQUE`), jamais le commit ; à incrémenter quand la façon de choisir change |
+| `actions_possibles` | les crans disponibles au moment du choix (jamais de descente : un cran en dessous du niveau atteint n'est pas possible) |
+| `propension` | probabilité de l'action choisie, dans ]0, 1] ; `1.0` pour une politique déterministe, ce que sont les deux politiques d'aujourd'hui |
+| `distribution` | probabilité de chaque action possible quand elle est connue (`None` sinon) ; pour une politique déterministe, 1 pour l'action choisie et 0 pour les autres |
+
+`schema.valider` refuse : une action absente de `actions_possibles` ; une propension hors de ]0, 1] ; une distribution
+dont les clés ne sont pas exactement `actions_possibles`, dont la somme s'écarte de 1 de plus de 1e-9, ou dont la
+valeur de l'action choisie diffère de la propension. Le moteur `auto` et le parcours remplissent ces champs à chaque
+tentative (interrompue comprise) ; la base, les instantanés et les deux formats de `exporter` les gardent. La première
+tentative d'une lecture dont le cran de départ a été avancé par les règles de mémoire est `regles-memoire` ; toute
+montée qui suit est `regles-fixes`. `VERSION_SCHEMA` reste 1 : rien n'est encore livré, donc pas de migration (une base
+écrite avant ces champs doit être recréée).
+
 ## Où, et comment c'est écrit
 
 - Fichier : `outputs/memoire/sites.sqlite3` (ignoré par git), ou le dossier de `WISP_MEMOIRE`.
@@ -91,6 +113,10 @@ remplacée. `wisp.gardes` n'importe ni les encodeurs ni l'IA (`tests/test_fronti
   `page_sans_issue_finale`), dérive entre la première et la seconde moitié de la période (PSI par signal, taux d'issue
   hors de l'intervalle de Wilson ; aucun calcul sous 20 épisodes par moitié). Une trajectoire = les tentatives d'une
   identité sur un hôte pendant une passe.
+- **Couverture** (`couverture` dans le rapport) : pour chaque case (hôte, type de page), l'effectif par action
+  choisie, les actions possibles jamais essayées et la propension minimale ; puis la propension minimale de
+  l'ensemble. Des comptes seulement, aucune estimation : c'est ce qui dit si une évaluation hors ligne aura de quoi
+  s'appuyer.
 - **Instantané** (`wisp memoire geler NOM`) : copie figée des épisodes choisis dans
   `outputs/memoire/instantanes/<nom>/` (`episodes.jsonl` trié, `manifeste.json` avec filtres, effectifs, empreinte
   SHA-256, version de schéma, commit de Wisp, résumé de qualité). Un nom pris est refusé : un instantané ne se réécrit
