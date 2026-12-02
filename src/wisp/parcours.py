@@ -33,6 +33,7 @@ from .blocage import contenu_attendu_present, juger
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
+from .gardes import refus_explicite
 from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
 from .lecture import LectureHumaine, PlanDeLecture
@@ -417,6 +418,31 @@ def mode_sensible_de_la_reprise(gardees: Mapping[str, Any], demande: str | None)
     raise RefusParcours(f"la passe est la mission sensible « {garde} » : --sensible {demande} ne la reprend pas")
 
 
+SIGNE_REFUS_EXPLICITE = "refus_explicite"
+
+
+def _alerte_refus_explicite(adresse: str, reponse: Reponse) -> Alerte | None:
+    """L'alerte d'un refus explicite d'accès (`gardes.refus_explicite`), qui arrête l'hôte pour la passe, ou None. Son
+    motif est le code du refus : `bannissement` vaut bannissement de l'identité (`verdict_identite`)."""
+    code = refus_explicite(reponse.statut, reponse.entetes, reponse.html)
+    if code is None:
+        return None
+    detail = f"refus explicite d'accès ({code}) : statut {reponse.statut}"
+    return Alerte(SIGNE_REFUS_EXPLICITE, detail, adresse, reponse.statut, motif=code)
+
+
+def _refus_explicite_de(etat: Etat, passe: int) -> dict[str, Any] | None:
+    """Le refus explicite d'accès noté dans la passe (son arrêt, ou l'arrêt d'une visite partagée), ou None."""
+    arret = etat.passe(passe).get("arret")
+    if isinstance(arret, dict) and arret.get("signe") == SIGNE_REFUS_EXPLICITE:
+        return arret
+    for evenement in etat.evenements(passe):
+        detail = evenement.get("detail")
+        if evenement["genre"] == "arret" and isinstance(detail, dict) and detail.get("signe") == SIGNE_REFUS_EXPLICITE:
+            return detail
+    return None
+
+
 def _page_ordinaire(reponse: Reponse | None) -> bool:
     """Vrai si la page relue est en 2xx et sans défi : la vraie page est là."""
     return (
@@ -681,6 +707,10 @@ class Parcours:
             self._preparer(etat, passe, reprise)
             if sorte == "finie":
                 return self._finir_visite_partagee(etat, passe, "finie", None)
+            refus = _refus_explicite_de(etat, passe)
+            if refus is not None:  # une autre identité a reçu un refus explicite d'accès : plus aucune page
+                self._ecran(f"Hôte arrêté pour la passe : {refus['detail']}. Aucune page de plus.")
+                return self._finir_visite_partagee(etat, passe, "arretee", None, travail_fini=True)
             self._reservee = None if self._borne_partagee_atteinte() else etat.prochaine(passe, identite=identite)
             if self._reservee is None:
                 statut = "limitee" if self._borne_partagee_atteinte() else self._file_vide()
@@ -820,6 +850,16 @@ class Parcours:
         finally:
             etat.fermer()
 
+    def refus_explicite(self) -> dict[str, Any] | None:
+        """Le refus explicite d'accès (`gardes`) reçu dans la dernière passe, tel que noté à l'arrêt, ou None. Après
+        lui, aucune identité neuve pour cet hôte dans la passe (`gestionnaire.Renouveleur`) et plus aucune visite."""
+        etat = Etat(self.dossier / "etat.sqlite3")
+        try:
+            passe = etat.derniere_passe()
+            return None if passe is None else _refus_explicite_de(etat, passe["numero"])
+        finally:
+            etat.fermer()
+
     def noms_identites(self) -> list[str]:
         """Toutes les identités de la récolte, tombées comprises : leurs noms et leurs proxys ne resservent pas."""
         etat = Etat(self.dossier / "etat.sqlite3")
@@ -878,9 +918,13 @@ class Parcours:
             self._identite_partage = None
             self._preparer(etat, numero, reprise=True)
             statut, arret = passe["statut"], passe["arret"]
+            refus = _refus_explicite_de(etat, numero)
             if statut not in ("terminee", "limitee"):
                 if etat.terminer_si_finie(numero, self._horodatage()):
                     statut, arret = "terminee", None
+                elif refus is not None:  # l'hôte a refusé l'accès : la passe s'est arrêtée là, pour tous
+                    statut, arret = "arretee", refus
+                    etat.terminer_passe(numero, statut, arret, self._horodatage())
                 else:
                     tombees = bool(fins) and all(f in ("bannie", "retiree") for f in fins.values())
                     statut = "arretee" if tombees else "interrompue"
@@ -1671,7 +1715,9 @@ class Parcours:
         detail = {"adresse": page.adresse, "type": page.type, "signe": alerte.signe if alerte else "interruption"}
         self._evenement(self._etat, self._passe, "rendue", detail)
 
-    def _finir_visite_partagee(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> Bilan:
+    def _finir_visite_partagee(
+        self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None, *, travail_fini: bool = False
+    ) -> Bilan:
         """Fin d'une visite d'une récolte partagée : la visite est notée (`visites_identites`), la passe n'est jamais
         notée `arretee` par une identité ; seule la visite qui a fini la passe écrit les exports et `resume.json`."""
         nom = self._identite_partage
@@ -1695,7 +1741,10 @@ class Parcours:
             identite=nom,
             lancement=lancement,
             passe_statut=etat.passe(passe)["statut"],
-            travail_fini=statut in ("terminee", "finie") or self._borne_partagee_atteinte(),
+            travail_fini=travail_fini
+            or statut in ("terminee", "finie")
+            or (arret or {}).get("signe") == SIGNE_REFUS_EXPLICITE  # l'hôte a refusé : plus rien à faire pour personne
+            or self._borne_partagee_atteinte(),
             file={"a_faire": a_faire, "en_cours": en_cours, "en_cours_par_identite": etat.en_cours_par_identite(passe)},
         )
         dossier_passe = self.dossier / f"passe-{passe:03d}"
@@ -2030,6 +2079,9 @@ class Parcours:
             reponse = self._lire(page.adresse)  # liens perdus : la page est relue, jamais ses liens perdus
 
         def juger_la_reponse(rep: Reponse) -> Alerte | None:
+            refus = _alerte_refus_explicite(page.adresse, rep)  # avant tout : jamais contourné (`gardes`)
+            if refus is not None:
+                return refus
             dans_le_motif = True
             if rep.statut is not None and 200 <= rep.statut < 300:
                 cible = chemin_et_parametres(rep.adresse_finale, self._ignores)
