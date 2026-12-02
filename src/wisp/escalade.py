@@ -28,8 +28,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .blocage import Verdict, juger
+from .identite import IdentiteRefusee
+from .memoire.producteur import Producteur
 from .navigateur import MoteurNavigateur
 from .parcours import Moteur, RefusParcours, Reponse, type_de_page
+from .perimetre import DestinationRefusee
 from .rapide import MoteurRapide
 from .recettes import Recette, _est_local, contenu_json
 from .reglage_defis import ReglageDefis, defis_effectifs
@@ -81,6 +84,7 @@ class MoteurAuto:
         self.dernier_verdict: Verdict | None = None
         self.derniere_reponse: Reponse | None = None
         self.derniere_penalite: Penalite | None = None
+        self._memoire: Producteur | None = None  # la mémoire des sites : une tentative par cran essayé
 
     # ── Interface `Moteur` ──────────────────────────────────────────────
     def ouvrir(self) -> None:
@@ -111,12 +115,27 @@ class MoteurAuto:
             cran = self._actif()
             if self._debit is not None:
                 self._debit.attendre(hote, self._dormir)  # même état de débit pour tous les crans
-            if conditionnel and getattr(cran, "accepte_conditionnel", False):
-                reponse = cran.lire(adresse, conditionnel)
-            else:
-                reponse = cran.lire(adresse)
+            memoire = self._memoire
+            avant = memoire.avant(adresse, self._noms[self._niveau]) if memoire is not None else None
+            try:
+                if conditionnel and getattr(cran, "accepte_conditionnel", False):
+                    reponse = cran.lire(adresse, conditionnel)
+                else:
+                    reponse = cran.lire(adresse)
+            except (DestinationRefusee, IdentiteRefusee, RefusParcours):
+                raise  # aucune requête n'est partie : rien à noter
+            except Exception:
+                if memoire is not None:
+                    memoire.apres(avant, None, None)  # panne réseau
+                raise
+            except BaseException:
+                if memoire is not None:
+                    memoire.interrompue(avant)  # Ctrl-C pendant la requête : tentative sans issue
+                raise
             self._lectures[self._noms[self._niveau]] += 1
             verdict = juger(reponse.statut, reponse.entetes, reponse.html, attendu=attendu, contenu_json=json_attendu)
+            if memoire is not None:
+                memoire.apres(avant, verdict, reponse)
             if self._debit is not None:
                 self.derniere_penalite = self._debit.noter(
                     hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
@@ -172,6 +191,15 @@ class MoteurAuto:
     @property
     def note_son_debit(self) -> bool:
         return self._debit is not None
+
+    # ── Mémoire des sites ───────────────────────────────────────────────
+    def brancher_memoire(self, producteur: Producteur | None) -> None:
+        """Le parcours donne son producteur d'épisodes : chaque cran essayé est une tentative notée."""
+        self._memoire = producteur
+
+    @property
+    def note_sa_memoire(self) -> bool:
+        return self._memoire is not None
 
     # ── Escalade ────────────────────────────────────────────────────────
     @property

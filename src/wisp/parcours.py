@@ -19,6 +19,7 @@ import os
 import random
 import re
 import time
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -35,6 +36,7 @@ from .extraction import Signatures
 from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
 from .lecture import LectureHumaine, PlanDeLecture
+from .memoire.producteur import Producteur
 from .perimetre import DestinationRefusee
 from .proxy_identite import ProxyInvalide
 from .recettes import (
@@ -297,6 +299,11 @@ class Options:
     # `recette.hotes` par la ligne de commande (`cli.recette_elargie`) ; gardés ici, dans l'état de la passe, pour
     # qu'une reprise garde le même périmètre.
     hotes_en_plus: tuple[str, ...] = ()
+    # Mémoire des sites (`wisp.memoire`) : chaque tentative est notée (vrai par défaut, ne change aucune conduite) ;
+    # `--sans-memoire` coupe lecture et écriture. `source` : `--source` impose la provenance des épisodes (sinon
+    # `synthetique` pour un hôte local, `reel` ailleurs). Gardées dans l'état de la passe.
+    memoire: bool = True
+    source: str | None = None
 
 
 @dataclass
@@ -459,6 +466,8 @@ class Parcours:
         self._debut_visite = ""
         self._lues_identite_debut = (0, 0)
         self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
+        self._memoire: Producteur | None = None  # la mémoire des sites de ce lancement (`_ouvrir_memoire`)
+        self._cran_memoire = "rapide"
 
     @property
     def reglage_defis(self) -> ReglageDefis:
@@ -535,6 +544,9 @@ class Parcours:
                 defis=ReglageDefis.depuis_dict(gardees["defis"]) if "defis" in gardees else self.options.defis,
                 # le périmètre de la passe, plus les `--hote` de cette reprise (déjà dans `recette.hotes`)
                 hotes_en_plus=tuple(dict.fromkeys([*gardees.get("hotes_en_plus", ()), *self.options.hotes_en_plus])),
+                # la mémoire : coupée si la passe ou cette reprise la coupe ; la provenance est celle de la passe
+                memoire=bool(gardees.get("memoire", True)) and self.options.memoire,
+                source=gardees.get("source", self.options.source),
             )
             if list(self.options.hotes_en_plus) != list(gardees.get("hotes_en_plus", ())):
                 etat.noter_options(passe["numero"], {**gardees, "hotes_en_plus": list(self.options.hotes_en_plus)})
@@ -643,6 +655,10 @@ class Parcours:
                 statut = "limitee" if self._borne_partagee_atteinte() else self._file_vide()
                 return self._finir_visite_partagee(etat, passe, statut, None)
             self._verifier_le_depart(reprise=reprise)  # robots.txt (cache du disque) avant que le navigateur ne s'ouvre
+            self._ouvrir_memoire()  # chaque visite, dans son processus, a son écrivain et sa passe de la mémoire
+            brancher_memoire = getattr(self.moteur, "brancher_memoire", None)
+            if brancher_memoire is not None:
+                brancher_memoire(self._memoire)
             ouvert = True
             self.moteur.ouvrir()
             self._annoncer(etat, passe, reprise)
@@ -653,6 +669,7 @@ class Parcours:
                 if passe is not None:
                     etat.rendre_de(passe, identite)  # rien ne reste tenu par une visite finie (ou coupée)
                 self._reservee = None
+                self._fermer_memoire()
                 if ouvert:
                     self.moteur.fermer()
             finally:
@@ -995,6 +1012,8 @@ class Parcours:
             "tout_refaire": o.tout_refaire,
             "defis": self.reglage_defis.en_dict(),
             "hotes_en_plus": list(o.hotes_en_plus),
+            "memoire": o.memoire,
+            "source": o.source,
         }
 
     def _pages_max(self) -> int | None:
@@ -1224,22 +1243,106 @@ class Parcours:
 
     # ── Boucle ──────────────────────────────────────────────────────────
     def _executer(self, etat: Etat, passe: int, reprise: bool) -> Bilan:
-        self._preparer(etat, passe, reprise)
-        self._annoncer(etat, passe, reprise)
+        self._ouvrir_memoire()
         try:
-            alerte = self._empiler_sitemaps(etat, passe)
-        except KeyboardInterrupt:  # rien n'est perdu : les départs déjà lus sont notés, les autres se relisent
-            self._ecran("INTERROMPU : état gardé, la passe peut être reprise.")
-            statut, arret = "interrompue", None
-        else:
-            if alerte is not None:
-                statut, arret = "arretee", self._arret(alerte)
+            self._preparer(etat, passe, reprise)
+            self._annoncer(etat, passe, reprise)
+            try:
+                alerte = self._empiler_sitemaps(etat, passe)
+            except KeyboardInterrupt:  # rien n'est perdu : les départs déjà lus sont notés, les autres se relisent
+                self._ecran("INTERROMPU : état gardé, la passe peut être reprise.")
+                statut, arret = "interrompue", None
             else:
-                statut, arret = self._boucle_gardee()
+                if alerte is not None:
+                    statut, arret = "arretee", self._arret(alerte)
+                else:
+                    statut, arret = self._boucle_gardee()
+        finally:
+            self._fermer_memoire()
         etat.terminer_passe(passe, statut, arret, self._horodatage())
         if arret:
             self._evenement(etat, passe, "arret", arret)
         return self._conclure(etat, passe, statut, arret)
+
+    # ── Mémoire des sites (`wisp.memoire`) ──────────────────────────────
+    def _identite_du_moteur(self) -> str | None:
+        """Le nom de l'identité persistante de ce lancement (récolte partagée, ou `--identite`), ou None."""
+        if self._identite_partage is not None:
+            return self._identite_partage
+        try:
+            d = self.moteur.description()
+        except Exception:  # noqa: BLE001
+            return None
+        return (
+            (d.get("options") or {}).get("identite")
+            or (d.get("configuration") or {}).get("identite")
+            or d.get("identite_demandee")
+        )
+
+    def _cran_du_moteur(self) -> str:
+        """Le cran d'un moteur qui n'est pas `auto` : `rapide` (http), `navigateur`, `navigateur-identite`."""
+        try:
+            nom = str(self.moteur.description().get("nom", ""))
+        except Exception:  # noqa: BLE001
+            return "rapide"
+        if nom.startswith("navigateur"):
+            return "navigateur-identite" if self._identite_du_moteur() is not None else "navigateur"
+        return "rapide"
+
+    def _ecrivain_memoire(self, passe: str) -> Any:
+        """L'écrivain de la mémoire de ce lancement (la mémoire partagée)."""
+        from . import memoire as memoire_des_sites
+        from .memoire.ecrivain import Ecrivain
+
+        ecrivain = Ecrivain(memoire_des_sites.chemins(None).partagee)
+        ecrivain.debut_passe(passe, self.recette.nom, sensible=False)
+        return ecrivain
+
+    def _ouvrir_memoire(self) -> None:
+        """Le producteur d'épisodes de ce lancement (une passe de la mémoire par lancement). Rien si la mémoire est
+        coupée ; une panne à l'ouverture laisse la récolte sans mémoire, jamais arrêtée."""
+        self._memoire = None
+        if not self.options.memoire:
+            return
+        try:
+            from .memoire.producteur import commit_de_wisp
+
+            recette = self.recette
+
+            def type_de(adresse: str) -> str:
+                try:
+                    return type_de_page(recette, adresse)
+                except RefusParcours:
+                    return "autre"
+
+            passe = str(uuid.uuid4())
+            self._memoire = Producteur(
+                self._ecrivain_memoire(passe), recette.nom, passe, self.options.source, commit_de_wisp(),
+                self.empreinte, identite=self._identite_du_moteur(), type_de=type_de,
+            )  # fmt: skip
+            self._cran_memoire = self._cran_du_moteur()
+        except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
+            self._memoire = None
+            self._ecran("Mémoire des sites indisponible : la récolte continue sans elle.")
+
+    def _fermer_memoire(self) -> None:
+        """Fin de la passe de la mémoire ; les épisodes perdus sont dits (jamais une erreur de la récolte)."""
+        producteur, self._memoire = self._memoire, None
+        brancher = getattr(self.moteur, "brancher_memoire", None)
+        if brancher is not None:
+            try:
+                brancher(None)
+            except Exception:  # noqa: BLE001
+                pass
+        if producteur is None or producteur.ecrivain is None:
+            return
+        try:
+            producteur.ecrivain.fin_passe(producteur.passe)
+            bilan = producteur.ecrivain.fermer()
+            if bilan.perdus or bilan.alertes:
+                self._ecran(f"Mémoire des sites : {bilan.perdus} épisode(s) perdu(s) ({'; '.join(bilan.alertes)}).")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _boucle_gardee(self) -> tuple[str, dict[str, Any] | None]:
         """La boucle ; un Ctrl-C rend la page en route à la file (« interrompue »)."""
@@ -1301,6 +1404,9 @@ class Parcours:
         brancher = getattr(self.moteur, "brancher_debit", None)
         if brancher is not None:  # moteur `auto` : ses montées passent par le même état de débit par hôte
             brancher(self._cadence.debit, self._dormir)
+        brancher_memoire = getattr(self.moteur, "brancher_memoire", None)
+        if brancher_memoire is not None:  # moteur `auto` : il note lui-même une tentative par cran essayé
+            brancher_memoire(self._memoire)
         self._plan = PlanDeLecture(self.options.lecture, self._alea) if self.options.lecture is not None else None
         self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
         # Une visite qui reprend la passe entre par la dernière liste lue, puis y revient.
@@ -2400,10 +2506,13 @@ class Parcours:
             raise _SautRefuse(None)
         return cible
 
-    def _noter_debit(self, hote: str, reponse: Reponse):
-        """Note la réponse dans l'état de débit de l'hôte (statut, `Retry-After`, latence, verdict limite ou bloque)."""
-        verdict = juger(reponse.statut, reponse.entetes, reponse.html).etat
-        return self._cadence.debit.noter(hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict)
+    def _noter_debit(self, hote: str, reponse: Reponse, memoire: Producteur | None = None, avant: Any = None):
+        """Note la réponse dans l'état de débit de l'hôte (statut, `Retry-After`, latence, verdict limite ou bloque),
+        et la tentative dans la mémoire des sites (le même verdict : aucun jugement de plus)."""
+        verdict = juger(reponse.statut, reponse.entetes, reponse.html)
+        if memoire is not None:
+            memoire.apres(avant, verdict, reponse)
+        return self._cadence.debit.noter(hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat)
 
     def _reprendre_apres_limite(self, reponse: Reponse, penalite) -> bool:
         """Faut-il attendre l'échéance du serveur et relire ? Seulement pour un 429 ou 503 qui dit quand revenir
@@ -2425,7 +2534,12 @@ class Parcours:
         ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
         essai = limites = 0
         hote = _hote(adresse)
+        # Mémoire des sites : le moteur `auto` note lui-même chaque cran essayé ; pour les autres, le parcours note
+        # chaque requête ici. Ses appels ne lèvent jamais ; ils sont HORS du `try` des nouveaux essais (une panne de la
+        # mémoire n'est jamais prise pour une panne réseau).
+        memoire = None if getattr(self.moteur, "note_sa_memoire", False) else self._memoire
         while True:
+            avant = memoire.avant(adresse, self._cran_memoire) if memoire is not None else None
             try:
                 if borne is not None:
                     reponse = self.moteur.lire_borne(adresse, borne)
@@ -2436,13 +2550,19 @@ class Parcours:
             except (DestinationRefusee, IdentiteRefusee, RefusParcours):
                 raise  # un refus (adresse, identité, moteur absent) n'est pas une panne réseau : on ne le rejoue pas
             except Exception:
+                if memoire is not None:
+                    memoire.apres(avant, None, None)
                 if essai >= NOUVEAUX_ESSAIS:
                     raise
+            except BaseException:
+                if memoire is not None:
+                    memoire.interrompue(avant)  # Ctrl-C pendant la requête : tentative sans issue
+                raise
             else:
                 if getattr(self.moteur, "note_son_debit", False):
                     penalite = self.moteur.derniere_penalite  # le moteur `auto` a déjà noté chacune de ses requêtes
                 else:
-                    penalite = self._noter_debit(hote, reponse)
+                    penalite = self._noter_debit(hote, reponse, memoire, avant)
                 if limites < NOUVEAUX_ESSAIS and self._reprendre_apres_limite(reponse, penalite):
                     limites += 1
                     self._cadence.debit.attendre(hote, self._dormir)

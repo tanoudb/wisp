@@ -207,7 +207,7 @@ les métriques tiennent en code pur).
   `reel` ; `--source` l'impose.
 - Consumes: `Ecrivain`, `Episode`, `projection.*`.
 
-- [ ] **Step 1: Write the failing tests** — `test_auto_ecrit_une_tentative_par_cran` (faux moteur : `rapide` bloqué
+- [x] **Step 1: Write the failing tests** — `test_auto_ecrit_une_tentative_par_cran` (faux moteur : `rapide` bloqué
   puis `navigateur` ok → 2 épisodes, tentatives 1 et 2, même `adresse_hachee`), `test_observation_avant_figee_avant_l_action`,
   `test_observation_apres_et_ecart_renseignes`, `test_bloc_structurel_sans_texte` (page du faux site : seulement des
   nombres et des énumérations du vocabulaire), `test_bloc_structurel_moins_de_2_ms` (page HTML de 200 ko, médiane de
@@ -217,11 +217,11 @@ les métriques tiennent en code pur).
   JSON, un en-tête et le titre ; après une récolte, aucun octet de la base ne le contient),
   `test_panne_memoire_ne_change_pas_la_recolte` (écrivain qui lève à chaque appel : mêmes enregistrements, mêmes
   requêtes).
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_producteur.py -q` → FAIL.
-- [ ] **Step 3: Implement** `producteur.py` and the two call sites; the call is wrapped so that no exception reaches
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_producteur.py -q` → FAIL.
+- [x] **Step 3: Implement** `producteur.py` and the two call sites; the call is wrapped so that no exception reaches
   the engine, and it sits **outside** the network-retry `try` of `_lire_une`.
-- [ ] **Step 4: Run** the file, then `uv run pytest -q -m "not integration"` → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : le moteur auto et le parcours notent chaque tentative"`.
+- [x] **Step 4: Run** the file, then `uv run pytest -q -m "not integration"` → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : le moteur auto et le parcours notent chaque tentative"`.
 
 ### Task 5: Qualité du jeu de données et trajectoires incomplètes
 
