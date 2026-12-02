@@ -172,7 +172,10 @@ Le critère de fin écrit d'avance est tenu **sur ce banc**. Ce n'est pas une pe
 
 - Le banc est synthétique : une règle fixe par type de page. Aucun site réel, aucune protection réelle, aucun site qui
   change de comportement n'a été mesuré.
-- `ressources_demandees` (bloc structurel) vaut toujours 0 : le moteur ne le compte pas encore.
+- `ressources_demandees` et `ressources_refusees` (bloc structurel) comptent les sous-ressources de la page (hors
+  navigation) pour les crans navigateur ; le cran `rapide` n'en charge aucune (0 exact). Elles valaient toujours 0 :
+  aucun moteur ne les relevait et aucun appelant ne passait la liste des refus. Un appel de données parti après la
+  lecture du DOM n'est pas compté.
 - L'empreinte de l'adresse hache l'adresse entière (sans fragment) : deux adresses d'un même modèle de chemin ne sont
   pas regroupées.
 - Le sel de hachage est local à la machine : les empreintes de deux machines ne se comparent pas.

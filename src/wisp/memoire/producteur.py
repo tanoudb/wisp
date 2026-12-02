@@ -100,8 +100,9 @@ def structurel(reponse: Any, ressources: Sequence | None = None) -> dict[str, fl
         "redirections": 1 if statut in _STATUTS_REDIRECTION or getattr(reponse, "location", None) else 0,
         "type_contenu": _type_contenu(entetes),
         "cookies_poses": 0 if not cookies else len([c for c in cookies.split("\n") if c.strip()]),
-        "ressources_demandees": 0,  # non relevé par les moteurs d'aujourd'hui (le navigateur ne compte que les refus)
-        "ressources_refusees": len(ressources) if ressources else 0,
+        # Compteurs de la réponse (le navigateur les relève ; un moteur sans navigateur n'en charge aucune : 0).
+        "ressources_demandees": int(getattr(reponse, "ressources_demandees", 0) or 0),
+        "ressources_refusees": len(ressources) if ressources else int(getattr(reponse, "ressources_refusees", 0) or 0),
     }
     for nom in ENTETES_SUIVIS_V1:
         bloc[f"entete_{nom}"] = 1 if nom in entetes else 0
