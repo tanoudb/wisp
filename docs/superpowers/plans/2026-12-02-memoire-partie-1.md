@@ -295,14 +295,14 @@ les métriques tiennent en code pur).
     version_composant: str) -> None` (aucun modèle appris n'existe encore ; ici, testée avec un composant fictif).
 - Consumes: `qualite.ids_incomplets`, `base`.
 
-- [ ] **Step 1: Write the failing tests** — `test_geler_est_reproductible` (deux gels des mêmes filtres → même
+- [x] **Step 1: Write the failing tests** — `test_geler_est_reproductible` (deux gels des mêmes filtres → même
   empreinte), `test_geler_refuse_un_nom_existant`, `test_incompletes_exclues_par_defaut_et_comptees`,
   `test_oublier_retire_de_la_base_et_de_l_instantane`, `test_oublier_marque_l_ancienne_empreinte_obsolete`,
   `test_oublier_marque_encodeurs_et_modeles_de_la_lignee_a_reentrainer`, `test_episode_sensible_jamais_dans_un_instantane_partage`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_instantanes.py -q` → FAIL.
-- [ ] **Step 3: Implement** `instantanes.py`.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : instantanés figés, suppressions propagées aux instantanés et à la lignée"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_instantanes.py -q` → FAIL.
+- [x] **Step 3: Implement** `instantanes.py`.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : instantanés figés, suppressions propagées aux instantanés et à la lignée"`.
 
 ### Task 8: Faits dérivés et règles de mémoire
 
