@@ -434,12 +434,12 @@ les métriques tiennent en code pur).
 sans) ; M2 au moins 30 % plus bas (médiane) ; M5 enregistrements identiques ; tous les tests verts. Si le critère n'est
 pas tenu, le document le dit tel quel, avec la cause ; rien n'est arrondi en sa faveur.
 
-- [ ] **Step 1: Write the failing test** — `test_verite_du_banc` (chaque type de page échoue sous son cran et réussit
+- [x] **Step 1: Write the failing test** — `test_verite_du_banc` (chaque type de page échoue sous son cran et réussit
   à son cran).
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement** the hidden-rule mode. **Step 4: Run** → PASS.
-- [ ] **Step 5: Run** `uv run python scripts/mesure_memoire.py --repetitions 5 --graine 1` and write the document with
+- [x] **Step 2: Run** → FAIL. **Step 3: Implement** the hidden-rule mode. **Step 4: Run** → PASS.
+- [x] **Step 5: Run** `uv run python scripts/mesure_memoire.py --repetitions 5 --graine 1` and write the document with
   the real numbers.
-- [ ] **Step 6: Commit** — `"Mémoire : banc à règles cachées et mesure du critère de la partie 1"`.
+- [x] **Step 6: Commit** — `"Mémoire : banc à règles cachées et mesure du critère de la partie 1"`.
 
 ### Task 12: Documentation et contrôle final
 
