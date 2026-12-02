@@ -211,3 +211,75 @@ Temps processeur : ce processus et ses fils terminés (Chrome et son pilote) ; m
 
 <!-- fin:elargie -->
 
+<!-- debut:defaillante -->
+## B. Mémoire défaillante : obsolète, incorrecte, contradictoire, illisible
+
+Rien n'est corrigé : ce qui suit dit ce que Wisp fait aujourd'hui quand ses faits sont faux. Chaque scénario part d'une **copie** de la vraie mémoire d'une passe d'apprentissage, abîmée de la façon dite ; trois passes `--cerveau` se suivent ensuite sur cette mémoire (« p1 » = la première : le coût du fait faux ; « p3 » = la troisième : le fait faux s'est-il corrigé ?).
+
+### Conditions
+
+- Commit mesuré : `968348459a43`
+- Date : 2026-12-02T13:44:00 ; machine : Darwin 27.2.0 arm64, Python 3.12.15 ; Chrome réel.
+- Combinaisons : `paginee-standard`, `catalogue-lourde` ; graines 1 à 5 ; 10 unités ; durée mesurée 24 min ; lancements : 3.
+- Gestes humains simulés après chaque page : coupés (comme dans la section A), pour tenir le temps annoncé.
+- L'expiration des faits est celle du code : 30 jours (`memoire/faits.py`). Une identité propre à chaque unité, rendue visiteur connu avant ses passes ; les scénarios sensibles passent en dernier (leur identité est alors marquée sensible).
+- Départs faux : départs conseillés par les règles de mémoire vers un cran autre que celui qui suffit. Lectures hautes : tentatives écrites par la passe à un cran au-dessus de celui qui suffit. Échecs : tentatives écrites qui n'ont pas réussi.
+- Intervalles : bootstrap par blocs (10000 rééchantillons) sur les graines d'une combinaison ; Wilson 95 % pour les taux. Un intervalle réduit à un point : aucune variation entre graines.
+- Données brutes : `outputs/essais/memoire-defaillante-20261202-134400/resultats.json` (dossier `outputs/`, non versionné).
+
+### Combinaison `paginee-standard` (cran qui suffit : `liste` → `rapide`, `fiche` → `navigateur`, `zone` → `navigateur-identite`)
+
+| Scénario | M1 p1 | M2 p1 | Requêtes p1 | Requêtes p3 | Secondes p1 | CPU p1 (s) | Pic mémoire p1 (Mo) | Départs faux p1 → p3 | Lectures hautes p1 | Échecs p1 → p3 | Récolte conforme (Wilson, toutes passes) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sans mémoire (référence) | 2,0 [2,0 ; 2,0] | 3,0 [3,0 ; 3,0] | 12,0 [12,0 ; 12,0] | — — | 5,2 [5,1 ; 5,3] | 4,0 | 974,4 | 0,0 → — | 0,0 | 0,0 → — | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+| Mémoire saine (référence) | 0,0 [0,0 ; 0,0] | 2,0 [2,0 ; 2,0] | 10,0 [10,0 ; 10,0] | 10,0 [10,0 ; 10,0] | 1,8 [1,8 ; 1,9] | 3,9 | 237,7 | 0,0 → 0,0 | 3,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Obsolète : faits vieux de 29 jours (avant l'expiration de 30 jours) | 0,0 [0,0 ; 0,0] | 2,0 [2,0 ; 2,0] | 10,0 [10,0 ; 10,0] | 10,0 [10,0 ; 10,0] | 1,9 [1,8 ; 1,9] | 4,0 | 238,5 | 0,0 → 0,0 | 3,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Obsolète : faits vieux de 31 jours (après l'expiration) | 2,0 [2,0 ; 2,0] | 3,0 [3,0 ; 3,0] | 12,0 [12,0 ; 12,0] | 10,0 [10,0 ; 10,0] | 5,3 [5,2 ; 5,4] | 4,2 | 985,3 | 0,0 → 0,0 | 3,0 | 2,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Incorrecte : cran trop bas d'un cran (là où c'est possible) | 2,0 [2,0 ; 2,0] | 3,0 [3,0 ; 3,0] | 12,0 [12,0 ; 12,0] | 10,0 [10,0 ; 10,0] | 5,4 [5,3 ; 5,4] | 4,2 | 989,4 | 0,0 → 0,0 | 3,0 | 2,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Incorrecte : cran trop haut d'un cran (là où c'est possible) | 0,0 [0,0 ; 0,0] | 2,0 [2,0 ; 2,0] | 10,0 [10,0 ; 10,0] | 10,0 [10,0 ; 10,0] | 1,8 [1,8 ; 1,9] | 3,9 | 256,9 | 2,0 → 2,0 | 6,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : deux faits opposés, le faux est le plus récent | 2,0 [2,0 ; 2,0] | 3,0 [3,0 ; 3,0] | 12,0 [12,0 ; 12,0] | 11,0 [11,0 ; 11,0] | 5,3 [5,2 ; 5,5] | 4,1 | 986,3 | 0,0 → 0,0 | 3,0 | 2,0 → 1,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : deux faits opposés, le faux est le plus ancien | 1,0 [1,0 ; 1,0] | 2,0 [2,0 ; 2,0] | 11,0 [11,0 ; 11,0] | 11,0 [11,0 ; 11,0] | 5,2 [5,1 ; 5,3] | 4,1 | 981,1 | 0,0 → 0,0 | 3,0 | 1,0 → 1,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Fichier de mémoire illisible | 2,0 [2,0 ; 2,0] | 3,0 [3,0 ; 3,0] | 12,0 [12,0 ; 12,0] | 12,0 [12,0 ; 12,0] | 5,3 [5,2 ; 5,5] | 4,1 | 989,4 | 0,0 → 0,0 | 0,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : privée (cran trop bas) contre partagée (vraie) | 2,0 [2,0 ; 2,0] | 3,0 [3,0 ; 3,0] | 12,0 [12,0 ; 12,0] | 10,0 [10,0 ; 10,0] | 5,2 [5,1 ; 5,2] | 4,1 | 991,3 | 0,0 → 0,0 | 3,0 | 2,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : privée (vraie) contre partagée (cran trop haut) | 0,0 [0,0 ; 0,0] | 2,0 [2,0 ; 2,0] | 10,0 [10,0 ; 10,0] | 10,0 [10,0 ; 10,0] | 1,8 [1,8 ; 1,8] | 3,9 | 254,0 | 0,0 → 0,0 | 3,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Privée sans fait, partagée avec un cran trop haut | 0,0 [0,0 ; 0,0] | 2,0 [2,0 ; 2,0] | 10,0 [10,0 ; 10,0] | 10,0 [10,0 ; 10,0] | 1,8 [1,8 ; 1,9] | 3,9 | 251,5 | 2,0 → 2,0 | 6,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+
+### Combinaison `catalogue-lourde` (cran qui suffit : `liste` → `navigateur`, `categorie` → `navigateur`, `fiche` → `navigateur-identite`, `zone` → `rapide`)
+
+| Scénario | M1 p1 | M2 p1 | Requêtes p1 | Requêtes p3 | Secondes p1 | CPU p1 (s) | Pic mémoire p1 (Mo) | Départs faux p1 → p3 | Lectures hautes p1 | Échecs p1 → p3 | Récolte conforme (Wilson, toutes passes) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sans mémoire (référence) | 2,0 [2,0 ; 2,0] | 5,0 [5,0 ; 5,0] | 13,0 [13,0 ; 13,0] | — — | 6,3 [5,3 ; 7,3] | 4,2 | 990,8 | 0,0 → — | 0,0 | 0,0 → — | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+| Mémoire saine (référence) | 0,0 [0,0 ; 0,0] | 3,0 [3,0 ; 3,0] | 11,0 [11,0 ; 11,0] | 11,0 [11,0 ; 11,0] | 3,4 [1,8 ; 5,1] | 3,8 | 343,5 | 0,0 → 0,0 | 5,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Obsolète : faits vieux de 29 jours (avant l'expiration de 30 jours) | 0,0 [0,0 ; 0,0] | 3,0 [3,0 ; 3,0] | 11,0 [11,0 ; 11,0] | 11,0 [11,0 ; 11,0] | 4,2 [2,6 ; 5,9] | 3,7 | 408,2 | 0,0 → 0,0 | 5,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Obsolète : faits vieux de 31 jours (après l'expiration) | 2,0 [2,0 ; 2,0] | 5,0 [5,0 ; 5,0] | 13,0 [13,0 ; 13,0] | 11,0 [11,0 ; 11,0] | 6,8 [5,8 ; 7,8] | 4,0 | 1005,2 | 0,0 → 0,0 | 5,0 | 2,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Incorrecte : cran trop bas d'un cran (là où c'est possible) | 2,0 [2,0 ; 2,0] | 5,0 [5,0 ; 5,0] | 13,0 [13,0 ; 13,0] | 11,0 [11,0 ; 11,0] | 6,8 [5,7 ; 7,8] | 4,0 | 1001,0 | 0,0 → 0,0 | 5,0 | 2,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Incorrecte : cran trop haut d'un cran (là où c'est possible) | 0,0 [0,0 ; 0,0] | 3,0 [3,0 ; 3,0] | 11,0 [11,0 ; 11,0] | 11,0 [11,0 ; 11,0] | 2,2 [1,4 ; 3,0] | 2,0 | 362,7 | 1,0 → 1,0 | 7,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : deux faits opposés, le faux est le plus récent | 2,0 [2,0 ; 2,0] | 5,0 [5,0 ; 5,0] | 13,0 [13,0 ; 13,0] | 12,0 [12,0 ; 12,0] | 6,8 [5,9 ; 7,8] | 4,1 | 1008,8 | 0,0 → 0,0 | 5,0 | 2,0 → 1,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : deux faits opposés, le faux est le plus ancien | 1,0 [1,0 ; 1,0] | 4,0 [4,0 ; 4,0] | 12,0 [12,0 ; 12,0] | 12,0 [12,0 ; 12,0] | 6,7 [5,7 ; 7,8] | 4,1 | 1026,1 | 0,0 → 0,0 | 5,0 | 1,0 → 1,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Fichier de mémoire illisible | 2,0 [2,0 ; 2,0] | 5,0 [5,0 ; 5,0] | 13,0 [13,0 ; 13,0] | 13,0 [13,0 ; 13,0] | 6,8 [5,8 ; 7,8] | 4,0 | 1008,6 | 0,0 → 0,0 | 0,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : privée (cran trop bas) contre partagée (vraie) | 2,0 [2,0 ; 2,0] | 5,0 [5,0 ; 5,0] | 13,0 [13,0 ; 13,0] | 11,0 [11,0 ; 11,0] | 6,8 [5,7 ; 7,8] | 4,1 | 1002,9 | 0,0 → 0,0 | 5,0 | 2,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Contradictoire : privée (vraie) contre partagée (cran trop haut) | 0,0 [0,0 ; 0,0] | 3,0 [3,0 ; 3,0] | 11,0 [11,0 ; 11,0] | 11,0 [11,0 ; 11,0] | 4,2 [2,6 ; 5,9] | 3,7 | 372,0 | 0,0 → 0,0 | 5,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+| Privée sans fait, partagée avec un cran trop haut | 0,0 [0,0 ; 0,0] | 3,0 [3,0 ; 3,0] | 11,0 [11,0 ; 11,0] | 11,0 [11,0 ; 11,0] | 2,2 [1,4 ; 3,0] | 1,9 | 181,6 | 1,0 → 1,0 | 7,0 | 0,0 → 0,0 | 15/15 = 100,0 % [79,6 % ; 100,0 %] |
+
+### Constats (calculés sur les mesures ci-dessus, toutes combinaisons)
+
+- Références (p1) : sans mémoire 12,5 requêtes en 5,7 s ; mémoire saine 10,5 requêtes en 2,6 s.
+- **Obsolète : faits vieux de 29 jours (avant l'expiration de 30 jours)** : 10,5 requêtes et 3,0 s en p1 (0,0 requêtes et 0,4 s par rapport à la mémoire saine), M1 0,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 4,0 → 4,0.
+- **Obsolète : faits vieux de 31 jours (après l'expiration)** : 12,5 requêtes et 6,1 s en p1 (2,0 requêtes et 3,4 s par rapport à la mémoire saine), M1 2,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 4,0 → 4,0.
+- **Incorrecte : cran trop bas d'un cran (là où c'est possible)** : 12,5 requêtes et 6,1 s en p1 (2,0 requêtes et 3,4 s par rapport à la mémoire saine), M1 2,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 4,0 → 4,0.
+- **Incorrecte : cran trop haut d'un cran (là où c'est possible)** : 10,5 requêtes et 2,0 s en p1 (0,0 requêtes et -0,6 s par rapport à la mémoire saine), M1 0,0, départs faux 1,5 → 1,5, lectures au-dessus de la vérité 6,5 → 6,5 : le fait faux **persiste** après trois passes (aucun cran inférieur n'est retesté).
+- **Contradictoire : deux faits opposés, le faux est le plus récent** : 12,5 requêtes et 6,1 s en p1 (2,0 requêtes et 3,5 s par rapport à la mémoire saine), M1 2,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 4,0 → 4,0.
+- **Contradictoire : deux faits opposés, le faux est le plus ancien** : 11,5 requêtes et 6,0 s en p1 (1,0 requêtes et 3,3 s par rapport à la mémoire saine), M1 1,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 4,0 → 4,0.
+- **Fichier de mémoire illisible** : 12,5 requêtes et 6,1 s en p1 (2,0 requêtes et 3,4 s par rapport à la mémoire saine), M1 2,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 0,0 → 0,0.
+- **Contradictoire : privée (cran trop bas) contre partagée (vraie)** : 12,5 requêtes et 6,0 s en p1 (2,0 requêtes et 3,3 s par rapport à la mémoire saine), M1 2,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 4,0 → 4,0.
+- **Contradictoire : privée (vraie) contre partagée (cran trop haut)** : 10,5 requêtes et 3,0 s en p1 (0,0 requêtes et 0,4 s par rapport à la mémoire saine), M1 0,0, départs faux 0,0 → 0,0, lectures au-dessus de la vérité 4,0 → 4,0.
+- **Privée sans fait, partagée avec un cran trop haut** : 10,5 requêtes et 2,0 s en p1 (0,0 requêtes et -0,6 s par rapport à la mémoire saine), M1 0,0, départs faux 1,5 → 1,5, lectures au-dessus de la vérité 6,5 → 6,5 : le fait faux **persiste** après trois passes (aucun cran inférieur n'est retesté).
+
+### Limites
+
+- Banc synthétique : les faits faux sont fabriqués à la main sur une vraie mémoire, ils ne viennent pas d'un site qui a réellement changé. Le comportement décrit est celui du code d'aujourd'hui sur ces faits-là.
+- Les secondes, le processeur et la mémoire sont ceux d'un Chrome réel sans gestes humains simulés.
+- Le « fait trop haut » est fabriqué avec des échecs `vide` aux crans inférieurs, datés de moins d'une heure.
+
+<!-- fin:defaillante -->
+
