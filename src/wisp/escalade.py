@@ -228,13 +228,19 @@ class MoteurAuto:
         if voulu not in self._noms or self._noms.index(voulu) <= self._niveau:
             return
         quitte = self._noms[self._niveau]
+        self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
         try:
             self._ouvert(voulu)
         except Exception:  # noqa: BLE001 — identité refusée, navigateur absent : la montée normale le dira
-            return
+            return  # le cran quitté se rouvre à la lecture (`_actif`)
         self._niveau = self._noms.index(voulu)
         self._departs.append({"adresse": adresse, "de": quitte, "vers": voulu})
-        ancien = self._ouverts.pop(quitte, None)
+
+    def _fermer_le_cran(self, nom: str) -> None:
+        """Ferme le cran `nom` AVANT d'en ouvrir un autre : deux navigateurs pilotés par Playwright en mode synchrone
+        ne cohabitent pas dans un même fil (le second refuse de démarrer). Si l'ouverture suivante échoue, le niveau
+        ne bouge pas et ce cran se rouvre à la prochaine lecture (`_actif`)."""
+        ancien = self._ouverts.pop(nom, None)
         if ancien is not None:
             ancien.fermer()
 
@@ -274,6 +280,7 @@ class MoteurAuto:
 
     def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict) -> None:
         quitte = self._noms[self._niveau]
+        self._fermer_le_cran(quitte)  # avant d'ouvrir le suivant (deux Chrome synchrones ne cohabitent pas)
         self._ouvert(self._noms[self._niveau + 1])  # un refus (identité, navigateur absent) laisse le niveau en place
         self._niveau += 1
         montee = {
@@ -287,9 +294,6 @@ class MoteurAuto:
         }
         self._montees.append(montee)
         self._a_noter.append(montee)
-        ancien = self._ouverts.pop(quitte, None)  # le cran quitté n'est plus utile : un navigateur de moins ouvert
-        if ancien is not None:
-            ancien.fermer()
 
     def montees_a_noter(self) -> list[dict[str, Any]]:
         """Les montées faites depuis le dernier appel (le parcours les écrit dans l'état de la passe)."""
