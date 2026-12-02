@@ -41,3 +41,12 @@ def _cache_robots_isole(monkeypatch, tmp_path_factory):
     monkeypatch.setenv(
         "WISP_CACHE_ROBOTS", str(dossier)
     )  # les processus lancés par un test (identités, CLI) l'héritent
+
+
+@pytest.fixture(autouse=True)
+def _memoire_isolee(monkeypatch, tmp_path_factory):
+    """La mémoire des sites (`outputs/memoire/`) est active par défaut : chaque test a la sienne, vide, et les
+    processus qu'il lance l'héritent (`WISP_MEMOIRE`). Jamais d'écriture dans la mémoire du dépôt."""
+    dossier = tmp_path_factory.mktemp("memoire")
+    monkeypatch.setenv("WISP_MEMOIRE", str(dossier))
+    return dossier
