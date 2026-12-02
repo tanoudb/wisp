@@ -143,15 +143,15 @@ les métriques tiennent en code pur).
     `projection.motif_code(verdict: Verdict) -> str` (jamais le texte du verdict).
 - Consumes: `wisp.hotes.normaliser`, `wisp.blocage.Verdict`.
 
-- [ ] **Step 1: Write the failing tests** — `test_episode_valide_sans_defaut`, `test_issue_inconnue_refusee`,
+- [x] **Step 1: Write the failing tests** — `test_episode_valide_sans_defaut`, `test_issue_inconnue_refusee`,
   `test_signal_hors_liste_refuse`, `test_structurel_refuse_toute_chaine_hors_vocabulaire`,
   `test_version_observation_inconnue_refusee`, `test_modele_de_chemin_retire_requete_et_chiffres`
   (`https://Ex.fr/annonce/12345?prix=300000#a` → `ex.fr/annonce/{n}`), `test_motif_code_ne_rend_jamais_le_texte`
   (un verdict dont le motif contient `MARQUEUR-7f3a` rend un code de `MOTIFS`), `test_hacher_stable_et_sale`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_schema.py tests/test_memoire_projection.py -q` → FAIL.
-- [ ] **Step 3: Implement** `schema.py` and `projection.py` as above.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : schéma des épisodes (version 1) et projection en liste blanche"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_schema.py tests/test_memoire_projection.py -q` → FAIL.
+- [x] **Step 3: Implement** `schema.py` and `projection.py` as above.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : schéma des épisodes (version 1) et projection en liste blanche"`.
 
 ### Task 3: Base SQLite et écrivain qui ne casse rien
 
