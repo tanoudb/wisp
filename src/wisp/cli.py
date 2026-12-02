@@ -702,6 +702,21 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
     return _code(bilan)
 
 
+def _robots_de_la_passe(passe: dict[str, Any]) -> list[dict[str, Any]]:
+    """Par origine : lu (date), pris dans le cache (âge) ou absent, et par quelle sortie (proxy robots ou direct)."""
+    lignes = []
+    for origine, r in (passe["robots"] or {}).items():
+        if not r.get("respecte", True):
+            lignes.append({"origine": origine, "etat": "ignoré (--ignorer-robots)", **_lecture_robots(r)})
+            continue
+        lignes.append({"origine": origine, "etat": r.get("etat"), "statut": r.get("statut"), **_lecture_robots(r)})
+    return lignes
+
+
+def _lecture_robots(r: dict[str, Any]) -> dict[str, Any]:
+    return {k: r.get(k) for k in ("lecture", "lu_le", "age_s", "sortie")}
+
+
 def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = False) -> dict[str, Any]:
     """Tout ce que `wisp recolte etat` dit d'une récolte, en données (`--json` l'écrit tel quel)."""
     etat = Etat(dossier / "etat.sqlite3")
@@ -724,6 +739,7 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
             "alertes_lecture": etat.alertes_lecture(numero),
             "hotes_en_plus": list((passe["options"] or {}).get("hotes_en_plus", ())),
             "hors_site_hotes": etat.hors_site_par_hote(numero),
+            "robots": _robots_de_la_passe(passe),
             "arret": passe["arret"],
             "escalade": [e["detail"] for e in etat.evenements(numero) if e["genre"] == "escalade"],
             "pauses_humaines": [
@@ -787,6 +803,21 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
     return donnees
 
 
+def _dire_robots(r: dict[str, Any]) -> str:
+    """Une ligne : `lu le … (sortie)`, `cache de N min (sortie)`, ou `absent` ; `ignoré` avec `--ignorer-robots`."""
+    if r["lecture"] is None:
+        return str(r["etat"])  # passe d'avant le lecteur à part, ou robots ignoré sans lecture
+    quand = f"lu le {r['lu_le']}" if r["lecture"] == "réseau" else f"cache de {(r['age_s'] or 0) // 60} min"
+    etat = (
+        "absent (tout est permis), "
+        if r["etat"] == "absent"
+        else "inaccessible, "
+        if r["etat"] == "inaccessible"
+        else ""
+    )
+    return f"{etat}{quand} · sortie : {r['sortie']}"
+
+
 def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
     dossier, passe = _passe_de(args)
     d = donnees_etat(dossier, passe, avec_pages=args.pages)
@@ -815,6 +846,8 @@ def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
         )
         print(f"  cache : {i['non_modifiees']} page(s) non modifiée(s) (304), ~{i['octets_evites']} octet(s) évité(s)")
     print(f"  enregistrements : {enregistrements}")
+    for r in d["robots"]:
+        print(nettoyer(f"  robots.txt {r['origine']} : {_dire_robots(r)}"))
     if d["defis"]:
         g = d["defis"]
         suite = f", pause humaine {g['attente_humain_s']:g} s au plus" if g["humain"] and not g["resoudre"] else ""
