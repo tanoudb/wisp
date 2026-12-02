@@ -102,10 +102,9 @@ class MoteurAuto:
         toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il ne fait jamais monter."""
         morceaux = urlsplit(adresse)
         hote = (morceaux.hostname or "").lower()
-        robots = morceaux.path == "/robots.txt"  # robots.txt vide ou texte n'est pas un blocage silencieux
         try:
-            attendu = None if robots else self._attendu_de(adresse)
-            json_attendu = None if robots else self._json_de(adresse)
+            attendu = self._attendu_de(adresse)
+            json_attendu = self._json_de(adresse)
         except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
             attendu = json_attendu = None
         while True:
@@ -116,16 +115,8 @@ class MoteurAuto:
                 reponse = cran.lire(adresse, conditionnel)
             else:
                 reponse = cran.lire(adresse)
-            if not robots:
-                self._lectures[self._noms[self._niveau]] += 1
-            verdict = juger(
-                reponse.statut,
-                reponse.entetes,
-                reponse.html,
-                attendu=attendu,
-                integrite=not robots,
-                contenu_json=json_attendu,
-            )
+            self._lectures[self._noms[self._niveau]] += 1
+            verdict = juger(reponse.statut, reponse.entetes, reponse.html, attendu=attendu, contenu_json=json_attendu)
             if self._debit is not None:
                 self.derniere_penalite = self._debit.noter(
                     hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
@@ -135,8 +126,7 @@ class MoteurAuto:
                 self._monter(adresse, reponse, verdict)
                 continue
             self.dernier_verdict, self.derniere_reponse = verdict, reponse
-            if not robots:
-                self._pages[self._noms[self._niveau]] += 1
+            self._pages[self._noms[self._niveau]] += 1
             return reponse
 
     def relire(self) -> Reponse | None:
@@ -245,8 +235,8 @@ class MoteurAuto:
             "montees": list(self._montees),
             # Deux comptes par cran, sur ce lancement : `pages_par_niveau` = les pages que le cran a rendues (une
             # page qui fait monter est comptée au cran qui l'a finalement rendue) ; `lectures_par_niveau` = chaque
-            # lecture faite par le cran, y compris celle qui a déclenché une montée. robots.txt n'est compté ni
-            # dans l'un ni dans l'autre.
+            # lecture faite par le cran, y compris celle qui a déclenché une montée. (robots.txt ne passe plus par
+            # les crans : le lecteur à part, `robots_lecteur.py`, le lit.)
             "pages_par_niveau": dict(self._pages),
             "lectures_par_niveau": dict(self._lectures),
             "dernier_verdict": None if verdict is None else {"etat": verdict.etat, "motif": verdict.motif},
