@@ -1094,11 +1094,13 @@ def extraire_site(
     cartes: list[dict[str, Any]] = []
     liens: list[str] = []
     schema_liste: Schema | None = None
+    html_liste: str | None = None  # la première page de liste, gardée pour la voie LLM (aucune requête de plus)
     adresse: str | None = url
     for _ in range(pages_liste_max):
         if not adresse:
             break
         html = recuperateur.lire(adresse)
+        html_liste = html if html_liste is None else html_liste
         racine = Selector(text=html).root
         blocs = trouver_blocs(racine)
         if not blocs:
@@ -1109,7 +1111,12 @@ def extraire_site(
         cartes += extracteur.appliquer(schema_liste, records)
         liens += liens_des_blocs(blocs, adresse)
         adresse = lien_page_suivante(racine, adresse)
-    resultat: dict[str, Any] = {"cartes": cartes, "liens": liens, "schema_liste": schema_liste}
+    resultat: dict[str, Any] = {
+        "cartes": cartes,
+        "liens": liens,
+        "schema_liste": schema_liste,
+        "html_liste": html_liste,
+    }
     if suivre_fiches and liens:
         pages = [recuperateur.lire(lien) for lien in liens]
         pas = max(1, len(pages) // apprentissage)
@@ -1121,15 +1128,53 @@ def extraire_site(
     return resultat
 
 
+CONFIANCE_LISTE_MIN = 0.7  # confiance moyenne des champs gardés, sous laquelle on propose la voie LLM
+CHAMPS_LISTE_MIN = 2  # moins de champs reconnus : l'extraction n'a presque rien compris
+
+
+def confiance_faible(schema: Schema | None, enregistrements: int) -> str | None:
+    """Pourquoi l'induction d'une liste n'est pas assez sûre (voie LLM à proposer), ou `None` si elle l'est."""
+    if schema is None or not enregistrements:
+        return "aucun bloc répété trouvé"
+    if len(schema.champs) < CHAMPS_LISTE_MIN:
+        return f"{len(schema.champs)} champ reconnu (il en faut au moins {CHAMPS_LISTE_MIN})"
+    moyenne = fmean(c.confiance for c in schema.champs.values())
+    if moyenne < CONFIANCE_LISTE_MIN:
+        return f"confiance moyenne des champs {moyenne:.2f} < {CONFIANCE_LISTE_MIN}"
+    return None
+
+
+def _valeur_option(args: list[str], nom: str, defaut: str) -> str:
+    return args[args.index(nom) + 1] if nom in args and args.index(nom) + 1 < len(args) else defaut
+
+
 def principal(argv: list[str] | None = None) -> int:
-    """`python -m wisp.sans_recette <url>` : liste + fiches d'un site local, en JSON."""
+    """`python -m wisp.sans_recette <url> [--liste-seule] [--llm [--point URL] [--modele NOM]]`.
+
+    Liste + fiches d'un site local, en JSON. Quand la confiance est faible (`confiance_faible`), le message dit de
+    relancer avec `--llm` : un modèle local écrit alors un brouillon de recette (un appel, `recette_llm.py`) qui
+    prend la place de la sortie JSON. Jamais de modèle sans `--llm`.
+    """
     import json
     import sys
 
     args = sys.argv[1:] if argv is None else argv
     if not args:
-        print("usage : sans_recette <url de liste> [--liste-seule]", file=sys.stderr)
+        print(
+            "usage : sans_recette <url de liste> [--liste-seule] [--llm [--point URL] [--modele NOM]]", file=sys.stderr
+        )
         return 2
+    client = None
+    if "--llm" in args:
+        from .recette_llm import MODELE_DEFAUT, POINT_DEFAUT, ClientOpenAI, PointRefuse
+
+        try:  # refuse tout autre serveur que la machine, avant la moindre requête
+            client = ClientOpenAI(
+                _valeur_option(args, "--point", POINT_DEFAUT), _valeur_option(args, "--modele", MODELE_DEFAUT)
+            )
+        except PointRefuse as erreur:
+            print(f"Refus : {erreur}", file=sys.stderr)
+            return 2
     try:
         emb: Embeddeur | None = EmbeddeurOllama()
         emb.vecteurs(["test"])
@@ -1140,6 +1185,31 @@ def principal(argv: list[str] | None = None) -> int:
         r = extraire_site(args[0], Extracteur(emb), recup, suivre_fiches="--liste-seule" not in args)
     finally:
         recup.fermer()
+    motif = confiance_faible(r["schema_liste"], len(r["cartes"]))
+    if motif and client is None:
+        print(
+            f"Confiance faible ({motif}). La voie LLM peut écrire une recette : relancer avec --llm (modèle local, "
+            "un appel) ou `wisp recette proposer <url>`.",
+            file=sys.stderr,
+        )
+    elif motif and client is not None:
+        from .recette_llm import ErreurLLM, RecetteLLMEchec, proposer
+
+        print(f"Confiance faible ({motif}) : voie LLM (modèle local, un appel).", file=sys.stderr)
+        fiche = r.get("pages_fiches")  # déjà lues : aucune requête de plus
+        try:
+            brouillon = proposer(
+                args[0],
+                r["html_liste"] or "",
+                fiche[0] if fiche else None,
+                client=client,
+                url_fiche=r["liens"][0] if fiche else None,
+            )
+        except (RecetteLLMEchec, ErreurLLM) as erreur:
+            print(f"Aucun brouillon : {erreur}", file=sys.stderr)
+            return 1
+        print(brouillon.texte, end="")
+        return 0
     sortie = {
         "cartes": r["cartes"],
         "fiches": r.get("fiches", []),

@@ -1,0 +1,31 @@
+# Recette d'essai réel : les pays du monde de scrapethissite.com, site bac à sable publié pour le scraping.
+#   uv run wisp recolte lancer exemples/pays-scrapethissite.yaml
+# Une seule page, 250 pays ; chaque pays est un bloc répété de la page (`similaires`). Moteur `http`.
+# Écrite à la main : elle sert de vérité à la mesure d'une recette proposée par un modèle local
+# (docs/essais/recette-llm-2026-12-02.md). robots.txt du site : seuls /lessons/ et /faq/ sont interdits.
+
+recette: 1
+nom: pays-scrapethissite
+autorisation: "scrapethissite.com : site bac à sable publié pour l'entraînement au scraping"
+moteur: http
+hotes: [www.scrapethissite.com]
+depart:
+  - {url: 'https://www.scrapethissite.com/pages/simple/', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+  pages_par_heure_max: 2000
+
+pages:
+  liste:
+    url: '^/pages/simple/$'
+    requis: ".country"
+    enregistrements:
+      - collection: pays
+        similaires: ".country"
+        cle: nom
+        champs:
+          nom: "h3.country-name"
+          capitale: ".country-capital"
+          population: {css: ".country-population", format: entier}
+          superficie: {css: ".country-area", format: nombre, decimale: point}

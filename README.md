@@ -68,6 +68,7 @@ wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrem
 wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
 wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d'un site avant de le récolter
+wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL écrit un brouillon de recette (un appel par site)
 ```
 
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
@@ -78,6 +79,17 @@ wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
 interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erreur d'usage, refusée avant toute requête
 (option, recette invalide, autorisation absente, `robots.txt`, verrou pris, récolte inconnue).
+
+## Faire écrire la recette par un modèle local
+
+`wisp recette proposer <url> [--fiche <url-d-une-fiche>] [--sortie brouillon.yaml] [--modele NOM] [--point URL]` lit la
+page de liste (et une fiche), envoie un **échantillon compact** à un modèle servi **sur cette machine** (LM Studio,
+`http://127.0.0.1:1234/v1` par défaut ; tout autre hôte est refusé) et écrit un **brouillon** de recette. **Un appel par
+site, zéro par page** : le modèle ne propose que des sélecteurs, des formats et des motifs ; Wisp pose l'hôte, le départ,
+le rythme, le moteur et une `autorisation` « À REMPLIR », contrôle chaque champ sur l'échantillon (champ vide retiré avec
+alerte, une seule relance) et récolte ensuite sans modèle. Le brouillon se **relit** avant de récolter ; il est écrit par
+défaut dans `outputs/recettes-proposees/<nom>.yaml`. `python -m wisp.sans_recette <url> --llm` y mène quand l'extraction
+sans recette est peu sûre ; sans `--llm`, rien n'est jamais envoyé à un modèle. Mesures : `docs/essais/recette-llm-2026-12-02.md`.
 
 ## Profiler un site avant d'écrire la recette
 
@@ -307,6 +319,11 @@ récolte, la coupe en pleine route (`SIGKILL`) puis la reprend jusqu'au bout. Au
   par cette empreinte les verrait comme un seul. Les poids du score d'usure sont des estimations, pas des mesures.
 - `--seuil-usure` et `--renouveler` : une identité n'est retirée qu'entre deux visites (une visite de 40 pages peut
   dépasser le seuil avant d'être jugée).
+- `wisp recette proposer` n'est essayé en réel que sur trois sites de démonstration (`books.toscrape.com`,
+  `quotes.toscrape.com`, `scrapethissite.com`), avec un seul modèle (`qwen3.6-35b-a3b-mlx`) : 100 % de champs justes sur
+  quotes et pays, 50 % (75 % en lecture souple) sur books, où la note en classe CSS est perdue et le stock lu en texte ;
+  le résultat varie d'une exécution à l'autre. Le contrôle ne voit que l'échantillon ; le repli `--llm` de
+  `sans_recette` n'est essayé que contre un faux serveur.
 - La clé `attendre` d'un type de page est lue mais ne fait rien pour l'instant.
 - Le JSON embarqué n'est lu que dans les `<script>` du HTML reçu : ni `JSON.parse('…')`, ni données réparties sur
   plusieurs affectations, ni bloc rempli par une requête ultérieure de la page. Essayé sur un seul site réel

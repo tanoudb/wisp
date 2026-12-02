@@ -266,3 +266,18 @@ type: note
 **Chiffres.** 60 tests nouveaux (usure 19, faux site 4, renouvellement 36, vrai Chrome 1). Suite : 1251 passés.
 
 **Reste / non vérifié.** Aucune vraie protection. Même empreinte machine (écran, GPU, polices) pour toutes les identités. Poids du score non mesurés. Une visite longue peut dépasser le seuil avant d'être jugée. Une neuve démarre sa première visite tout de suite (pas de délai d'arrivée).
+
+## 2026-12-02 — Recette proposée par un modèle local (branche `recette-llm`)
+
+**Fait.** Un modèle LOCAL (LM Studio, `qwen3.6-35b-a3b-mlx`) écrit un brouillon de recette **une fois par site** (1 appel par site, 0 par page) ; Wisp le contrôle sur l'échantillon puis récolte sans modèle.
+1. `src/wisp/recette_llm.py` : `proposer(url, html_liste, html_fiche=None, client)`. Client OpenAI-compatible limité à la machine (`PointRefuse` sinon), `json_schema` strict, température 0, préremplissage `<think></think>` (c'est ce qui coupe le raisonnement). Échantillon compact (blocs regroupés par forme, tableaux entiers, ≤ 30 000 caractères, page présentée comme donnée). Une seule relance. Hôte, départ, rythme, moteur, `autorisation` posés par Wisp. Contrôle : champ vide retiré avec alerte, motif d'adresse élargi, liens hors hôte et `lien_suivant` faux → relance.
+2. `wisp recette proposer <url> [--fiche] [--sortie] [--ecraser] [--modele] [--point] [--moteur] [--ignorer-robots]` (`cli.py`).
+3. Repli `python -m wisp.sans_recette <url> --llm` : proposé quand la confiance est faible (moins de 2 champs ou confiance < 0,7), jamais automatique.
+4. `exemples/pays-scrapethissite.yaml` écrit à la main (vérité de la mesure).
+5. Trois essais réels, `docs/essais/recette-llm-2026-12-02.md` : quotes 100 % (2,3 s), pays 100 % (2,8 s), books 50 % strict / 75 % souple (14,8 s ; note perdue, stock lu en texte). 1 appel chacun.
+
+**Fichiers.** `src/wisp/{recette_llm,cli,sans_recette}.py` ; `tests/{faux_llm,test_recette_llm,test_cli_recette_llm,test_sans_recette_llm}.py` ; `exemples/pays-scrapethissite.yaml` ; `README.md`, `docs/recettes.md`, `docs/essais/`.
+
+**Décisions.** Sélecteurs seulement, jamais d'hôte ni d'autorisation écrits par le modèle. Un seul modèle local, aucun appel externe (les tests refusent toute connexion hors boucle locale). `correspondance` en texte `mot=valeur;…`. Wisp élargit lui-même le motif d'adresse.
+
+**Reste / non vérifié.** Résultat variable d'une exécution à l'autre (books 75 % puis 50 % strict). Trois sites de démonstration seulement ; contrôle limité à l'échantillon ; sites écrits par JavaScript non essayés ; repli `--llm` de `sans_recette` essayé contre faux serveur seulement. Pistes : relire la note de books par attribut `class` (consigne plus explicite ou second tour ciblé).
