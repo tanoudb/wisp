@@ -116,6 +116,10 @@ CREATE TABLE IF NOT EXISTS alertes_lecture (
     nb INTEGER NOT NULL, exemple_adresse TEXT NOT NULL, exemple_message TEXT NOT NULL,
     PRIMARY KEY (passe, type_page, champ, gabarit)
 );
+CREATE TABLE IF NOT EXISTS hors_site_hotes (
+    passe INTEGER NOT NULL, hote TEXT NOT NULL, nb INTEGER NOT NULL,
+    PRIMARY KEY (passe, hote)
+);
 CREATE TABLE IF NOT EXISTS identites (
     passe INTEGER NOT NULL, nom TEXT NOT NULL, ajoutee_le TEXT NOT NULL, proxy TEXT,
     PRIMARY KEY (passe, nom)
@@ -145,6 +149,7 @@ class Etat:
     # Une passe garde au plus ce nombre de sortes d'alertes de lecture (plus une ligne « autres ») : la base ne
     # grossit pas avec le nombre de pages, ni avec les valeurs qui changent d'une page à l'autre.
     MAX_GROUPES_ALERTES = 200
+    MAX_HOTES_ECARTES = 200  # idem pour les hôtes écartés (une page peut citer des milliers de sites)
 
     def __init__(self, chemin: Path) -> None:
         chemin.parent.mkdir(parents=True, exist_ok=True)
@@ -281,6 +286,11 @@ class Etat:
                 "UPDATE passes SET statut = 'en_cours', arret = NULL, fin = NULL WHERE numero = ?", (numero,)
             )
         return remises
+
+    def noter_options(self, numero: int, options: Mapping[str, Any]) -> None:
+        """Remplace les options gardées d'une passe (une reprise qui élargit le périmètre : `--hote`)."""
+        with self.transaction():
+            self._cx.execute("UPDATE passes SET options = ? WHERE numero = ?", (_json(options), numero))
 
     def enregistrer_robots(self, numero: int, robots: Mapping[str, Any]) -> None:
         with self.transaction():
@@ -894,6 +904,37 @@ class Etat:
                     "WHERE passe = ? AND type_page = ? AND champ = ? AND gabarit = ?",
                     cle,
                 )
+
+    def noter_hors_site_hotes(self, passe: int, comptes: Mapping[str, int]) -> None:
+        """Ajoute les liens (ou adresses de sitemap) écartés parce que leur hôte est hors périmètre, comptés par hôte.
+        Au plus `MAX_HOTES_ECARTES` hôtes distincts par passe ; les suivants vont dans « (autres) »."""
+        if not comptes:
+            return
+        with self.transaction():
+            for hote, nb in comptes.items():
+                existe = self._cx.execute(
+                    "SELECT 1 FROM hors_site_hotes WHERE passe = ? AND hote = ?", (passe, hote)
+                ).fetchone()
+                if not existe:
+                    distincts = self._cx.execute(
+                        "SELECT COUNT(*) FROM hors_site_hotes WHERE passe = ?", (passe,)
+                    ).fetchone()[0]
+                    if distincts >= self.MAX_HOTES_ECARTES:
+                        hote = AUTRES
+                    self._cx.execute("INSERT OR IGNORE INTO hors_site_hotes VALUES (?, ?, 0)", (passe, hote))
+                self._cx.execute(
+                    "UPDATE hors_site_hotes SET nb = nb + ? WHERE passe = ? AND hote = ?", (nb, passe, hote)
+                )
+
+    def hors_site_par_hote(self, passe: int, combien: int = 5) -> dict[str, Any]:
+        """Les liens écartés de la passe, par hôte : `{"total", "hotes": [{"hote", "nb"}] (les `combien` premiers),
+        "autres"}` (`autres` : ce qui n'est pas dans les premiers)."""
+        lignes = self._cx.execute(
+            "SELECT hote, nb FROM hors_site_hotes WHERE passe = ? ORDER BY nb DESC, hote", (passe,)
+        ).fetchall()
+        premiers = [{"hote": h, "nb": n} for h, n in lignes if h != AUTRES][:combien]
+        total = sum(n for _, n in lignes)
+        return {"total": total, "hotes": premiers, "autres": total - sum(p["nb"] for p in premiers)}
 
     def alertes_lecture(self, passe: int, combien: int = 5) -> dict[str, Any]:
         """Total des alertes de lecture de la passe et les `combien` sortes les plus fréquentes."""

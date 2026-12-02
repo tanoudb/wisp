@@ -197,3 +197,27 @@ def test_une_fiche_d_un_autre_hote_est_refusee(site, tmp_path, capsys):
     )
     assert code == 2 and "même hôte" in capsys.readouterr().err
     assert site.requetes == []
+
+
+def test_hote_permet_une_fiche_sur_un_autre_hote_sans_changer_les_hotes_du_brouillon(site, tmp_path, capsys):
+    """`localhost` joint le même faux site que `127.0.0.1` : c'est « un autre hôte » pour Wisp. Le brouillon garde ses
+    hôtes calculés ; chaque hôte lu a son propre robots.txt lu."""
+    sortie = tmp_path / "brouillon.yaml"
+    fiche = site.racine.replace("127.0.0.1", "localhost") + "/annonces/REF-001"
+    with FauxLLM([reponse_du_site()]) as llm:
+        code = cli.main(
+            [
+                "recette", "proposer", f"{site.racine}/annonces?page=1", "--fiche", fiche,
+                "--hote", "localhost", "--sortie", str(sortie), "--point", llm.point,
+            ]
+        )  # fmt: skip
+    assert code == 0
+    assert lire(sortie).hotes == ["127.0.0.1"]  # `--hote` ne touche pas au fichier
+    assert site.requetes == ["/robots.txt", "/annonces?page=1", "/robots.txt", "/annonces/REF-001"]
+
+
+def test_hote_trop_large_est_refuse_par_proposer(site, tmp_path, capsys):
+    with FauxLLM([reponse_du_site()]) as llm:
+        code = lancer(site, llm, tmp_path / "x.yaml", "--hote", "*.co.uk")
+    assert code == 2 and "--hote" in capsys.readouterr().err
+    assert site.requetes == [] and llm.requetes == []

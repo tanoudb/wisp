@@ -25,7 +25,7 @@ import os
 import random
 import shlex
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 from . import __version__, gestionnaire
 from .escalade import moteur_auto_de
 from .etat import Etat
+from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
 from .identite import IdentiteRefusee, lire_etat
 from .identite import verifier_nom as verifier_nom_identite
 from .lecture import LectureHumaine
@@ -146,6 +147,25 @@ def _lire_recette(chemin: Path) -> tuple[Recette, str]:
     return lire_texte(texte, source=str(chemin)), texte
 
 
+def _hotes_de_la_ligne(args: argparse.Namespace) -> tuple[str, ...]:
+    """Les `--hote` de la ligne de commande, contrôlés comme `hotes` d'une recette (jokers trop larges refusés)."""
+    gardes: list[str] = []
+    for brut in getattr(args, "hote", None) or []:
+        defaut = controler_motif(brut)
+        if defaut:
+            raise RefusParcours(f"--hote : {defaut}")
+        hote = normaliser(brut)
+        if hote not in gardes:
+            gardes.append(hote)
+    return tuple(gardes)
+
+
+def recette_elargie(recette: Recette, en_plus: Iterable[str]) -> Recette:
+    """La recette avec des hôtes de plus pour cette commande : le fichier de la recette n'est jamais touché."""
+    hotes = list(dict.fromkeys([*recette.hotes, *en_plus]))
+    return recette if hotes == recette.hotes else recette.model_copy(update={"hotes": hotes})
+
+
 def _dossier(args: argparse.Namespace, nom: str) -> Path:
     return Path(args.sortie) if args.sortie else RACINE / "outputs" / "recoltes" / nom
 
@@ -191,11 +211,12 @@ def _defis_de_la_ligne(args: argparse.Namespace, recette: Recette) -> ReglageDef
 # ═══ Actions ═══════════════════════════════════════════════════════════════════════════════════
 
 
-def _recette_de_profil(adresse: str) -> Recette:
-    """Une recette de passage, sans enregistrement, pour construire les moteurs sur l'hôte de l'adresse."""
-    hote = (urlsplit(adresse).hostname or "").lower()
+def _recette_de_profil(adresse: str, en_plus: Iterable[str] = ()) -> Recette:
+    """Une recette de passage, sans enregistrement, pour construire les moteurs sur le site de l'adresse (son hôte sans
+    `www.` et ses sous-domaines, plus `en_plus`)."""
+    hotes = list(dict.fromkeys([*hotes_du_site(adresse), *en_plus]))
     return lire_texte(
-        f"recette: 1\nnom: profil\nautorisation: profil en lecture seule\nhotes: ['{hote}']\n"
+        f"recette: 1\nnom: profil\nautorisation: profil en lecture seule\nhotes: {json.dumps(hotes)}\n"
         f"depart: [{{url: '{adresse}', type: page}}]\npages: {{page: {{url: '.*'}}}}\n"
     )
 
@@ -283,11 +304,13 @@ def _executer_protege(faire: Callable[[], int]) -> int:
 def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     chemin = Path(args.recette)
     recette, texte = _lire_recette(chemin)
+    hotes_en_plus = _hotes_de_la_ligne(args)
+    recette = recette_elargie(recette, hotes_en_plus)
     if args.pages_max is not None and args.pages_max < 1:
         raise RefusParcours("--pages-max : au moins 1")
     defis = _defis_de_la_ligne(args, recette)
     if args.identites is not None:
-        return _lancer_partage(args, reglages, chemin, recette, texte, defis)
+        return _lancer_partage(args, reglages, chemin, recette, texte, defis, hotes_en_plus)
     _sans_identites(args)
     nom_moteur = args.moteur or recette.moteur
     options = Options(
@@ -298,6 +321,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         ignorer_robots=args.ignorer_robots,
         sans_cache=args.sans_cache,
         defis=defis,
+        hotes_en_plus=hotes_en_plus,
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
     parcours = Parcours(
@@ -378,7 +402,13 @@ def _refus_partage(args: argparse.Namespace, nom_moteur: str) -> None:
 
 
 def _lancer_partage(
-    args: argparse.Namespace, reglages: Reglages, chemin: Path, recette: Recette, texte: str, defis: ReglageDefis
+    args: argparse.Namespace,
+    reglages: Reglages,
+    chemin: Path,
+    recette: Recette,
+    texte: str,
+    defis: ReglageDefis,
+    hotes_en_plus: tuple[str, ...] = (),
 ) -> int:
     """`wisp recolte lancer <recette> --moteur navigateur --identites a,b,c` : une passe neuve, partagée par les
     identités, chacune dans son processus, à son rythme, jusqu'à la fin de la récolte."""
@@ -394,6 +424,7 @@ def _lancer_partage(
         sans_cache=args.sans_cache,
         lecture=LECTURE_PARTAGEE,
         defis=defis,
+        hotes_en_plus=hotes_en_plus,
     )
     modele = Parcours(
         recette,
@@ -413,7 +444,8 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
     bannies, qui ne resservent jamais."""
     _refus_partage(args, "navigateur")
     rythme = _rythme(args)
-    recette, texte = _recette_de_la_passe(passe)
+    nouveaux = _hotes_de_la_ligne(args)
+    recette, texte = _recette_de_la_passe(passe, en_plus=nouveaux, dire=True)
     if args.identites is not None:
         noms = _noms_identites(args.identites)
     else:
@@ -440,6 +472,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         tout_refaire=bool(gardees.get("tout_refaire", False)),
         lecture=LECTURE_PARTAGEE,
         defis=defis,
+        hotes_en_plus=_hotes_de_la_passe(passe, nouveaux),
     )
     modele = Parcours(
         recette,
@@ -601,13 +634,31 @@ def _passe_de(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
     return dossier, passe
 
 
-def _recette_de_la_passe(passe: dict[str, Any]) -> tuple[Recette, str]:
+def _recette_de_la_passe(
+    passe: dict[str, Any], *, en_plus: Iterable[str] = (), dire: bool = False
+) -> tuple[Recette, str]:
+    """La recette de la passe, avec son périmètre : les hôtes de `--hote` gardés dans l'état de la passe (et ceux de
+    `en_plus`, demandés à cette reprise). Une reprise garde donc le même périmètre."""
     chemin = Path(passe["chemin_recette"])
     if chemin.is_file():
-        return _lire_recette(chemin)
-    print(f"Recette d'origine absente ({chemin}) : copie gardée au début de la passe.", flush=True)
-    texte = passe["texte_recette"]
-    return lire_texte(texte, source="copie de la passe"), texte
+        recette, texte = _lire_recette(chemin)
+    else:
+        print(f"Recette d'origine absente ({chemin}) : copie gardée au début de la passe.", flush=True)
+        texte = passe["texte_recette"]
+        recette = lire_texte(texte, source="copie de la passe")
+    gardes = tuple((passe["options"] or {}).get("hotes_en_plus", ()))
+    if dire and (gardes or tuple(en_plus)):
+        print(
+            "Périmètre de la reprise : les hôtes de la recette, plus ceux de --hote : "
+            f"{', '.join(dict.fromkeys([*gardes, *en_plus]))}.",
+            flush=True,
+        )
+    return recette_elargie(recette, [*gardes, *en_plus]), texte
+
+
+def _hotes_de_la_passe(passe: dict[str, Any], nouveaux: Iterable[str] = ()) -> tuple[str, ...]:
+    """Les hôtes ajoutés par `--hote` : ceux gardés dans la passe, puis ceux de cette reprise."""
+    return tuple(dict.fromkeys([*(passe["options"] or {}).get("hotes_en_plus", ()), *nouveaux]))
 
 
 def _defis_de_la_passe(passe: dict[str, Any], recette: Recette) -> ReglageDefis:
@@ -625,12 +676,14 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
             f"--identites : la passe {passe['numero']} n'est pas partagée entre identités (lancée sans `--identites`)"
         )
     _sans_identites(args)
-    recette, texte = _recette_de_la_passe(passe)
+    nouveaux = _hotes_de_la_ligne(args)
+    recette, texte = _recette_de_la_passe(passe, en_plus=nouveaux, dire=True)
     nom_moteur = {"rapide": "http"}.get(passe["moteur"]["nom"], passe["moteur"]["nom"])
     defis = _defis_de_la_passe(passe, recette)
     moteur = construire_moteur(nom_moteur, recette, reglages, identite_de_la_passe(passe), defis)  # même identité
     parcours = Parcours(
-        recette, texte, passe["chemin_recette"], moteur, dossier, Options(defis=defis),
+        recette, texte, passe["chemin_recette"], moteur, dossier,
+        Options(defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux)),
         options_reprise=_options_reprise(args),
     )  # fmt: skip
     parcours.verifier_avant_reprendre(maintenant=args.maintenant, recette_modifiee=args.recette_modifiee)
@@ -660,6 +713,8 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
             "pages_par_type": etat.faites_par_type(numero),
             "enregistrements": etat.nb_enregistrements(),
             "alertes_lecture": etat.alertes_lecture(numero),
+            "hotes_en_plus": list((passe["options"] or {}).get("hotes_en_plus", ())),
+            "hors_site_hotes": etat.hors_site_par_hote(numero),
             "arret": passe["arret"],
             "escalade": [e["detail"] for e in etat.evenements(numero) if e["genre"] == "escalade"],
             "pauses_humaines": [
@@ -765,6 +820,10 @@ def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
         print(nettoyer(f"  pause humaine sur {pause['adresse']} : {issue} après {pause['attente_s']:g} s"))
     for ligne in lignes_alertes(d["alertes_lecture"]):
         print(f"  {ligne}")
+    if d["hotes_en_plus"]:
+        print(nettoyer(f"  hôtes ajoutés par --hote : {', '.join(d['hotes_en_plus'])}"))
+    for ligne in lignes_hors_site(d["hors_site_hotes"]):
+        print(nettoyer(f"  {ligne}"))
     if d["arret"]:
         a = d["arret"]
         print(nettoyer(f"  arrêt : signe d'alerte ({a['detail']}) sur {a['adresse']} à {a['quand']}"))
@@ -819,6 +878,7 @@ def _etat_partage(partage: dict[str, Any]) -> None:
 
 def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
     recette, _ = _lire_recette(Path(args.recette))
+    recette = recette_elargie(recette, _hotes_de_la_ligne(args))
     defis = _defis_de_la_ligne(args, recette)
     moteur = construire_moteur(args.moteur or recette.moteur, recette, reglages, defis=defis)
     essai = essayer(
@@ -864,20 +924,20 @@ def _afficher_essai(essai: Essai) -> int:
 
 def _lire_pour_proposer(moteur: Moteur, adresses: list[str], ignorer_robots: bool) -> list[str]:
     """Le HTML de chaque adresse (même hôte), robots.txt respecté : une requête par page, plus un robots.txt."""
-    morceaux = urlsplit(adresses[0])
-    origine = f"{morceaux.scheme}://{morceaux.netloc}"
     moteur.ouvrir()
     try:
-        robots = None
-        if not ignorer_robots:
-            try:
-                r = moteur.lire(f"{origine}/robots.txt")
-                robots = Robots.depuis_reponse(r.statut or 0, r.html, "wisp")
-            except Exception:  # noqa: BLE001 — sans robots.txt lisible, rien n'est permis
-                robots = Robots.inaccessible("wisp")
+        lus: dict[str, Robots] = {}  # un robots.txt par origine : chaque sous-domaine a le sien
         pages: list[str] = []
         for adresse in adresses:
             chemin = urlsplit(adresse)
+            origine = f"{chemin.scheme}://{chemin.netloc}"
+            if not ignorer_robots and origine not in lus:
+                try:
+                    r = moteur.lire(f"{origine}/robots.txt")
+                    lus[origine] = Robots.depuis_reponse(r.statut or 0, r.html, "wisp")
+                except Exception:  # noqa: BLE001 — sans robots.txt lisible, rien n'est permis
+                    lus[origine] = Robots.inaccessible("wisp")
+            robots = lus.get(origine)
             if robots is not None and (
                 robots.etat == "inaccessible"
                 or not robots.permis(chemin.path + (f"?{chemin.query}" if chemin.query else ""))
@@ -900,8 +960,13 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
         morceaux = urlsplit(adresse)
         if morceaux.scheme not in ("http", "https") or not morceaux.hostname or "'" in adresse or "\n" in adresse:
             raise RefusParcours(f"adresse http(s) complète attendue, reçu « {nettoyer(adresse)} »")
-    if args.fiche and urlsplit(args.fiche).hostname != urlsplit(args.adresse).hostname:
-        raise RefusParcours("la page fiche doit être sur le même hôte que la page de liste")
+    en_plus = _hotes_de_la_ligne(args)
+    perimetre = [*hotes_du_site(args.adresse), *en_plus]
+    if args.fiche and not correspond(urlsplit(args.fiche).hostname or "", perimetre):
+        raise RefusParcours(
+            "la page fiche doit être sur le même hôte que la page de liste, ou l'un de ses sous-domaines "
+            "(`--hote` pour un autre hôte)"
+        )
     try:
         client = ClientOpenAI(args.point, args.modele)  # refuse tout autre serveur que la machine, avant tout réseau
     except PointRefuse as erreur:
@@ -909,7 +974,7 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
     sortie = Path(args.sortie) if args.sortie else None
     if sortie is not None and sortie.exists() and not args.ecraser:
         raise RefusParcours(f"{sortie} existe déjà (`--ecraser` pour le remplacer)")
-    moteur = construire_moteur(args.moteur, _recette_de_profil(args.adresse), reglages)
+    moteur = construire_moteur(args.moteur, _recette_de_profil(args.adresse, en_plus), reglages)
     pages = _lire_pour_proposer(moteur, adresses, args.ignorer_robots)
     signes = signes_js(pages[0])
     if signes.probable:
@@ -925,6 +990,7 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
             client=client,
             url_fiche=args.fiche,
             moteur=args.moteur,
+            hotes_en_plus=en_plus,
         )
     except RecetteLLMEchec as erreur:
         _err(f"Aucun brouillon : {_lignes_nettoyees(str(erreur))}")
@@ -1108,6 +1174,17 @@ def _ajouter_defis(parser: argparse.ArgumentParser, *, humain: bool = True) -> N
         )
 
 
+def _ajouter_hote(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--hote",
+        action="append",
+        default=[],
+        metavar="NOM",
+        help="un hôte de plus pour cette commande (`exemple.fr` ou `*.exemple.fr` : tous ses sous-domaines) ; "
+        "répétable ; le fichier de la recette n'est pas modifié",
+    )
+
+
 def _ajouter_rythme(parser: argparse.ArgumentParser) -> None:
     groupe = parser.add_argument_group("rythme et renouvellement des identités (avec --identites seulement)")
     groupe.add_argument("--pages-visite", type=int, metavar="N", help="pages par visite (défaut : l'ordonnanceur)")
@@ -1187,6 +1264,7 @@ def construire_parser() -> argparse.ArgumentParser:
         help="où écrire le brouillon (défaut : outputs/recettes-proposees/<nom>.yaml)",
     )
     proposition.add_argument("--ecraser", action="store_true", help="remplacer le fichier de sortie s'il existe")
+    _ajouter_hote(proposition)
     proposition.add_argument(
         "--modele", default=MODELE_DEFAUT, metavar="NOM", help=f"identifiant du modèle ({MODELE_DEFAUT})"
     )
@@ -1230,6 +1308,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "--identites", metavar="a,b,c", help="plusieurs identités se partagent la récolte (moteur navigateur)"
     )
     _ajouter_defis(lancer)
+    _ajouter_hote(lancer)
     _ajouter_rythme(lancer)
     lancer.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues (échecs compris)")
     lancer.add_argument(
@@ -1267,6 +1346,7 @@ def construire_parser() -> argparse.ArgumentParser:
     reprendre.add_argument(
         "--identites", metavar="a,b,c", help="récolte partagée : d'autres identités (les bannies sont écartées)"
     )
+    _ajouter_hote(reprendre)
     _ajouter_rythme(reprendre)
     _ajouter_sortie(reprendre)
 
@@ -1297,6 +1377,7 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     essai.add_argument("--tranche", action="append", default=[], metavar="NOM=VALEUR")
     essai.add_argument("--ignorer-robots", action="store_true")
+    _ajouter_hote(essai)
     _ajouter_defis(essai, humain=False)
 
     noter = actions.add_parser(

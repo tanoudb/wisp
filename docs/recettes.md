@@ -35,7 +35,7 @@ pages:
 | `nom` | Nom court (minuscules, chiffres, `-`, `_`). Il sert de dossier de sortie : `outputs/recoltes/<nom>`. | obligatoire |
 | `autorisation` | Texte libre qui dit en vertu de quoi on récolte ce site. **Obligatoire dès qu'un hôte n'est pas local** (`127.0.0.1`, `localhost`, `*.localhost`, `*.test`). | aucune |
 | `moteur` | `http`, `navigateur` ou `auto` (voir le README). La ligne de commande (`--moteur`) l'emporte. | `http` |
-| `hotes` | Les seuls hôtes demandés comme pages. Un lien vers un autre hôte est écarté et compté. | obligatoire |
+| `hotes` | Les seuls hôtes demandés comme pages : un hôte exact (`exemple.fr`) ou un joker de sous-domaines (`*.exemple.fr`, voir « Hôtes et jokers »). Un lien vers un autre hôte est écarté et compté, par hôte. | obligatoire |
 | `depart` | Liste de départs : `{url, type}` (une adresse de départ, hôte dans `hotes`) ou `{sitemap, type, …}` (toutes les adresses d'un sitemap : voir « Partir d'un sitemap »). | obligatoire |
 | `variables` | Variables nommées, avec leur valeur par défaut, utilisables dans `garder_si` (voir plus bas). | aucune |
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
@@ -373,6 +373,40 @@ renouvellement:
   score et ses compteurs, son origine (initiale ou renouvelée, de laquelle) ; et pour la récolte : budget, créées,
   retirées, bannies, remplacements refusés.
 
+## Hôtes et jokers
+
+`hotes` liste les seuls hôtes que la récolte peut demander. Rien n'est écrit en dur dans Wisp : l'hôte vient de la recette
+(ou de l'adresse donnée à `wisp recette proposer`).
+
+- `exemple.fr` : cet hôte exactement (`www.exemple.fr` n'en fait pas partie).
+- `*.exemple.fr` : **tout sous-domaine** d'`exemple.fr` (`www.exemple.fr`, `a.b.exemple.fr`), **pas `exemple.fr` lui-même**
+  (à lister à part : `hotes: [exemple.fr, "*.exemple.fr"]`), jamais `malexemple.fr` ni `exemple.fr.autre.com`. La
+  comparaison est en minuscules, sans point final, et un nom internationalisé s'écrit comme on veut (`café.fr` ou
+  `xn--caf-dma.fr`). Un joker s'écrit en tête et une seule fois ; entre guillemets en YAML (`"*.exemple.fr"`).
+- **Refusés à la lecture de la recette** (le message dit pourquoi) : `*` seul, un joker sur un domaine d'un seul label
+  (`*.fr`) et sur un suffixe que des sites sans lien entre eux se partagent (`*.co.uk`, `*.github.io`, `*.netlify.app`,
+  `*.blogspot.com`… : la liste est dans `src/wisp/hotes.py`). `*.monsite.github.io` reste permis.
+- Le même contrôle sert partout : page de départ et sitemap, liens suivis, adresse d'arrivée d'une redirection (jamais
+  suivie hors périmètre), verrou réseau du navigateur, relais des identités. **Chaque hôte a son `robots.txt`**, lu et respecté
+  avant sa première page.
+- `autorisation` reste obligatoire dès qu'un hôte n'est pas local, joker compris.
+
+**`--hote NOM`** (répétable, mêmes refus ; `recolte lancer`, `reprendre`, `essayer`, `recette proposer`) ajoute des hôtes pour
+la commande **sans toucher au fichier**. Il est gardé dans l'état de la récolte : `reprendre` garde le même périmètre et le
+dit, et un `--hote` de plus à la reprise s'ajoute aux précédents. `wisp recolte etat` le montre (`hotes_en_plus` en
+`--json`).
+
+**Liens écartés** : à la fin d'une récolte et dans `wisp recolte etat`, les liens hors périmètre sont comptés **par hôte**
+(les 5 premiers, puis « autres ») avec la phrase à copier :
+
+```text
+Liens hors périmètre écartés : 6, par hôte :
+  3 vers books.toscrape.com : ajoutez --hote books.toscrape.com
+```
+
+`--json` donne `hors_site_hotes` : `{total, hotes: [{hote, nb}], autres}` (les adresses d'un sitemap d'un autre hôte y sont
+comptées aussi). Essai réel : `docs/essais/hotes-auto-2026-12-02.md` (`exemples/toscrape-hotes.yaml`).
+
 ## Recette proposée par un modèle local
 
 `uv run wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml] [--modele NOM] [--point URL]` écrit un **brouillon**
@@ -381,7 +415,8 @@ au format de ce document. Un seul appel par site, à un serveur compatible OpenA
 
 - Le modèle ne propose que : `motif_adresse`, `requis`, `collection`, `champs` (sélecteur, attribut, format, décimale,
   motif, `correspondance` écrite `mot=valeur;mot=valeur`, `tous`), `cle`, et pour la liste `bloc`, `liens_fiche`,
-  `lien_suivant`. **Wisp pose** `hotes`, `depart`, `rythme` (courtois), `moteur` et `autorisation`.
+  `lien_suivant`. **Wisp pose** `hotes` (`[B, "*.B"]`, où B est l'hôte de l'adresse sans un `www.` de tête : `www.B` est couvert ; le modèle ne
+choisit jamais les hôtes), `depart`, `rythme` (courtois), `moteur` et `autorisation`.
 - Le brouillon commence par des commentaires `# alerte du contrôle : …` : champ retiré (aucune valeur sur l'échantillon),
   motif d'adresse élargi, champs de la liste ignorés quand une fiche existe.
 - `autorisation` vaut « À REMPLIR par un humain… » : **la recette est refusée tant qu'elle n'est pas remplie** pour un hôte

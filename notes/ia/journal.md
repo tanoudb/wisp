@@ -281,3 +281,22 @@ type: note
 **Décisions.** Sélecteurs seulement, jamais d'hôte ni d'autorisation écrits par le modèle. Un seul modèle local, aucun appel externe (les tests refusent toute connexion hors boucle locale). `correspondance` en texte `mot=valeur;…`. Wisp élargit lui-même le motif d'adresse.
 
 **Reste / non vérifié.** Résultat variable d'une exécution à l'autre (books 75 % puis 50 % strict). Trois sites de démonstration seulement ; contrôle limité à l'échantillon ; sites écrits par JavaScript non essayés ; repli `--llm` de `sans_recette` essayé contre faux serveur seulement. Pistes : relire la note de books par attribut `class` (consigne plus explicite ou second tour ciblé).
+
+## 2026-12-02 — Sites autorisés sans édition à la main (branche `hotes-auto`)
+
+**Fait.** Le client voulait ne plus éditer `hotes` à chaque site. Rien n'était en dur, mais `hotes` ne reconnaissait que des hôtes exacts : un site sur `www.` ou un sous-domaine voyait ses liens écartés en silence.
+1. `src/wisp/hotes.py` : **une seule** fonction `correspond(hote, motifs)` (hôte exact ou joker `*.domaine`, minuscules, point final, IDN en punycode, suffixe `.domaine` entier : jamais `malexemple.fr`, jamais le domaine lui-même) ; `controler_motif` refuse `*`, un domaine d'un seul label (`*.fr`) et les suffixes partagés (liste courte et raisons dans le code) ; `hotes_du_site(adresse)` = `[B, "*.B"]` (B sans `www.`) ; `lignes_hors_site`.
+2. Branchée partout : contrôle de la recette (`hotes`, départs) et extraction des liens (`recettes.py`), parcours (page, page relue, 304, sitemap, redirections, lecture d'un fichier de sitemap) et sentinelle, lecteur de sitemap, périmètre des moteurs (`perimetre.py`), garde de navigation du navigateur (`moteur.py`), liste du verrou réseau (`base.py`), relais des identités (`proxy_identite.py`).
+3. `robots.txt` : déjà par origine ; testé par sous-domaine, et `resume.json` garde maintenant celui de chaque hôte lu (`robots_origines`).
+4. Brouillons de Wisp (`recette proposer`, repli `sans_recette --llm`, recette de profil) : `[B, "*.B"]` ; le modèle ne choisit toujours aucun hôte.
+5. `--hote` (répétable, mêmes refus) sur `recolte lancer`, `reprendre`, `essayer` et `recette proposer` ; fondu dans la recette de la commande (fichier intact), gardé dans `options.hotes_en_plus` de la passe ; une reprise le retrouve, le dit, et un `--hote` de plus s'ajoute.
+6. Liens écartés comptés par hôte (table `hors_site_hotes`, 200 hôtes au plus puis « autres ») : fin de récolte, `recolte etat`, `--json` (`hors_site_hotes`, `hotes_en_plus`), avec `ajoutez --hote <nom>`. Les adresses de sitemap d'un autre hôte y sont comptées aussi.
+7. Essai réel `toscrape.com` : avec joker 5 pages (books 2, quotes 2, accueil), 60 enregistrements, 3 `robots.txt` ; sans joker 1 page, 6 liens écartés (3 books, 3 quotes) avec la phrase. `docs/essais/hotes-auto-2026-12-02.md`, `exemples/toscrape-hotes.yaml`.
+
+**Fichiers.** `src/wisp/{hotes,recettes,parcours,sentinelle,sitemap,perimetre,moteur,base,proxy_identite,etat,cli,recette_llm}.py` ; `tests/{test_hotes,test_hotes_parcours,test_recette_llm,test_cli_recette_llm}.py` ; `exemples/toscrape-hotes.yaml` ; `README.md`, `docs/recettes.md`, `docs/essais/`.
+
+**Décisions.** `autorisation` reste obligatoire pour un hôte non local, joker compris ; aucune redirection suivie hors périmètre ; le périmètre global `WISP_HOTES_AUTORISES` accepte aussi les jokers (même fonction) mais garde son `*` illimité. Un hôte local ou une IP n'a pas de joker dans les brouillons. `--hote` agit sur la recette de la commande, pas sur le fichier.
+
+**Chiffres.** Suite : 1428 passés (dont vrai navigateur), ruff propre.
+
+**Reste / non vérifié.** Redirection, sitemap et verrou du navigateur non exercés sur un vrai site (toscrape.com n'en a pas) : tests sans réseau seulement. Le verrou réseau passe `*.domaine` tel quel à Chrome (règle de contournement) : vérifié dans la liste générée, pas contre un vrai Chrome avec `WISP_HOTES_AUTORISES` durci. Les récoltes partagées entre identités (`--identites` avec `--hote`) : code branché, non essayé de bout en bout.
