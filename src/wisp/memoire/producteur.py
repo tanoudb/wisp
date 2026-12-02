@@ -156,11 +156,14 @@ class Producteur:
         identite: str | None = None,
         type_de: Callable[[str], str] | None = None,
         horloge: Callable[[], float] = time.time,
+        taire_identite: bool = False,
     ) -> None:
         self.ecrivain = ecrivain
         self.mission, self.passe, self.commit, self.empreinte_recette = mission, passe, commit, empreinte_recette
         self.source = source if source in SOURCES else None
         self._identite = identite
+        # Une identité marquée sensible, hors mission sensible : ses tentatives ne sont jamais versées à la mémoire.
+        self._taire_identite = taire_identite
         self._alias: str | None = None
         self._type_de = type_de or (lambda adresse: "autre")
         self._horloge = horloge
@@ -288,6 +291,8 @@ class Producteur:
         interrompue: bool,
     ) -> None:
         assert self.ecrivain is not None
+        if self._taire_identite and cran == "navigateur-identite":
+            return
         hote = normaliser(urlsplit(adresse).hostname or "")
         statut = getattr(reponse, "statut", None) if reponse is not None else None
         if interrompue:

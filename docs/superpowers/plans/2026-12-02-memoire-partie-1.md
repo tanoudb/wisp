@@ -263,15 +263,15 @@ les métriques tiennent en code pur).
   identifiant = `NOM` ou `sensible-<AAAAMMJJ>-<8 hexadécimaux aléatoires>`.
 - Consumes: `Ecrivain`, `base.ouvrir(lecture_seule=True)`.
 
-- [ ] **Step 1: Write the failing tests** — `test_sensible_n_ecrit_rien_dans_la_partagee` (empreinte du fichier
+- [x] **Step 1: Write the failing tests** — `test_sensible_n_ecrit_rien_dans_la_partagee` (empreinte du fichier
   partagé identique avant et après), `test_sensible_ouvre_la_partagee_en_lecture_seule`,
   `test_reprise_retrouve_le_mode_sensible_et_le_dit` (reprise sans l'option),
   `test_gestionnaire_transmet_le_mode_aux_processus`, `test_identite_marquee_sensible`,
   `test_compteurs_d_usure_jamais_verses_a_la_partagee`, `test_deux_missions_sensibles_ne_partagent_pas_de_fichier`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_sensible.py -q` → FAIL.
-- [ ] **Step 3: Implement** the routing above.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : mode sensible isolé, gardé à la reprise et transmis aux processus"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_sensible.py -q` → FAIL.
+- [x] **Step 3: Implement** the routing above.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : mode sensible isolé, gardé à la reprise et transmis aux processus"`.
 
 ### Task 7: Instantanés, suppressions propagées, lignée
 
