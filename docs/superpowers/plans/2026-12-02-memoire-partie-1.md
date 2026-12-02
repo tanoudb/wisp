@@ -20,7 +20,7 @@ les métriques tiennent en code pur).
 
 ## Global Constraints
 - Aucun bandit, aucun modèle du monde, aucun modèle appris : seulement les prédicteurs témoins de la tâche 1 (fréquences).
-- Aucun nom d'autre projet ni numéro de décision extérieur dans le dépôt (`grep -rniE "noezia|shadowlab|D-[0-9]{2,3}\b"` vide).
+- Aucun nom d'autre projet ni numéro de décision extérieur dans le dépôt (contrôle des noms interdits vide : la commande est dans le brief de l’exécutant).
 - La mémoire ne contient **aucun** texte de page, valeur de requête d'URL, en-tête brut ni donnée personnelle.
 - La mémoire ne peut ni bloquer, ni ralentir de plus de 5 ms par page, ni arrêter une récolte.
 - Les règles de mémoire ne font que choisir le cran de départ et **ralentir** (multiplicateur ≥ 1) ; elles ne touchent
@@ -395,6 +395,6 @@ pas tenu, le document le dit tel quel, avec la cause ; rien n'est arrondi en sa 
 
 - [ ] **Step 1:** write the documents (no number in them that the tests or `docs/essais/` do not show).
 - [ ] **Step 2: Run** `uv run pytest -q` (vrai navigateur compris), `uv run ruff check src tests`,
-  `uv run ruff format --check src tests`, `grep -rniE "noezia|shadowlab|D-[0-9]{2,3}\b" src tests docs notes exemples
+  `uv run ruff format --check src tests`, le contrôle des noms interdits (commande du brief) sur `src tests docs notes exemples
   README.md AGENTS.md` → tout vert, grep vide.
 - [ ] **Step 3: Commit** — `"Mémoire : documentation de la partie 1"`.
