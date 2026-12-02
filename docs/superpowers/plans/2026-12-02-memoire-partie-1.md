@@ -375,12 +375,12 @@ les métriques tiennent en code pur).
   2 entrée invalide. Sortie `--json` sans caractères de contrôle (même règle que les autres commandes).
 - Consumes: tâches 1, 5, 6, 7, 8.
 
-- [ ] **Step 1: Write the failing tests** — one per command (exit code, JSON shape), `test_juger_refuse_hotes_communs`,
+- [x] **Step 1: Write the failing tests** — one per command (exit code, JSON shape), `test_juger_refuse_hotes_communs`,
   `test_exporter_exclut_le_sensible`, `test_export_sequences_ordonne_et_marque_l_incompletude`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_cli_memoire.py -q` → FAIL.
-- [ ] **Step 3: Implement** the group.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : commandes voir, qualite, geler, oublier, exporter, juger"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_cli_memoire.py -q` → FAIL.
+- [x] **Step 3: Implement** the group.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : commandes voir, qualite, geler, oublier, exporter, juger"`.
 
 ### Task 13: Encodeurs — contrat, encodeur classique de référence, registre, frontières
 
