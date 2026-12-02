@@ -36,6 +36,7 @@ from .extraction import SEUIL_RELOCALISATION, Signatures
 from .hotes import controler_motif, correspond
 from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, valider_bloc
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
+from .robots_lecteur import CACHE_H_DEFAUT, controler_cache_h, controler_proxy
 from .sitemap import FICHIERS_MAX
 
 # ═══ Lecture et contrôle d'une recette ═════════════════════════════════════════════════════════
@@ -444,7 +445,23 @@ class Depart(_Modele):
 
 
 class Robots(_Modele):
+    """`agent` : le nom sous lequel les règles de robots.txt sont lues. `cache_h` : combien d'heures un robots.txt lu
+    est gardé sur disque (de 1 à 168). `proxy` : la sortie réseau de la lecture de robots.txt (`http://hote:port`,
+    jamais un proxy d'identité) ; sans lui, la lecture sort directement (même adresse IP que la récolte)."""
+
     agent: str = "wisp"
+    cache_h: int = CACHE_H_DEFAUT
+    proxy: str | None = None
+
+    @field_validator("cache_h")
+    @classmethod
+    def cache_borne(cls, valeur: int) -> int:
+        return controler_cache_h(valeur)
+
+    @field_validator("proxy")
+    @classmethod
+    def proxy_http(cls, valeur: str | None) -> str | None:
+        return controler_proxy(valeur)
 
 
 class PorteEntree(_Modele):
