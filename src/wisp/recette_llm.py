@@ -221,8 +221,11 @@ def _balise(el: Any, taille_attribut: int) -> str:
     return " ".join(morceaux)
 
 
-def _cle_de_bloc(el: Any) -> tuple[str, str]:
-    return el.tag, el.get("class") or ""
+def _cle_de_bloc(el: Any) -> tuple[str, str, int, tuple[tuple[str, str], ...]]:
+    """La forme d'un élément : balise, classe, et structure de ses enfants. Deux frères de même balise et de même
+    classe mais de contenu différent (l'en-tête d'une page et ses lignes de données) ne se cachent pas l'un l'autre."""
+    enfants = [c for c in el if isinstance(c.tag, str) and c.tag not in _IGNORES]
+    return el.tag, el.get("class") or "", len(enfants), tuple((c.tag, c.get("class") or "") for c in enfants[:6])
 
 
 def _rendre(el: Any, params: tuple[int, int, int, int, int], profondeur: int = 0) -> str:
@@ -234,26 +237,30 @@ def _rendre(el: Any, params: tuple[int, int, int, int, int], profondeur: int = 0
     debut = _propre(el.text or "", texte_max)
     if profondeur >= profondeur_max:
         return f"{ouvrante}{debut}…</{el.tag}>" if enfants else f"{ouvrante}{debut}</{el.tag}>"
-    totaux: dict[tuple[str, str], int] = {}
-    for c in enfants:
-        totaux[_cle_de_bloc(c)] = totaux.get(_cle_de_bloc(c), 0) + 1
-    vus: dict[tuple[str, str], int] = {}
+    vus: dict[Any, int] = {}
+    par_groupe: dict[tuple[str, str], int] = {}
+    caches: dict[Any, list[int]] = {}  # forme → [place du repère dans `lignes`, nombre d'éléments cachés]
     lignes: list[str] = []
     for c in el:
         # Un commentaire ou une instruction de traitement n'est jamais envoyé ; le texte qui le suit l'est.
         if isinstance(c.tag, str) and c.tag not in _IGNORES:
             cle = _cle_de_bloc(c)
+            groupe = cle[:2]
             montrer = max(blocs_montres, lignes_montrees) if c.tag in _LIGNES else blocs_montres
             vus[cle] = vus.get(cle, 0) + 1
-            if vus[cle] <= montrer:
+            par_groupe[groupe] = par_groupe.get(groupe, 0) + 1
+            if vus[cle] <= montrer and par_groupe[groupe] <= 4 * montrer:
                 lignes.append(_rendre(c, params, profondeur + 1))
-                if vus[cle] == montrer and totaux[cle] > montrer:
-                    lignes.append(
-                        f"[+{totaux[cle] - montrer} autres blocs {_designation(*cle, attribut_max)} identiques]"
-                    )
+            elif cle in caches:
+                caches[cle][1] += 1
+            else:
+                caches[cle] = [len(lignes), 1]
+                lignes.append("")  # le repère « +N autres » se remplit à la fin, quand N est connu
         suite = _propre(c.tail or "", texte_max)
         if suite:
             lignes.append(suite)
+    for cle, (place, nombre) in caches.items():
+        lignes[place] = f"[+{nombre} autres blocs {_designation(cle[0], cle[1], attribut_max)} identiques]"
     if not lignes:
         return f"{ouvrante}{debut}</{el.tag}>"
     return f"{ouvrante}{debut}\n" + "\n".join(lignes) + f"\n</{el.tag}>"
@@ -327,7 +334,7 @@ Pour chaque type de page :
 - requis : sélecteur d'un élément présent dans toute vraie page de ce type ; "" au moindre doute.
 - collection : nom court du jeu d'enregistrements (minuscules, chiffres, _).
 - champs : toutes les données que la page montre clairement (au plus 12). Pour chacun : nom (minuscules sans accent, chiffres, _) ; css ; attribut ("" pour le texte de l'élément, sinon href, src, class, title, content…) ; format ("texte", "entier" ou "nombre" pour un prix, une quantité, une note) ; decimale ("point" si l'on écrit 51.77, "virgule" sinon) ; motif ("" ou une expression régulière avec UN groupe de capture, appliquée au texte lu, dont le groupe 1 est la valeur gardée) ; correspondance ("" ou des paires mot=valeur séparées par des points-virgules, qui traduisent un mot lu en valeur, par exemple One=1;Two=2;Three=3) ; tous (true pour la liste de toutes les valeurs, par exemple des étiquettes).
-  Une valeur sans texte visible peut être portée par un attribut (une classe comme « note Three », un title, un content, un data-…) : lis alors l'attribut et extrais-la avec motif ou correspondance. Un nombre noyé dans une phrase (« 14 restants ») se lit avec un motif et format entier.
+  Une valeur sans texte visible peut être portée par un attribut (une classe comme « note Three », un title, un content, un data-…) : lis alors l'attribut et extrais-la avec motif ou correspondance. Toute donnée qui est un nombre (prix, quantité en stock, note, population, surface…) doit être un champ numérique : format entier ou nombre, motif pour isoler le nombre d'une phrase (« 14 restants »), correspondance pour une note écrite en mots. Un texte brut en plus est permis.
 - cle : le ou les noms de champs dont la valeur est unique pour chaque enregistrement (jamais un champ tous) ; [] si tu ne sais pas.
 Page « liste » en plus :
 - bloc : sélecteur d'UN bloc répété (une carte, une citation) dont les champs se lisent à l'intérieur ; "" si la page n'a pas de blocs à lire.
@@ -493,6 +500,10 @@ class _Choix:
     champs_retires: set[tuple[str, str]] = field(default_factory=set)
     sans_requis: set[str] = field(default_factory=set)
     sans_suivant: bool = False
+    derniere_chance: bool = False  # plus de relance possible : ce qui ne se lit pas est retiré au lieu d'être renvoyé
+    motifs_elargis: dict[str, str] = field(
+        default_factory=dict
+    )  # type de page → chemin de l'échantillon ajouté au motif
     cles: dict[str, list[str]] = field(default_factory=dict)  # type de page → clé retenue
     alertes: list[str] = field(default_factory=list)
 
@@ -514,7 +525,10 @@ def _construire(
     for type_page, p in (("liste", reponse.liste), ("fiche", fiche)):
         if p is None:
             continue
-        page: dict[str, Any] = {"url": p.motif_adresse}
+        motif = p.motif_adresse
+        if type_page in choix.motifs_elargis:  # la page d'échantillon est reconnue quoi que dise le modèle
+            motif = f"(?:{motif})|(?:^{re.escape(choix.motifs_elargis[type_page])}$)"
+        page: dict[str, Any] = {"url": motif}
         if p.requis and type_page not in choix.sans_requis:
             page["requis"] = p.requis
         champs = {c.nom: _champ_en_dict(c) for c in p.champs if (type_page, c.nom) not in choix.champs_retires}
@@ -579,6 +593,13 @@ def _controler(
                 choix.sans_requis.add(type_page)
                 choix.alerter(f"requis « {page.requis} » ({type_page}) retiré : absent de la page d'échantillon")
                 return True
+            if "hors du motif" in resultat.alertes[0] and type_page not in choix.motifs_elargis:
+                chemin = chemin_et_parametres(adresse)
+                choix.motifs_elargis[type_page] = chemin
+                choix.alerter(
+                    f"motif_adresse ({type_page}) élargi : la page d'échantillon {chemin} n'était pas reconnue"
+                )
+                return True
             raise _Defaut(
                 f"la page {type_page} ({adresse}) n'est pas reconnue par ta recette : {resultat.alertes[0]} "
                 "Le motif_adresse doit accepter cette adresse."
@@ -617,6 +638,11 @@ def _controler(
                     "ne trouve rien sur la page liste."
                 )
             if regle_suivre.vers == "liste" and "liste" not in types_lies and not choix.sans_suivant:
+                if not choix.derniere_chance:  # sans page suivante la récolte s'arrête à la première page : on relance
+                    raise _Defaut(
+                        f"lien_suivant « {regle_suivre.liens} » ne trouve aucun lien sur la page donnée : corrige le "
+                        "sélecteur, ou écris \"\" s'il n'y a pas de page suivante."
+                    )
                 choix.sans_suivant = True
                 choix.alerter(f"lien_suivant « {regle_suivre.liens} » retiré : aucun lien sur la page d'échantillon")
                 return True
@@ -693,8 +719,9 @@ def _valider(
     moteur: str,
     reponse: ReponseListe | ReponseListeFiche,
     pages: dict[str, tuple[str, str]],
+    derniere_chance: bool = True,
 ) -> tuple[Recette, str, list[str]]:
-    choix = _Choix()
+    choix = _Choix(derniere_chance=derniere_chance)
     if isinstance(reponse, ReponseListeFiche) and not reponse.liste.liens_fiche.strip():
         raise _Defaut(
             "une page fiche est donnée mais liens_fiche est vide : indique le sélecteur des liens vers les fiches."
@@ -783,7 +810,7 @@ def proposer(
         appels += 1
         try:
             reponse = _analyser(texte, avec_fiche)
-            recette, yaml_texte, alertes = _valider(url, moteur, reponse, pages)
+            recette, yaml_texte, alertes = _valider(url, moteur, reponse, pages, essai + 1 == ESSAIS_MAX)
         except _Defaut as defaut:
             derniere = str(defaut)
             refus.append(derniere)
