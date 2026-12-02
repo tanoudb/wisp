@@ -54,3 +54,31 @@ def episode(**champs: Any) -> Episode:
 
 def remplacer(e: Episode, **champs: Any) -> Episode:
     return dataclasses.replace(e, **champs)
+
+
+# ── Processus de test (`spawn`) : fonctions de module, sérialisables ────────────────────────────────
+def tenir_la_base(chemin: str, secondes: float, pret) -> None:
+    """Tient une transaction d'écriture sur la mémoire pendant `secondes` (un autre processus qui écrit)."""
+    import sqlite3
+    import time
+
+    con = sqlite3.connect(chemin, timeout=5)
+    con.execute("BEGIN IMMEDIATE")
+    con.execute("INSERT INTO meta (cle, valeur) VALUES ('verrou', 'tenu')")
+    pret.set()
+    time.sleep(secondes)
+    con.rollback()
+    con.close()
+
+
+def ecrire_depuis_un_processus(chemin: str, nombre: int, passe: str) -> None:
+    """Écrit `nombre` épisodes d'une passe par un écrivain, comme une récolte dans son processus."""
+    from pathlib import Path
+
+    from wisp.memoire.ecrivain import Ecrivain
+
+    ecrivain = Ecrivain(Path(chemin))
+    for rang in range(nombre):
+        ecrivain.noter(episode(passe=passe, adresse_hachee=f"{rang:016x}"))
+    bilan = ecrivain.fermer(delai_s=60)
+    assert bilan.perdus == 0 and bilan.ecrits == nombre, bilan
