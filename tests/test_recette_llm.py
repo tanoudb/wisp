@@ -301,11 +301,24 @@ def test_le_controle_de_wisp_refuse_un_selecteur_faux_et_la_relance_le_dit():
     assert "sélecteur CSS invalide" in llm.requetes[1]["messages"][2]["content"]
 
 
-def test_motif_d_adresse_qui_ne_reconnait_pas_la_page():
+def test_motif_d_adresse_qui_ne_reconnait_pas_la_page_de_depart_est_elargi_par_wisp():
+    """Wisp connaît le chemin de la page donnée : il l'ajoute au motif (avec une alerte), sans second appel."""
+    mauvais = reponse(liste=bonne_liste(motif_adresse=r"^/autre/\d+$", lien_suivant=""))
+    with FauxLLM([mauvais]) as llm:
+        brouillon, client = essayer(llm)
+    assert client.appels == 1
+    assert any("motif_adresse (liste) élargi" in a and "/" in a for a in brouillon.alertes)
+    recette = lire_texte(brouillon.texte)
+    assert recette.pages["liste"].url == r"(?:^/autre/\d+$)|(?:^/$)"
+    assert extraire(recette, page_liste(), URL, "liste").conforme
+    assert not extraire(recette, page_liste(), f"https://{HOTE}/page/2/", "liste").conforme  # rien d'autre n'est ajouté
+
+
+def test_motif_d_adresse_faux_qui_refuse_aussi_les_pages_suivantes_est_relance():
     mauvais = reponse(liste=bonne_liste(motif_adresse=r"^/autre/\d+$"))
     with FauxLLM([mauvais, BONNE]) as llm:
         brouillon, _ = essayer(llm)
-    assert "motif" in llm.requetes[1]["messages"][2]["content"]
+    assert "/page/2/" in llm.requetes[1]["messages"][2]["content"]  # le lien suivant ne serait pas reconnu
     assert brouillon.recette.pages["liste"].url == r"^/(page/\d+/)?$"
 
 
@@ -314,6 +327,22 @@ def test_motif_a_quantificateurs_imbriques_refuse():
     with FauxLLM([mauvais, mauvais]) as llm:
         with pytest.raises(RecetteLLMEchec):
             essayer(llm)
+
+
+def test_un_lien_suivant_qui_ne_trouve_rien_est_relance():
+    faux = reponse(liste=bonne_liste(lien_suivant="nav.pager li.next a"))
+    with FauxLLM([faux, BONNE]) as llm:
+        brouillon, client = essayer(llm)
+    assert client.appels == 2 and "lien_suivant" in llm.requetes[1]["messages"][2]["content"]
+    assert [s.vers for s in brouillon.recette.pages["liste"].suivre] == ["liste"] and brouillon.alertes == []
+
+
+def test_un_lien_suivant_qui_ne_trouve_rien_apres_la_relance_est_retire_avec_alerte():
+    faux = reponse(liste=bonne_liste(lien_suivant="nav.pager li.next a"))
+    with FauxLLM([faux, faux]) as llm:
+        brouillon, client = essayer(llm)
+    assert client.appels == 2 and brouillon.recette.pages["liste"].suivre == []
+    assert any("lien_suivant" in a and "retiré" in a for a in brouillon.alertes)
 
 
 def test_le_lien_suivant_doit_correspondre_au_motif_de_la_liste():
@@ -453,7 +482,7 @@ def test_les_liens_vers_les_fiches_doivent_correspondre_au_motif_de_la_fiche():
     with FauxLLM([mauvais, BONNE_AVEC_FICHE]) as llm:
         client = ClientOpenAI(llm.point)
         brouillon = proposer(URL, page_liste(), page_fiche(), client=client, url_fiche=URL_FICHE)
-    assert client.appels == 2 and "/produit/1" in llm.requetes[1]["messages"][2]["content"]
+    assert client.appels == 2 and "/produit/" in llm.requetes[1]["messages"][2]["content"]
     assert brouillon.recette.pages["fiche"].url == r"^/produit/\d+$"
 
 
@@ -540,6 +569,20 @@ def test_l_echantillon_garde_quelques_blocs_et_compte_les_autres():
     assert sortie.count('class="quote"') == 3
     assert "identiques" in sortie and "47" in sortie
     assert 'href="/page/2/"' in sortie and "Citation numéro 1" in sortie
+
+
+def test_un_en_tete_de_meme_classe_ne_cache_pas_les_blocs_de_donnees():
+    """Des `div.row` d'en-tête, puis des `div.row` qui portent les données : les premiers ne cachent pas les seconds."""
+    entetes = "".join(f'<div class="row"><p>Texte d\'en-tête {i}</p></div>' for i in range(4))
+    donnees = "".join(
+        f'<div class="row"><div class="pays"><h3 class="nom">Pays {i}</h3>'
+        f'<span class="capitale">Ville {i}</span></div></div>'
+        for i in range(60)
+    )
+    sortie = recette_llm.echantillon(f"<html><body>{entetes}{donnees}</body></html>", 6000)
+    assert 'class="pays"' in sortie and "Pays 0" in sortie and "Ville 2" in sortie
+    assert "Texte d'en-tête 2" in sortie and "+1 autres blocs div.row identiques" in sortie  # les en-têtes d'abord
+    assert "+57 autres blocs div.row identiques" in sortie  # puis les 60 blocs de données, comptés à part
 
 
 def test_l_echantillon_montre_toutes_les_lignes_d_un_tableau():
