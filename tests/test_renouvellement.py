@@ -530,3 +530,33 @@ def test_une_erreur_du_renouvellement_n_arrete_pas_les_autres_identites():
     fins = gestionnaire.superviser({"a": lambda: "bannie", "b": b}, en_fils=True, remplacer=remplacer)
     assert fins["b"] == "fini" and fins["a"] == "bannie"
     assert fins["remplacement de a"] == "erreur : OSError: disque plein"
+
+
+# ── robots.txt : une seule lecture, jamais par une identité ───────────────────────────────────────
+
+
+def test_robots_txt_une_seule_lecture_pour_toutes_les_identites_et_jamais_par_l_une_d_elles(tmp_path, site, racine):
+    """Quinze identités se succèdent : robots.txt est lu UNE fois (au lancement, par le lecteur à part ; le cache
+    disque sert les visites de chaque processus), sans cookie ni identité : « (anonyme) ». Le compte rendu le dit."""
+    assert recolter(tmp_path, site, "ident-a,ident-b", "--renouveler", "20") == 0
+    r = resume(tmp_path)
+    assert len(r["identites"]) >= 3  # plusieurs identités ont travaillé
+    assert site.requetes.count("/robots.txt") == 1
+    assert {v for v, chemin, _ in site.journal_visiteurs if chemin == "/robots.txt"} == {ANONYME}
+    origine = r["robots"]  # une seule origine : son compte rendu
+    assert origine["lecture"] == "réseau" and origine["sortie"] == "direct" and origine["lu_le"]
+
+
+def test_proxy_robots_refuse_s_il_est_celui_d_une_identite_ou_de_la_reserve(tmp_path, site, racine, capsys):
+    """Le proxy « robots » ne peut pas être un proxy déjà donné à une identité (`proxy.json`) ni à la réserve des
+    identités neuves : refus (code 2) avant toute requête, au lancement."""
+    ecrire_proxy(racine, "ident-a", "http://127.0.0.1:3128", "client-1", "mdp-1")
+    assert recolter(tmp_path, site, "ident-a", "--proxy-robots", "http://127.0.0.1:3128") == 2
+    assert "déjà le proxy d'une identité" in capsys.readouterr().err
+    assert site.requetes == []
+    # un proxy de la réserve des identités neuves, réglé dans la recette
+    ecrire_reserve(racine, "p9.json", "http://127.0.0.1:3129", "client-9")
+    extra = "renouvellement:\n  max: 2\n  proxys: [p9.json]\nrobots: {proxy: 'http://127.0.0.1:3129'}"
+    assert recolter(tmp_path, site, "ident-a", "--renouveler", "2", extra=extra) == 2
+    assert "déjà le proxy d'une identité" in capsys.readouterr().err
+    assert site.requetes == []

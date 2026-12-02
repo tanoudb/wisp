@@ -50,7 +50,7 @@ from .recettes import (
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
 from .reglages import charger
 from .robots import Robots
-from .robots_lecteur import NOTE_MEME_IP, SORTIE_DIRECTE, LecteurRobots, refuser_proxy_d_identite
+from .robots_lecteur import NOTE_MEME_IP, SORTIE_DIRECTE, LecteurRobots, controler_proxy, refuser_proxy_d_identite
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
 from .sitemap import ADRESSES_TOTAL_MAX, OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
@@ -696,6 +696,7 @@ class Parcours:
             if politique is not None:
                 etat.noter_politique(passe, politique)  # budget et seuil du renouvellement : la reprise les retrouve
             self._evenement(etat, passe, "debut", {"moteur": "navigateur", "identites": list(identites)})
+            self._noter_robots_du_lancement(etat, passe)
         except BaseException:
             verrou.liberer()
             raise
@@ -747,6 +748,7 @@ class Parcours:
                 etat.noter_politique(passe["numero"], politique)
             detail = {"pages_remises_en_file": remises, "identites": list(identites)}
             self._evenement(etat, passe["numero"], "reprise", detail)
+            self._noter_robots_du_lancement(etat, passe["numero"])
         except BaseException:
             verrou.liberer()
             raise
@@ -952,8 +954,9 @@ class Parcours:
         """Le proxy « robots » n'est jamais un proxy déjà donné à une identité (ni `WISP_PROXY`, que le navigateur
         utilise) : refus avant toute requête. `proxys_identites` : leurs adresses, masquées ou non."""
         try:
+            controler_proxy(self._proxy_robots())  # l'option de la ligne de commande n'est pas passée par la recette
             refuser_proxy_d_identite(self._proxy_robots(), [*proxys_identites, os.environ.get("WISP_PROXY")])
-        except ProxyInvalide as erreur:
+        except (ProxyInvalide, ValueError) as erreur:
             raise RefusParcours(str(erreur)) from None
 
     def _refuser_proxy_robots_du_partage(
@@ -1036,6 +1039,14 @@ class Parcours:
             self._robots_resume[origine] = {**robots.resume(f"{origine}/robots.txt"), **lecture.resume()}
             self._noter_sortie_robots()
         return self._robots[origine]
+
+    def _noter_robots_du_lancement(self, etat: Etat, passe: int) -> None:
+        """Récolte partagée : le lancement a lu robots.txt (une seule fois pour toutes les identités) ; l'état de la
+        passe garde cette lecture. Les visites des identités ne la remplacent pas par leur lecture du cache."""
+        if self._robots_resume:
+            etat.enregistrer_robots(passe, {**(etat.passe(passe)["robots"] or {}), **self._robots_resume})
+            self._etat, self._passe = etat, passe
+            self._noter_sortie_robots()
 
     def _noter_sortie_robots(self) -> None:
         """Une lecture réseau par accès direct sort par l'adresse IP de la récolte : écrit une fois dans le journal de
@@ -1331,7 +1342,10 @@ class Parcours:
                     f"robots.txt : {resume['adresse']} → {resume['statut']}, {regles} ({lu}, {resume['sortie']})"
                 )
         self._noter_sortie_robots()
-        etat.enregistrer_robots(passe, self._robots_resume)
+        if self._identite_partage is None:
+            etat.enregistrer_robots(passe, self._robots_resume)
+        else:  # récolte partagée : la lecture du lancement (réseau) reste ; la visite n'ajoute que ce qui manque
+            etat.enregistrer_robots(passe, {**self._robots_resume, **(etat.passe(passe)["robots"] or {})})
         self._ecran(f"{'Reprise de la passe' if reprise else 'Passe'} {passe} · état : {etat.chemin}")
 
     def _boucle(self) -> tuple[str, dict[str, Any] | None]:

@@ -33,7 +33,7 @@ def lire_sans_robots(moteur: MoteurRapide):
 
 
 def lecteur_neuf() -> LecteurRobots:
-    """Un lecteur sans cache : chaque profil d'un test relit le robots.txt du faux site (il change d'un appel à l'autre)."""
+    """Un lecteur sans cache : chaque profil relit le robots.txt du faux site (il change d'un appel à l'autre)."""
     return LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True)
 
 
