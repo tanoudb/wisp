@@ -175,18 +175,18 @@ les métriques tiennent en code pur).
     compté ; base illisible ou disque plein → épisodes perdus, comptés, une alerte, aucune exception.
 - Consumes: `Episode`, `valider`, `PARTITION`.
 
-- [ ] **Step 1: Write the failing tests** — `test_partition_reel_et_banc_separees`, `test_doublon_ignore_et_compte`,
+- [x] **Step 1: Write the failing tests** — `test_partition_reel_et_banc_separees`, `test_doublon_ignore_et_compte`,
   `test_lecture_seule_refuse_toute_ecriture`, `test_noter_ne_leve_jamais_sur_base_corrompue` (fichier rempli d'octets
   aléatoires), `test_disque_plein_simule_compte_les_pertes` (`sqlite3.OperationalError("database or disk is full")`
   injectée), `test_verrou_tenu_par_un_autre_processus_aucun_blocage` (un processus `spawn` tient une transaction 2 s ;
   `noter` rend la main en moins de 1 ms, la récolte simulée ne ralentit pas de plus de 5 ms par page),
   `test_deux_processus_ecrivent_sans_perte_ni_doublon` (2 × 5 000 épisodes → 10 000 en base),
   `test_file_pleine_perd_le_plus_ancien_et_le_dit`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_base.py tests/test_memoire_ecrivain.py -q` → FAIL.
-- [ ] **Step 3: Implement** `base.py` (DDL above) and `ecrivain.py` (file `queue.Queue` bornée + fil d'écriture
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_base.py tests/test_memoire_ecrivain.py -q` → FAIL.
+- [x] **Step 3: Implement** `base.py` (DDL above) and `ecrivain.py` (file `queue.Queue` bornée + fil d'écriture
   démon, insertion par lots de 200 ou toutes les 0,5 s).
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : base SQLite partitionnée (réel, banc) et écrivain non bloquant"`.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : base SQLite partitionnée (réel, banc) et écrivain non bloquant"`.
 
 ### Task 4: Les producteurs écrivent des tentatives
 
