@@ -164,7 +164,12 @@ class LecteurRobots:
 
     @property
     def dossier(self) -> Path:
-        return self._dossier if self._dossier is not None else DOSSIER_CACHE
+        """Le dossier du cache : celui donné, sinon `WISP_CACHE_ROBOTS` (hérité par les processus des identités), sinon
+        `outputs/robots/` à la racine du dépôt."""
+        if self._dossier is not None:
+            return self._dossier
+        reglé = os.environ.get("WISP_CACHE_ROBOTS")
+        return Path(reglé) if reglé else DOSSIER_CACHE
 
     def lire(self, adresse: str) -> LectureRobots:
         """Le `robots.txt` de l'origine de `adresse`. Lève `DestinationRefusee` si l'origine sort du périmètre ; toute

@@ -36,4 +36,8 @@ def _cache_robots_isole(monkeypatch, tmp_path_factory):
     test ne profite jamais de la lecture d'un autre."""
     from wisp import robots_lecteur
 
-    monkeypatch.setattr(robots_lecteur, "DOSSIER_CACHE", tmp_path_factory.mktemp("cache-robots"))
+    dossier = tmp_path_factory.mktemp("cache-robots")
+    monkeypatch.setattr(robots_lecteur, "DOSSIER_CACHE", dossier)
+    monkeypatch.setenv(
+        "WISP_CACHE_ROBOTS", str(dossier)
+    )  # les processus lancés par un test (identités, CLI) l'héritent

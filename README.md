@@ -74,7 +74,8 @@ wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
 `--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
 `--renouveler N`, `--seuil-usure S` (avec `--identites`), `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
-`--ignorer-robots`, `--sans-cache`, `--sortie DOSSIER`, `--hote NOM`.
+`--ignorer-robots`, `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--sortie DOSSIER`, `--hote NOM`.
+(`--proxy-robots` et `--sans-cache` existent aussi sur `wisp profiler`, `wisp recette proposer` et `wisp recolte essayer`.)
 
 **`--hote NOM`** (répétable ; sur `recolte lancer`, `reprendre`, `essayer` et `recette proposer`) ajoute un hôte pour cette
 commande, **sans modifier le fichier de la recette** : `--hote livres.exemple.fr`, ou `--hote '*.exemple.fr'` pour tous les
@@ -288,6 +289,19 @@ exports sont réécrits en entier à chaque arrêt.
 
 - **`robots.txt` est respecté par défaut.** Une page qu'il interdit n'est pas demandée ; un `robots.txt` illisible ou
   qui répond une erreur serveur interdit tout. `--ignorer-robots` le désactive (à réserver à ses propres sites).
+- **`robots.txt` est lu à part, jamais par le navigateur ni par une identité.** Aucun visiteur humain n'ouvre ce
+  fichier : le lire avec Chrome, ses cookies et la sortie réseau d'une identité aurait dit « robot » et permis au site
+  de lier la lecture à l'identité. Un lecteur unique (`src/wisp/robots_lecteur.py`) le lit pour toute la récolte, le
+  sitemap annoncé (même avec `--ignorer-robots`), `wisp profiler`, `wisp recette proposer`, `wisp recolte essayer` et
+  le repli `sans_recette` : un client HTTP simple, **sans cookie ni en-tête d'identité** (`User-Agent: wisp`), avant
+  qu'une identité ou un navigateur ne s'ouvre. Il sort par le **proxy « robots »** s'il est réglé
+  (`robots: {proxy: http://hote:port}` dans la recette, ou `--proxy-robots` ; jamais le proxy d'une identité, refusé
+  avant toute requête), sinon directement : la passe le note alors une fois (« même adresse IP que la récolte »).
+  Il est gardé **24 h sur disque** (`robots: {cache_h: 24}`, de 1 à 168), par origine, pour toutes les commandes et
+  tous les processus des identités (une seule lecture pour N identités) : `outputs/robots/`, ignoré par git, dossier
+  changé par `WISP_CACHE_ROBOTS`. `--sans-cache` force une nouvelle lecture. `resume.json` et `wisp recolte etat`
+  disent, par origine, « lu le … » ou « cache de N min », et la sortie (« direct » ou « proxy robots »). Les règles de
+  `robots.txt` sont appliquées comme avant. Mesures : `docs/essais/robots-discret-2026-12-02.md`.
 - **Aucune redirection n'est suivie vers un autre hôte.** Chaque saut est contrôlé avant d'être demandé (moteur
   `http`) ; avec Chrome, l'adresse d'arrivée est contrôlée ensuite et la passe s'arrête sur une alerte `hors_site`.
 - **Les sites autorisés ne s'écrivent pas en dur, mais ne s'ouvrent pas tout seuls.** `hotes` d'une recette reconnaît un
