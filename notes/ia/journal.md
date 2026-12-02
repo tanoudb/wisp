@@ -384,3 +384,17 @@ type: note
 **Blocage.** Après l'arrêt de la mesure, `uv run` ne répond plus (même `print(1)`) et je n'ai ni `ps` ni `kill` : un processus resté en vie le retient probablement. À vérifier à la main (Chrome ou `python scripts/mesure_memoire_defaillante.py` orphelin).
 
 **Reste.** Aucune politique stochastique : `propension` vaut toujours 1.0 aujourd'hui, la couverture ne montrera donc que des 1.0 tant qu'une exploration n'existe pas (hors mission). Pas encore commité au moment de cette entrée.
+
+## 2026-12-02 (nuit) — Baseline de référence, partie 1 : suite et fin (Claudette, branche `memoire-p1`)
+
+**Cause de l'interruption d'avant.** Le SSD externe ne répondait plus (pas un processus orphelin) ; la mesure « illisible » arrêtée sur `catalogue-lourde` graine 2 n'était pas un constat sur Wisp. Tout est refait sur le disque interne.
+
+**Fait.** (1) `tests/test_mesure_memoire_defaillante.py` (12 tests de la fabrication des faits faux). (2) Mesure défaillante : 2 combinaisons × 5 graines, 3 lancements, 24 min, aucune erreur ; section B du document. (3) Reprise après `SIGKILL` : 5 graines (mort après 1, 2, 3, 5, 7 pages), `scripts/mesure_memoire_reprise.py` mis en forme ; section C. (4) Couverture : `tests/test_memoire_couverture_banc.py` (vrai Chrome, passe `auto`) et `scripts/mesure_memoire_couverture.py` ; section D. (5) En-tête du document (`scripts/_sections.py`) : mesures de temps faites pendant un entraînement d'un autre projet, aucune unité coupée par une limite de temps.
+
+**Constats (chiffres dans le document).** Obsolète à 29 jours : sans coût ; à 31 jours : comme sans mémoire (+2 requêtes). Cran trop bas : +2 requêtes (une montée refaite), corrigé dès la passe 2. Cran trop haut : 0 requête en plus, mais 2,5 lectures de plus au-dessus du cran qui suffit, et **le fait faux persiste** après 3 passes (aucun retest du cran inférieur). Deux faits opposés : +1 à +2 requêtes, pas de correction complète (1 échec encore en p3). Fichier illisible : la passe continue sans mémoire, sans plantage. Reprise : 0 donnée perdue ni en trop, 0 page déjà faite redemandée, 1,8 requête en trop (le moteur `auto` repart du premier cran). Couverture : propension 1,0 partout ; 7 couples (case, action) sans épisode : autre politique « non estimable » là.
+
+**Décisions.** Aucune décision de Wisp changée. La ligne « épisodes perdus » de la section C n'est pas un compte exact (dite dans l'en-tête).
+
+**Vérifié.** `uv run pytest -q` : 1648 passés en 7 min 23 ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
+
+**Reste / non vérifié.** Banc synthétique seulement ; mort tirée par sondage de l'état (pas un instant aléatoire) ; pas de coupure de courant ; temps et ressources indicatifs (machine chargée) ; le critère M2 ≥ 30 % de la section A reste non tenu sur 4 combinaisons sur 9.
