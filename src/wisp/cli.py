@@ -37,6 +37,7 @@ from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site,
 from .identite import IdentiteRefusee, lire_etat
 from .identite import verifier_nom as verifier_nom_identite
 from .lecture import LectureHumaine
+from .memoire.schema import SOURCES as SOURCES_MEMOIRE
 from .navigateur import MoteurNavigateur
 from .parcours import (
     Bilan,
@@ -329,6 +330,8 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         user_agent_robots=args.user_agent_robots,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
+        memoire=not args.sans_memoire,
+        source=args.source,
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
     parcours = Parcours(
@@ -435,6 +438,8 @@ def _lancer_partage(
         lecture=LECTURE_PARTAGEE,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
+        memoire=not args.sans_memoire,
+        source=args.source,
     )
     modele = Parcours(
         recette,
@@ -485,6 +490,8 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         lecture=LECTURE_PARTAGEE,
         defis=defis,
         hotes_en_plus=_hotes_de_la_passe(passe, nouveaux),
+        memoire=bool(gardees.get("memoire", True)) and not args.sans_memoire,
+        source=gardees.get("source"),
     )
     modele = Parcours(
         recette,
@@ -695,7 +702,7 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
     moteur = construire_moteur(nom_moteur, recette, reglages, identite_de_la_passe(passe), defis)  # même identité
     parcours = Parcours(
         recette, texte, passe["chemin_recette"], moteur, dossier,
-        Options(defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux)),
+        Options(defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux), memoire=not args.sans_memoire),
         options_reprise=_options_reprise(args),
     )  # fmt: skip
     parcours.verifier_avant_reprendre(maintenant=args.maintenant, recette_modifiee=args.recette_modifiee)
@@ -1255,6 +1262,21 @@ def _lecteur_de_la_ligne(args: argparse.Namespace, recette: Recette) -> LecteurR
         raise RefusParcours(str(erreur)) from None
 
 
+def _ajouter_memoire(parser: argparse.ArgumentParser, *, source: bool = True) -> None:
+    """La mémoire des sites (`docs/memoire.md`) : active par défaut, elle note chaque tentative sans rien changer."""
+    parser.add_argument(
+        "--sans-memoire",
+        action="store_true",
+        help="ne rien lire ni écrire dans la mémoire des sites (outputs/memoire/)",
+    )
+    if source:
+        parser.add_argument(
+            "--source",
+            choices=SOURCES_MEMOIRE,
+            help="provenance des épisodes notés (sinon : synthetique pour un hôte local, reel ailleurs)",
+        )
+
+
 def _ajouter_hote(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--hote",
@@ -1411,6 +1433,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "robots.txt est relu aussi (sinon il reste en cache sur disque, `robots.cache_h` heures)",
     )
     _ajouter_proxy_robots(lancer)
+    _ajouter_memoire(lancer)
     _ajouter_sortie(lancer)
 
     reprendre = actions.add_parser(
@@ -1433,6 +1456,7 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     _ajouter_hote(reprendre)
     _ajouter_rythme(reprendre)
+    _ajouter_memoire(reprendre, source=False)
     _ajouter_sortie(reprendre)
 
     etat = actions.add_parser(

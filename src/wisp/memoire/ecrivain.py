@@ -25,6 +25,7 @@ from .schema import Episode, valider
 TAILLE_LOT = 200
 PERIODE_S = 0.5
 PAUSE_VERROU_S = 0.05
+PAS_ATTENTE_S = 0.02  # le fil regarde la fermeture au moins toutes les 20 ms
 
 
 @dataclass
@@ -155,10 +156,12 @@ class Ecrivain:
         limite = time.monotonic() + attente_s
         while len(lot) < TAILLE_LOT:
             reste = limite - time.monotonic()
+            presse = reste <= 0 or self._arret.is_set()  # la fermeture n'attend jamais la période entière
             try:
-                lot.append(self._file.get(timeout=max(0.0, reste)) if reste > 0 else self._file.get_nowait())
+                lot.append(self._file.get_nowait() if presse else self._file.get(timeout=min(reste, PAS_ATTENTE_S)))
             except queue.Empty:
-                break
+                if presse:
+                    break
         return lot
 
     def _boucle(self) -> None:
