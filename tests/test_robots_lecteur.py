@@ -60,14 +60,28 @@ def test_lecture_simple_sans_cookie_ni_en_tete_d_identite(tmp_path):
     assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]
     en_tetes = {k.lower() for k in serveur.recues[0].headers}
     assert en_tetes <= {"host", "user-agent", "accept", "accept-encoding", "connection"}  # ni cookie, ni referer
-    assert serveur.recues[0].headers["user-agent"] == "wisp"
+    assert serveur.recues[0].headers["user-agent"].startswith("python-httpx/")
     assert lu.robots("wisp").permis("/public") and not lu.robots("wisp").permis("/prive")
 
 
-def test_l_agent_declare_de_la_recette_est_le_seul_nom_envoye(tmp_path):
-    lec, serveur = lecteur(tmp_path, agent="mon-agent")
+def test_aucun_wisp_dans_les_en_tetes_envoyes_par_defaut(tmp_path):
+    lec, serveur = lecteur(tmp_path, agent="wisp")  # le nom des règles ne part jamais dans un en-tête
     lec.lire(ORIGINE)
-    assert serveur.recues[0].headers["user-agent"] == "mon-agent"
+    for nom, valeur in serveur.recues[0].headers.items():
+        assert "wisp" not in nom.lower() and "wisp" not in valeur.lower()
+
+
+def test_user_agent_robots_reglable(tmp_path):
+    lec, serveur = lecteur(tmp_path, user_agent="Mozilla/5.0 (X11; Linux x86_64)")
+    lec.lire(ORIGINE)
+    assert serveur.recues[0].headers["user-agent"] == "Mozilla/5.0 (X11; Linux x86_64)"
+
+
+def test_reglage_robots_user_agent_de_la_recette():
+    assert ReglageRobots().user_agent is None
+    assert ReglageRobots(user_agent="x/1").user_agent == "x/1"
+    with pytest.raises(ValueError):
+        ReglageRobots(user_agent="  ")
 
 
 def test_le_proxy_de_l_environnement_n_est_jamais_utilise(tmp_path, monkeypatch):

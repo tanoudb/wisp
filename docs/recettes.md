@@ -399,7 +399,10 @@ unique le lit, **avant** qu'une identité ou un navigateur ne s'ouvre : récolte
 compris avec `--ignorer-robots`), sous-domaine découvert en cours de route, `wisp profiler`, `wisp recette proposer`,
 `wisp recolte essayer`.
 
-- **Client** : HTTP simple, sans cookie, sans variable d'environnement de proxy, `User-Agent` = `robots.agent`.
+- **Client** : HTTP simple, sans cookie, sans variable d'environnement de proxy. En-tête
+  `User-Agent` : par défaut celui que `httpx` envoie de lui-même (`python-httpx/<version>`, très répandu, rien de propre
+  à Wisp : aucun « wisp » dans un en-tête) ; réglable par `robots.user_agent` (ou `--user-agent-robots`, qui l'emporte).
+  `robots.agent` (`wisp` par défaut) est le nom sous lequel les règles sont lues : il ne part jamais sur le réseau.
   Périmètre (`hotes`, `WISP_HOTES_AUTORISES`) vérifié ; jusqu'à 5 redirections, chacune contrôlée (une redirection vers
   un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts : 4xx (sauf 429) = absent, tout est permis ; 5xx,
   429 ou pas de réponse = rien n'est permis pour la passe.

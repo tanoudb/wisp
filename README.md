@@ -74,8 +74,8 @@ wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
 `--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
 `--renouveler N`, `--seuil-usure S` (avec `--identites`), `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
-`--ignorer-robots`, `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--sortie DOSSIER`, `--hote NOM`.
-(`--proxy-robots` et `--sans-cache` existent aussi sur `wisp profiler`, `wisp recette proposer` et `wisp recolte essayer`.)
+`--ignorer-robots`, `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--user-agent-robots TEXTE`, `--sortie DOSSIER`, `--hote NOM`.
+(`--proxy-robots`, `--user-agent-robots` et `--sans-cache` existent aussi sur `wisp profiler`, `wisp recette proposer` et `wisp recolte essayer`.)
 
 **`--hote NOM`** (répétable ; sur `recolte lancer`, `reprendre`, `essayer` et `recette proposer`) ajoute un hôte pour cette
 commande, **sans modifier le fichier de la recette** : `--hote livres.exemple.fr`, ou `--hote '*.exemple.fr'` pour tous les
@@ -293,7 +293,8 @@ exports sont réécrits en entier à chaque arrêt.
   fichier : le lire avec Chrome, ses cookies et la sortie réseau d'une identité aurait dit « robot » et permis au site
   de lier la lecture à l'identité. Un lecteur unique (`src/wisp/robots_lecteur.py`) le lit pour toute la récolte, le
   sitemap annoncé (même avec `--ignorer-robots`), `wisp profiler`, `wisp recette proposer`, `wisp recolte essayer` et
-  le repli `sans_recette` : un client HTTP simple, **sans cookie ni en-tête d'identité** (`User-Agent: wisp`), avant
+  le repli `sans_recette` : un client HTTP simple, **sans cookie ni en-tête d'identité** (`User-Agent` de `httpx`, jamais le nom du produit ; réglable :
+  `robots: {user_agent: …}` ou `--user-agent-robots`), avant
   qu'une identité ou un navigateur ne s'ouvre. Il sort par le **proxy « robots »** s'il est réglé
   (`robots: {proxy: http://hote:port}` dans la recette, ou `--proxy-robots` ; jamais le proxy d'une identité, refusé
   avant toute requête), sinon directement : la passe le note alors une fois (« même adresse IP que la récolte »).

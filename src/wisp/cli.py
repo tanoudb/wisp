@@ -326,6 +326,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         ignorer_robots=args.ignorer_robots,
         sans_cache=args.sans_cache,
         proxy_robots=args.proxy_robots,
+        user_agent_robots=args.user_agent_robots,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
     )
@@ -430,6 +431,7 @@ def _lancer_partage(
         ignorer_robots=args.ignorer_robots,
         sans_cache=args.sans_cache,
         proxy_robots=args.proxy_robots,
+        user_agent_robots=args.user_agent_robots,
         lecture=LECTURE_PARTAGEE,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
@@ -478,6 +480,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         ignorer_robots=bool(gardees.get("ignorer_robots", False)),
         sans_cache=bool(gardees.get("sans_cache", False)),
         proxy_robots=gardees.get("proxy_robots"),
+        user_agent_robots=gardees.get("user_agent_robots"),
         tout_refaire=bool(gardees.get("tout_refaire", False)),
         lecture=LECTURE_PARTAGEE,
         defis=defis,
@@ -1218,6 +1221,12 @@ def _ajouter_proxy_robots(parser: argparse.ArgumentParser) -> None:
         help="la sortie réseau de la lecture de robots.txt (jamais le proxy d'une identité) ; sans lui, la lecture "
         "sort directement, par la même adresse IP que la récolte. Remplace `robots.proxy` de la recette",
     )
+    parser.add_argument(
+        "--user-agent-robots",
+        metavar="TEXTE",
+        help="l'en-tête User-Agent de la lecture de robots.txt ; sans lui, celui de httpx (`python-httpx/<version>`), "
+        "sans rien de propre à Wisp. Remplace `robots.user_agent` de la recette",
+    )
 
 
 def _ajouter_lecture_robots(parser: argparse.ArgumentParser) -> None:
@@ -1236,7 +1245,12 @@ def _lecteur_de_la_ligne(args: argparse.Namespace, recette: Recette) -> LecteurR
     proxy = getattr(args, "proxy_robots", None)
     try:
         refuser_proxy_d_identite(proxy or recette.robots.proxy, [os.environ.get("WISP_PROXY")])
-        return lecteur_de_recette(recette, proxy=proxy, sans_cache=getattr(args, "sans_cache", False))
+        return lecteur_de_recette(
+            recette,
+            proxy=proxy,
+            user_agent=getattr(args, "user_agent_robots", None),
+            sans_cache=getattr(args, "sans_cache", False),
+        )
     except (ProxyInvalide, ValueError) as erreur:
         raise RefusParcours(str(erreur)) from None
 

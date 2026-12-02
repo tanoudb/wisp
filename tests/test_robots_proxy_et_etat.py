@@ -24,10 +24,13 @@ class Proxy:
     def __init__(self, texte: str = "User-agent: *\nDisallow: /annonces/REF-002\n") -> None:
         vus: list[str] = []
         self.vus = vus
+        agents: list[str] = []
+        self.agents = agents  # les en-têtes User-Agent reçus
 
         class Gestionnaire(BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 vus.append(self.path)
+                agents.append(self.headers.get("User-Agent", ""))
                 corps = texte.encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(corps)))
@@ -90,6 +93,24 @@ def test_le_proxy_robots_de_la_recette(tmp_path):
     with SiteFactice(annonces=4, par_page=4) as site, Proxy() as proxy:
         bilan = parcours(tmp_path, site, extra=f"robots: {{proxy: '{proxy.adresse}', cache_h: 2}}").lancer()
         assert bilan.code == 0 and proxy.vus and site.requetes.count("/robots.txt") == 0
+
+
+def test_la_lecture_de_la_passe_n_envoie_pas_le_nom_du_produit(tmp_path):
+    with SiteFactice(annonces=4, par_page=4) as site, Proxy() as proxy:
+        assert parcours(tmp_path, site, proxy_robots=proxy.adresse).lancer().code == 0
+        [agent] = proxy.agents
+        assert agent.startswith("python-httpx/") and "wisp" not in agent.lower()
+
+
+def test_user_agent_robots_de_la_recette_et_de_la_ligne(tmp_path):
+    with SiteFactice(annonces=4, par_page=4) as site, Proxy() as proxy:
+        extra = f"robots: {{proxy: '{proxy.adresse}', user_agent: 'de-la-recette/1'}}"
+        assert parcours(tmp_path, site, "a", extra=extra).lancer().code == 0
+        assert (
+            parcours(tmp_path, site, "b", extra=extra, user_agent_robots="de-la-ligne/2", sans_cache=True).lancer().code
+            == 0
+        )
+        assert proxy.agents == ["de-la-recette/1", "de-la-ligne/2"]
 
 
 def test_l_option_l_emporte_sur_la_recette(tmp_path):
