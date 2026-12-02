@@ -373,6 +373,25 @@ renouvellement:
   score et ses compteurs, son origine (initiale ou renouvelée, de laquelle) ; et pour la récolte : budget, créées,
   retirées, bannies, remplacements refusés.
 
+## Recette proposée par un modèle local
+
+`uv run wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml] [--modele NOM] [--point URL]` écrit un **brouillon**
+au format de ce document. Un seul appel par site, à un serveur compatible OpenAI **local** (`127.0.0.1`, `localhost`,
+`::1` ; un autre hôte est refusé avant tout envoi).
+
+- Le modèle ne propose que : `motif_adresse`, `requis`, `collection`, `champs` (sélecteur, attribut, format, décimale,
+  motif, `correspondance` écrite `mot=valeur;mot=valeur`, `tous`), `cle`, et pour la liste `bloc`, `liens_fiche`,
+  `lien_suivant`. **Wisp pose** `hotes`, `depart`, `rythme` (courtois), `moteur` et `autorisation`.
+- Le brouillon commence par des commentaires `# alerte du contrôle : …` : champ retiré (aucune valeur sur l'échantillon),
+  motif d'adresse élargi, champs de la liste ignorés quand une fiche existe.
+- `autorisation` vaut « À REMPLIR par un humain… » : **la recette est refusée tant qu'elle n'est pas remplie** pour un hôte
+  non local. Relire aussi les sélecteurs (contrôlés sur une page d'exemple seulement) et essayer
+  `wisp recolte essayer brouillon.yaml <url>` avant de lancer.
+- Échec : `wisp recette proposer` sort en code 1 avec le motif (réponse non conforme deux fois, modèle injoignable,
+  aucun champ lisible). `--ecraser` remplace un brouillon existant.
+- `python -m wisp.sans_recette <url> --llm` : même appel, déclenché seulement quand l'extraction sans recette est peu sûre
+  (moins de 2 champs reconnus ou confiance sous 0,7). Sans `--llm`, un message le suggère, rien n'est envoyé.
+
 ## Ce que Wisp refuse
 
 Avant toute requête (code de sortie 2) : recette invalide, hôte non local sans `autorisation`, variable inconnue,
