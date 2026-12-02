@@ -56,6 +56,8 @@ jusqu'au modèle du monde sans reconstruire Wisp.**
 4. Une consigne en langage courant donne une récolte sans recette écrite à la main.
 5. Les données recueillies dès la V1 suffisent à entraîner plus tard un modèle du monde (trajectoires complètes).
 6. Les représentations (encodeurs) sont des composants indépendants, versionnés et comparables scientifiquement.
+7. Wisp survit à un redémarrage, à une coupure réseau ou à un arrêt brutal sans perdre sa progression (mesuré par
+   l'endurance).
 
 **Non-buts (V1)**
 - Pas de grand modèle maison ; pas d'entraînement d'un modèle de langue de zéro.
@@ -103,6 +105,13 @@ jusqu'au modèle du monde sans reconstruire Wisp.**
 6. **Reproductibilité** : chaque résultat cite l'instantané de données (empreinte), la version du code (commit), la
    configuration et la graine ; le relancer donne les mêmes chiffres (au bruit du réseau près, mesuré par répétitions).
 7. **Critères écrits avant la mesure**, jamais ajustés après.
+
+**Porte de chaque nouvelle brique IA** (exigée par Ethan le 02/12, avant toute fusion) : comparaison avec une base
+déterministe (les règles fixes) ; tests sur des données jamais vues pendant l'apprentissage ; mesure de la qualité, de la
+vitesse, du coût et des ressources ; ablations qui montrent ce qui apporte vraiment un gain ; résultats reproductibles et
+versionnés ; aucune régression sur les fonctionnalités existantes. Le **banc indépendant et rejouable** (hors de ce
+dépôt) fournit la mesure de référence **avant** la partie 2 ; les trois encodeurs y passent dans des conditions
+identiques.
 
 ## 6. Les gardes, hors de l'IA
 Toutes les contraintes d'accès et de sécurité restent dans le code de Wisp, appliquées **avant** (elles fixent la liste
