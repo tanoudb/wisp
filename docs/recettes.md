@@ -48,6 +48,7 @@ pages:
 | `resoudre_defis` | Le moteur clique-t-il la case d'un défi ? Voir le README, « Les défis ». | `true` |
 | `intervention_humaine` | Avec `resoudre_defis: false` et une fenêtre visible : pause pour qu'une personne résolve le défi. | `false` |
 | `attente_humain_s` | Durée maximale de cette pause, en secondes. | `300` |
+| `cerveau` | `true` : les règles de mémoire sont actives (cran de départ conseillé par la mémoire des sites, ralentissement après des limites ou des défis récents ; voir [`docs/memoire.md`](memoire.md)). `--sans-cerveau` l'emporte sur la recette, `--cerveau` l'active sans elle. Sans effet avec `--sans-memoire`. | `false` |
 | `pages` | Les types de page (au moins un). | obligatoire |
 
 Toute clé inconnue est refusée (une faute de frappe ne passe pas en silence).

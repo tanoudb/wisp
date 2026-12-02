@@ -326,3 +326,75 @@ type: note
 **Décisions.** Le lecteur garde `agent` (nom des règles, lu par `cli` et `profil`) et gagne `user_agent` (en-tête, `None` = httpx). Test : aucun « wisp » (casse quelconque) dans les en-têtes envoyés par défaut, ni via le lecteur seul ni via une passe complète.
 
 **Reste / non vérifié.** `sans_recette.Recuperateur` envoie toujours `User-Agent: <agent>` (`wisp-sans-recette`) pour SES propres pages (hors robots.txt) : hors mission, signalé, non modifié. Pas d'essai réel sur un site (aucun accès réseau externe).
+
+## 2026-12-02 — Mémoire des sites, partie 1 (branche `memoire-p1`, Claudette)
+
+**Fait.** Les 13 tâches du plan `docs/superpowers/plans/2026-12-02-memoire-partie-1.md` (ordre 2, 1, 3 à 10, 13, 11, 12), un commit par tâche, cases cochées.
+1. Épisodes et observations versionnés, projection par liste blanche, empreintes salées ; base SQLite à deux partitions (réel, banc) ; écrivain non bloquant (pertes comptées et dites) ; producteur branché dans `escalade` et `parcours` ; `--sans-memoire`.
+2. Mode sensible (`--sensible`) : mémoire privée, partagée en lecture seule.
+3. Qualité (défauts, doublons, trajectoires incomplètes, dérive PSI et Wilson), instantanés à empreinte SHA-256, `oublier` qui réécrit les instantanés et marque la lignée.
+4. Faits dérivés et deux règles (cran de départ, ralentissement ≥ 1), actives seulement avec `--cerveau` ou la clé `cerveau` de la recette.
+5. Garde `wisp.gardes.refus_explicite` (401, 451, motif `bannissement` du corps) : arrêt de l'hôte pour la passe, ni montée ni identité neuve.
+6. `wisp memoire voir|qualite|geler|oublier|exporter|juger` ; témoins de fréquence et juge (perte log, Brier, ECE).
+7. `wisp.encodeurs` : contrat, encodeur classique version 1, registre versionné ; frontières d'import vérifiées par analyse statique.
+8. Banc à règles cachées `/rc/` dans le faux site et `scripts/mesure_memoire.py` ; mesure : `docs/essais/memoire-partie1-2026-12-02.md`.
+9. Documentation : `docs/memoire.md` (nouveau), `README.md`, `docs/recettes.md`, `AGENTS.md` (carte du code, commandes vérifiées, pièges).
+
+**Mesure (5 répétitions, graine 1, faux site local).** M1 montées inutiles : 2 sans mémoire, 0 avec `--cerveau`. M2 médiane des requêtes avant le premier enregistrement : 3 → 2 (−33,3 %). M3 10/10 enregistrements dans les deux bras. M5 identiques et conformes à la vérité du site à chaque répétition. **Critère tenu sur ce banc** ; aucun site réel mesuré.
+
+**Fichiers.** `src/wisp/memoire/` (schema, projection, base, ecrivain, producteur, qualite, instantanes, faits, regles, commandes), `src/wisp/ia/`, `src/wisp/encodeurs/`, `src/wisp/gardes.py` ; modifiés : `escalade`, `parcours`, `sentinelle`, `gestionnaire`, `identite`, `rythme`, `cli`, `recettes` ; tests `tests/test_memoire_*`, `test_gardes`, `test_cli_memoire`, `test_encodeurs`, `test_frontieres_import`, `test_banc_regles_cachees`, `site_factice` ; `scripts/mesure_memoire.py` ; docs ci-dessus.
+
+**Décisions et écarts au plan.**
+- Écart au plan : le motif `bannissement` est lu dans le corps (`motif_de_refus`) seulement ; l'en-tête `X-Wisp-Refus` reste un visiteur banni, géré par le renouvellement (sinon 16 tests du renouvellement cassaient et le sens changeait).
+- Écart au plan : l'hôte est arrêté en arrêtant la passe ; le refus se relit dans les événements `arret`. `sentinelle.verdict_identite` rend `banni` pour ce refus.
+- Écart au plan : la logique des commandes est dans `memoire/commandes.py`, `cli.py` ne fait que brancher ; `exporter` n'a pas de filtres ; `juger` refuse aussi une journée commune (commit à part, comme le protocole écrit).
+- Écart au plan : signatures un peu plus larges (`motif_code(statut)`, `Ecrivain(demarrer=)`, méthodes `avant`/`apres`/`interrompue`/`taire_identite` du producteur, champs de plus dans `RapportJuge`, `racine` facultative pour `geler`) ; `Filtres` vit dans `qualite.py`.
+- Écart au plan : `--sensible` sur `essayer`, `proposer` et `profiler` n'affiche qu'un avis (rien n'y est écrit) ; `etat.py` et `gestionnaire.py` non touchés pour ce mode.
+- Écart au plan : l'analyse des frontières d'import exclut le paquet racine `wisp/__init__` (il importe le pilote).
+- Écart au plan (tâche 11) : la zone exige un « visiteur connu d'une session précédente » (échauffement de l'identité puis `nouvelle_session`) ; M2 ne compte que les requêtes de pages `/rc/` ; la mesure a tourné en 3 lancements (`--par-lancement 2`, `--dossier`) car une répétition dure environ 3 min 30 ; plusieurs commits (code, correctif de lecture de la clé, document) au lieu d'un.
+- Défaut trouvé et corrigé hors plan : l'escalade ouvrait le Chrome à identité avant de fermer le Chrome simple (« Sync API inside the asyncio loop ») ; fermeture d'abord (`_fermer_le_cran`), test ajouté.
+- `docs/ia/objectifs-et-metriques.md` laissé tel quel : écrit avant mesure, il ne se modifie pas après.
+- Écart de méthode : pour quelques tâches, le code a été écrit avant ses tests (tests écrits dans la même tâche, avant le commit).
+
+**Chiffres.** `uv run pytest -q` : 1602 passés en 5 min 59 (vrai Chrome compris). 116 fonctions de test ajoutées depuis `master`. `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
+
+**Reste / non vérifié.** Aucun site réel ni protection réelle (banc synthétique, une règle fixe par type de page). La graine ne fixe pas le tempo de Chrome. `ressources_demandees` vaut toujours 0. L'empreinte d'adresse ne regroupe pas les adresses d'un même modèle de chemin. Dérive et juge non déclenchés automatiquement. Aucun encodeur neuronal, aucun modèle appris (hors mission).
+
+## 2026-12-02 — Journal des décisions dans les épisodes (Claudette, branche `memoire-p1`)
+
+**Fait.** Champs de journalisation validés par le client, sans toucher à l'architecture décisionnelle : aucune décision ne change. Rien n'est encore livré, donc `VERSION_SCHEMA` reste 1.
+- `schema.Episode` : `politique`, `version_politique`, `actions_possibles`, `propension`, `distribution` ; `schema.valider` refuse une action hors des actions possibles, une propension hors de ]0, 1], une distribution dont les clés, la somme (1e-9) ou la valeur de l'action choisie sont incohérentes.
+- `memoire/regles.py` : `VERSIONS_POLITIQUE` (version écrite dans le code, pas le commit).
+- Producteur (`avant`/`apres`/`interrompue`/`tentative`) et moteur `auto` (`escalade.py`, `_partir_du_cran_conseille` rend le niveau quitté) : `regles-memoire` pour la première tentative d'une lecture dont les règles ont avancé le cran de départ, `regles-fixes` sinon ; crans possibles = ceux du niveau d'où part le choix (jamais de descente) ; propension 1.0 et distribution 1/0 (politiques déterministes). Le parcours sans moteur `auto` : un seul cran possible.
+- Base (5 colonnes), instantanés (tuple rétabli à la lecture), `exporter` (deux formats) les gardent.
+- `qualite.rapport` : `couverture` (effectif par hôte, type de page et action ; actions possibles jamais essayées ; propension minimale), sans estimation.
+- Tests d'abord : `test_memoire_schema`, `_base`, `_instantanes`, `_qualite`, `_producteur`, `_regles`, `test_cli_memoire` ; fabrique `outils_memoire.episode` mise à jour. Doc : `docs/memoire.md` (section « Le journal de décision », couverture).
+
+**Décisions.**
+- « Jamais essayées » = actions que les épisodes de la case donnaient comme possibles, sans qu'aucun ne l'ait choisie (pas tous les crans du moteur).
+- `politique` validée contre deux valeurs (`regles-fixes`, `regles-memoire`) : une troisième politique demandera de l'ajouter à `schema.POLITIQUES` et à `VERSIONS_POLITIQUE`.
+- Aucune migration : une base mémoire écrite avant ces colonnes doit être recréée (les tables sont `CREATE IF NOT EXISTS`).
+
+**Vérifié.** `uv run pytest -q` : 1617 passés (le test existant sur les enregistrements récoltés identiques passe) ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide. Le critère de la tâche 11 n'est pas remesuré.
+
+## 2026-12-02 (soir) — Baseline de référence, partie 1 : travail INTERROMPU (Claudette)
+
+**Fait et commité.** (1) `ressources_demandees` / `ressources_refusees` : cause (valeur en dur à 0, liste des refus jamais passée), relevé par le pilote navigateur, test avec un vrai Chrome (`tests/test_memoire_ressources.py`). (2) Faux site à 3 structures × 3 jeux de règles, `scripts/mesure_memoire.py` (10 graines, bootstrap par blocs, Wilson, ressources) : 90 unités mesurées en 15 min, section « élargie » écrite dans `docs/essais/memoire-partie1-reference-2026-12-02.md` : M1 et M5 tenus sur 9/9 combinaisons, M2 ≥ 30 % tenu sur 5/9 (non tenu : les trois `legere` et `catalogue-standard`). (3) `scripts/mesure_memoire_defaillante.py` commité ; essai à 1 graine fait (résultats non retenus : bug de fenêtre corrigé depuis).
+**Non fait.** Mesure défaillante complète (arrêtée sur `catalogue-lourde` graine 2, scénario `illisible`, passe 2 : blocage non expliqué), script de reprise `SIGKILL` (écrit, jamais exécuté, non commité au contrôle lint), couverture hors ligne (point 4), tests de mémoire défaillante, suite complète, lint, grep des noms interdits, journal complet.
+**Blocage.** Après l'arrêt de la mesure, `uv run` ne répond plus (même `print(1)`) et je n'ai ni `ps` ni `kill` : un processus resté en vie le retient probablement. À vérifier à la main (Chrome ou `python scripts/mesure_memoire_defaillante.py` orphelin).
+
+**Reste.** Aucune politique stochastique : `propension` vaut toujours 1.0 aujourd'hui, la couverture ne montrera donc que des 1.0 tant qu'une exploration n'existe pas (hors mission). Pas encore commité au moment de cette entrée.
+
+## 2026-12-02 (nuit) — Baseline de référence, partie 1 : suite et fin (Claudette, branche `memoire-p1`)
+
+**Cause de l'interruption d'avant.** Le SSD externe ne répondait plus (pas un processus orphelin) ; la mesure « illisible » arrêtée sur `catalogue-lourde` graine 2 n'était pas un constat sur Wisp. Tout est refait sur le disque interne.
+
+**Fait.** (1) `tests/test_mesure_memoire_defaillante.py` (12 tests de la fabrication des faits faux). (2) Mesure défaillante : 2 combinaisons × 5 graines, 3 lancements, 24 min, aucune erreur ; section B du document. (3) Reprise après `SIGKILL` : 5 graines (mort après 1, 2, 3, 5, 7 pages), `scripts/mesure_memoire_reprise.py` mis en forme ; section C. (4) Couverture : `tests/test_memoire_couverture_banc.py` (vrai Chrome, passe `auto`) et `scripts/mesure_memoire_couverture.py` ; section D. (5) En-tête du document (`scripts/_sections.py`) : mesures de temps faites pendant un entraînement d'un autre projet, aucune unité coupée par une limite de temps.
+
+**Constats (chiffres dans le document).** Obsolète à 29 jours : sans coût ; à 31 jours : comme sans mémoire (+2 requêtes). Cran trop bas : +2 requêtes (une montée refaite), corrigé dès la passe 2. Cran trop haut : 0 requête en plus, mais 2,5 lectures de plus au-dessus du cran qui suffit, et **le fait faux persiste** après 3 passes (aucun retest du cran inférieur). Deux faits opposés : +1 à +2 requêtes, pas de correction complète (1 échec encore en p3). Fichier illisible : la passe continue sans mémoire, sans plantage. Reprise : 0 donnée perdue ni en trop, 0 page déjà faite redemandée, 1,8 requête en trop (le moteur `auto` repart du premier cran). Couverture : propension 1,0 partout ; 7 couples (case, action) sans épisode : autre politique « non estimable » là.
+
+**Décisions.** Aucune décision de Wisp changée. La ligne « épisodes perdus » de la section C n'est pas un compte exact (dite dans l'en-tête).
+
+**Vérifié.** `uv run pytest -q` : 1648 passés en 7 min 23 ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
+
+**Reste / non vérifié.** Banc synthétique seulement ; mort tirée par sondage de l'état (pas un instant aléatoire) ; pas de coupure de courant ; temps et ressources indicatifs (machine chargée) ; le critère M2 ≥ 30 % de la section A reste non tenu sur 4 combinaisons sur 9.

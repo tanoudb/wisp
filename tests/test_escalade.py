@@ -153,6 +153,33 @@ def test_trois_crans_et_le_cran_quitte_est_ferme():
     assert ident.ferme
 
 
+def test_le_cran_quitte_est_ferme_avant_que_le_suivant_ne_s_ouvre():
+    """Deux Chrome pilotés en mode synchrone ne cohabitent pas dans un même fil (Playwright refuse le second) : le
+    navigateur quitté est fermé AVANT que celui de l'identité ne s'ouvre, à la montée comme au départ conseillé."""
+    journal = []
+
+    class Suivi(Cran):
+        def ouvrir(self):
+            journal.append(("ouvre", self.nom))
+
+        def fermer(self):
+            journal.append(("ferme", self.nom))
+
+    interdit = (403, "<html><body>Forbidden</body></html>")
+    crans = (Suivi("rapide", [interdit]), Suivi("navigateur", [interdit]), Suivi("navigateur-identite", [(200, BONNE)]))
+    moteur = auto(*crans)
+    lire(moteur, "http://exemple.test/a")
+    assert journal == [
+        ("ouvre", "rapide"), ("ferme", "rapide"), ("ouvre", "navigateur"),
+        ("ferme", "navigateur"), ("ouvre", "navigateur-identite"),
+    ]  # fmt: skip
+    journal.clear()
+    conseille = auto(*crans)
+    conseille.brancher_memoire(None, conseil=lambda _a: "navigateur-identite")
+    lire(conseille, "http://exemple.test/a")
+    assert journal == [("ouvre", "rapide"), ("ferme", "rapide"), ("ouvre", "navigateur-identite")]
+
+
 def test_un_defi_au_dernier_cran_n_est_pas_escalade_et_se_signale():
     rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(403, DEFI_CLOUDFLARE)])
     moteur = auto(rapide, nav)

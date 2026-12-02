@@ -91,7 +91,7 @@ les métriques tiennent en code pur).
 - le protocole : séparation entraînement et évaluation par hôte **et** par période, comparaison obligatoire aux règles
   fixes et aux témoins, critères écrits avant la mesure.
 
-- [ ] **Step 1: Write the failing tests** — `test_perte_log_uniforme_vaut_ln2` (deux issues à 0,5 : `ln 2` à 1e-9),
+- [x] **Step 1: Write the failing tests** — `test_perte_log_uniforme_vaut_ln2` (deux issues à 0,5 : `ln 2` à 1e-9),
   `test_brier_parfait_vaut_zero`, `test_ece_predicteur_parfaitement_calibre_proche_de_zero` (10 000 tirages graine 7,
   ECE < 0,02), `test_ece_predicteur_trop_confiant_detecte` (ECE > 0,2), `test_psi_identique_vaut_zero`,
   `test_psi_decalage_connu_superieur_a_0_25`, `test_wilson_10_sur_10_borne_basse_0_722` (à 1e-3),
@@ -99,10 +99,10 @@ les métriques tiennent en code pur).
   `test_juge_refuse_un_episode_vu_a_l_entrainement` (ValueError si un `id` d'évaluation est dans l'entraînement),
   `test_oubli_catastrophique_detecte_sur_temoin_fenetre` (un `FrequenceHote` entraîné sur la période A puis seulement
   sur la période B, où l'hôte a changé de comportement, se dégrade sur A : `oubli > 0`, et le rapport le dit).
-- [ ] **Step 2: Run** `uv run pytest tests/test_ia_metriques.py tests/test_ia_juge.py -q` → FAIL (modules absents).
-- [ ] **Step 3: Implement** the functions and classes above; the document `docs/ia/objectifs-et-metriques.md`.
-- [ ] **Step 4: Run** the same command → PASS.
-- [ ] **Step 5: Commit** — `git commit -m "IA : objectifs et métriques écrits avant la mesure, témoins de fréquence, juge"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_ia_metriques.py tests/test_ia_juge.py -q` → FAIL (modules absents).
+- [x] **Step 3: Implement** the functions and classes above; the document `docs/ia/objectifs-et-metriques.md`.
+- [x] **Step 4: Run** the same command → PASS.
+- [x] **Step 5: Commit** — `git commit -m "IA : objectifs et métriques écrits avant la mesure, témoins de fréquence, juge"`.
 
 ### Task 2: Schéma des épisodes et projection en liste blanche
 
@@ -143,15 +143,15 @@ les métriques tiennent en code pur).
     `projection.motif_code(verdict: Verdict) -> str` (jamais le texte du verdict).
 - Consumes: `wisp.hotes.normaliser`, `wisp.blocage.Verdict`.
 
-- [ ] **Step 1: Write the failing tests** — `test_episode_valide_sans_defaut`, `test_issue_inconnue_refusee`,
+- [x] **Step 1: Write the failing tests** — `test_episode_valide_sans_defaut`, `test_issue_inconnue_refusee`,
   `test_signal_hors_liste_refuse`, `test_structurel_refuse_toute_chaine_hors_vocabulaire`,
   `test_version_observation_inconnue_refusee`, `test_modele_de_chemin_retire_requete_et_chiffres`
   (`https://Ex.fr/annonce/12345?prix=300000#a` → `ex.fr/annonce/{n}`), `test_motif_code_ne_rend_jamais_le_texte`
   (un verdict dont le motif contient `MARQUEUR-7f3a` rend un code de `MOTIFS`), `test_hacher_stable_et_sale`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_schema.py tests/test_memoire_projection.py -q` → FAIL.
-- [ ] **Step 3: Implement** `schema.py` and `projection.py` as above.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : schéma des épisodes (version 1) et projection en liste blanche"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_schema.py tests/test_memoire_projection.py -q` → FAIL.
+- [x] **Step 3: Implement** `schema.py` and `projection.py` as above.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : schéma des épisodes (version 1) et projection en liste blanche"`.
 
 ### Task 3: Base SQLite et écrivain qui ne casse rien
 
@@ -175,18 +175,18 @@ les métriques tiennent en code pur).
     compté ; base illisible ou disque plein → épisodes perdus, comptés, une alerte, aucune exception.
 - Consumes: `Episode`, `valider`, `PARTITION`.
 
-- [ ] **Step 1: Write the failing tests** — `test_partition_reel_et_banc_separees`, `test_doublon_ignore_et_compte`,
+- [x] **Step 1: Write the failing tests** — `test_partition_reel_et_banc_separees`, `test_doublon_ignore_et_compte`,
   `test_lecture_seule_refuse_toute_ecriture`, `test_noter_ne_leve_jamais_sur_base_corrompue` (fichier rempli d'octets
   aléatoires), `test_disque_plein_simule_compte_les_pertes` (`sqlite3.OperationalError("database or disk is full")`
   injectée), `test_verrou_tenu_par_un_autre_processus_aucun_blocage` (un processus `spawn` tient une transaction 2 s ;
   `noter` rend la main en moins de 1 ms, la récolte simulée ne ralentit pas de plus de 5 ms par page),
   `test_deux_processus_ecrivent_sans_perte_ni_doublon` (2 × 5 000 épisodes → 10 000 en base),
   `test_file_pleine_perd_le_plus_ancien_et_le_dit`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_base.py tests/test_memoire_ecrivain.py -q` → FAIL.
-- [ ] **Step 3: Implement** `base.py` (DDL above) and `ecrivain.py` (file `queue.Queue` bornée + fil d'écriture
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_base.py tests/test_memoire_ecrivain.py -q` → FAIL.
+- [x] **Step 3: Implement** `base.py` (DDL above) and `ecrivain.py` (file `queue.Queue` bornée + fil d'écriture
   démon, insertion par lots de 200 ou toutes les 0,5 s).
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : base SQLite partitionnée (réel, banc) et écrivain non bloquant"`.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : base SQLite partitionnée (réel, banc) et écrivain non bloquant"`.
 
 ### Task 4: Les producteurs écrivent des tentatives
 
@@ -207,7 +207,7 @@ les métriques tiennent en code pur).
   `reel` ; `--source` l'impose.
 - Consumes: `Ecrivain`, `Episode`, `projection.*`.
 
-- [ ] **Step 1: Write the failing tests** — `test_auto_ecrit_une_tentative_par_cran` (faux moteur : `rapide` bloqué
+- [x] **Step 1: Write the failing tests** — `test_auto_ecrit_une_tentative_par_cran` (faux moteur : `rapide` bloqué
   puis `navigateur` ok → 2 épisodes, tentatives 1 et 2, même `adresse_hachee`), `test_observation_avant_figee_avant_l_action`,
   `test_observation_apres_et_ecart_renseignes`, `test_bloc_structurel_sans_texte` (page du faux site : seulement des
   nombres et des énumérations du vocabulaire), `test_bloc_structurel_moins_de_2_ms` (page HTML de 200 ko, médiane de
@@ -217,11 +217,11 @@ les métriques tiennent en code pur).
   JSON, un en-tête et le titre ; après une récolte, aucun octet de la base ne le contient),
   `test_panne_memoire_ne_change_pas_la_recolte` (écrivain qui lève à chaque appel : mêmes enregistrements, mêmes
   requêtes).
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_producteur.py -q` → FAIL.
-- [ ] **Step 3: Implement** `producteur.py` and the two call sites; the call is wrapped so that no exception reaches
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_producteur.py -q` → FAIL.
+- [x] **Step 3: Implement** `producteur.py` and the two call sites; the call is wrapped so that no exception reaches
   the engine, and it sits **outside** the network-retry `try` of `_lire_une`.
-- [ ] **Step 4: Run** the file, then `uv run pytest -q -m "not integration"` → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : le moteur auto et le parcours notent chaque tentative"`.
+- [x] **Step 4: Run** the file, then `uv run pytest -q -m "not integration"` → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : le moteur auto et le parcours notent chaque tentative"`.
 
 ### Task 5: Qualité du jeu de données et trajectoires incomplètes
 
@@ -238,15 +238,15 @@ les métriques tiennent en code pur).
   seuils de la tâche 1) ; `qualite.ids_incomplets(con, filtres) -> set[str]`.
 - Consumes: `metriques.psi`, `metriques.wilson`, `base`.
 
-- [ ] **Step 1: Write the failing tests** — `test_passe_sans_fin_marquee_incomplete`, `test_trou_de_sequence_detecte`,
+- [x] **Step 1: Write the failing tests** — `test_passe_sans_fin_marquee_incomplete`, `test_trou_de_sequence_detecte`,
   `test_issue_nulle_detectee`, `test_rapport_compte_par_source_et_version`,
   `test_derive_detectee_quand_un_hote_change_de_comportement` (taux de `defi` 5 % puis 40 % → signalé),
   `test_recolte_tuee_net_donne_trajectoire_incomplete` (processus `spawn` tué par `SIGKILL` en pleine passe : base
   lisible, passe sans `fin`, épisodes de la page en cours marqués incomplets).
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_qualite.py -q` → FAIL.
-- [ ] **Step 3: Implement** `qualite.py`.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : rapport de qualité, trajectoires incomplètes et dérive"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_qualite.py -q` → FAIL.
+- [x] **Step 3: Implement** `qualite.py`.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : rapport de qualité, trajectoires incomplètes et dérive"`.
 
 ### Task 6: Mission sensible
 
@@ -263,15 +263,15 @@ les métriques tiennent en code pur).
   identifiant = `NOM` ou `sensible-<AAAAMMJJ>-<8 hexadécimaux aléatoires>`.
 - Consumes: `Ecrivain`, `base.ouvrir(lecture_seule=True)`.
 
-- [ ] **Step 1: Write the failing tests** — `test_sensible_n_ecrit_rien_dans_la_partagee` (empreinte du fichier
+- [x] **Step 1: Write the failing tests** — `test_sensible_n_ecrit_rien_dans_la_partagee` (empreinte du fichier
   partagé identique avant et après), `test_sensible_ouvre_la_partagee_en_lecture_seule`,
   `test_reprise_retrouve_le_mode_sensible_et_le_dit` (reprise sans l'option),
   `test_gestionnaire_transmet_le_mode_aux_processus`, `test_identite_marquee_sensible`,
   `test_compteurs_d_usure_jamais_verses_a_la_partagee`, `test_deux_missions_sensibles_ne_partagent_pas_de_fichier`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_sensible.py -q` → FAIL.
-- [ ] **Step 3: Implement** the routing above.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : mode sensible isolé, gardé à la reprise et transmis aux processus"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_sensible.py -q` → FAIL.
+- [x] **Step 3: Implement** the routing above.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : mode sensible isolé, gardé à la reprise et transmis aux processus"`.
 
 ### Task 7: Instantanés, suppressions propagées, lignée
 
@@ -295,14 +295,14 @@ les métriques tiennent en code pur).
     version_composant: str) -> None` (aucun modèle appris n'existe encore ; ici, testée avec un composant fictif).
 - Consumes: `qualite.ids_incomplets`, `base`.
 
-- [ ] **Step 1: Write the failing tests** — `test_geler_est_reproductible` (deux gels des mêmes filtres → même
+- [x] **Step 1: Write the failing tests** — `test_geler_est_reproductible` (deux gels des mêmes filtres → même
   empreinte), `test_geler_refuse_un_nom_existant`, `test_incompletes_exclues_par_defaut_et_comptees`,
   `test_oublier_retire_de_la_base_et_de_l_instantane`, `test_oublier_marque_l_ancienne_empreinte_obsolete`,
   `test_oublier_marque_encodeurs_et_modeles_de_la_lignee_a_reentrainer`, `test_episode_sensible_jamais_dans_un_instantane_partage`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_instantanes.py -q` → FAIL.
-- [ ] **Step 3: Implement** `instantanes.py`.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : instantanés figés, suppressions propagées aux instantanés et à la lignée"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_instantanes.py -q` → FAIL.
+- [x] **Step 3: Implement** `instantanes.py`.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : instantanés figés, suppressions propagées aux instantanés et à la lignée"`.
 
 ### Task 8: Faits dérivés et règles de mémoire
 
@@ -323,15 +323,15 @@ les métriques tiennent en code pur).
   - `regles.multiplicateur_rythme(faits: Faits | None) -> float` (≥ 1 ; 1 sans faits ; borné à 4).
 - Consumes: `base`, `Episode`.
 
-- [ ] **Step 1: Write the failing tests** — `test_cran_qui_a_suffi_choisi_au_depart`,
+- [x] **Step 1: Write the failing tests** — `test_cran_qui_a_suffi_choisi_au_depart`,
   `test_cran_avec_identite_sans_identite_retombe_sur_navigateur`, `test_fait_expire_ignore`,
   `test_recette_changee_ignore_les_faits`, `test_multiplicateur_jamais_sous_1`,
   `test_regles_inactives_sans_cerveau` (même conduite qu'aujourd'hui, octet pour octet sur le journal des requêtes),
   `test_sans_cerveau_l_emporte_sur_la_recette`, `test_privee_prime_sur_partagee`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_regles.py -q` → FAIL.
-- [ ] **Step 3: Implement** `faits.py`, `regles.py` and the two call sites (only when the rules are active).
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : faits dérivés et règles (cran de départ, ralentissement), actives sur demande"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_regles.py -q` → FAIL.
+- [x] **Step 3: Implement** `faits.py`, `regles.py` and the two call sites (only when the rules are active).
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : faits dérivés et règles (cran de départ, ralentissement), actives sur demande"`.
 
 ### Task 9: Arrêt sur refus explicite d'accès, hors de toute décision apprise
 
@@ -349,14 +349,14 @@ les métriques tiennent en code pur).
   passe ; `robots.txt` interdit reste traité comme aujourd'hui.
 - Consumes: `sentinelle.motif_de_refus`.
 
-- [ ] **Step 1: Write the failing tests** — `test_401_arrete_l_hote_sans_monter`, `test_451_arrete_l_hote`,
+- [x] **Step 1: Write the failing tests** — `test_401_arrete_l_hote_sans_monter`, `test_451_arrete_l_hote`,
   `test_refus_marque_bannissement_arrete`, `test_403_simple_reste_une_montee` (comportement actuel inchangé),
   `test_refus_explicite_l_emporte_sur_les_regles_de_memoire` (règles actives qui proposent `navigateur` : arrêt quand
   même), `test_aucune_nouvelle_identite_apres_refus_explicite` (gestionnaire).
-- [ ] **Step 2: Run** `uv run pytest tests/test_gardes.py -q` → FAIL.
-- [ ] **Step 3: Implement** `gardes.py` and the two call sites.
-- [ ] **Step 4: Run** → PASS, then `uv run pytest -q -m "not integration"` → PASS.
-- [ ] **Step 5: Commit** — `"Gardes : arrêt sur refus explicite d'accès (401, 451, bannissement), hors mémoire et modèle"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_gardes.py -q` → FAIL.
+- [x] **Step 3: Implement** `gardes.py` and the two call sites.
+- [x] **Step 4: Run** → PASS, then `uv run pytest -q -m "not integration"` → PASS.
+- [x] **Step 5: Commit** — `"Gardes : arrêt sur refus explicite d'accès (401, 451, bannissement), hors mémoire et modèle"`.
 
 ### Task 10: Commandes `wisp memoire`
 
@@ -375,12 +375,12 @@ les métriques tiennent en code pur).
   2 entrée invalide. Sortie `--json` sans caractères de contrôle (même règle que les autres commandes).
 - Consumes: tâches 1, 5, 6, 7, 8.
 
-- [ ] **Step 1: Write the failing tests** — one per command (exit code, JSON shape), `test_juger_refuse_hotes_communs`,
+- [x] **Step 1: Write the failing tests** — one per command (exit code, JSON shape), `test_juger_refuse_hotes_communs`,
   `test_exporter_exclut_le_sensible`, `test_export_sequences_ordonne_et_marque_l_incompletude`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_cli_memoire.py -q` → FAIL.
-- [ ] **Step 3: Implement** the group.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : commandes voir, qualite, geler, oublier, exporter, juger"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_cli_memoire.py -q` → FAIL.
+- [x] **Step 3: Implement** the group.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : commandes voir, qualite, geler, oublier, exporter, juger"`.
 
 ### Task 13: Encodeurs — contrat, encodeur classique de référence, registre, frontières
 
@@ -403,17 +403,17 @@ les métriques tiennent en code pur).
     str` (rétablit la précédente), `registre.lister(racine, type_composant, nom) -> list[dict]`.
 - Consumes: `Observation`, `VERSION_OBSERVATION`, `EXPLICITES_V1`, `STRUCTURELS_V1`.
 
-- [ ] **Step 1: Write the failing tests** — `test_classique_deterministe`, `test_noms_alignes_sur_la_dimension`,
+- [x] **Step 1: Write the failing tests** — `test_classique_deterministe`, `test_noms_alignes_sur_la_dimension`,
   `test_refuse_une_version_d_observation_inconnue`, `test_structurel_absent_marque`,
   `test_registre_une_seule_version_active`, `test_registre_revenir_retablit_la_precedente`,
   `test_registre_refuse_d_ecraser`, et dans `test_frontieres_import.py` (analyse statique des `import` des fichiers de
   `src/wisp`, transitive à l'intérieur de `wisp`) : `test_encodeurs_n_importent_pas_le_moteur` et
   `test_ia_n_importe_pas_le_moteur` (aucun de `wisp.escalade`, `wisp.parcours`, `wisp.navigateur`, `wisp.moteur`,
   `wisp.rapide`, `wisp.gestionnaire`, `wisp.cli`), `test_gardes_n_importent_ni_encodeurs_ni_ia`.
-- [ ] **Step 2: Run** `uv run pytest tests/test_encodeurs.py tests/test_frontieres_import.py -q` → FAIL.
-- [ ] **Step 3: Implement** the three modules.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Encodeurs : contrat, encodeur classique de référence, registre versionné, frontières d'import"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_encodeurs.py tests/test_frontieres_import.py -q` → FAIL.
+- [x] **Step 3: Implement** the three modules.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Encodeurs : contrat, encodeur classique de référence, registre versionné, frontières d'import"`.
 
 ### Task 11: Banc à règles cachées et mesure du critère de fin
 
@@ -434,12 +434,12 @@ les métriques tiennent en code pur).
 sans) ; M2 au moins 30 % plus bas (médiane) ; M5 enregistrements identiques ; tous les tests verts. Si le critère n'est
 pas tenu, le document le dit tel quel, avec la cause ; rien n'est arrondi en sa faveur.
 
-- [ ] **Step 1: Write the failing test** — `test_verite_du_banc` (chaque type de page échoue sous son cran et réussit
+- [x] **Step 1: Write the failing test** — `test_verite_du_banc` (chaque type de page échoue sous son cran et réussit
   à son cran).
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement** the hidden-rule mode. **Step 4: Run** → PASS.
-- [ ] **Step 5: Run** `uv run python scripts/mesure_memoire.py --repetitions 5 --graine 1` and write the document with
+- [x] **Step 2: Run** → FAIL. **Step 3: Implement** the hidden-rule mode. **Step 4: Run** → PASS.
+- [x] **Step 5: Run** `uv run python scripts/mesure_memoire.py --repetitions 5 --graine 1` and write the document with
   the real numbers.
-- [ ] **Step 6: Commit** — `"Mémoire : banc à règles cachées et mesure du critère de la partie 1"`.
+- [x] **Step 6: Commit** — `"Mémoire : banc à règles cachées et mesure du critère de la partie 1"`.
 
 ### Task 12: Documentation et contrôle final
 
@@ -449,8 +449,8 @@ pas tenu, le document le dit tel quel, avec la cause ; rien n'est arrondi en sa 
 - Modify: `README.md`, `docs/recettes.md` (clé `cerveau`), `AGENTS.md` (carte du code : `wisp.memoire`, `wisp.ia`,
   `wisp.encodeurs`, `wisp.gardes` ; commandes vérifiées), `notes/ia/journal.md` (entrée en ajout)
 
-- [ ] **Step 1:** write the documents (no number in them that the tests or `docs/essais/` do not show).
-- [ ] **Step 2: Run** `uv run pytest -q` (vrai navigateur compris), `uv run ruff check src tests`,
+- [x] **Step 1:** write the documents (no number in them that the tests or `docs/essais/` do not show).
+- [x] **Step 2: Run** `uv run pytest -q` (vrai navigateur compris), `uv run ruff check src tests`,
   `uv run ruff format --check src tests`, le contrôle des noms interdits (commande du brief) sur `src tests docs notes exemples
   README.md AGENTS.md` → tout vert, grep vide.
-- [ ] **Step 3: Commit** — `"Mémoire : documentation de la partie 1"`.
+- [x] **Step 3: Commit** — `"Mémoire : documentation de la partie 1"`.
