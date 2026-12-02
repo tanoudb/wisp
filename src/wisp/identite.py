@@ -16,6 +16,10 @@ option de campagne : une option ne doit pas pouvoir pointer vers le profil d'une
 
 Après un signe d'alerte (I6, § 5.5) : `alerte` refuse l'identité pendant `ATTENTE_ALERTE_S` (1 h) sauf `maintenant` ;
 `banni` la refuse pour toujours et rien ne l'efface. La sentinelle ne fait que s'arrêter : ici, on ne fait que noter.
+
+Usure (`usure.py`) : `identite.json` garde les compteurs de l'identité (`usure` : défis, alertes, refus de ressource,
+pages lues). Au-delà d'un seuil, la récolte la retire AVANT le bannissement : état `retiree`, refusée pour toujours
+comme une bannie, jamais effacée (son dossier et son profil restent).
 """
 
 from __future__ import annotations
@@ -30,18 +34,20 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import usure
 from .proxy_identite import ProxyIdentite, ProxyInvalide, analyser
 from .reglages import RACINE
 
 NOM_VALIDE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
-ETATS = ("ok", "alerte", "banni")
+ETATS = ("ok", "alerte", "banni", "retiree")
 VERDICTS = ("alerte", "banni")
 ATTENTE_ALERTE_S = 3600  # une identité en alerte ne sert pas avant 1 h (comme `parcours.ATTENTE_APRES_ALERTE_S`)
 FICHIER_PROXY = "proxy.json"
+DOSSIER_RESERVE_PROXYS = "proxys"  # sous la racine des identités : les proxys des identités neuves (renouvellement)
 
 
 class IdentiteRefusee(RuntimeError):
-    """L'identité ne peut pas servir maintenant (bannie, ou déjà prise par un autre lancement)."""
+    """L'identité ne peut pas servir maintenant (bannie, retirée, ou déjà prise par un autre lancement)."""
 
 
 def verifier_nom(nom: str) -> str:
@@ -111,6 +117,8 @@ def controler_etat(
     etat = donnees.get("etat", "ok")
     if etat == "banni":
         raise IdentiteRefusee(f"identité {nom!r} bannie : elle ne sert plus jamais")
+    if etat == "retiree":
+        raise IdentiteRefusee(f"identité {nom!r} retirée (usure) : elle ne sert plus jamais")
     if etat == "alerte" and not maintenant:
         depuis = _date(donnees.get("alerte_le"))
         ecoule = (horloge() - depuis).total_seconds() if depuis else 0.0
@@ -166,8 +174,31 @@ class Identite:
         donnees = self.etat()
         if donnees.get("etat") != "banni":
             donnees.update({"etat": verdict, f"{verdict}_le": quand.isoformat(timespec="seconds"), "raison": raison})
+            donnees["usure"] = _plus(donnees, "alertes", 1)
             self._ecrire(donnees)
         self._verdict = "banni" if donnees.get("etat") == "banni" else verdict
+
+    def compter(self, compteur: str, n: int = 1) -> None:
+        """Ajoute `n` au compteur d'usure `compteur` (`usure.COMPTEURS`) : défi rencontré, refus de ressource…"""
+        if compteur not in usure.COMPTEURS:
+            raise ValueError(f"compteur d'usure inconnu : {compteur!r} (admis : {', '.join(usure.COMPTEURS)})")
+        donnees = self.etat()
+        self._ecrire({**donnees, "usure": _plus(donnees, compteur, n)})
+
+    def usure(self) -> dict[str, Any]:
+        """Les compteurs, l'âge et le score d'usure de l'identité (`usure.detail`)."""
+        return usure.detail(self.etat())
+
+    def retirer(self, raison: str, quand: datetime | None = None) -> bool:
+        """Retire l'identité (état `retiree`, avec sa date et sa raison) : elle ne sert plus jamais ; rien n'est effacé.
+        Une identité bannie reste bannie (rend False)."""
+        donnees = self.etat()
+        if donnees.get("etat") == "banni":
+            return False
+        quand = _aware(quand or self._horloge())
+        donnees.update({"etat": "retiree", "retiree_le": quand.isoformat(timespec="seconds"), "raison": raison})
+        self._ecrire(donnees)
+        return True
 
     def noter_porte(self, quand: datetime) -> None:
         """Date du dernier passage de la porte d'entrée du site (défi franchi)."""
@@ -199,9 +230,12 @@ class Identite:
         sur une identité qui sortait d'une alerte la remet à l'état `ok` : l'attente est derrière elle."""
         statut = statut or self._verdict or "ok"
         self._verdict = None
-        if statut == "ok" and self.etat().get("etat") == "alerte":
-            donnees = {k: v for k, v in self.etat().items() if k not in ("alerte_le", "raison")}
-            self._ecrire({**donnees, "etat": "ok"})
+        donnees = self.etat()
+        if pages > 0:
+            donnees["usure"] = _plus(donnees, "pages", pages)
+        if statut == "ok" and donnees.get("etat") == "alerte":
+            donnees = {k: v for k, v in donnees.items() if k not in ("alerte_le", "raison")} | {"etat": "ok"}
+        self._ecrire(donnees)
         if self._visite is None:
             return
         ligne = {**self._visite, "fin": _maintenant(), "pages": pages, "statut": statut}
@@ -249,6 +283,25 @@ def ouvrir(nom: str, *, horloge: Callable[[], datetime] | None = None, maintenan
     return Identite(nom, dossier, verrou, horloge)
 
 
+def _plus(donnees: dict[str, Any], compteur: str, n: int) -> dict[str, Any]:
+    """Les compteurs d'usure de `donnees`, avec `n` de plus sur `compteur` (les autres clés de `usure` sont gardées)."""
+    notes = donnees.get("usure") if isinstance(donnees.get("usure"), dict) else {}
+    return {**notes, compteur: usure.compteurs(donnees)[compteur] + n}
+
+
+def retirer(nom: str, raison: str, horloge: Callable[[], datetime] | None = None) -> bool:
+    """Retire l'identité `nom` (état `retiree`) : à appeler entre deux visites, quand personne ne la tient. Rend False
+    si elle ne peut pas être retirée (bannie, déjà retirée, ou tenue par un autre processus) : rien n'est changé."""
+    try:
+        ouverte = ouvrir(nom, horloge=horloge, maintenant=True)
+    except IdentiteRefusee:
+        return False
+    try:
+        return ouverte.retirer(raison)
+    finally:
+        ouverte.liberer()
+
+
 def declarer_proxy(
     nom: str,
     serveur: str,
@@ -292,26 +345,37 @@ def lire_proxy(nom: str) -> ProxyIdentite | None:
     """Le proxy déclaré de l'identité, ou None sans fichier (rien n'est créé). Lève `ProxyInvalide` si le fichier est
     lisible par le groupe ou les autres, d'un autre propriétaire, ou invalide : un proxy déclaré mais inutilisable ne
     doit jamais devenir un accès direct. Aucun message ne cite le contenu du fichier."""
-    chemin = racine_identites() / verifier_nom(nom) / FICHIER_PROXY
+    libelle = f"proxy de l'identité {nom!r}"
+    donnees = _donnees_proxy(racine_identites() / verifier_nom(nom) / FICHIER_PROXY, libelle)
+    return None if donnees is None else _analyser_proxy(donnees, libelle)
+
+
+def _donnees_proxy(chemin: Path, libelle: str) -> dict[str, Any] | None:
+    """Le contenu d'un fichier proxy (None s'il n'existe pas) : fichier ordinaire de l'utilisateur, droits 0600, sans
+    lien symbolique, objet JSON. Rien du contenu n'est cité dans les messages."""
     try:
         # Un seul descripteur pour contrôler les droits et lire (rien ne change entre les deux), sans lien symbolique.
         descripteur = os.open(chemin, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
         return None
     except OSError:
-        raise ProxyInvalide(f"proxy de l'identité {nom!r} : fichier illisible (lien symbolique ?)") from None
+        raise ProxyInvalide(f"{libelle} : fichier illisible (lien symbolique ?)") from None
     with os.fdopen(descripteur, encoding="utf-8") as f:
         info = os.fstat(f.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            raise ProxyInvalide(f"proxy de l'identité {nom!r} : fichier ordinaire de l'utilisateur attendu")
+            raise ProxyInvalide(f"{libelle} : fichier ordinaire de l'utilisateur attendu")
         if info.st_mode & 0o077:
-            raise ProxyInvalide(f"proxy de l'identité {nom!r} : droits trop larges (0600 attendu)")
+            raise ProxyInvalide(f"{libelle} : droits trop larges (0600 attendu)")
         try:
             donnees = json.load(f)
         except ValueError:
-            raise ProxyInvalide(f"proxy de l'identité {nom!r} : JSON invalide") from None
+            raise ProxyInvalide(f"{libelle} : JSON invalide") from None
     if not isinstance(donnees, dict):
-        raise ProxyInvalide(f"proxy de l'identité {nom!r} : un objet JSON est attendu")
+        raise ProxyInvalide(f"{libelle} : un objet JSON est attendu")
+    return donnees
+
+
+def _analyser_proxy(donnees: dict[str, Any], libelle: str) -> ProxyIdentite:
     try:
         return analyser(
             donnees.get("serveur"),
@@ -320,4 +384,33 @@ def lire_proxy(nom: str) -> ProxyIdentite | None:
             donnees.get("adresse_simulee"),
         )
     except ProxyInvalide as erreur:
-        raise ProxyInvalide(f"proxy de l'identité {nom!r} : {erreur}") from None
+        raise ProxyInvalide(f"{libelle} : {erreur}") from None
+
+
+def lire_reserve_proxy(fichier: str) -> tuple[dict[str, Any], ProxyIdentite]:
+    """Un proxy de la réserve des identités neuves (`<identités>/proxys/<fichier>`, même format et mêmes contrôles que
+    `proxy.json`) : son contenu et son analyse. `ProxyInvalide` s'il manque ou s'il est inutilisable."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", fichier):
+        raise ProxyInvalide(f"proxy de réserve {fichier!r} : nom de fichier simple attendu")
+    libelle = f"proxy de réserve {fichier!r}"
+    donnees = _donnees_proxy(racine_identites() / DOSSIER_RESERVE_PROXYS / fichier, libelle)
+    if donnees is None:
+        raise ProxyInvalide(f"{libelle} : fichier absent de {racine_identites() / DOSSIER_RESERVE_PROXYS}")
+    return donnees, _analyser_proxy(donnees, libelle)
+
+
+def attribuer_proxy(nom: str, donnees: dict[str, Any]) -> Path:
+    """Donne à l'identité `nom` le proxy d'un fichier de la réserve (`lire_reserve_proxy`) : son `proxy.json` à elle,
+    en 0600. Rien d'une autre identité n'est copié."""
+    return declarer_proxy(
+        nom,
+        donnees.get("serveur"),
+        donnees.get("utilisateur"),
+        donnees.get("mot_de_passe"),
+        adresse_simulee=donnees.get("adresse_simulee"),
+    )
+
+
+def cle_proxy(proxy: ProxyIdentite) -> tuple[str, int, str | None]:
+    """Ce qui fait la sortie d'une identité : le serveur et l'utilisateur (deux identités n'en partagent jamais)."""
+    return (proxy.hote.lower(), proxy.port, proxy.utilisateur)
