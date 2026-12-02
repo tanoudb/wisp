@@ -39,6 +39,7 @@ from .lecture import LectureHumaine
 from .navigateur import MoteurNavigateur
 from .parcours import (
     Bilan,
+    Essai,
     Moteur,
     Options,
     Parcours,
@@ -49,12 +50,14 @@ from .parcours import (
     nettoyer,
     pages_faites,
 )
-from .profil import profiler
+from .profil import profiler, signes_js
 from .profil import texte as profil_texte
 from .rapide import MoteurRapide
+from .recette_llm import MODELE_DEFAUT, POINT_DEFAUT, ClientOpenAI, ErreurLLM, PointRefuse, RecetteLLMEchec, proposer
 from .recettes import Recette, RecetteInvalide, _est_local, lire_texte
 from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
 from .reglages import RACINE, Reglages, charger
+from .robots import Robots
 
 MOTEURS = ("http", "navigateur", "auto")
 OK, ALERTE, USAGE = 0, 1, 2
@@ -243,6 +246,8 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
 def executer(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.groupe == "profiler":
         return _executer_protege(lambda: _profiler(args, reglages))
+    if args.groupe == "recette":
+        return _executer_protege(lambda: _proposer(args, reglages))
     return _executer_protege(lambda: _action_de_recolte(args, reglages))
 
 
@@ -820,6 +825,11 @@ def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
         recette, moteur, args.adresse, type_page=args.type, tranche=_tranche(args.tranche),
         ignorer_robots=args.ignorer_robots,
     )  # fmt: skip
+    return _afficher_essai(essai)
+
+
+def _afficher_essai(essai: Essai) -> int:
+    """Ce qu'une recette trouve dans une page : enregistrements, liens, alertes (`essayer` et `recette proposer`)."""
     print(nettoyer(f"Page {essai.adresse_finale} · statut {essai.statut or '(aucun)'} · type {essai.type}"))
     if essai.resultat is None:
         raison = "aucune réponse" if essai.statut is None else f"statut {essai.statut} (hors 2xx)"
@@ -847,6 +857,101 @@ def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
     for alerte in resultat.alertes:
         print(nettoyer(f"Alerte : {alerte}"))
     return OK
+
+
+# ═══ Recette proposée par un modèle local ══════════════════════════════════════════════════════
+
+
+def _lire_pour_proposer(moteur: Moteur, adresses: list[str], ignorer_robots: bool) -> list[str]:
+    """Le HTML de chaque adresse (même hôte), robots.txt respecté : une requête par page, plus un robots.txt."""
+    morceaux = urlsplit(adresses[0])
+    origine = f"{morceaux.scheme}://{morceaux.netloc}"
+    moteur.ouvrir()
+    try:
+        robots = None
+        if not ignorer_robots:
+            try:
+                r = moteur.lire(f"{origine}/robots.txt")
+                robots = Robots.depuis_reponse(r.statut or 0, r.html, "wisp")
+            except Exception:  # noqa: BLE001 — sans robots.txt lisible, rien n'est permis
+                robots = Robots.inaccessible("wisp")
+        pages: list[str] = []
+        for adresse in adresses:
+            chemin = urlsplit(adresse)
+            if robots is not None and (
+                robots.etat == "inaccessible"
+                or not robots.permis(chemin.path + (f"?{chemin.query}" if chemin.query else ""))
+            ):
+                raise RefusParcours(
+                    f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
+                )
+            reponse = moteur.lire(adresse)
+            if reponse.statut is None or not 200 <= reponse.statut < 300:
+                raise RefusParcours(f"page non lue : {adresse} (statut {reponse.statut or 'aucune réponse'})")
+            pages.append(reponse.html)
+        return pages
+    finally:
+        moteur.fermer()
+
+
+def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
+    adresses = [args.adresse] + ([args.fiche] if args.fiche else [])
+    for adresse in adresses:
+        morceaux = urlsplit(adresse)
+        if morceaux.scheme not in ("http", "https") or not morceaux.hostname or "'" in adresse or "\n" in adresse:
+            raise RefusParcours(f"adresse http(s) complète attendue, reçu « {nettoyer(adresse)} »")
+    if args.fiche and urlsplit(args.fiche).hostname != urlsplit(args.adresse).hostname:
+        raise RefusParcours("la page fiche doit être sur le même hôte que la page de liste")
+    try:
+        client = ClientOpenAI(args.point, args.modele)  # refuse tout autre serveur que la machine, avant tout réseau
+    except PointRefuse as erreur:
+        raise RefusParcours(str(erreur)) from erreur
+    sortie = Path(args.sortie) if args.sortie else None
+    if sortie is not None and sortie.exists() and not args.ecraser:
+        raise RefusParcours(f"{sortie} existe déjà (`--ecraser` pour le remplacer)")
+    moteur = construire_moteur(args.moteur, _recette_de_profil(args.adresse), reglages)
+    pages = _lire_pour_proposer(moteur, adresses, args.ignorer_robots)
+    signes = signes_js(pages[0])
+    if signes.probable:
+        _err(
+            f"Attention : la page semble écrite par JavaScript ({', '.join(signes.signes)}) : "
+            "essayer `--moteur navigateur`."
+        )
+    try:
+        brouillon = proposer(
+            args.adresse,
+            pages[0],
+            pages[1] if args.fiche else None,
+            client=client,
+            url_fiche=args.fiche,
+            moteur=args.moteur,
+        )
+    except RecetteLLMEchec as erreur:
+        _err(f"Aucun brouillon : {_lignes_nettoyees(str(erreur))}")
+        return ALERTE
+    except ErreurLLM as erreur:
+        _err(f"Modèle local : {_lignes_nettoyees(str(erreur))}")
+        return ALERTE
+    if sortie is None:
+        sortie = RACINE / "outputs" / "recettes-proposees" / f"{brouillon.recette.nom}.yaml"
+    sortie.parent.mkdir(parents=True, exist_ok=True)
+    sortie.write_text(brouillon.texte, encoding="utf-8")
+    print(f"Brouillon écrit : {sortie}")
+    print(
+        f"Modèle {args.modele} : {brouillon.appels} appel(s), {brouillon.jetons} jetons de réponse, "
+        f"{brouillon.duree_s:.1f} s. À relire, `autorisation` à remplir, avant de récolter."
+    )
+    for motif in brouillon.refus:
+        print(nettoyer(f"Première réponse refusée : {motif}"))
+    for alerte in brouillon.alertes:
+        print(nettoyer(f"Alerte du contrôle : {alerte}"))
+    code = _afficher_essai(essayer(brouillon.recette, None, args.adresse, type_page="liste", html=pages[0]))
+    if args.fiche:
+        print()
+        code = max(
+            code, _afficher_essai(essayer(brouillon.recette, None, args.fiche, type_page="fiche", html=pages[1]))
+        )
+    return code
 
 
 # ═══ Notation contre une vérité ════════════════════════════════════════════════════════════════
@@ -1056,6 +1161,46 @@ def construire_parser() -> argparse.ArgumentParser:
         metavar="SÉLECTEUR",
         help="avec --navigateur : UN clic sur cet élément de la page elle-même (lien, bouton ; jamais un défi ni un "
         "cadre d'un autre site), puis le relevé des réponses JSON qui suivent",
+    )
+    recette = groupes.add_parser(
+        "recette",
+        formatter_class=_formatter,
+        help="faire écrire un brouillon de recette par un modèle local",
+        description="Écrit un BROUILLON de recette avec un modèle local : un appel par site, aucun par page.",
+        epilog=EPILOGUE,
+    )
+    proposition = recette.add_subparsers(dest="action", metavar="<action>", required=True).add_parser(
+        "proposer",
+        formatter_class=_formatter,
+        help="proposer une recette pour un site à partir d'une page de liste (et d'une fiche)",
+        description="Lit UNE page de liste (et UNE fiche avec --fiche) du site, demande au modèle local seulement des "
+        "sélecteurs (un appel, jamais d'autre serveur que la machine), construit la recette (l'hôte est celui de "
+        "l'adresse, jamais celui du modèle ; rythme courtois ; `autorisation` à remplir par un humain), la contrôle "
+        "contre les pages lues et l'écrit en brouillon. Montre ce que `recolte essayer` en tire. Rien n'est récolté.",
+        epilog=EPILOGUE,
+    )
+    proposition.add_argument("adresse", metavar="URL", help="une page de liste du site")
+    proposition.add_argument("--fiche", metavar="URL", help="une page fiche du même site (les données s'y lisent)")
+    proposition.add_argument(
+        "--sortie",
+        metavar="FICHIER.yaml",
+        help="où écrire le brouillon (défaut : outputs/recettes-proposees/<nom>.yaml)",
+    )
+    proposition.add_argument("--ecraser", action="store_true", help="remplacer le fichier de sortie s'il existe")
+    proposition.add_argument(
+        "--modele", default=MODELE_DEFAUT, metavar="NOM", help=f"identifiant du modèle ({MODELE_DEFAUT})"
+    )
+    proposition.add_argument(
+        "--point",
+        default=POINT_DEFAUT,
+        metavar="URL",
+        help=f"serveur compatible OpenAI, sur la machine ({POINT_DEFAUT})",
+    )
+    proposition.add_argument(
+        "--moteur", choices=MOTEURS, default="http", help="moteur qui lit les pages (http par défaut)"
+    )
+    proposition.add_argument(
+        "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (ses propres sites)"
     )
     recolte = groupes.add_parser(
         "recolte",
