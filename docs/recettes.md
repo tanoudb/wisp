@@ -43,6 +43,7 @@ pages:
 | `robots` | `{agent: nom}` : le nom sous lequel `robots.txt` est lu. | `wisp` |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
 | `bornes` | `{pages_max: N, par_type: {fiche: N}}` : plafonds de pages. | aucune |
+| `renouvellement` | Récolte partagée entre identités (`--identites`) : remplacer une identité bannie ou retirée (usée) par une neuve. `{max: N, prefixe: …, proxys: […], seuil_usure: S}` : voir « Renouveler les identités ». `--renouveler N` et `--seuil-usure S` l'emportent. | aucun renouvellement |
 | `conditionnel` | `true` : une page relue à une passe suivante est demandée avec `If-None-Match` (son `ETag`) et `If-Modified-Since` (son `Last-Modified`) ; si le serveur répond `304 Not Modified`, la page est « non modifiée » : rien n'est retéléchargé, ses enregistrements restent, ses liens à suivre sont ceux de sa dernière lecture (gardés dans l'état, jamais le corps de la page). Moteurs `http` et `auto` (cran rapide) ; le moteur `navigateur` n'envoie rien. Une page sans validateur, ou jamais lue, est relue normalement. `false` coupe le mécanisme (ou `--sans-cache` à un lancement). Un 304 n'est jamais une alerte ni une montée de cran. Voir « Pages non modifiées par le serveur ». | `true` |
 | `resoudre_defis` | Le moteur clique-t-il la case d'un défi ? Voir le README, « Les défis ». | `true` |
 | `intervention_humaine` | Avec `resoudre_defis: false` et une fenêtre visible : pause pour qu'une personne résolve le défi. | `false` |
@@ -337,6 +338,40 @@ porte_entree:
 Pour un défi qui se valide tout seul (le navigateur attend la fin d'un contrôle JavaScript). Wisp regarde la page sans
 rien faire, à la première page puis, si `repassages_max` le permet, quand le laissez-passer expire. C'est distinct de
 l'option `resoudre_defis`, qui clique une case.
+
+## Renouveler les identités
+
+Une récolte partagée entre identités (`--identites a,b,c`, moteur `navigateur`) perd une identité **bannie** pour
+toujours ; une identité très **usée** est retirée avant que le site la bannisse. Sans renouvellement, la récolte
+s'arrête quand toutes les identités sont tombées. Avec, une identité neuve prend la place de chaque tombée :
+
+```yaml
+renouvellement:
+  max: 5                    # identités neuves au plus pour toute la récolte (0 : aucune ; --renouveler N)
+  prefixe: annonces-neuve   # noms annonces-neuve-1, -2… (défaut : nom de la recette + « -r »)
+  proxys: [p1.json, p2.json, p3.json]   # facultatif : la réserve de proxys des identités neuves
+  seuil_usure: 100          # score d'usure qui retire une identité (défaut 100 ; --seuil-usure S)
+```
+
+- **Une identité neuve est neuve** : un nom qu'aucun dossier d'identité ne porte déjà (le plus petit `<prefixe>-<n>` libre),
+  un profil Chrome neuf et vide, une graine neuve tirée du hasard du système. Rien n'est copié d'une ancienne ; une
+  bannie ou retirée n'est jamais effacée ni réutilisée. La page qu'elle tenait revient en file, comme avant.
+- **Le budget est une borne** : au plus `max` identités neuves par récolte, reprises comprises (le compte est dans
+  l'état de la passe). Au-delà, la récolte s'arrête proprement (`arretee`, signe `identites`) avec le motif dans
+  `arret.detail` : « budget de renouvellement épuisé (N sur N) ».
+- **Proxys** : sans `proxys`, une identité neuve n'a aucun proxy (refusé sur un site qui n'est pas local si une autre
+  identité active sort déjà sans proxy). Avec `proxys`, chaque nom est un fichier `<identités>/proxys/<nom>` au format
+  de `proxy.json` (droits 0600, jamais un lien) ; la neuve prend le premier dont le serveur et l'utilisateur ne sont
+  ceux d'aucune identité de la récolte, tombées comprises ; jamais deux identités sur le même proxy. Plus aucun proxy
+  libre : arrêt avec ce motif. La réserve est contrôlée avant toute requête.
+- **Score d'usure** (`identite.json`, clé `usure`) : `10 × défis + 25 × alertes + 5 × refus de ressource + 0,1 × pages +
+  0,5 × jours d'âge`. Entre deux visites, une identité dont le score atteint `seuil_usure` passe à l'état `retiree` :
+  elle ne sert plus jamais. Ces poids sont des estimations, pas des mesures sur une vraie protection : le seuil se règle.
+- **Reprise** : `wisp recolte reprendre` retrouve la politique de la passe (ou `--renouveler N`). Une identité tombée
+  avant la coupure que rien ne remplace encore reçoit sa remplaçante, dans la limite du budget restant.
+- `resume.json` (clés `identites` et `renouvellement`) et `wisp recolte etat` disent, pour chaque identité, son état, son
+  score et ses compteurs, son origine (initiale ou renouvelée, de laquelle) ; et pour la récolte : budget, créées,
+  retirées, bannies, remplacements refusés.
 
 ## Ce que Wisp refuse
 
