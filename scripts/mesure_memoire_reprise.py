@@ -247,10 +247,14 @@ def une_graine(base: Path, graine: int, mort_apres: int, reference: int | None) 
         for numero in (1, 2):
             avant = len(site.journal_rc)
             code, duree = lancer_et_attendre(
-                commande("recolte", "reprendre", "regles-cachees", "--sortie", str(sortie)), env, dossier / f"reprise-{numero}.log"
+                commande("recolte", "reprendre", "regles-cachees", "--sortie", str(sortie)),
+                env,
+                dossier / f"reprise-{numero}.log",
             )
             demandees = [chemin_de(c) for _, c, _, _ in site.journal_rc[avant:]]
-            tentatives.append({"code": code, "duree_s": round(duree, 1), "requetes": len(demandees), "demandees": demandees})
+            tentatives.append(
+                {"code": code, "duree_s": round(duree, 1), "requetes": len(demandees), "demandees": demandees}
+            )
             if code == 0 or not orphelins or numero == 2:
                 break
             tuer_le_groupe(fils.pid)  # le nettoyage, puis une seconde reprise
@@ -277,11 +281,18 @@ def une_graine(base: Path, graine: int, mort_apres: int, reference: int | None) 
         except (OSError, ValueError):
             resume = {}
         resultat["reprise"]["statut"] = resume.get("statut")
-        con = sqlite3.connect(f"{(sortie / 'etat.sqlite3').resolve().as_uri()}?mode=ro", uri=True) if (sortie / "etat.sqlite3").is_file() else None
+        con = (
+            sqlite3.connect(f"{(sortie / 'etat.sqlite3').resolve().as_uri()}?mode=ro", uri=True)
+            if (sortie / "etat.sqlite3").is_file()
+            else None
+        )
         enregistrements = {}
         if con is not None:
             try:
-                enregistrements = {f"{c}:{k}": json.loads(d) for c, k, d in con.execute("SELECT collection, cle, donnees FROM enregistrements")}
+                enregistrements = {
+                    f"{c}:{k}": json.loads(d)
+                    for c, k, d in con.execute("SELECT collection, cle, donnees FROM enregistrements")
+                }
             finally:
                 con.close()
         lus = _par_cle(enregistrements)
@@ -357,7 +368,9 @@ def principal() -> int:
         if conditions["reference_requetes"] is None and "reference" in mesure:
             conditions["reference_requetes"] = mesure["reference"]["requetes"]
         mesure["duree_s"] = round(time.monotonic() - debut, 1)
-        (base / f"graine-{graine}" / "mesure.json").write_text(json.dumps(mesure, ensure_ascii=False, indent=2), encoding="utf-8")
+        (base / f"graine-{graine}" / "mesure.json").write_text(
+            json.dumps(mesure, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         conditions["durees_s"].append(mesure["duree_s"])
         duree_max = max(duree_max, mesure["duree_s"])
         fichier.write_text(json.dumps(conditions, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -366,10 +379,14 @@ def principal() -> int:
     fichier.write_text(json.dumps(conditions, ensure_ascii=False, indent=2), encoding="utf-8")
     mesures = [base / f"graine-{g}" / "mesure.json" for g in graines]
     if not all(m.is_file() for m in mesures):
-        print(f"Mesure en cours : {sum(not m.is_file() for m in mesures)} graine(s) à faire. Reprendre : --dossier {base}")
+        print(
+            f"Mesure en cours : {sum(not m.is_file() for m in mesures)} graine(s) à faire. Reprendre : --dossier {base}"
+        )
         return 0
     donnees = [json.loads(m.read_text(encoding="utf-8")) for m in mesures]
-    (base / "resultats.json").write_text(json.dumps({"conditions": conditions, "graines": donnees}, ensure_ascii=False, indent=2), encoding="utf-8")
+    (base / "resultats.json").write_text(
+        json.dumps({"conditions": conditions, "graines": donnees}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     ecrire_section(args.document, "reprise", document(conditions, donnees))
     print(f"Document : {args.document}")
     return 0
@@ -382,7 +399,14 @@ def document(conditions: dict, graines: list[dict]) -> str:
     sans_orphelin = sum(1 for g in graines if not g["mort"]["processus_laisses_en_vie"])
     telle_quelle = sum(1 for g in graines if g["reprise"]["reussie_telle_quelle"])
     finales = sum(1 for g in graines if g["reprise"]["code_final"] == 0 and g["reprise"]["statut"] == "terminee")
-    lisibles = sum(1 for g in graines if g["apres_la_reprise"]["memoire_integrite"] == "ok" and g["apres_la_reprise"]["etat_integrite"] == "ok" and g["mort"]["memoire_integrite"] == "ok" and g["mort"]["etat_integrite"] == "ok")
+    lisibles = sum(
+        1
+        for g in graines
+        if g["apres_la_reprise"]["memoire_integrite"] == "ok"
+        and g["apres_la_reprise"]["etat_integrite"] == "ok"
+        and g["mort"]["memoire_integrite"] == "ok"
+        and g["mort"]["etat_integrite"] == "ok"
+    )
     qualite = sum(1 for g in graines if g["apres_la_reprise"]["qualite"].get("code") == 0)
 
     def moy(cle):
@@ -399,7 +423,8 @@ def document(conditions: dict, graines: list[dict]) -> str:
         "",
         "### Conditions",
         "",
-        f"- Commit mesuré : `{conditions['commit']}`" + (" (arbre de travail modifié au moment de la mesure)" if conditions["arbre_modifie"] else ""),
+        f"- Commit mesuré : `{conditions['commit']}`"
+        + (" (arbre de travail modifié au moment de la mesure)" if conditions["arbre_modifie"] else ""),
         f"- Date : {conditions['date']} ; machine : {conditions['systeme']}, Python {conditions['python']} ; Chrome réel.",
         f"- Faux site `{STRUCTURE}` / règles `{REGLES}` (une passe entière : 10 pages), moteur `auto` avec une identité, **gestes humains "
         "simulés gardés** (conditions d'un vrai lancement), dans un processus à part ; mort après K pages faites (K selon la graine).",
