@@ -31,7 +31,9 @@ from .api_json import Releve, ReponseJson
 from .blocage import Verdict, _texte_visible, juger
 from .json_embarque import BlocTrouve, inventaire
 from .parcours import Reponse
+from .reglages import charger
 from .robots import Robots
+from .robots_lecteur import LecteurRobots
 from .sentinelle import ENTETE_REFUS
 from .sitemap import OCTETS_MAX, Lecture, lire_sitemap, sitemaps_annonces
 
@@ -334,20 +336,24 @@ def comparer(http: Reponse, rendu: Reponse) -> Comparaison:
 Lecteur = Callable[[str], Reponse]
 
 
-def _lire_robots(adresse: str, lire: Lecteur) -> tuple[ProfilRobots, Robots | None]:
-    """Le robots.txt vu par le profil, et les règles qui en sont lues (None si le fichier n'a pas pu être demandé)."""
+def _lire_robots(adresse: str, lecteur: LecteurRobots) -> tuple[ProfilRobots, Robots | None, int]:
+    """Le robots.txt vu par le profil (lu par le lecteur à part, jamais par le moteur du profil), les règles qui en
+    sont lues (None si le fichier n'a pas pu être demandé) et le nombre de requêtes faites au site (0 : cache)."""
     url = f"{origine(adresse)}/robots.txt"
     chemin = chemin_et_requete(adresse)
     try:
-        reponse = lire(url)
-    except Exception as erreur:  # noqa: BLE001 — pas de réponse : robots.txt inaccessible, rien de permis
-        return ProfilRobots("inaccessible", None, False, erreur=f"{type(erreur).__name__}: {erreur}"), None
-    robots = Robots.depuis_reponse(reponse.statut or 0, reponse.html, AGENT)
-    sitemaps = sitemaps_annonces(reponse.html, url) if robots.etat == "lu" else ()
+        lecture = lecteur.lire(adresse)
+    except Exception as erreur:  # noqa: BLE001 — hors périmètre : robots.txt inaccessible, rien de permis
+        return ProfilRobots("inaccessible", None, False, erreur=f"{type(erreur).__name__}: {erreur}"), None, 0
+    requetes = 1 if lecture.source == "réseau" else 0
+    if lecture.statut is None:
+        return ProfilRobots("inaccessible", None, False, erreur=lecture.erreur), None, requetes
+    robots = lecture.robots(lecteur.agent)
+    sitemaps = sitemaps_annonces(lecture.texte, url) if robots.etat == "lu" else ()
     return (
         ProfilRobots(
             etat=robots.etat,
-            statut=reponse.statut,
+            statut=lecture.statut,
             permis=robots.permis(chemin),
             groupe=robots.groupe,
             regles=tuple(robots.regles_correspondantes(chemin)),
@@ -355,6 +361,7 @@ def _lire_robots(adresse: str, lire: Lecteur) -> tuple[ProfilRobots, Robots | No
             sitemaps=sitemaps,
         ),
         robots,
+        requetes,
     )
 
 
@@ -477,6 +484,7 @@ def profiler(
     observateur: Observateur | None = None,
     cliquer: str | None = None,
     lire_borne: Callable[[str, int], Reponse] | None = None,
+    lecteur_robots: LecteurRobots | None = None,
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
@@ -484,9 +492,11 @@ def profiler(
     refus. `observateur` (avec `lire_navigateur`) relève les réponses JSON que la page a reçues pendant son rendu ;
     `cliquer` (un sélecteur) ajoute UN clic sur un élément de la page, puis le relevé de ce qu'il a déclenché. Quand
     une réponse JSON porte des données, la recommandation devient `api` (sauf `arret`)."""
-    requetes = 0
-    robots, regles_robots = _lire_robots(adresse, lire)
-    requetes += 1
+    # robots.txt : par le lecteur à part (client simple, cache disque), jamais par `lire` ni par le navigateur.
+    lecteur = lecteur_robots or LecteurRobots(
+        [urlsplit(adresse).hostname or ""], charger().hotes_autorises, agent=AGENT
+    )
+    robots, regles_robots, requetes = _lire_robots(adresse, lecteur)
     if robots.etat == "inaccessible" or not robots.permis:
         recommandation, raison, _ = recommander(robots, None, ProfilJson(), None)
         return Profil(adresse, robots, None, ProfilJson(), None, None, recommandation, raison, requetes=requetes)

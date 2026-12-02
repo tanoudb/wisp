@@ -213,7 +213,8 @@ def test_hote_permet_une_fiche_sur_un_autre_hote_sans_changer_les_hotes_du_broui
         )  # fmt: skip
     assert code == 0
     assert lire(sortie).hotes == ["127.0.0.1"]  # `--hote` ne touche pas au fichier
-    assert site.requetes == ["/robots.txt", "/annonces?page=1", "/robots.txt", "/annonces/REF-001"]
+    # les deux robots.txt (un par hôte) d'abord, par le lecteur à part ; puis les pages, par le moteur
+    assert site.requetes == ["/robots.txt", "/robots.txt", "/annonces?page=1", "/annonces/REF-001"]
 
 
 def test_hote_trop_large_est_refuse_par_proposer(site, tmp_path, capsys):

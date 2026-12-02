@@ -42,7 +42,9 @@ import httpx
 from parsel import Selector
 
 from . import perimetre
+from .reglages import charger
 from .robots import Robots
+from .robots_lecteur import LecteurRobots
 
 OLLAMA_URL = "http://localhost:11434/api/embed"
 MODELE_EMBEDDING = "bge-m3"
@@ -1051,21 +1053,32 @@ def _accord(a: Colonne, b: Colonne) -> float | None:
 # Récupération : périmètre et robots.txt respectés, jamais de site tiers sans autorisation explicite.
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 class Recuperateur:
-    def __init__(self, hotes: tuple[str, ...] = ("127.0.0.1", "localhost"), agent: str = AGENT) -> None:
+    def __init__(
+        self,
+        hotes: tuple[str, ...] = ("127.0.0.1", "localhost"),
+        agent: str = AGENT,
+        lecteur_robots: LecteurRobots | None = None,
+    ) -> None:
         self.hotes, self.agent = hotes, agent
         self._http = httpx.Client(timeout=30.0, follow_redirects=False, headers={"User-Agent": agent})
         self._robots: dict[str, Robots] = {}
+        self._lecteur = lecteur_robots or LecteurRobots(
+            hotes,
+            charger().hotes_autorises,
+            agent=agent,
+            verifier_tls=not all(h in perimetre.BOUCLAGE for h in hotes),
+        )
         self.pages_lues = 0
 
     def fermer(self) -> None:
         self._http.close()
 
     def _robots_de(self, url: str) -> Robots:
+        """robots.txt de l'origine : lu par le lecteur à part (le seul chemin), cache disque compris."""
         p = urlsplit(url)
         origine = f"{p.scheme}://{p.netloc}"
         if origine not in self._robots:
-            r = self._http.get(f"{origine}/robots.txt")
-            self._robots[origine] = Robots.depuis_reponse(r.status_code, r.text, self.agent)
+            self._robots[origine] = self._lecteur.lire(origine).robots(self.agent)
         return self._robots[origine]
 
     def lire(self, url: str) -> str:

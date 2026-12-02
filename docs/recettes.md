@@ -40,7 +40,7 @@ pages:
 | `variables` | Variables nommées, avec leur valeur par défaut, utilisables dans `garder_si` (voir plus bas). | aucune |
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
-| `robots` | `{agent: nom}` : le nom sous lequel `robots.txt` est lu. | `wisp` |
+| `robots` | `{agent: nom, cache_h: N, proxy: http://hote:port}` : `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
 | `bornes` | `{pages_max: N, par_type: {fiche: N}}` : plafonds de pages. | aucune |
 | `renouvellement` | Récolte partagée entre identités (`--identites`) : remplacer une identité bannie ou retirée (usée) par une neuve. `{max: N, prefixe: …, proxys: […], seuil_usure: S}` : voir « Renouveler les identités ». `--renouveler N` et `--seuil-usure S` l'emportent. | aucun renouvellement |
@@ -390,6 +390,32 @@ renouvellement:
   suivie hors périmètre), verrou réseau du navigateur, relais des identités. **Chaque hôte a son `robots.txt`**, lu et respecté
   avant sa première page.
 - `autorisation` reste obligatoire dès qu'un hôte n'est pas local, joker compris.
+
+### `robots.txt` lu à part
+
+`robots.txt` n'est jamais lu par le moteur de la récolte (client HTTP, navigateur, cran d'une identité) : un visiteur
+humain n'ouvre pas ce fichier, et Chrome le demanderait avec ses cookies et la sortie réseau de l'identité. Un lecteur
+unique le lit, **avant** qu'une identité ou un navigateur ne s'ouvre : récolte, sitemap annoncé (`sitemap: robots`, y
+compris avec `--ignorer-robots`), sous-domaine découvert en cours de route, `wisp profiler`, `wisp recette proposer`,
+`wisp recolte essayer`.
+
+- **Client** : HTTP simple, sans cookie, sans variable d'environnement de proxy. En-tête
+  `User-Agent` : par défaut celui que `httpx` envoie de lui-même (`python-httpx/<version>`, très répandu, rien de propre
+  à Wisp : aucun « wisp » dans un en-tête) ; réglable par `robots.user_agent` (ou `--user-agent-robots`, qui l'emporte).
+  `robots.agent` (`wisp` par défaut) est le nom sous lequel les règles sont lues : il ne part jamais sur le réseau.
+  Périmètre (`hotes`, `WISP_HOTES_AUTORISES`) vérifié ; jusqu'à 5 redirections, chacune contrôlée (une redirection vers
+  un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts : 4xx (sauf 429) = absent, tout est permis ; 5xx,
+  429 ou pas de réponse = rien n'est permis pour la passe.
+- **Sortie** : `robots.proxy` (ou `--proxy-robots`, qui l'emporte) ; un proxy SOCKS5 n'est pas accepté. Sans proxy,
+  la lecture sort directement, par la même adresse IP que la récolte : la passe l'écrit une fois dans son journal (« même
+  adresse IP que la récolte »). Un proxy qui est celui d'une identité (`proxy.json`, réserve du renouvellement) ou
+  `WISP_PROXY` est refusé (code 2).
+- **Cache** : sur disque, `outputs/robots/` (ignoré par git ; `WISP_CACHE_ROBOTS` pour un autre dossier), un fichier par
+  origine (schéma + hôte + port), valable `robots.cache_h` heures (24 par défaut), partagé par toutes les commandes et
+  tous les processus (verrou par origine : N identités = une seule lecture). Une erreur serveur, un 429 ou une panne
+  ne sont jamais gardés. Un fichier de cache illisible est ignoré avec une alerte. `--sans-cache` force une lecture.
+- **Compte rendu** : `resume.json` (`robots`, `robots_origines`) et `wisp recolte etat` (`--json` : `robots`) disent, par
+  origine, `lecture` (`réseau` ou `cache`), `lu_le`, `age_s` et `sortie` (`direct` ou `proxy robots`).
 
 **`--hote NOM`** (répétable, mêmes refus ; `recolte lancer`, `reprendre`, `essayer`, `recette proposer`) ajoute des hôtes pour
 la commande **sans toucher au fichier**. Il est gardé dans l'état de la récolte : `reprendre` garde le même périmètre et le

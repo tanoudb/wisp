@@ -28,3 +28,16 @@ def _jetons_des_relais(monkeypatch):
     monkeypatch.setattr(RelaisProxy, "demarrer", demarrer_et_noter)
     yield
     JETONS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _cache_robots_isole(monkeypatch, tmp_path_factory):
+    """Le cache de robots.txt (`outputs/robots/`) est partagé entre commandes : chaque test a le sien, vide, pour qu'un
+    test ne profite jamais de la lecture d'un autre."""
+    from wisp import robots_lecteur
+
+    dossier = tmp_path_factory.mktemp("cache-robots")
+    monkeypatch.setattr(robots_lecteur, "DOSSIER_CACHE", dossier)
+    monkeypatch.setenv(
+        "WISP_CACHE_ROBOTS", str(dossier)
+    )  # les processus lancés par un test (identités, CLI) l'héritent
