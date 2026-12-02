@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from outils_proxy import ecrire_proxy
-from site_factice import SiteFactice
+from site_factice import ANONYME, SiteFactice
 
 from wisp import cli, gestionnaire
 from wisp import identite as ident
@@ -116,7 +116,9 @@ def verifier_aucune_page_apres_bannissement(site) -> None:
 
 
 def visiteurs_servis(site) -> set[str]:
-    return {visiteur for visiteur, _chemin, statut in site.journal_visiteurs if statut == 200}
+    # Les visiteurs sont les identités. robots.txt est lu par le lecteur à part, sans cookie : « (anonyme) », jamais une
+    # identité (c'est voulu : le site ne peut pas lier cette lecture à une identité).
+    return {visiteur for visiteur, _chemin, statut in site.journal_visiteurs if statut == 200 and visiteur != ANONYME}
 
 
 @pytest.fixture
