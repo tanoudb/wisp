@@ -283,3 +283,63 @@ Rien n'est corrigé : ce qui suit dit ce que Wisp fait aujourd'hui quand ses fai
 
 <!-- fin:defaillante -->
 
+<!-- debut:reprise -->
+## C. Reprise après interruption brutale (`SIGKILL`, puis `recolte reprendre`)
+
+Rien n'est corrigé : ce qui suit dit ce que Wisp fait aujourd'hui. Le processus de récolte est tué par `SIGKILL` (lui seul : ni Chrome ni son pilote) en pleine passe, puis la passe est reprise par `recolte reprendre`.
+
+### Conditions
+
+- Commit mesuré : `ead149f595fc`
+- Date : 2026-12-02T14:08:15 ; machine : Darwin 27.2.0 arm64, Python 3.12.15 ; Chrome réel.
+- Faux site `paginee` / règles `standard` (une passe entière : 10 pages), moteur `auto` avec une identité, **gestes humains simulés gardés** (conditions d'un vrai lancement), dans un processus à part ; mort après K pages faites (K selon la graine).
+- Référence non interrompue : 12 requêtes au site pour une passe entière. Durée mesurée : 9 min ; lancements : 2.
+- Données brutes : `outputs/essais/memoire-reprise-20261202-140815/resultats.json` (dossier `outputs/`, non versionné).
+
+### Taux (Wilson 95 %)
+
+| Taux | Mesuré |
+|---|---|
+| Aucune donnée perdue, en trop ou différente après la reprise | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+| Reprise réussie (code 0, passe `terminee`) | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+| Reprise réussie du premier coup (sans nettoyer les processus laissés en vie) | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+| Aucun processus laissé en vie après la mort | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+| État et mémoire lisibles (contrôle d'intégrité SQLite `ok`, avant et après la reprise) | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+| `wisp memoire qualite` s'exécute (code 0) après la reprise | 5/5 = 100,0 % [56,6 % ; 100,0 %] |
+
+### Coût de la reprise (moyenne sur les graines, bootstrap par blocs)
+
+| Mesure | Moyenne | IC 95 % |
+|---|---|---|
+| Pages déjà faites avant la mort et redemandées à la reprise | 0,0 | [0,0 ; 0,0] |
+| Pages en cours ou à faire au moment de la mort (donc faites à la reprise) | 6,4 | [4,6 ; 8,2] |
+| Requêtes en trop par rapport à la passe non interrompue | 1,8 | [1,4 ; 2,0] |
+| Épisodes de mémoire perdus à la mort (requêtes vues par le site moins épisodes écrits) | -0,8 | [-5,4 ; 1,8] |
+| Passes de mémoire restées sans fin après la reprise | 0,8 | [0,4 ; 1,0] |
+
+### Détail par graine
+
+| Graine | Mort après K pages | Pages à la mort (par état) | Requêtes avant la mort | Processus laissés en vie | Reprise (codes) | Redemandées déjà faites | Reprises (en cours / à faire) | Requêtes en trop | Données (perdus / en trop / différents) | Épisodes perdus | Mémoire : intégrité avant → après | `memoire qualite` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | {'a_faire': 4, 'en_cours': 1, 'faite': 1} | 2 | aucun (0) | 0 | 0 | 9 | 1 | 0 / 0 / 0 | -10 | ok → ok | code 0 |
+| 2 | 2 | {'a_faire': 3, 'en_cours': 1, 'faite': 2} | 4 | aucun (0) | 0 | 0 | 8 | 2 | 0 / 0 / 0 | 2 | ok → ok | code 0 |
+| 3 | 3 | {'a_faire': 2, 'en_cours': 1, 'faite': 3} | 5 | aucun (0) | 0 | 0 | 7 | 2 | 0 / 0 / 0 | 2 | ok → ok | code 0 |
+| 4 | 5 | {'en_cours': 1, 'faite': 5} | 7 | aucun (0) | 0 | 0 | 5 | 2 | 0 / 0 / 0 | 1 | ok → ok | code 0 |
+| 5 | 7 | {'a_faire': 2, 'en_cours': 1, 'faite': 7} | 9 | aucun (0) | 0 | 0 | 3 | 2 | 0 / 0 / 0 | 1 | ok → ok | code 0 |
+
+### Constats (calculés sur les mesures ci-dessus)
+
+- Données : 5/5 reprises sans aucune donnée perdue, en trop ou différente (0 enregistrement(s) perdu(s) en tout).
+- Processus laissés en vie par la mort du processus de récolte : 0/5 graines ; reprise du premier coup : 5/5.
+- Pages déjà faites avant la mort et redemandées : 0 en tout ; pages en cours à la mort refaites : 32 requêtes de pages distinctes à faire ou refaire.
+- Requêtes en trop par rapport à une passe entière : moyenne 1,8 (le moteur `auto` repart du premier cran après une reprise : ses montées sont refaites).
+- Épisodes de mémoire perdus à la mort : moyenne -0,8 par mort ; mémoire et état lisibles dans 5/5 cas.
+
+### Limites
+
+- Un seul faux site, une seule structure : le point de mort (K pages faites) est celui d'un sondage toutes les 0,1 s de l'état, pas un instant tiré au hasard dans une requête.
+- `SIGKILL` ne tue que le processus de récolte : c'est ce que ferait un arrêt brutal de ce processus (mémoire, tueur de processus), pas une coupure de courant (les écritures SQLite non synchronisées du système ne sont pas éprouvées).
+- Chrome et son pilote laissés en vie par la mort sont dits tels quels ; le script les tue après la mesure.
+
+<!-- fin:reprise -->
+
