@@ -82,3 +82,10 @@ def ecrire_depuis_un_processus(chemin: str, nombre: int, passe: str) -> None:
         ecrivain.noter(episode(passe=passe, adresse_hachee=f"{rang:016x}"))
     bilan = ecrivain.fermer(delai_s=60)
     assert bilan.perdus == 0 and bilan.ecrits == nombre, bilan
+
+
+def recolter_en_processus(argv: list[str]) -> None:
+    """Une récolte par la ligne de commande, dans son processus (un test la tue net)."""
+    from wisp import cli
+
+    cli.main(argv)

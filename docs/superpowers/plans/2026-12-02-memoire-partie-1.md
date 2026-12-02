@@ -238,15 +238,15 @@ les métriques tiennent en code pur).
   seuils de la tâche 1) ; `qualite.ids_incomplets(con, filtres) -> set[str]`.
 - Consumes: `metriques.psi`, `metriques.wilson`, `base`.
 
-- [ ] **Step 1: Write the failing tests** — `test_passe_sans_fin_marquee_incomplete`, `test_trou_de_sequence_detecte`,
+- [x] **Step 1: Write the failing tests** — `test_passe_sans_fin_marquee_incomplete`, `test_trou_de_sequence_detecte`,
   `test_issue_nulle_detectee`, `test_rapport_compte_par_source_et_version`,
   `test_derive_detectee_quand_un_hote_change_de_comportement` (taux de `defi` 5 % puis 40 % → signalé),
   `test_recolte_tuee_net_donne_trajectoire_incomplete` (processus `spawn` tué par `SIGKILL` en pleine passe : base
   lisible, passe sans `fin`, épisodes de la page en cours marqués incomplets).
-- [ ] **Step 2: Run** `uv run pytest tests/test_memoire_qualite.py -q` → FAIL.
-- [ ] **Step 3: Implement** `qualite.py`.
-- [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** — `"Mémoire : rapport de qualité, trajectoires incomplètes et dérive"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_memoire_qualite.py -q` → FAIL.
+- [x] **Step 3: Implement** `qualite.py`.
+- [x] **Step 4: Run** → PASS.
+- [x] **Step 5: Commit** — `"Mémoire : rapport de qualité, trajectoires incomplètes et dérive"`.
 
 ### Task 6: Mission sensible
 
