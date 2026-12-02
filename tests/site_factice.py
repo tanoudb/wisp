@@ -21,6 +21,13 @@ refus connu de la sentinelle (`X-Wisp-Refus: bannissement`). `visiteurs_bannis` 
 rien demander : la liste reste vide) ; `pages_lues_par(v)` : les pages servies à `v` ; `journal_visiteurs` :
 (visiteur, chemin, statut) de chaque requête.
 
+Règles cachées (`/rc/…`, banc de la mémoire) : trois types de page dont le cran qui suffit est connu d'avance,
+`VERITE_CRANS`. `liste` (`/rc/liste?page=N`) se lit en HTTP ; `fiche` (`/rc/fiche/K`) est une coquille dont le contenu
+est écrit par JavaScript (il faut un navigateur) ; `zone` (`/rc/zone/K`) n'est servie qu'à un **visiteur connu** :
+le cookie `rcv=<session>` posé par le site lors d'une session PRÉCÉDENTE (`nouvelle_session()`), que seul le profil
+Chrome persistant d'une identité garde d'un lancement à l'autre ; sinon 403. `journal_rc` : (instant, chemin, statut,
+octets) de chaque requête `/rc/` ; `verite_regles_cachees()` : les enregistrements attendus.
+
 Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (port 8765) :
 `uv run python tests/site_factice.py` (Ctrl-C pour l'arrêter).
 """
@@ -44,6 +51,8 @@ ANONYME = (
     "(anonyme)"  # mode `bannir_apres` : une requête sans cookie hors des pages (robots.txt) n'est d'aucun visiteur
 )
 PAR_PAGE_API = 3  # citations par page de l'API JSON (`/api/citations?page=N`)
+# Le cran le moins coûteux qui suffit pour chaque type de page du banc à règles cachées (`/rc/`).
+VERITE_CRANS = {"liste": "rapide", "fiche": "navigateur", "zone": "navigateur-identite"}
 DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
     'action="/annonces?__cf_chl_f_tk=zz"></form></body></html>'
@@ -58,6 +67,17 @@ def annonce(rang: int) -> dict[str, Any]:
         "ville": VILLES[rang % len(VILLES)],
         "prix": 100_000 + 7_500 * rang,
         "surface_m2": 30 + 4 * rang,
+    }
+
+
+def zone(rang: int) -> dict[str, Any]:
+    """La zone réservée n° `rang` (banc à règles cachées)."""
+    return {
+        "reference": f"Z-{rang:03d}",
+        "titre": f"Zone réservée {rang}",
+        "ville": VILLES[(rang + 1) % len(VILLES)],
+        "prix": 200_000 + 11_000 * rang,
+        "surface_m2": 50 + 6 * rang,
     }
 
 
@@ -76,8 +96,15 @@ class SiteFactice:
         defi_apres: int | None = None,
         bannir_apres: int | None = None,
         port: int = 0,
+        rc_elements: int = 4,
+        rc_par_page: int = 2,
     ) -> None:
         self._port_voulu = port
+        # Banc à règles cachées : la session courante du site (un cookie `rcv` d'une session plus ancienne est celui
+        # d'un visiteur connu), le nombre de fiches (et de zones) et leur nombre par page de liste.
+        self.session = 0
+        self.rc_elements, self.rc_par_page = rc_elements, rc_par_page
+        self.journal_rc: list[tuple[float, str, int, int]] = []
         self.bannir_apres = bannir_apres
         self.visiteurs_bannis: set[str] = set()
         self.journal_visiteurs: list[tuple[str, str, int]] = []
@@ -151,6 +178,129 @@ pages:
           prix: {{css: ".prix", format: entier}}
           surface_m2: {{css: ".surface", format: entier}}
 """
+
+    # ── Banc à règles cachées (`/rc/`) ──────────────────────────────────
+    def nouvelle_session(self) -> None:
+        """Le site change de session : les visiteurs qui ont déjà un cookie `rcv` deviennent des visiteurs connus."""
+        with self._verrou:
+            self.session += 1
+
+    @property
+    def rc_pages(self) -> int:
+        return -(-self.rc_elements // self.rc_par_page)
+
+    def verite_regles_cachees(self) -> list[dict[str, Any]]:
+        fiches = [{"collection": "annonces", **annonce(i)} for i in range(1, self.rc_elements + 1)]
+        return fiches + [{"collection": "zones", **zone(i)} for i in range(1, self.rc_elements + 1)]
+
+    def recette_regles_cachees(self, nom: str = "regles-cachees", extra: str = "") -> str:
+        champs = """        cle: reference
+        champs:
+          reference: ".ref"
+          titre: ".titre"
+          ville: ".ville"
+          prix: {css: ".prix", format: entier}
+          surface_m2: {css: ".surface", format: entier}"""
+        return f"""recette: 1
+nom: {nom}
+hotes: [127.0.0.1]
+depart: [{{url: '{self.racine}/rc/liste?page=1', type: liste}}]
+rythme: libre
+{extra}
+pages:
+  liste:
+    url: '^/rc/liste\\?page=\\d+$'
+    requis: ".lien"
+    suivre:
+      - {{liens: "a.fiche", vers: fiche}}
+      - {{liens: "a.zone", vers: zone}}
+      - {{liens: "a.suivante", vers: liste}}
+  fiche:
+    url: '^/rc/fiche/\\d+$'
+    requis: ".annonce"
+    enregistrements:
+      - collection: annonces
+{champs}
+  zone:
+    url: '^/rc/zone/\\d+$'
+    requis: ".annonce"
+    enregistrements:
+      - collection: zones
+{champs}
+"""
+
+    def _rc_liste(self, numero: int) -> str | None:
+        if not 1 <= numero <= self.rc_pages:
+            return None
+        debut = (numero - 1) * self.rc_par_page + 1
+        fin = min(numero * self.rc_par_page, self.rc_elements)
+        liens = "".join(
+            f'<li class="lien"><a class="fiche" href="/rc/fiche/{i}">Fiche {i}</a></li>'
+            f'<li class="lien"><a class="zone" href="/rc/zone/{i}">Zone {i}</a></li>'
+            for i in range(debut, fin + 1)
+        )
+        suivante = (
+            f'<a class="suivante" href="/rc/liste?page={numero + 1}">Suivante</a>' if numero < self.rc_pages else ""
+        )
+        return f"<html><body><h1>Biens, page {numero}</h1><ul>{liens}</ul>{suivante}</body></html>"
+
+    def _rc_fiche(self, rang: int) -> str | None:
+        """Une coquille : la fiche est écrite par JavaScript (aucun `.annonce` dans le HTML servi)."""
+        if not 1 <= rang <= self.rc_elements:
+            return None
+        a = annonce(rang)
+        valeurs = [
+            ("h1", "titre", a["titre"]),
+            ("p", "ref", a["reference"]),
+            ("span", "ville", a["ville"]),
+            ("span", "prix", f"{_milliers(a['prix'])} €"),
+            ("span", "surface", f"{a['surface_m2']} m²"),
+        ]
+        script = "var a = document.createElement('article'); a.className = 'an' + 'nonce';" + "".join(
+            f"var e = document.createElement({json.dumps(t)}); e.className = {json.dumps(c)}; "
+            f"e.textContent = {json.dumps(v)}; a.appendChild(e);"
+            for t, c, v in valeurs
+        )
+        script += "document.getElementById('racine').appendChild(a);"
+        corps = f'<div id="racine"></div><script>{script}</script>'
+        return f"<html><head><title>Fiche</title></head><body>{corps}</body></html>"
+
+    @staticmethod
+    def _rc_zone(rang: int) -> str:
+        z = zone(rang)
+        return (
+            '<html><body><article class="annonce">'
+            f'<h1 class="titre">{z["titre"]}</h1><p class="ref">{z["reference"]}</p>'
+            f'<span class="ville">{z["ville"]}</span>'
+            f'<span class="prix">{_milliers(z["prix"])} €</span><span class="surface">{z["surface_m2"]} m²</span>'
+            "</article></body></html>"
+        )
+
+    def _repondre_rc(self, chemin: str, requete: str, entetes_requete: Any) -> tuple[int, str, str, dict[str, str]]:
+        cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
+        trouve = re.search(r"(?:^|;\s*)rcv=(\d+)(?:;|$)", cookie)
+        with self._verrou:
+            session = self.session
+        entetes: dict[str, str] = {}
+        if trouve is None:
+            entetes["Set-Cookie"] = f"rcv={session}; Path=/; Max-Age=86400"  # durable : le profil Chrome le garde
+        connu = trouve is not None and int(trouve.group(1)) < session
+        introuvable = (404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>", entetes)
+        html = "text/html; charset=utf-8"
+        if chemin == "/rc/liste":
+            page = self._rc_liste(int((parse_qs(requete).get("page") or ["0"])[0] or 0))
+            return introuvable if page is None else (200, html, page, entetes)
+        if (fiche := re.fullmatch(r"/rc/fiche/(\d+)", chemin)) is not None:
+            page = self._rc_fiche(int(fiche.group(1)))
+            return introuvable if page is None else (200, html, page, entetes)
+        if (trouvee := re.fullmatch(r"/rc/zone/(\d+)", chemin)) is not None:
+            rang = int(trouvee.group(1))
+            if not 1 <= rang <= self.rc_elements:
+                return introuvable
+            if not connu:
+                return 403, html, "<html><body><h1>Réservé aux visiteurs connus</h1></body></html>", entetes
+            return 200, html, self._rc_zone(rang), entetes
+        return introuvable
 
     # ── Pages ───────────────────────────────────────────────────────────
     def page_liste(self, numero: int) -> str | None:
@@ -502,6 +652,11 @@ pages:
             return trouve_sitemap
         if morceaux.path == "/sitemap.xml":
             return 200, "application/xml", self.sitemap()
+        if morceaux.path.startswith("/rc/"):
+            statut, genre, corps, entetes_rc = self._repondre_rc(morceaux.path, morceaux.query, entetes_requete)
+            with self._verrou:
+                self.journal_rc.append((time.monotonic(), chemin_complet, statut, len(corps.encode("utf-8"))))
+            return statut, genre, corps, entetes_rc
         if morceaux.path.startswith("/api/"):
             return self._api(morceaux.path, morceaux.query)
         if morceaux.path.startswith("/spa/"):
