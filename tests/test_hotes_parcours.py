@@ -8,8 +8,10 @@ import random
 from pathlib import Path
 
 import pytest
+from faux_robots import lecteur_factice
 
 from wisp import cli
+from wisp import parcours as module_parcours
 from wisp.etat import Etat
 from wisp.parcours import Options, Parcours, Reponse
 from wisp.recettes import lire_texte
@@ -63,6 +65,8 @@ class MoteurMultiHotes:
         self.redirections = redirections or {}
         self.demandees: list[str] = []
         self.sitemaps: dict[str, bytes] = {}
+        self.robots_lus: list[str] = []  # lus par le lecteur à part (jamais par ce moteur)
+        self.journal: list[str] = []  # l'ordre de tout : « ROBOTS url » (lecteur à part) et les adresses du moteur
 
     def ouvrir(self) -> None:
         pass
@@ -77,11 +81,9 @@ class MoteurMultiHotes:
         return {"nom": self.nom}
 
     def lire(self, adresse: str) -> Reponse:
+        assert not adresse.endswith("/robots.txt"), "robots.txt ne se lit jamais par le moteur de la récolte"
         self.demandees.append(adresse)
-        hote = adresse.split("/")[2]
-        if adresse.endswith("/robots.txt"):
-            texte = self.robots.get(hote)
-            return Reponse(404 if texte is None else 200, adresse, texte or "", 1.0)
+        self.journal.append(adresse)
         if adresse in self.redirections:
             return Reponse(301, adresse, "", 1.0, location=self.redirections[adresse])
         if adresse.endswith("/sitemap.xml"):
@@ -93,6 +95,18 @@ class MoteurMultiHotes:
 
     def lire_borne(self, adresse: str, octets: int) -> Reponse:
         return self.lire(adresse)
+
+
+def lecteur_du(moteur: MoteurMultiHotes, hotes: list[str], dossier: Path):
+    """Le lecteur de robots.txt (faux réseau) qui sert les `robots` du faux moteur, en notant l'ordre des lectures."""
+
+    class Journal(list):
+        def append(self, url):
+            super().append(url)
+            moteur.robots_lus.append(url)
+            moteur.journal.append(f"ROBOTS {url}")
+
+    return lecteur_factice(hotes, moteur.robots, dossier, Journal())
 
 
 def parcourir(tmp_path: Path, texte: str, moteur: MoteurMultiHotes, options: Options | None = None):
@@ -107,6 +121,7 @@ def parcourir(tmp_path: Path, texte: str, moteur: MoteurMultiHotes, options: Opt
         ecran=ecran.append,
         dormir=lambda _s: None,
         alea=random.Random(1),
+        lecteur_robots=lecteur_du(moteur, lire_texte(texte).hotes, tmp_path),
     )
     return parcours.lancer(), ecran
 
@@ -154,15 +169,18 @@ def test_chaque_sous_domaine_a_son_robots_txt_lu_avant_sa_premiere_page(tmp_path
         "http://www.exemple.fr",
         "http://livres.exemple.fr",
     ]
-    robots = [a for a in moteur.demandees if a.endswith("/robots.txt")]
-    assert robots == [
+    assert moteur.robots_lus == [
         "http://exemple.fr/robots.txt",
         "http://www.exemple.fr/robots.txt",
         "http://livres.exemple.fr/robots.txt",
-    ]  # un fois chacun, jamais celui de autre.fr ni de malexemple.fr
+    ]  # une fois chacun, jamais celui de autre.fr ni de malexemple.fr ; le moteur n'en a demandé aucun
     for hote in ("exemple.fr", "www.exemple.fr", "livres.exemple.fr"):
-        premiere_page = next(i for i, a in enumerate(moteur.demandees) if a.split("/")[2] == hote)
-        assert moteur.demandees[premiere_page].endswith("/robots.txt")  # lu AVANT la première page de l'hôte
+        premiere_page = next(
+            i for i, a in enumerate(moteur.journal) if not a.startswith("ROBOTS ") and a.split("/")[2] == hote
+        )
+        assert (
+            f"ROBOTS http://{hote}/robots.txt" in moteur.journal[:premiere_page]
+        )  # lu AVANT la première page de l'hôte
 
 
 def test_le_robots_txt_d_un_sous_domaine_est_respecte(tmp_path):
@@ -266,6 +284,11 @@ def commande(tmp_path, monkeypatch):
         return moteur
 
     monkeypatch.setattr(cli, "construire_moteur", faux_moteur)
+    monkeypatch.setattr(  # le lecteur de robots.txt de la commande : faux réseau, mêmes règles que `MoteurMultiHotes()`
+        module_parcours,
+        "lecteur_de_recette",
+        lambda recette, **_: lecteur_factice(recette.hotes, MoteurMultiHotes().robots, tmp_path),
+    )
     chemin = tmp_path / "recette.yaml"
     chemin.write_text(texte_recette("[exemple.fr]"), encoding="utf-8")
 
