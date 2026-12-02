@@ -172,13 +172,6 @@ def test_avec_une_porte_d_entree_declaree_un_defi_au_cran_navigateur_n_est_pas_e
     assert moteur.bilan_escalade()["niveau_atteint"] == "navigateur"
 
 
-def test_robots_txt_vide_ne_fait_pas_monter():
-    rapide, nav = Cran("rapide", [(200, "", {"content-type": "text/plain"})]), Cran("navigateur", [(200, BONNE)])
-    moteur = auto(rapide, nav)
-    [reponse] = lire(moteur, "http://exemple.test/robots.txt")
-    assert reponse.html == "" and not nav.ouvert
-
-
 def test_les_methodes_facultatives_vont_au_cran_actif():
     rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
     nav.identite = SimpleNamespace(nom="a")

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
 from site_factice import SiteFactice
 
@@ -12,6 +13,7 @@ from wisp import cli
 from wisp.parcours import Reponse
 from wisp.profil import Profil, profiler, sitemaps_annonces, texte
 from wisp.rapide import MoteurRapide
+from wisp.robots_lecteur import LecteurRobots
 
 
 @pytest.fixture
@@ -20,11 +22,26 @@ def site():
         yield s
 
 
+def lire_sans_robots(moteur: MoteurRapide):
+    """La lecture du moteur du profil : jamais pour robots.txt, que le lecteur à part est seul à lire."""
+
+    def lire(adresse: str, *reste):
+        assert not adresse.endswith("/robots.txt"), "robots.txt ne se lit pas par le moteur du profil"
+        return moteur.lire(adresse, *reste)
+
+    return lire
+
+
+def lecteur_neuf() -> LecteurRobots:
+    """Un lecteur sans cache : chaque profil relit le robots.txt du faux site (il change d'un appel à l'autre)."""
+    return LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True)
+
+
 def profil_de(site: SiteFactice, chemin: str, **options) -> Profil:
     moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
     moteur.ouvrir()
     try:
-        return profiler(f"{site.racine}{chemin}", moteur.lire, **options)
+        return profiler(f"{site.racine}{chemin}", lire_sans_robots(moteur), lecteur_robots=lecteur_neuf(), **options)
     finally:
         moteur.fermer()
 
@@ -109,22 +126,28 @@ def test_robots_qui_cite_l_agent_wisp_l_emporte_sur_l_etoile():
     assert profil.recommandation == "arret" and profil.robots.groupe == "wisp"
 
 
-def test_robots_inaccessible_recommande_l_arret():
-    def lire(adresse: str) -> Reponse:
-        if adresse.endswith("/robots.txt"):
-            return Reponse(503, adresse, "", 1.0)
-        raise AssertionError("la page ne doit pas être demandée")
+def lecteur_de(repondre, tmp_path) -> LecteurRobots:
+    return LecteurRobots(["exemple.test"], dossier=tmp_path / "c", transport=httpx.MockTransport(repondre))
 
-    profil = profiler("https://exemple.test/page", lire)
+
+def test_robots_inaccessible_recommande_l_arret(tmp_path):
+    def lire(adresse: str) -> Reponse:
+        raise AssertionError("ni robots.txt ni la page ne se demandent au moteur du profil")
+
+    lecteur = lecteur_de(lambda requete: httpx.Response(503), tmp_path)
+    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur)
     assert profil.recommandation == "arret" and profil.robots.etat == "inaccessible"
 
 
-def test_robots_sans_reponse_recommande_l_arret():
-    def lire(adresse: str) -> Reponse:
-        raise ConnectionError("réseau coupé")
+def test_robots_sans_reponse_recommande_l_arret(tmp_path):
+    def coupe(requete):
+        raise httpx.ConnectError("réseau coupé")
 
-    profil = profiler("https://exemple.test/page", lire)
-    assert profil.recommandation == "arret" and "ConnectionError" in profil.robots.erreur
+    def lire(adresse: str) -> Reponse:
+        raise AssertionError("la page ne doit pas être demandée")
+
+    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur_de(coupe, tmp_path))
+    assert profil.recommandation == "arret" and "ConnectError" in profil.robots.erreur
 
 
 def test_redirection_est_signalee_et_non_suivie(site):
@@ -161,7 +184,12 @@ def profil_borne(site: SiteFactice, chemin: str) -> Profil:
     moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
     moteur.ouvrir()
     try:
-        return profiler(f"{site.racine}{chemin}", moteur.lire, lire_borne=moteur.lire_borne)
+        return profiler(
+            f"{site.racine}{chemin}",
+            lire_sans_robots(moteur),
+            lire_borne=moteur.lire_borne,
+            lecteur_robots=lecteur_neuf(),
+        )
     finally:
         moteur.fermer()
 

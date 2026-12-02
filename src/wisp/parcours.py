@@ -20,7 +20,7 @@ import random
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +36,7 @@ from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
 from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
+from .proxy_identite import ProxyInvalide
 from .recettes import (
     SITEMAP_ROBOTS,
     Depart,
@@ -47,7 +48,9 @@ from .recettes import (
     extraire,
 )
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
+from .reglages import charger
 from .robots import Robots
+from .robots_lecteur import NOTE_MEME_IP, SORTIE_DIRECTE, LecteurRobots, controler_proxy, refuser_proxy_d_identite
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
 from .sitemap import ADRESSES_TOTAL_MAX, OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
@@ -275,7 +278,11 @@ class Options:
     sans: tuple[str, ...] = ()
     tout_refaire: bool = False
     ignorer_robots: bool = False
-    sans_cache: bool = False  # `--sans-cache` : aucune requête conditionnelle (ETag, Last-Modified)
+    sans_cache: bool = False  # `--sans-cache` : aucune requête conditionnelle (ETag, Last-Modified), robots.txt relu
+    proxy_robots: str | None = (
+        None  # `--proxy-robots` : sortie de la lecture de robots.txt (sinon la recette, sinon direct)
+    )
+    user_agent_robots: str | None = None  # `--user-agent-robots` : en-tête User-Agent de la lecture de robots.txt
     # Lecture humaine (`lecture.py`) : durées de page dispersées et retours à la liste pris sur le budget de pages.
     # Éteinte par défaut : seul le scénario `visite` l'allume ; la récolte générale ne change pas.
     lecture: LectureHumaine | None = None
@@ -323,6 +330,18 @@ def _hote(adresse: str) -> str:
 def _origine(adresse: str) -> str:
     morceaux = urlsplit(adresse)
     return f"{morceaux.scheme.lower()}://{morceaux.netloc.lower()}"
+
+
+def proxy_masque_de(nom_identite: str) -> str | None:
+    """Le proxy (masqué) d'une identité persistante, ou None. Une lecture impossible n'est pas notre refus à nous : le
+    moteur de l'identité la refusera avec son vrai motif."""
+    from .identite import lire_proxy
+
+    try:
+        proxy = lire_proxy(nom_identite)
+    except (ProxyInvalide, OSError, ValueError):
+        return None
+    return None if proxy is None else proxy.masque()
 
 
 def _adresse_du_depart(depart: Depart) -> str:
@@ -398,8 +417,10 @@ class Parcours:
         horodatage: Callable[[], str] = _maintenant,
         options_reprise: str = "",
         murale: Callable[[], float] = time.time,
+        lecteur_robots: LecteurRobots | None = None,
     ) -> None:
-        """`options_reprise` : les options (`--sortie …`) à rappeler dans la commande `reprendre` conseillée."""
+        """`options_reprise` : les options (`--sortie …`) à rappeler dans la commande `reprendre` conseillée.
+        `lecteur_robots` : le lecteur de robots.txt (par défaut celui de la recette : voir `_lecteur_robots`)."""
         self.recette = recette
         self.texte_recette = texte_recette
         self.chemin_recette = chemin_recette
@@ -416,6 +437,8 @@ class Parcours:
         self._robots: dict[str, Robots] = {}
         self._robots_resume: dict[str, dict[str, Any]] = {}
         self._robots_texte: dict[str, str] = {}  # le texte lu de chaque robots.txt (lignes `Sitemap:`)
+        self._lecteur = lecteur_robots
+        self._meme_ip_notee = False  # « même adresse IP que la récolte » : noté une fois par passe
         self._alerte_sitemap: Alerte | None = None  # un refus reçu en lisant un fichier de sitemap
         self._requetes_sitemap = 0  # fichiers de sitemap demandés (rythme et débit comme des pages)
         self._courante: Page | None = None
@@ -455,8 +478,8 @@ class Parcours:
         etat = Etat(self.dossier / "etat.sqlite3")
         try:
             derniere = self._refus_lancer(etat)
+            self._verifier_le_depart()  # robots.txt est lu par le lecteur à part, avant que le moteur ne s'ouvre
             self.moteur.ouvrir()
-            self._verifier_le_depart()
             if self.options.tout_refaire and derniere:
                 if derniere["statut"] in PASSES_NON_FINIES:
                     etat.terminer_passe(derniere["numero"], "abandonnee", derniere["arret"], self._horodatage())
@@ -502,6 +525,8 @@ class Parcours:
                 sans=tuple(gardees.get("sans", ())),
                 ignorer_robots=bool(gardees.get("ignorer_robots", False)),
                 sans_cache=bool(gardees.get("sans_cache", False)),
+                proxy_robots=gardees.get("proxy_robots"),
+                user_agent_robots=gardees.get("user_agent_robots"),
                 tout_refaire=bool(gardees.get("tout_refaire", False)),  # une passe « tout refaire » reste complète
                 # la façon de lire et la porte à chaque lancement sont celles de CE lancement (non gardées dans l'état)
                 lecture=self.options.lecture,
@@ -514,8 +539,8 @@ class Parcours:
             if list(self.options.hotes_en_plus) != list(gardees.get("hotes_en_plus", ())):
                 etat.noter_options(passe["numero"], {**gardees, "hotes_en_plus": list(self.options.hotes_en_plus)})
             self._controles(reprise=True)
-            self.moteur.ouvrir()
             self._verifier_le_depart(reprise=True)
+            self.moteur.ouvrir()
             remises = etat.reprendre_passe(passe["numero"])
             if recette_modifiee and passe["empreinte"] != self.empreinte:
                 etat.changer_recette(passe["numero"], self.empreinte, self.texte_recette)
@@ -570,6 +595,7 @@ class Parcours:
 
         self._controles()
         self._refuser_sitemap_partage()
+        self._refuser_proxy_robots_du_partage([proxy_masque_de(identite)], None)
         self._identite_partage = identite
         self.options.pages_max = pages_max
         self._debut_visite = self._horodatage()
@@ -616,9 +642,9 @@ class Parcours:
             if self._reservee is None:
                 statut = "limitee" if self._borne_partagee_atteinte() else self._file_vide()
                 return self._finir_visite_partagee(etat, passe, statut, None)
+            self._verifier_le_depart(reprise=reprise)  # robots.txt (cache du disque) avant que le navigateur ne s'ouvre
             ouvert = True
             self.moteur.ouvrir()
-            self._verifier_le_depart(reprise=reprise)
             self._annoncer(etat, passe, reprise)
             statut, arret = self._boucle_gardee()
             return self._finir_visite_partagee(etat, passe, statut, arret)
@@ -642,6 +668,8 @@ class Parcours:
         robots.txt et passe la porte d'entrée elle-même."""
         self._controles()
         self._refuser_sitemap_partage()
+        self._refuser_proxy_robots_du_partage(identites.values(), politique)
+        self._verifier_le_depart()  # robots.txt lu UNE fois ici (cache disque) : les visites le reprennent
         verrou = Verrou(self.dossier / "verrou")
         verrou.prendre()
         etat = Etat(self.dossier / "etat.sqlite3")
@@ -670,6 +698,7 @@ class Parcours:
             if politique is not None:
                 etat.noter_politique(passe, politique)  # budget et seuil du renouvellement : la reprise les retrouve
             self._evenement(etat, passe, "debut", {"moteur": "navigateur", "identites": list(identites)})
+            self._noter_robots_du_lancement(etat, passe)
         except BaseException:
             verrou.liberer()
             raise
@@ -686,6 +715,8 @@ class Parcours:
         identités sont notées. Rend le verrou, PRIS."""
         from .gestionnaire import travailleur_vivant  # le gestionnaire importe ce module
 
+        self._refuser_proxy_robots_du_partage(identites.values(), politique)
+        self._verifier_le_depart(reprise=True)  # robots.txt lu une fois ici (cache) : les visites le reprennent
         verrou = Verrou(self.dossier / "verrou")
         verrou.prendre()
         etat = Etat(self.dossier / "etat.sqlite3")
@@ -719,6 +750,7 @@ class Parcours:
                 etat.noter_politique(passe["numero"], politique)
             detail = {"pages_remises_en_file": remises, "identites": list(identites)}
             self._evenement(etat, passe["numero"], "reprise", detail)
+            self._noter_robots_du_lancement(etat, passe["numero"])
         except BaseException:
             verrou.liberer()
             raise
@@ -911,6 +943,7 @@ class Parcours:
             rythme_de(recette)
         except ValueError as erreur:
             raise RefusParcours(str(erreur)) from erreur
+        self.refuser_proxy_robots()
         if any(d.sitemap is not None for d in recette.depart):
             nom = str(self.moteur.description().get("nom", ""))
             if nom == "auto" or nom.startswith("navigateur"):
@@ -918,6 +951,29 @@ class Parcours:
                     f"un départ par sitemap se lit avec le moteur http (le moteur « {nom} » ne rend pas le fichier tel "
                     "quel) : `--moteur http`"
                 )
+
+    def refuser_proxy_robots(self, proxys_identites: Iterable[str | None] = ()) -> None:
+        """Le proxy « robots » n'est jamais un proxy déjà donné à une identité (ni `WISP_PROXY`, que le navigateur
+        utilise) : refus avant toute requête. `proxys_identites` : leurs adresses, masquées ou non."""
+        try:
+            controler_proxy(self._proxy_robots())  # l'option de la ligne de commande n'est pas passée par la recette
+            refuser_proxy_d_identite(self._proxy_robots(), [*proxys_identites, os.environ.get("WISP_PROXY")])
+        except (ProxyInvalide, ValueError) as erreur:
+            raise RefusParcours(str(erreur)) from None
+
+    def _refuser_proxy_robots_du_partage(
+        self, identites: Iterable[str | None], politique: Mapping[str, Any] | None
+    ) -> None:
+        """Récolte partagée : les proxys des identités et ceux de la réserve des identités neuves."""
+        from .identite import lire_reserve_proxy
+
+        reserve: list[str | None] = []
+        for fichier in (politique or {}).get("proxys") or ():
+            try:
+                reserve.append(lire_reserve_proxy(fichier)[1].masque())
+            except ProxyInvalide:
+                pass  # un fichier de réserve inutilisable est refusé ailleurs (gestionnaire), avec son vrai motif
+        self.refuser_proxy_robots([*identites, *reserve])
 
     def _refuser_sitemap_partage(self) -> None:
         if any(d.sitemap is not None for d in self.recette.depart):
@@ -934,6 +990,8 @@ class Parcours:
             "sans": list(o.sans),
             "ignorer_robots": o.ignorer_robots,
             "sans_cache": o.sans_cache,
+            "proxy_robots": o.proxy_robots,
+            "user_agent_robots": o.user_agent_robots,
             "tout_refaire": o.tout_refaire,
             "defis": self.reglage_defis.en_dict(),
             "hotes_en_plus": list(o.hotes_en_plus),
@@ -956,23 +1014,59 @@ class Parcours:
         return self._etat.compteurs(self._passe)["lues"] >= borne
 
     # ── robots.txt ──────────────────────────────────────────────────────
+    def _proxy_robots(self) -> str | None:
+        return self.options.proxy_robots or self.recette.robots.proxy
+
+    def _lecteur_robots(self) -> LecteurRobots:
+        """LE lecteur de robots.txt de la passe : jamais le moteur de la récolte (navigateur, identité, relais).
+        Dans une récolte partagée, la lecture forcée de `--sans-cache` est faite une fois au lancement : les visites
+        des identités prennent le cache qu'elle vient d'écrire."""
+        if self._lecteur is None:
+            self._lecteur = lecteur_de_recette(
+                self.recette,
+                proxy=self._proxy_robots(),
+                user_agent=self.options.user_agent_robots,
+                sans_cache=self.options.sans_cache and self._identite_partage is None,
+                alerte=lambda message: self._ecran(f"ATTENTION : {message}"),
+            )
+        return self._lecteur
+
     def _robots_de(self, adresse: str) -> Robots:
-        """robots.txt de l'origine de l'adresse, lu une fois par passe. Inaccessible = rien de permis."""
+        """robots.txt de l'origine de l'adresse, lu une fois par passe (par le lecteur à part, cache disque compris).
+        Inaccessible = rien de permis."""
         origine = _origine(adresse)
         if origine not in self._robots:
-            url = f"{origine}/robots.txt"
-            agent = self.recette.robots.agent
-            try:
-                reponse = self.moteur.lire(url)
-                robots = Robots.depuis_reponse(reponse.statut or 0, reponse.html, agent)
-                self._robots_texte[origine] = reponse.html if robots.etat == "lu" else ""
-            except DestinationRefusee:
-                raise
-            except Exception:  # noqa: BLE001 — pas de réponse : rien n'est permis pour cette passe
-                robots = Robots.inaccessible(agent)
+            lecture = self._lecteur_robots().lire(origine)  # `DestinationRefusee` : une origine hors périmètre
+            robots = lecture.robots(self.recette.robots.agent)
+            self._robots_texte[origine] = lecture.texte_permis() if robots.etat == "lu" else ""
             self._robots[origine] = robots
-            self._robots_resume[origine] = robots.resume(url)
+            self._robots_resume[origine] = {**robots.resume(f"{origine}/robots.txt"), **lecture.resume()}
+            self._noter_sortie_robots()
         return self._robots[origine]
+
+    def _noter_robots_du_lancement(self, etat: Etat, passe: int) -> None:
+        """Récolte partagée : le lancement a lu robots.txt (une seule fois pour toutes les identités) ; l'état de la
+        passe garde cette lecture. Les visites des identités ne la remplacent pas par leur lecture du cache."""
+        if self._robots_resume:
+            etat.enregistrer_robots(passe, {**(etat.passe(passe)["robots"] or {}), **self._robots_resume})
+            self._etat, self._passe = etat, passe
+            self._noter_sortie_robots()
+
+    def _noter_sortie_robots(self) -> None:
+        """Une lecture réseau par accès direct sort par l'adresse IP de la récolte : écrit une fois dans le journal de
+        la passe (dès qu'elle est ouverte)."""
+        etat = getattr(self, "_etat", None)
+        if self._meme_ip_notee or etat is None or getattr(self, "_passe", None) is None:
+            return
+        directes = [
+            r
+            for r in self._robots_resume.values()
+            if r.get("lecture") == "réseau" and r.get("sortie") == SORTIE_DIRECTE
+        ]
+        if directes:
+            self._meme_ip_notee = True
+            self._evenement(etat, self._passe, "robots_sortie", {"sortie": SORTIE_DIRECTE, "note": NOTE_MEME_IP})
+            self._ecran(f"robots.txt lu par le lecteur à part, sortie directe : {NOTE_MEME_IP}.")
 
     def _verifier_le_depart(self, reprise: bool = False) -> None:
         """Refuse avant toute page si robots.txt est inaccessible, ou (nouvelle passe) interdit le départ."""
@@ -1085,13 +1179,11 @@ class Parcours:
         if not self.options.ignorer_robots:
             self._robots_de(origine)
             return self._robots_texte.get(origine, "")
-        try:
-            reponse = self._lire_une(f"{origine}/robots.txt")
-        except DestinationRefusee:
-            raise
-        except Exception:  # noqa: BLE001 — pas de robots.txt lisible : aucun sitemap annoncé
-            return ""
-        return reponse.html if reponse.statut is not None and 200 <= reponse.statut < 300 else ""
+        lecture = self._lecteur_robots().lire(origine)  # le lecteur à part, jamais le moteur : aucune règle appliquée
+        resume = self._robots_resume.setdefault(origine, {"respecte": False, "ignore_par": "--ignorer-robots"})
+        resume.update(lecture.resume())
+        self._noter_sortie_robots()
+        return lecture.texte_permis()
 
     def _lire_fichier_sitemap(self, adresse: str) -> Lecture:
         """Un fichier de sitemap, par le chemin d'une page : hôte de la recette, `robots.txt`, rythme et débit,
@@ -1245,8 +1337,19 @@ class Parcours:
                     "lu": f"lu, groupe {resume['groupe'] or 'aucun'} (le reste est permis)",
                     "inaccessible": "inaccessible (rien n'est permis)",
                 }[resume["etat"]]
-                self._ecran(f"robots.txt : {resume['adresse']} → {resume['statut']}, {regles}")
-        etat.enregistrer_robots(passe, self._robots_resume)
+                lu = (
+                    f"lu le {resume['lu_le']}"
+                    if resume["lecture"] == "réseau"
+                    else f"cache de {resume['age_s'] // 60} min"
+                )
+                self._ecran(
+                    f"robots.txt : {resume['adresse']} → {resume['statut']}, {regles} ({lu}, {resume['sortie']})"
+                )
+        self._noter_sortie_robots()
+        if self._identite_partage is None:
+            etat.enregistrer_robots(passe, self._robots_resume)
+        else:  # récolte partagée : la lecture du lancement (réseau) reste ; la visite n'ajoute que ce qui manque
+            etat.enregistrer_robots(passe, {**self._robots_resume, **(etat.passe(passe)["robots"] or {})})
         self._ecran(f"{'Reprise de la passe' if reprise else 'Passe'} {passe} · état : {etat.chemin}")
 
     def _boucle(self) -> tuple[str, dict[str, Any] | None]:
@@ -2543,6 +2646,31 @@ def type_de_page(recette: Recette, adresse: str) -> str:
     )
 
 
+def lecteur_de_recette(
+    recette: Recette,
+    *,
+    proxy: str | None = None,
+    user_agent: str | None = None,
+    sans_cache: bool = False,
+    alerte: Callable[[str], None] | None = None,
+) -> LecteurRobots:
+    """Le lecteur de robots.txt d'une recette : ses hôtes, son en-tête `User-Agent` (`user_agent`, sinon
+    `robots.user_agent`, sinon celui de httpx), son cache (`robots.cache_h`) et sa sortie (`proxy`, sinon
+    `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours."""
+    r = recette.robots
+    return LecteurRobots(
+        recette.hotes,
+        charger().hotes_autorises,
+        agent=r.agent,
+        user_agent=user_agent or r.user_agent,
+        proxy=proxy or r.proxy,
+        cache_h=r.cache_h,
+        sans_cache=sans_cache,
+        verifier_tls=not all(_est_local(h) for h in recette.hotes),
+        alerte=alerte,
+    )
+
+
 def essayer(
     recette: Recette,
     moteur: Moteur | None,
@@ -2552,6 +2680,7 @@ def essayer(
     tranche: Mapping[str, str] | None = None,
     ignorer_robots: bool = False,
     html: str | None = None,
+    lecteur_robots: LecteurRobots | None = None,
 ) -> Essai:
     """Lit UNE page (par le moteur, ou le `html` donné) et rend ce que la recette y trouve. N'écrit rien."""
     type_page = type_page or type_de_page(recette, adresse)
@@ -2560,21 +2689,15 @@ def essayer(
     if html is not None:
         return Essai(adresse, type_page, None, adresse, extraire(recette, html, adresse, type_page, tranche))
     assert moteur is not None
+    if not ignorer_robots:  # lu par le lecteur à part, avant que le moteur ne s'ouvre
+        lecteur = lecteur_robots or lecteur_de_recette(recette)
+        robots = lecteur.lire(adresse).robots(recette.robots.agent)
+        if robots.etat == "inaccessible" or not robots.permis(_chemin_et_requete(adresse)):
+            raise RefusParcours(
+                f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
+            )
     moteur.ouvrir()
     try:
-        if not ignorer_robots:
-            url = f"{_origine(adresse)}/robots.txt"
-            try:
-                reponse = moteur.lire(url)
-                robots = Robots.depuis_reponse(reponse.statut or 0, reponse.html, recette.robots.agent)
-            except DestinationRefusee:
-                raise
-            except Exception:  # noqa: BLE001
-                robots = Robots.inaccessible(recette.robots.agent)
-            if robots.etat == "inaccessible" or not robots.permis(_chemin_et_requete(adresse)):
-                raise RefusParcours(
-                    f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
-                )
         reponse = moteur.lire(adresse)
     finally:
         moteur.fermer()

@@ -300,3 +300,29 @@ type: note
 **Chiffres.** Suite : 1428 passés (dont vrai navigateur), ruff propre.
 
 **Reste / non vérifié.** Redirection, sitemap et verrou du navigateur non exercés sur un vrai site (toscrape.com n'en a pas) : tests sans réseau seulement. Le verrou réseau passe `*.domaine` tel quel à Chrome (règle de contournement) : vérifié dans la liste générée, pas contre un vrai Chrome avec `WISP_HOTES_AUTORISES` durci. Les récoltes partagées entre identités (`--identites` avec `--hote`) : code branché, non essayé de bout en bout.
+
+## 2026-12-02 — robots.txt lu à part, sans trahir l'identité (branche `robots-discret`, Claudette)
+
+**Fait.** Le client a remarqué que lire `robots.txt` avec Chrome (cookies et sortie réseau de l'identité) dit « robot » et peut lier la lecture à l'identité. Les règles de `robots.txt` ne changent pas ; seule la façon de lire le fichier change.
+1. `src/wisp/robots_lecteur.py` : **le seul chemin** de lecture d'un `robots.txt`. Client `httpx` simple (sans cookie, `trust_env=False`, seul en-tête propre : `User-Agent` = `robots.agent`), périmètre (`hotes.correspond` + `perimetre.verifier_url`), 5 redirections au plus chacune contrôlée (vers un autre hôte : rien n'est permis), 500 Kio. Sortie : proxy « robots » (`robots: {proxy}` ou `--proxy-robots`, HTTP seulement, refusé s'il est celui d'une identité, de la réserve du renouvellement ou de `WISP_PROXY`), sinon direct, noté une fois dans le journal de la passe (événement `robots_sortie`, « même adresse IP que la récolte »). Cache disque `outputs/robots/` (`WISP_CACHE_ROBOTS`), 24 h (`robots: {cache_h}`, 1 à 168), par origine, verrou `flock` par origine (N identités = 1 lecture), écriture atomique, 5xx/429/panne jamais gardés, cache illisible ignoré avec alerte. `--sans-cache` relit.
+2. Branché partout : `Parcours._robots_de` et `_texte_robots` (récolte, sitemap annoncé, `--ignorer-robots`, sous-domaine découvert), `essayer`, `profil.profiler` (`lecteur_robots`), `cli._lire_pour_proposer` (`recette proposer`), `sans_recette.Recuperateur`. Lu AVANT `moteur.ouvrir()` (lancer, reprendre, visiter_partage) ; récolte partagée : lu une fois par `ouvrir_passe_partagee` / `reprendre_passe_partagee`, les visites des identités prennent le cache.
+3. `escalade.py` : le cas `/robots.txt` (mort) est retiré, son test aussi.
+4. `resume.json` et `recolte etat` (`--json` : `robots`) : par origine `lecture` (réseau/cache), `lu_le`, `age_s`, `sortie`.
+5. Options : `--proxy-robots` (lancer, profiler, recette proposer, essayer), `--sans-cache` (profiler, recette proposer, essayer ; existait sur lancer).
+6. Essai réel books.toscrape.com : `docs/essais/robots-discret-2026-12-02.md` (Chrome 66 requêtes, 0 vers robots.txt ; lecteur à part 1 lecture puis 0 ; `auto` idem, Chrome non lancé).
+
+**Fichiers.** `src/wisp/{robots_lecteur,parcours,cli,profil,recettes,sans_recette,escalade}.py` ; `tests/{test_robots_lecteur,test_robots_jamais_par_le_moteur,test_robots_proxy_et_etat,faux_robots,conftest,test_hotes_parcours,test_profil,test_renouvellement,test_cli_recette_llm,test_escalade}.py` ; `docs/essais/robots_discret_reel.py` ; `README.md`, `docs/recettes.md`.
+
+**Décisions.** Pas de proxy SOCKS5 pour robots (`httpx` demanderait `socksio`, pas de nouvelle dépendance). Une redirection de robots.txt vers un autre hôte ou plus de 5 sauts = inaccessible (avant : un 3xx était lu comme « absent, tout permis » car le moteur ne suivait pas la redirection). Le cache est global (`outputs/robots/`), pas par dossier de récolte. En récolte partagée, `--sans-cache` force la lecture une fois au lancement ; les visites ne forcent pas. L'ancien paramètre `integrite` de `blocage.juger` n'est plus utilisé par l'escalade (code mort signalé, non supprimé). Nommer le robot en en-tête `User-Agent: wisp` : c'est l'agent déclaré de la recette, pas celui d'une identité.
+
+**Reste / non vérifié.** Proxy robots jamais essayé sur un vrai proxy (faux proxy HTTP local). Pas de capture réseau indépendante de Chrome (journal du filtre du moteur). Pas d'essai réel avec `--identites`. `robots.txt` à règles non essayé sur un vrai site (books.toscrape.com : 404). `outputs/robots/` garde des entrées de tests des premières exécutions (avant `WISP_CACHE_ROBOTS`), inoffensives (ignorées par git).
+
+## 2026-12-02 — robots.txt : plus de nom du produit dans l'en-tête User-Agent (branche `robots-discret`, Claudette)
+
+**Fait.** Le lecteur envoyait `User-Agent: wisp` : chaque site lu aurait vu le nom du produit, et ce nom unique aurait permis de relier tous les sites entre eux. Deux choses sont maintenant séparées : le **nom des règles** (`robots.agent`, `wisp` par défaut, inchangé, jamais envoyé) et l'**en-tête HTTP** (par défaut celui de `httpx`, `python-httpx/<version>`, rien de propre à Wisp). Nouvelle clé `robots.user_agent` et option `--user-agent-robots` (lancer, reprendre via les options gardées, profiler, recette proposer, essayer) ; l'option l'emporte sur la recette. Valeur : une ligne non vide.
+
+**Fichiers.** `src/wisp/{robots_lecteur,recettes,parcours,cli}.py` ; `tests/{test_robots_lecteur,test_robots_proxy_et_etat}.py` ; `README.md`, `docs/recettes.md`.
+
+**Décisions.** Le lecteur garde `agent` (nom des règles, lu par `cli` et `profil`) et gagne `user_agent` (en-tête, `None` = httpx). Test : aucun « wisp » (casse quelconque) dans les en-têtes envoyés par défaut, ni via le lecteur seul ni via une passe complète.
+
+**Reste / non vérifié.** `sans_recette.Recuperateur` envoie toujours `User-Agent: <agent>` (`wisp-sans-recette`) pour SES propres pages (hors robots.txt) : hors mission, signalé, non modifié. Pas d'essai réel sur un site (aucun accès réseau externe).
