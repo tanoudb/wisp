@@ -7,19 +7,25 @@
 qualité contrôlée, instantanés, suppressions propagées, métriques et juge), plus deux règles simples qui s'en servent
 (cran de départ, ralentissement) et un arrêt sur refus explicite d'accès hors de toute décision apprise.
 
+**Ordre d'exécution :** tâches 2, 1, 3 à 10, 13, 11, 12.
+
 **Architecture:** un paquet `wisp.memoire` (schéma, projection, base SQLite, écrivain non bloquant, qualité,
-instantanés, faits dérivés, règles) et un paquet `wisp.ia` (objectifs, métriques, prédicteurs témoins, juge), sans aucun
-modèle appris. Les producteurs (moteur `auto`, parcours) écrivent des épisodes par une interface qui ne lève jamais
+instantanés, faits dérivés, règles) , un paquet `wisp.ia` (objectifs, métriques, prédicteurs témoins, juge) et un paquet
+`wisp.encodeurs` (contrat d'encodeur, encodeur classique de référence, registre), sans aucun modèle appris ni
+encodeur neuronal. Les producteurs (moteur `auto`, parcours) écrivent des épisodes par une interface qui ne lève jamais
 d'exception. Les gardes (`wisp.gardes`) restent hors de la mémoire et de tout modèle.
 
 **Tech Stack:** Python 3.12, `uv`, SQLite (module standard), pytest ; aucune dépendance nouvelle (NumPy interdit ici :
 les métriques tiennent en code pur).
 
-**Spec:** `docs/superpowers/specs/2026-12-02-ia-wisp-design.md` (version 2), § 5, § 6, § 7, § 8 et § 12. Les § 9 à
+**Spec:** `docs/superpowers/specs/2026-12-02-ia-wisp-design.md` (version 3), § 5, § 6, § 7, § 8, § 8 bis et § 12. Les § 9 à
 § 11 (bandit, modèle du monde, langage) sont **hors de ce plan**.
 
 ## Global Constraints
-- Aucun bandit, aucun modèle du monde, aucun modèle appris : seulement les prédicteurs témoins de la tâche 1 (fréquences).
+- Aucun bandit, aucun modèle du monde, aucun modèle appris, aucun encodeur neuronal : seulement les prédicteurs
+  témoins de la tâche 1 (fréquences) et l'encodeur classique de la tâche 13.
+- `wisp.encodeurs` et `wisp.ia` n'importent aucun module du moteur ; `wisp.gardes` n'importe ni `wisp.encodeurs` ni
+  `wisp.ia` (tâche 13).
 - Aucun nom d'autre projet ni numéro de décision extérieur dans le dépôt (contrôle des noms interdits vide : la commande est dans le brief de l’exécutant).
 - La mémoire ne contient **aucun** texte de page, valeur de requête d'URL, en-tête brut ni donnée personnelle.
 - La mémoire ne peut ni bloquer, ni ralentir de plus de 5 ms par page, ni arrêter une récolte.
@@ -109,15 +115,24 @@ les métriques tiennent en code pur).
   - `schema.VERSION_SCHEMA = 1` ; `ISSUES = ("ok", "bloque", "defi", "limite", "vide", "304", "erreur_reseau")` ;
     `SOURCES = ("reel", "synthetique", "labo", "rejeu")` ; `PARTITION = {"reel": "reel", "synthetique": "banc",
     "labo": "banc", "rejeu": "banc"}` ;
-  - `schema.SIGNAUX_V1: tuple[str, ...]` (état, tous numériques ou énumérés : `cran`, `numero_tentative`,
-    `pages_hote_passe`, `defis_hote_passe`, `refus_hote_passe`, `limites_hote_passe`, `secondes_depuis_derniere`,
-    `debit_recent_par_min`, `type_page`, `fournisseur` (énuméré, `aucun` par défaut), `json_vu`, `api_vue`) ;
+  - `schema.VERSION_OBSERVATION = 1` ; `schema.EXPLICITES_V1: tuple[str, ...]` (bloc explicite, numérique ou énuméré :
+    `cran`, `numero_tentative`, `pages_hote_passe`, `defis_hote_passe`, `refus_hote_passe`, `limites_hote_passe`,
+    `secondes_depuis_derniere`, `debit_recent_par_min`, `type_page`, `fournisseur` (énuméré, `aucun` par défaut),
+    `json_vu`, `api_vue`) ; `schema.STRUCTURELS_V1: tuple[str, ...]` (bloc structurel de la réponse : `statut`,
+    `octets_corps`, `ms_total`, `redirections`, `type_contenu` (`html|json|xml|texte|autre|aucun`), `cookies_poses`,
+    `ressources_demandees`, `ressources_refusees`, puis `entete_<nom>` (0 ou 1) pour chaque nom de
+    `schema.ENTETES_SUIVIS_V1` = (`set-cookie`, `cf-ray`, `server-timing`, `x-cache`, `retry-after`, `etag`,
+    `last-modified`, `content-security-policy`, `strict-transport-security`, `vary`, `x-robots-tag`), et
+    `balises_<nom>` (compte) pour chaque nom de `schema.BALISES_SUIVIES_V1` = (`script`, `form`, `iframe`, `a`,
+    `img`, `noscript`)) ;
+  - `schema.Observation` (dataclass figée) : `version: int`, `explicite: dict[str, float | str]`,
+    `structurel: dict[str, float | str] | None` (`None` avant toute réponse) ;
   - `schema.Episode` (dataclass figée) : `id: str` (uuid4), `version_schema: int`, `mission: str`, `passe: str`,
     `source: str`, `commit: str`, `empreinte_recette: str`, `hote: str`, `type_page: str`, `identite: str` (alias
-    haché, `""` sans identité), `sequence: int`, `adresse_hachee: str`, `tentative: int`, `etat_avant: dict[str, float |
-    str]`, `action: str`, `issue: str | None` (`None` = tentative interrompue), `motif: str` (code fermé),
-    `cout_ms: int`, `cout_octets: int`, `cout_requetes: int`, `etat_apres: dict | None`, `ecart_s: float | None`,
-    `horodatage: float` ;
+    haché, `""` sans identité), `sequence: int`, `adresse_hachee: str`, `tentative: int`,
+    `observation_avant: Observation`, `action: str`, `issue: str | None` (`None` = tentative interrompue), `motif: str`
+    (code fermé), `cout_ms: int`, `cout_octets: int`, `cout_requetes: int`, `observation_apres: Observation | None`,
+    `ecart_s: float | None`, `horodatage: float` ; aucun vecteur encodé n'y figure ;
   - `schema.valider(e: Episode) -> list[str]` (défauts lisibles ; vide si valide) ;
   - `projection.modele_de_chemin(adresse: str) -> str` (hôte normalisé par `hotes.normaliser` + chemin dont chaque
     segment numérique ou de plus de 24 caractères devient `{n}` ou `{x}` ; aucune requête, aucun fragment) ;
@@ -129,7 +144,8 @@ les métriques tiennent en code pur).
 - Consumes: `wisp.hotes.normaliser`, `wisp.blocage.Verdict`.
 
 - [ ] **Step 1: Write the failing tests** — `test_episode_valide_sans_defaut`, `test_issue_inconnue_refusee`,
-  `test_signal_hors_liste_refuse`, `test_modele_de_chemin_retire_requete_et_chiffres`
+  `test_signal_hors_liste_refuse`, `test_structurel_refuse_toute_chaine_hors_vocabulaire`,
+  `test_version_observation_inconnue_refusee`, `test_modele_de_chemin_retire_requete_et_chiffres`
   (`https://Ex.fr/annonce/12345?prix=300000#a` → `ex.fr/annonce/{n}`), `test_motif_code_ne_rend_jamais_le_texte`
   (un verdict dont le motif contient `MARQUEUR-7f3a` rend un code de `MOTIFS`), `test_hacher_stable_et_sale`.
 - [ ] **Step 2: Run** `uv run pytest tests/test_memoire_schema.py tests/test_memoire_projection.py -q` → FAIL.
@@ -149,7 +165,8 @@ les métriques tiennent en code pur).
     lecture seule par l'URI `mode=ro`) ; tables `episodes_reel`, `episodes_banc` (même colonnes, `id` clé primaire,
     unicité `(passe, adresse_hachee, tentative)`), `passes` (`passe`, `mission`, `debut`, `fin` nullable, `sensible`),
     `suppressions` (portée, valeur, date, nombre), `instantanes` (nom, version, empreinte, statut `valide|obsolete`),
-    `lignee` (instantané, version, modèle, version du modèle, statut `a_jour|a_reentrainer`) ; `meta(version_schema)` ;
+    `lignee` (instantané, version, type de composant `encodeur|modele`, nom, version du composant, statut
+    `a_jour|a_reentrainer`) ; `meta(version_schema)` ;
   - `base.inserer(con, episodes: Sequence[Episode]) -> int` (partition par `PARTITION[source]`, doublons ignorés et
     comptés) ;
   - `ecrivain.Ecrivain(chemin: Path, capacite: int = 10_000)` : `noter(e: Episode) -> None` (jamais d'exception, jamais
@@ -182,16 +199,19 @@ les métriques tiennent en code pur).
 
 **Interfaces:**
 - Produces: `producteur.Producteur(ecrivain: Ecrivain | None, mission: str, passe: str, source: str, commit: str,
-  empreinte_recette: str)` : `etat(hote: str, type_page: str, cran: str, tentative: int) -> dict` (signaux de
-  `SIGNAUX_V1`), `tentative(adresse, type_page, cran, tentative, etat_avant, verdict, reponse, debut, fin) -> None`
-  (calcule `etat_apres`, `ecart_s`, `sequence` par couple identité-hôte) ; `Producteur(None, …)` ne fait rien
-  (`--sans-memoire`). Source par défaut : `synthetique` si l'hôte est local (`127.0.0.1`, `localhost`, `::1`), sinon
+  empreinte_recette: str)` : `observation(hote: str, type_page: str, cran: str, tentative: int) -> Observation`
+  (bloc explicite), `tentative(adresse, type_page, cran, tentative, observation_avant, verdict, reponse, debut, fin) ->
+  None` (calcule `observation_apres` avec le bloc structurel, `ecart_s`, `sequence` par couple identité-hôte) ; `Producteur(None, …)` ne fait rien
+  (`--sans-memoire`). `producteur.structurel(reponse: Reponse, ressources: Sequence | None) -> dict` calcule le bloc
+  structurel (comptes de balises par une recherche bornée aux 512 premiers kilo-octets, sans arbre DOM). Source par défaut : `synthetique` si l'hôte est local (`127.0.0.1`, `localhost`, `::1`), sinon
   `reel` ; `--source` l'impose.
 - Consumes: `Ecrivain`, `Episode`, `projection.*`.
 
 - [ ] **Step 1: Write the failing tests** — `test_auto_ecrit_une_tentative_par_cran` (faux moteur : `rapide` bloqué
-  puis `navigateur` ok → 2 épisodes, tentatives 1 et 2, même `adresse_hachee`), `test_etat_avant_fige_avant_l_action`,
-  `test_etat_apres_et_ecart_renseignes`, `test_sequence_croissante_par_identite_et_hote`,
+  puis `navigateur` ok → 2 épisodes, tentatives 1 et 2, même `adresse_hachee`), `test_observation_avant_figee_avant_l_action`,
+  `test_observation_apres_et_ecart_renseignes`, `test_bloc_structurel_sans_texte` (page du faux site : seulement des
+  nombres et des énumérations du vocabulaire), `test_bloc_structurel_moins_de_2_ms` (page HTML de 200 ko, médiane de
+  50 calculs < 2 ms), `test_sequence_croissante_par_identite_et_hote`,
   `test_sans_memoire_aucun_fichier_cree`, `test_source_locale_synthetique_par_defaut`,
   `test_marqueurs_absents_de_la_base` (le faux site place `MARQUEUR-7f3a` dans le corps, une valeur de requête, une clé
   JSON, un en-tête et le titre ; après une récolte, aucun octet de la base ne le contient),
@@ -268,16 +288,17 @@ les métriques tiennent en code pur).
     sensible dans un instantané de la mémoire partagée ;
   - `instantanes.oublier(con, hote: str | None = None, mission: str | None = None, racine: Path) -> BilanOubli` :
     retire épisodes de la base, note la suppression, **réécrit chaque instantané concerné** (nouvelle version,
-    ancienne empreinte marquée `obsolete`, entrée dans `historique`), marque `a_reentrainer` chaque modèle de `lignee`
-    qui citait l'instantané ; `BilanOubli` : `episodes_retires`, `instantanes_reecrits`, `modeles_a_reentrainer` ;
-  - `instantanes.enregistrer_lignee(con, instantane: str, version: int, modele: str, version_modele: str) -> None`
-    (aucun modèle n'existe encore : la partie 2 l'appellera ; ici, seulement testée).
+    ancienne empreinte marquée `obsolete`, entrée dans `historique`), marque `a_reentrainer` chaque encodeur et chaque modèle de
+    `lignee` qui citait l'instantané ; `BilanOubli` : `episodes_retires`, `instantanes_reecrits`,
+    `composants_a_reentrainer` ;
+  - `instantanes.enregistrer_lignee(con, instantane: str, version: int, type_composant: str, nom: str,
+    version_composant: str) -> None` (aucun modèle appris n'existe encore ; ici, testée avec un composant fictif).
 - Consumes: `qualite.ids_incomplets`, `base`.
 
 - [ ] **Step 1: Write the failing tests** — `test_geler_est_reproductible` (deux gels des mêmes filtres → même
   empreinte), `test_geler_refuse_un_nom_existant`, `test_incompletes_exclues_par_defaut_et_comptees`,
   `test_oublier_retire_de_la_base_et_de_l_instantane`, `test_oublier_marque_l_ancienne_empreinte_obsolete`,
-  `test_oublier_marque_les_modeles_de_la_lignee_a_reentrainer`, `test_episode_sensible_jamais_dans_un_instantane_partage`.
+  `test_oublier_marque_encodeurs_et_modeles_de_la_lignee_a_reentrainer`, `test_episode_sensible_jamais_dans_un_instantane_partage`.
 - [ ] **Step 2: Run** `uv run pytest tests/test_memoire_instantanes.py -q` → FAIL.
 - [ ] **Step 3: Implement** `instantanes.py`.
 - [ ] **Step 4: Run** → PASS.
@@ -346,18 +367,53 @@ les métriques tiennent en code pur).
 **Interfaces:**
 - Produces: `wisp memoire voir <hote> [--json]` (faits, effectifs, dernière dérive), `qualite [--json] [filtres]`,
   `geler <nom> [filtres] [--avec-incompletes]`, `oublier (--hote H | --mission M)`, `exporter [--instantane N]
-  [--sortie F]` (JSON Lines ; jamais d'épisode sensible sans `--sensible <identifiant>`), `juger <instantane_entr>
+  [--format episodes|sequences] [--sortie F]` (JSON Lines ; `sequences` = une trajectoire par identité, hôte et passe,
+  pas ordonnés par `sequence`, avec `debut`, `fin`, `incomplete`, `version_schema`, `version_observation` ; jamais
+  d'épisode sensible sans `--sensible <identifiant>`), `juger <instantane_entr>
   <instantane_eval> [--json]` (témoins de la tâche 1 contre le juge ; refuse deux instantanés qui partagent un hôte ou
   une période). Filtres : `--source`, `--hote`, `--depuis`, `--jusqu-a`, `--mission`. Codes de sortie : 0 succès,
   2 entrée invalide. Sortie `--json` sans caractères de contrôle (même règle que les autres commandes).
 - Consumes: tâches 1, 5, 6, 7, 8.
 
 - [ ] **Step 1: Write the failing tests** — one per command (exit code, JSON shape), `test_juger_refuse_hotes_communs`,
-  `test_exporter_exclut_le_sensible`.
+  `test_exporter_exclut_le_sensible`, `test_export_sequences_ordonne_et_marque_l_incompletude`.
 - [ ] **Step 2: Run** `uv run pytest tests/test_cli_memoire.py -q` → FAIL.
 - [ ] **Step 3: Implement** the group.
 - [ ] **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** — `"Mémoire : commandes voir, qualite, geler, oublier, exporter, juger"`.
+
+### Task 13: Encodeurs — contrat, encodeur classique de référence, registre, frontières
+
+**Files:**
+- Create: `src/wisp/encodeurs/__init__.py`, `src/wisp/encodeurs/classique.py`, `src/wisp/encodeurs/registre.py`
+- Test: `tests/test_encodeurs.py`, `tests/test_frontieres_import.py`
+
+**Interfaces:**
+- Produces:
+  - `encodeurs.Encodeur` (Protocol) : `nom: str`, `version: str`, `type: str` (`classique|neuronal|hybride`),
+    `version_observation: int`, `dimension: int`, `noms: tuple[str, ...] | None`, `encoder(o: Observation) ->
+    list[float]`, `encoder_lot(os: Sequence[Observation]) -> list[list[float]]` ; `encodeurs.VersionInconnue`
+    (exception levée pour une version d'observation non prise en charge) ;
+  - `classique.EncodeurClassique` (nom `classique`, version `1`, type `classique`) : énumérations en un parmi n sur le
+    vocabulaire fixe de la tâche 2 (plus une case `inconnu`), nombres par `log1p` (bornés à 0 en dessous), drapeaux 0 ou
+    1, bloc structurel absent = zéros plus un drapeau `structurel_absent` ; `noms` aligné sur chaque dimension ;
+  - `registre.enregistrer(racine: Path, type_composant: str, manifeste: dict) -> Path`
+    (`outputs/modeles/<type>/<nom>/<version>/manifeste.json`, refuse d'écraser), `registre.activer(racine,
+    type_composant, nom, version) -> None` (une seule version active), `registre.revenir(racine, type_composant, nom) ->
+    str` (rétablit la précédente), `registre.lister(racine, type_composant, nom) -> list[dict]`.
+- Consumes: `Observation`, `VERSION_OBSERVATION`, `EXPLICITES_V1`, `STRUCTURELS_V1`.
+
+- [ ] **Step 1: Write the failing tests** — `test_classique_deterministe`, `test_noms_alignes_sur_la_dimension`,
+  `test_refuse_une_version_d_observation_inconnue`, `test_structurel_absent_marque`,
+  `test_registre_une_seule_version_active`, `test_registre_revenir_retablit_la_precedente`,
+  `test_registre_refuse_d_ecraser`, et dans `test_frontieres_import.py` (analyse statique des `import` des fichiers de
+  `src/wisp`, transitive à l'intérieur de `wisp`) : `test_encodeurs_n_importent_pas_le_moteur` et
+  `test_ia_n_importe_pas_le_moteur` (aucun de `wisp.escalade`, `wisp.parcours`, `wisp.navigateur`, `wisp.moteur`,
+  `wisp.rapide`, `wisp.gestionnaire`, `wisp.cli`), `test_gardes_n_importent_ni_encodeurs_ni_ia`.
+- [ ] **Step 2: Run** `uv run pytest tests/test_encodeurs.py tests/test_frontieres_import.py -q` → FAIL.
+- [ ] **Step 3: Implement** the three modules.
+- [ ] **Step 4: Run** → PASS.
+- [ ] **Step 5: Commit** — `"Encodeurs : contrat, encodeur classique de référence, registre versionné, frontières d'import"`.
 
 ### Task 11: Banc à règles cachées et mesure du critère de fin
 
@@ -391,7 +447,7 @@ pas tenu, le document le dit tel quel, avec la cause ; rien n'est arrondi en sa 
 - Create: `docs/memoire.md` (guide : ce qui est gardé, ce qui ne l'est jamais, mode sensible, instantanés, suppressions,
   commandes, limites)
 - Modify: `README.md`, `docs/recettes.md` (clé `cerveau`), `AGENTS.md` (carte du code : `wisp.memoire`, `wisp.ia`,
-  `wisp.gardes` ; commandes vérifiées), `notes/ia/journal.md` (entrée en ajout)
+  `wisp.encodeurs`, `wisp.gardes` ; commandes vérifiées), `notes/ia/journal.md` (entrée en ajout)
 
 - [ ] **Step 1:** write the documents (no number in them that the tests or `docs/essais/` do not show).
 - [ ] **Step 2: Run** `uv run pytest -q` (vrai navigateur compris), `uv run ruff check src tests`,
