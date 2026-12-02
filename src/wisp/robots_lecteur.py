@@ -1,0 +1,296 @@
+"""Le lecteur de robots.txt : LE SEUL chemin par lequel Wisp lit un `robots.txt`.
+
+Pourquoi à part : un `robots.txt` n'est jamais ouvert par un visiteur humain. Lu par le moteur de la récolte, il
+partirait avec le navigateur, les cookies et la sortie réseau de l'identité (le site pourrait lier cette lecture à
+l'identité). Ici :
+- jamais le navigateur, jamais un profil, des cookies, le relais ou le proxy d'une identité : un client HTTP simple
+  (`httpx`), sans cookie, sans variable d'environnement de proxy, avec pour seul en-tête propre l'agent déclaré de
+  la recette (`User-Agent: wisp`) ;
+- sortie réseau : le proxy « robots » s'il est réglé (`robots: {proxy: …}` ou `--proxy-robots`), sinon l'accès direct
+  (même adresse IP que la récolte, ce que la passe note une fois) ;
+- mêmes gardes qu'à la récolte : périmètre (`hotes.correspond` et `perimetre.verifier_url`), redirections suivies une
+  à une et contrôlées, taille bornée ;
+- cache sur disque, par origine (schéma + hôte + port), partagé par toutes les commandes et tous les processus.
+
+Les règles de `robots.txt` restent appliquées comme avant (`robots.py`) : seule la façon de lire le fichier change.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import time
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urldefrag, urljoin, urlsplit
+
+import httpx
+
+from .hotes import correspond
+from .perimetre import DestinationRefusee, verifier_url
+from .proxy_identite import ProxyInvalide, analyser
+from .reglages import RACINE
+from .robots import TAILLE_MAX_OCTETS, Robots
+
+CACHE_H_DEFAUT = 24
+CACHE_H_MIN = 1
+CACHE_H_MAX = 168  # une semaine
+REDIRECTIONS_MAX = 5  # RFC 9309 : au moins 5 sauts suivis
+DELAI_S = 15.0
+DOSSIER_CACHE = RACINE / "outputs" / "robots"  # ignoré par git (`outputs/`) ; les tests le déplacent
+
+SORTIE_DIRECTE = "direct"
+SORTIE_PROXY = "proxy robots"
+NOTE_MEME_IP = "même adresse IP que la récolte"
+
+
+def controler_cache_h(valeur: int) -> int:
+    if isinstance(valeur, bool) or not isinstance(valeur, int) or not CACHE_H_MIN <= valeur <= CACHE_H_MAX:
+        raise ValueError(f"cache_h : un nombre d'heures entier de {CACHE_H_MIN} à {CACHE_H_MAX}")
+    return valeur
+
+
+def controler_proxy(valeur: str | None) -> str | None:
+    """Le proxy « robots » : `http://hote:port`, sans identifiants (ils n'ont pas à vivre dans une recette)."""
+    if valeur is None:
+        return None
+    try:
+        proxy = analyser(valeur)
+    except ProxyInvalide as erreur:
+        raise ValueError(f"proxy robots : {erreur}") from None
+    if proxy.schema != "http":
+        raise ValueError(
+            "proxy robots : http://hote:port seulement (un proxy SOCKS5 demanderait une dépendance de plus)"
+        )
+    return valeur
+
+
+def refuser_proxy_d_identite(proxy: str | None, proxys_identites: Iterable[str | None]) -> None:
+    """Le proxy « robots » ne peut pas être un proxy déjà donné à une identité : le site verrait la lecture de
+    `robots.txt` sortir par l'adresse d'une identité. Compare le serveur (hôte et port) ; `proxys_identites` : les
+    adresses (masquées ou non) des proxys des identités."""
+    if proxy is None:
+        return
+    mien = _serveur(proxy)
+    for autre in proxys_identites:
+        if autre and _serveur(autre) == mien:
+            raise ProxyInvalide(
+                f"proxy robots : {proxy} est déjà le proxy d'une identité : la lecture de robots.txt sortirait par "
+                "l'adresse de l'identité (donner un autre proxy, ou aucun)"
+            )
+
+
+def _serveur(adresse: str) -> tuple[str, int | None]:
+    morceaux = urlsplit(adresse)
+    return ((morceaux.hostname or "").lower(), morceaux.port)
+
+
+def _origine(adresse: str) -> str:
+    morceaux = urlsplit(adresse)
+    return f"{morceaux.scheme}://{morceaux.netloc}".lower()
+
+
+@dataclass(frozen=True)
+class LectureRobots:
+    """Ce que le lecteur a rendu pour une origine. `statut` None : aucune réponse (réseau, redirection refusée)."""
+
+    origine: str
+    statut: int | None
+    texte: str
+    source: str  # « réseau » ou « cache »
+    sortie: str  # « direct » ou « proxy robots » : la sortie de la lecture réseau (celle d'origine si cache)
+    lu_le: float  # date de la lecture réseau (secondes depuis 1970)
+    age_s: int = 0
+    erreur: str | None = None
+
+    def robots(self, agent: str) -> Robots:
+        if self.statut is None:
+            return Robots.inaccessible(agent)
+        return Robots.depuis_reponse(self.statut, self.texte, agent)
+
+    def texte_permis(self) -> str:
+        """Le texte du fichier (lignes `Sitemap:`) : vide sauf réponse 2xx."""
+        return self.texte if self.statut is not None and 200 <= self.statut < 300 else ""
+
+    def resume(self) -> dict[str, Any]:
+        """Ce que `resume.json` et `recolte etat` disent : lu (date) ou en cache (âge), et la sortie."""
+        return {
+            "lecture": self.source,
+            "lu_le": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self.lu_le)),
+            "age_s": self.age_s,
+            "sortie": self.sortie,
+        }
+
+
+class LecteurRobots:
+    """Lit les `robots.txt` d'une récolte. Une instance garde en mémoire ce qu'elle a lu (une origine = une lecture)."""
+
+    def __init__(
+        self,
+        hotes: Iterable[str],
+        hotes_autorises: tuple[str, ...] = ("*",),
+        *,
+        agent: str = "wisp",
+        proxy: str | None = None,
+        cache_h: int = CACHE_H_DEFAUT,
+        sans_cache: bool = False,
+        dossier: Path | None = None,
+        verifier_tls: bool = True,
+        transport: httpx.BaseTransport | None = None,
+        horloge: Callable[[], float] = time.time,
+        alerte: Callable[[str], None] | None = None,
+    ) -> None:
+        self.hotes = tuple(hotes)
+        self.hotes_autorises = hotes_autorises
+        self.agent = agent
+        self.proxy = controler_proxy(proxy)
+        self.cache_h = controler_cache_h(cache_h)
+        self.sans_cache = sans_cache
+        self._dossier = dossier
+        self.verifier_tls = verifier_tls
+        self._transport = transport
+        self._horloge = horloge
+        self._alerte = alerte or (lambda message: None)
+        self._memoire: dict[str, LectureRobots] = {}
+
+    @property
+    def sortie(self) -> str:
+        return SORTIE_PROXY if self.proxy else SORTIE_DIRECTE
+
+    @property
+    def dossier(self) -> Path:
+        return self._dossier if self._dossier is not None else DOSSIER_CACHE
+
+    def lire(self, adresse: str) -> LectureRobots:
+        """Le `robots.txt` de l'origine de `adresse`. Lève `DestinationRefusee` si l'origine sort du périmètre ; toute
+        autre panne rend une lecture sans statut (rien n'est permis)."""
+        origine = _origine(adresse)
+        if origine not in self._memoire:
+            self._memoire[origine] = self._lire_origine(origine)
+        return self._memoire[origine]
+
+    # ── cache ───────────────────────────────────────────────────────────
+    def _chemin(self, origine: str) -> Path:
+        return self.dossier / f"{hashlib.sha256(origine.encode()).hexdigest()[:32]}.json"
+
+    def _du_cache(self, origine: str) -> LectureRobots | None:
+        chemin = self._chemin(origine)
+        try:
+            brut = chemin.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except OSError as erreur:
+            self._alerte(f"cache robots.txt illisible ({chemin.name} : {type(erreur).__name__}) : ignoré")
+            return None
+        try:
+            d = json.loads(brut)
+            statut, texte, lu_le = d["statut"], d["texte"], float(d["lu_le"])
+            if d["origine"] != origine or not isinstance(texte, str) or not isinstance(statut, int):
+                raise ValueError("contenu inattendu")
+            sortie = d["sortie"] if d["sortie"] in (SORTIE_DIRECTE, SORTIE_PROXY) else SORTIE_DIRECTE
+        except (ValueError, KeyError, TypeError) as erreur:
+            self._alerte(f"cache robots.txt illisible ({chemin.name} : {type(erreur).__name__}) : ignoré")
+            return None
+        age = self._horloge() - lu_le
+        if not 0 <= age < self.cache_h * 3600:
+            return None  # trop vieux (ou daté du futur : horloge déréglée) : on relit
+        return LectureRobots(origine, statut, texte, "cache", sortie, lu_le, int(age))
+
+    def _au_cache(self, lecture: LectureRobots) -> None:
+        """Écriture sûre : fichier temporaire du processus, puis remplacement atomique."""
+        chemin = self._chemin(lecture.origine)
+        temporaire = chemin.with_name(f"{chemin.name}.{os.getpid()}.tmp")
+        try:
+            temporaire.write_text(
+                json.dumps(
+                    {
+                        "origine": lecture.origine,
+                        "statut": lecture.statut,
+                        "texte": lecture.texte,
+                        "lu_le": lecture.lu_le,
+                        "sortie": lecture.sortie,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(temporaire, chemin)
+        except OSError as erreur:
+            self._alerte(f"cache robots.txt non écrit ({type(erreur).__name__}) : la lecture n'est pas gardée")
+            with contextlib.suppress(OSError):
+                temporaire.unlink()
+
+    @contextlib.contextmanager
+    def _verrou(self, origine: str) -> Iterator[None]:
+        """Un verrou par origine : deux processus (identités) qui arrivent ensemble ne lisent qu'une fois."""
+        try:
+            self.dossier.mkdir(parents=True, exist_ok=True)
+            fichier = open(self._chemin(origine).with_suffix(".lock"), "a")  # noqa: SIM115 — fermé ci-dessous
+        except OSError as erreur:
+            self._alerte(f"cache robots.txt : dossier inutilisable ({type(erreur).__name__}) : pas de cache")
+            yield
+            return
+        try:
+            fcntl.flock(fichier, fcntl.LOCK_EX)
+            yield
+        finally:
+            fichier.close()  # libère le verrou
+
+    def _lire_origine(self, origine: str) -> LectureRobots:
+        verifier_url(f"{origine}/robots.txt", self.hotes_autorises)
+        if not correspond(urlsplit(origine).hostname or "", self.hotes):
+            raise DestinationRefusee(f"hôte hors de la recette : {urlsplit(origine).hostname}")
+        with self._verrou(origine):
+            if not self.sans_cache:
+                gardee = self._du_cache(origine)
+                if gardee is not None:
+                    return gardee
+            lecture = self._depuis_le_reseau(origine)
+            if lecture.statut is not None and lecture.statut != 429 and lecture.statut < 500:
+                self._au_cache(lecture)  # une panne ou un 5xx n'est jamais gardé : la prochaine passe relit
+            return lecture
+
+    # ── réseau ──────────────────────────────────────────────────────────
+    def _depuis_le_reseau(self, origine: str) -> LectureRobots:
+        maintenant = self._horloge()
+
+        def lecture(statut: int | None, texte: str = "", erreur: str | None = None) -> LectureRobots:
+            return LectureRobots(origine, statut, texte, "réseau", self.sortie, maintenant, 0, erreur)
+
+        courante = f"{origine}/robots.txt"
+        try:
+            with httpx.Client(
+                headers={"User-Agent": self.agent, "Accept": "text/plain, */*;q=0.1"},
+                timeout=DELAI_S,
+                follow_redirects=False,
+                trust_env=False,  # aucune variable HTTP_PROXY / cookie / netrc du poste
+                verify=self.verifier_tls,
+                proxy=self.proxy,
+                transport=self._transport,
+            ) as client:
+                for _ in range(REDIRECTIONS_MAX + 1):
+                    with client.stream("GET", courante) as reponse:
+                        cible = reponse.headers.get("location")
+                        if reponse.status_code in (301, 302, 303, 307, 308) and cible:
+                            courante = urldefrag(urljoin(courante, cible))[0]
+                            try:
+                                verifier_url(courante, self.hotes_autorises)
+                            except DestinationRefusee as erreur:
+                                return lecture(None, erreur=f"redirection refusée : {erreur}")
+                            if not correspond(urlsplit(courante).hostname or "", self.hotes):
+                                return lecture(None, erreur="redirection vers un autre hôte")
+                            continue
+                        corps = bytearray()
+                        for morceau in reponse.iter_bytes():
+                            corps += morceau
+                            if len(corps) > TAILLE_MAX_OCTETS:
+                                break  # la suite est ignorée (`Robots` note « fichier tronqué »)
+                        texte = bytes(corps[: TAILLE_MAX_OCTETS + 1]).decode("utf-8", errors="replace")
+                        return lecture(reponse.status_code, texte)
+                return lecture(None, erreur=f"plus de {REDIRECTIONS_MAX} redirections")
+        except httpx.HTTPError as erreur:
+            return lecture(None, erreur=type(erreur).__name__)
