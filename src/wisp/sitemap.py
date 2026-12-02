@@ -31,6 +31,8 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from urllib.parse import urldefrag, urljoin, urlsplit
 
+from .hotes import correspond
+
 ADRESSES_MAX = 50_000  # par fichier (sitemaps.org)
 OCTETS_MAX = 50 * 1024 * 1024  # par fichier, décompressé (sitemaps.org)
 PROFONDEUR_MAX = 3
@@ -89,6 +91,7 @@ class Resultat:
     entrees: list[Entree] = field(default_factory=list)
     fichiers: list[Fichier] = field(default_factory=list)
     hors_hotes: int = 0  # adresses (et sitemaps enfants) d'un autre hôte, écartées
+    hors_hotes_par_hote: dict[str, int] = field(default_factory=dict)  # les mêmes, par hôte
     invalides: int = 0  # `<loc>` vide, trop long ou qui n'est pas une adresse http(s)
 
     @property
@@ -201,7 +204,7 @@ def lire_sitemap(
     `hotes` : les seuls hôtes gardés (adresses et sitemaps enfants). `arret()` : vrai pour cesser de lire de nouveaux
     fichiers (un refus du site : l'appelant s'arrête, sans autre requête). Ne lève rien pour un fichier hostile ou
     illisible : le motif est dans `Resultat.fichiers`."""
-    hotes = {h.lower() for h in hotes}
+    hotes = tuple(hotes)
     resultat = Resultat()
     connus: set[str] = {adresse}  # les fichiers lus ou en attente : jamais lus deux fois, jamais plus de `fichiers_max`
     file: deque[tuple[str, int]] = deque([(adresse, 1)])
@@ -249,7 +252,7 @@ def _lire_fichier(
     texte: str,
     fichier: Fichier,
     resultat: Resultat,
-    hotes: set[str],
+    hotes: tuple[str, ...],
     profondeur: int,
     file: deque[tuple[str, int]],
     connus: set[str],
@@ -280,8 +283,10 @@ def _lire_fichier(
         if adresse is None:
             resultat.invalides += 1
             continue
-        if (urlsplit(adresse).hostname or "").lower() not in hotes:
+        hote = (urlsplit(adresse).hostname or "").lower()
+        if not correspond(hote, hotes):
             resultat.hors_hotes += 1
+            resultat.hors_hotes_par_hote[hote] = resultat.hors_hotes_par_hote.get(hote, 0) + 1
             continue
         fichier.adresses += 1
         if index:

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .hotes import normaliser
 from .perimetre import ILLIMITE, verifier_url
 
 # Verrou réseau des navigateurs : toute destination hors liste est envoyée vers ce mandataire, une adresse
@@ -21,7 +22,7 @@ MANDATAIRE_BLOQUANT = "http://127.0.0.1:9"
 
 def liste_directe(hotes_autorises: tuple[str, ...]) -> list[str]:
     """Hôtes joints en direct (hors mandataire bloquant), au format des règles de Chrome."""
-    return [f"[{h}]" if ":" in h else h for h in hotes_autorises]
+    return [f"[{h}]" if ":" in h else h for h in map(normaliser, hotes_autorises)]  # `*.exemple.fr` : règle de Chrome
 
 
 def perimetre_illimite(hotes_autorises: tuple[str, ...]) -> bool:

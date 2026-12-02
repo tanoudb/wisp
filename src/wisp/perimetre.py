@@ -15,6 +15,8 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
+from .hotes import correspond
+
 BOUCLAGE = frozenset({"127.0.0.1", "localhost", "::1"})
 ILLIMITE = "*"  # dans la liste des hôtes : périmètre illimité (phase interne, débrayable)
 
@@ -44,8 +46,7 @@ def verifier_url(url: str, hotes_autorises: tuple[str, ...] | frozenset[str]) ->
     hote = (parties.hostname or "").lower()
     if not hote:
         raise DestinationRefusee(f"hôte absent ({url})")
-    autorises = {h.lower().strip("[]") for h in hotes_autorises}
-    if hote not in autorises:
+    if not correspond(hote, hotes_autorises):
         raise DestinationRefusee(f"hôte hors périmètre : {hote}")
     adresse = _ip(hote)
     if adresse is not None or hote == "localhost":
