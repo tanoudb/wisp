@@ -165,6 +165,8 @@ def verdict_identite(alerte: Alerte, premiere_page: bool) -> str:
     tôt…). Ne fait que classer : aucune requête, aucune action."""
     if alerte.signe == "statut" and alerte.statut == 403 and (premiere_page or alerte.motif == MOTIF_BANNISSEMENT):
         return "banni"
+    if alerte.signe == "refus_explicite" and alerte.motif == MOTIF_BANNISSEMENT:  # `gardes.refus_explicite`
+        return "banni"
     return "alerte"
 
 

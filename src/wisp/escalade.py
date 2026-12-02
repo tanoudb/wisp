@@ -15,6 +15,9 @@ escaladé non plus : c'est la porte qui l'attend. Il en va de même quand une pe
 (`attend_l_humain` : option fausse et `intervention_humaine`) : le cran navigateur, dont la fenêtre est visible, reste
 en place et le parcours met la récolte en pause.
 
+Un refus explicite d'accès (401, 451, 403 au motif `bannissement` : `gardes.refus_explicite`) ne fait jamais monter,
+même quand les règles de mémoire ont conseillé le cran : le parcours arrête l'hôte.
+
 Le compte rendu (`bilan_escalade`, écrit dans `resume.json` sous `escalade`) nomme le cran atteint, les montées
 (adresse, cran quitté et gagné, verdict, motif, fournisseur) et le nombre de pages lues à chaque cran. Provenance du
 mécanisme : `PROVENANCE.md`.
@@ -28,6 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .blocage import Verdict, juger
+from .gardes import refus_explicite
 from .identite import IdentiteRefusee
 from .memoire.producteur import Producteur
 from .navigateur import MoteurNavigateur
@@ -145,7 +149,9 @@ class MoteurAuto:
                     hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
                 )
             trop_longue = self.derniere_penalite is not None and self.derniere_penalite.trop_longue
-            if self._doit_monter(verdict) and not trop_longue:  # attente > max : on rend la main, on ne monte pas
+            # Un refus explicite d'accès (`gardes`) n'est jamais contourné : le parcours arrête l'hôte.
+            refus = refus_explicite(reponse.statut, reponse.entetes, reponse.html)
+            if refus is None and self._doit_monter(verdict) and not trop_longue:  # attente > max : pas de montée
                 self._monter(adresse, reponse, verdict)
                 continue
             self.dernier_verdict, self.derniere_reponse = verdict, reponse

@@ -349,14 +349,14 @@ les métriques tiennent en code pur).
   passe ; `robots.txt` interdit reste traité comme aujourd'hui.
 - Consumes: `sentinelle.motif_de_refus`.
 
-- [ ] **Step 1: Write the failing tests** — `test_401_arrete_l_hote_sans_monter`, `test_451_arrete_l_hote`,
+- [x] **Step 1: Write the failing tests** — `test_401_arrete_l_hote_sans_monter`, `test_451_arrete_l_hote`,
   `test_refus_marque_bannissement_arrete`, `test_403_simple_reste_une_montee` (comportement actuel inchangé),
   `test_refus_explicite_l_emporte_sur_les_regles_de_memoire` (règles actives qui proposent `navigateur` : arrêt quand
   même), `test_aucune_nouvelle_identite_apres_refus_explicite` (gestionnaire).
-- [ ] **Step 2: Run** `uv run pytest tests/test_gardes.py -q` → FAIL.
-- [ ] **Step 3: Implement** `gardes.py` and the two call sites.
-- [ ] **Step 4: Run** → PASS, then `uv run pytest -q -m "not integration"` → PASS.
-- [ ] **Step 5: Commit** — `"Gardes : arrêt sur refus explicite d'accès (401, 451, bannissement), hors mémoire et modèle"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_gardes.py -q` → FAIL.
+- [x] **Step 3: Implement** `gardes.py` and the two call sites.
+- [x] **Step 4: Run** → PASS, then `uv run pytest -q -m "not integration"` → PASS.
+- [x] **Step 5: Commit** — `"Gardes : arrêt sur refus explicite d'accès (401, 451, bannissement), hors mémoire et modèle"`.
 
 ### Task 10: Commandes `wisp memoire`
 

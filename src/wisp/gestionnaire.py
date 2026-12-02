@@ -383,6 +383,9 @@ class Renouveleur:
         épuisé, proxys épuisés, récolte déjà finie), le motif est gardé et noté."""
         if self.politique.max == 0 or self.modele.passe_finie():
             return None
+        refus = getattr(self.modele, "refus_explicite", lambda: None)()
+        if refus is not None:  # l'hôte a refusé l'accès (`gardes`) : une identité neuve le contournerait
+            return self._refuser(nom, fin, f"refus explicite d'accès reçu dans la passe ({refus.get('detail', '')})")
         utilise = self.modele.nb_renouvellements()
         if utilise >= self.politique.max:
             return self._refuser(nom, fin, f"budget de renouvellement épuisé ({utilise} sur {self.politique.max})")
