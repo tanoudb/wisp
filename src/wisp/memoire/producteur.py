@@ -27,6 +27,7 @@ from ..hotes import normaliser
 from ..reglages import RACINE
 from .ecrivain import Ecrivain
 from .projection import fournisseur_code, hacher, motif_code
+from .regles import VERSIONS_POLITIQUE
 from .schema import (
     BALISES_SUIVIES_V1,
     CRANS,
@@ -137,6 +138,8 @@ class Avant:
     tentative: int
     observation: Observation
     debut: float
+    politique: str = "regles-fixes"
+    possibles: tuple[str, ...] = ()  # les crans disponibles au moment du choix (vide : le seul cran tenté)
 
 
 class Producteur:
@@ -201,8 +204,11 @@ class Producteur:
         )
 
     # ── Autour d'une requête ────────────────────────────────────────────
-    def avant(self, adresse: str, cran: str) -> Avant | None:
-        """Fige l'observation avant l'action ; None si la mémoire est coupée ou en panne."""
+    def avant(
+        self, adresse: str, cran: str, *, politique: str = "regles-fixes", possibles: Sequence[str] = ()
+    ) -> Avant | None:
+        """Fige l'observation avant l'action ; None si la mémoire est coupée ou en panne. `politique` : qui a choisi
+        le cran ; `possibles` : les crans disponibles à ce moment (vide : le cran tenté est le seul)."""
         if self.ecrivain is None:
             return None
         try:
@@ -217,7 +223,7 @@ class Producteur:
             tentative = self._tentatives.get(cle, 0) + 1
             self._tentatives[cle] = tentative
             return Avant(adresse, type_page, cran, tentative, self.observation(hote, type_page, cran, tentative),
-                         self._horloge())  # fmt: skip
+                         self._horloge(), politique, tuple(possibles))  # fmt: skip
         except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
             return None
 
@@ -228,7 +234,8 @@ class Producteur:
         try:
             self.tentative(
                 avant.adresse, avant.type_page, avant.cran, avant.tentative, avant.observation, verdict, reponse,
-                avant.debut, self._horloge(), ressources=ressources,
+                avant.debut, self._horloge(), ressources=ressources, politique=avant.politique,
+                possibles=avant.possibles,
             )  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
@@ -240,7 +247,7 @@ class Producteur:
         try:
             self.tentative(
                 avant.adresse, avant.type_page, avant.cran, avant.tentative, avant.observation, None, None,
-                avant.debut, self._horloge(), interrompue=True,
+                avant.debut, self._horloge(), interrompue=True, politique=avant.politique, possibles=avant.possibles,
             )  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
@@ -259,13 +266,15 @@ class Producteur:
         *,
         ressources: Sequence | None = None,
         interrompue: bool = False,
+        politique: str = "regles-fixes",
+        possibles: Sequence[str] = (),
     ) -> None:
         """Écrit l'épisode d'une tentative (sans rien lever)."""
         if self.ecrivain is None:
             return
         try:
             self._tentative(adresse, type_page, cran, tentative, observation_avant, verdict, reponse, debut, fin,
-                            ressources, interrompue)  # fmt: skip
+                            ressources, interrompue, politique, tuple(possibles))  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
 
@@ -289,6 +298,8 @@ class Producteur:
         fin: float,
         ressources: Sequence | None,
         interrompue: bool,
+        politique: str,
+        possibles: tuple[str, ...],
     ) -> None:
         assert self.ecrivain is not None
         if self._taire_identite and cran == "navigateur-identite":
@@ -337,6 +348,10 @@ class Producteur:
             explicite = dict(self.observation(hote, type_page, cran, tentative).explicite)
             apres = Observation(VERSION_OBSERVATION, explicite, bloc)
         octets = int(bloc["octets_corps"]) if bloc is not None else 0
+        action = cran if cran in CRANS else "rapide"
+        if action not in possibles:
+            possibles = (action,)  # aucun autre cran n'était disponible (parcours sans moteur `auto`)
+        politique = politique if politique in VERSIONS_POLITIQUE else "regles-fixes"
         episode = Episode(
             id=str(uuid.uuid4()),
             version_schema=VERSION_SCHEMA,
@@ -352,7 +367,13 @@ class Producteur:
             adresse_hachee=adresse_hachee(adresse),
             tentative=tentative,
             observation_avant=observation_avant,
-            action=cran if cran in CRANS else "rapide",
+            action=action,
+            # Politique déterministe : l'action choisie a la probabilité 1 et chaque autre cran possible, 0.
+            politique=politique,
+            version_politique=VERSIONS_POLITIQUE[politique],
+            actions_possibles=possibles,
+            propension=1.0,
+            distribution={a: 1.0 if a == action else 0.0 for a in possibles},
             issue=issue,
             motif=motif,
             cout_ms=int(max(0.0, fin - debut) * 1000),

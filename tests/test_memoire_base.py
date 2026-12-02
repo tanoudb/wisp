@@ -40,6 +40,22 @@ def test_aller_retour_sans_perte(tmp_path):
     assert list(base.lire_episodes(con)) == [e]
 
 
+def test_journal_de_decision_aller_retour(tmp_path):
+    con = base.ouvrir(tmp_path / "m.sqlite3")
+    tirage = {"rapide": 0.5, "navigateur": 0.3, "navigateur-identite": 0.2}
+    lot = [
+        episode(),
+        episode(
+            politique="regles-memoire", version_politique="2", action="navigateur", actions_possibles=("navigateur",)
+        ),
+        episode(propension=0.5, distribution=tirage),
+    ]
+    base.inserer(con, lot)
+    relus = sorted(base.lire_episodes(con), key=lambda e: e.id)
+    assert relus == sorted(lot, key=lambda e: e.id)
+    assert all(isinstance(e.actions_possibles, tuple) for e in relus)
+
+
 def test_lecture_seule_refuse_toute_ecriture(tmp_path):
     chemin = tmp_path / "m.sqlite3"
     base.ouvrir(chemin).close()

@@ -44,6 +44,19 @@ def test_geler_est_reproductible(con, tmp_path):
     assert len(lire_episodes("un", tmp_path)) == 5
 
 
+def test_journal_de_decision_garde_dans_l_instantane(tmp_path):
+    c = base.ouvrir(tmp_path / "m.sqlite3")
+    base.debut_passe(c, "p", "essai", 0.0, False)
+    base.fin_passe(c, "p", 1.0)
+    tirage = {"rapide": 0.5, "navigateur": 0.3, "navigateur-identite": 0.2}
+    lot = [episode(passe="p", sequence=1), episode(passe="p", sequence=2, propension=0.5, distribution=tirage)]
+    base.inserer(c, lot)
+    geler(c, "jeu", Filtres(), racine=tmp_path)
+    assert sorted(lire_episodes("jeu", tmp_path), key=lambda e: e.id) == sorted(lot, key=lambda e: e.id)
+    ligne = json.loads((tmp_path / "instantanes" / "jeu" / "episodes.jsonl").read_text().splitlines()[0])
+    assert {"politique", "version_politique", "actions_possibles", "propension", "distribution"} <= set(ligne)
+
+
 def test_geler_refuse_un_nom_existant(con, tmp_path):
     geler(con, "un", Filtres(), racine=tmp_path)
     with pytest.raises(InstantaneRefuse, match="existe déjà"):

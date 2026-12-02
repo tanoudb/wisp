@@ -66,6 +66,34 @@ def test_rapport_compte_par_source_et_version(tmp_path):
     assert rapport(con, Filtres(hotes=("a.fr",), missions=("essai",))).effectifs["par_hote"] == {"a.fr": 1}
 
 
+def test_couverture_par_hote_type_de_page_et_action(tmp_path):
+    tirage = {"rapide": 0.5, "navigateur": 0.3, "navigateur-identite": 0.2}
+    lot = [
+        episode(hote="a.fr", type_page="fiche", sequence=1),
+        episode(hote="a.fr", type_page="fiche", sequence=2),
+        episode(hote="a.fr", type_page="fiche", sequence=3, action="navigateur", propension=0.5, distribution=tirage),
+        episode(hote="a.fr", type_page="liste", sequence=4, action="navigateur", actions_possibles=("navigateur",)),
+        episode(hote="b.fr", type_page="fiche", sequence=1, propension=0.25),
+    ]
+    c = rapport(base_avec(tmp_path, lot), Filtres()).couverture
+    assert c["cases"] == [
+        {
+            "hote": "a.fr", "type_page": "fiche", "effectifs": {"navigateur": 1, "rapide": 2},
+            "jamais_essayees": ["navigateur-identite"], "propension_min": 0.5,
+        },
+        {
+            "hote": "a.fr", "type_page": "liste", "effectifs": {"navigateur": 1},
+            "jamais_essayees": [], "propension_min": 1.0,
+        },
+        {
+            "hote": "b.fr", "type_page": "fiche", "effectifs": {"rapide": 1},
+            "jamais_essayees": ["navigateur", "navigateur-identite"], "propension_min": 0.25,
+        },
+    ]  # fmt: skip
+    assert c["propension_min"] == 0.25
+    assert rapport(base_avec(tmp_path / "vide", []), Filtres()).couverture == {"cases": [], "propension_min": None}
+
+
 def test_derive_detectee_quand_un_hote_change_de_comportement(tmp_path):
     alea = random.Random(5)
     lot = []

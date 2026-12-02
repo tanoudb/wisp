@@ -359,3 +359,22 @@ type: note
 **Chiffres.** `uv run pytest -q` : 1602 passés en 5 min 59 (vrai Chrome compris). 116 fonctions de test ajoutées depuis `master`. `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
 
 **Reste / non vérifié.** Aucun site réel ni protection réelle (banc synthétique, une règle fixe par type de page). La graine ne fixe pas le tempo de Chrome. `ressources_demandees` vaut toujours 0. L'empreinte d'adresse ne regroupe pas les adresses d'un même modèle de chemin. Dérive et juge non déclenchés automatiquement. Aucun encodeur neuronal, aucun modèle appris (hors mission).
+
+## 2026-12-02 — Journal des décisions dans les épisodes (Claudette, branche `memoire-p1`)
+
+**Fait.** Champs de journalisation validés par le client, sans toucher à l'architecture décisionnelle : aucune décision ne change. Rien n'est encore livré, donc `VERSION_SCHEMA` reste 1.
+- `schema.Episode` : `politique`, `version_politique`, `actions_possibles`, `propension`, `distribution` ; `schema.valider` refuse une action hors des actions possibles, une propension hors de ]0, 1], une distribution dont les clés, la somme (1e-9) ou la valeur de l'action choisie sont incohérentes.
+- `memoire/regles.py` : `VERSIONS_POLITIQUE` (version écrite dans le code, pas le commit).
+- Producteur (`avant`/`apres`/`interrompue`/`tentative`) et moteur `auto` (`escalade.py`, `_partir_du_cran_conseille` rend le niveau quitté) : `regles-memoire` pour la première tentative d'une lecture dont les règles ont avancé le cran de départ, `regles-fixes` sinon ; crans possibles = ceux du niveau d'où part le choix (jamais de descente) ; propension 1.0 et distribution 1/0 (politiques déterministes). Le parcours sans moteur `auto` : un seul cran possible.
+- Base (5 colonnes), instantanés (tuple rétabli à la lecture), `exporter` (deux formats) les gardent.
+- `qualite.rapport` : `couverture` (effectif par hôte, type de page et action ; actions possibles jamais essayées ; propension minimale), sans estimation.
+- Tests d'abord : `test_memoire_schema`, `_base`, `_instantanes`, `_qualite`, `_producteur`, `_regles`, `test_cli_memoire` ; fabrique `outils_memoire.episode` mise à jour. Doc : `docs/memoire.md` (section « Le journal de décision », couverture).
+
+**Décisions.**
+- « Jamais essayées » = actions que les épisodes de la case donnaient comme possibles, sans qu'aucun ne l'ait choisie (pas tous les crans du moteur).
+- `politique` validée contre deux valeurs (`regles-fixes`, `regles-memoire`) : une troisième politique demandera de l'ajouter à `schema.POLITIQUES` et à `VERSIONS_POLITIQUE`.
+- Aucune migration : une base mémoire écrite avant ces colonnes doit être recréée (les tables sont `CREATE IF NOT EXISTS`).
+
+**Vérifié.** `uv run pytest -q` : 1617 passés (le test existant sur les enregistrements récoltés identiques passe) ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide. Le critère de la tâche 11 n'est pas remesuré.
+
+**Reste.** Aucune politique stochastique : `propension` vaut toujours 1.0 aujourd'hui, la couverture ne montrera donc que des 1.0 tant qu'une exploration n'existe pas (hors mission). Pas encore commité au moment de cette entrée.

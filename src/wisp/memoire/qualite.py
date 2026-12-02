@@ -72,6 +72,8 @@ class RapportQualite:
     derive: dict[str, Any]
     total: int = 0
     exemples_defauts: dict[str, int] = field(default_factory=dict)
+    # Couverture des actions (aucune estimation) : voir `_couverture`.
+    couverture: dict[str, Any] = field(default_factory=dict)
 
     def en_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -187,6 +189,34 @@ def _derive(liste: Sequence[Episode]) -> dict[str, Any]:
     }
 
 
+def _couverture(liste: Sequence[Episode]) -> dict[str, Any]:
+    """Pour chaque case (hôte, type de page) : l'effectif par action choisie, les actions possibles jamais essayées
+    (celles que les épisodes de la case donnaient comme possibles, sans qu'aucun ne l'ait choisie) et la propension
+    minimale ; puis la propension minimale de l'ensemble. Des comptes seulement : rien n'est estimé."""
+    effectifs: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+    possibles: dict[tuple[str, str], set[str]] = defaultdict(set)
+    minimales: dict[tuple[str, str], float] = {}
+    for e in liste:
+        case = (e.hote, e.type_page)
+        effectifs[case][e.action] += 1
+        possibles[case].update(e.actions_possibles)
+        if isinstance(e.propension, int | float) and not isinstance(
+            e.propension, bool
+        ):  # un défaut est compté ailleurs
+            minimales[case] = min(minimales.get(case, 1.0), float(e.propension))
+    cases = [
+        {
+            "hote": hote,
+            "type_page": type_page,
+            "effectifs": dict(sorted(effectifs[(hote, type_page)].items())),
+            "jamais_essayees": sorted(possibles[(hote, type_page)] - set(effectifs[(hote, type_page)])),
+            "propension_min": minimales.get((hote, type_page)),
+        }
+        for hote, type_page in sorted(effectifs)
+    ]
+    return {"cases": cases, "propension_min": min(minimales.values()) if minimales else None}
+
+
 def rapport(con: sqlite3.Connection, filtres: Filtres) -> RapportQualite:
     """Le rapport de qualité des épisodes choisis."""
     liste = episodes(con, filtres)
@@ -219,4 +249,5 @@ def rapport(con: sqlite3.Connection, filtres: Filtres) -> RapportQualite:
         derive=_derive(liste),
         total=len(liste),
         exemples_defauts=dict(exemples.most_common(10)),
+        couverture=_couverture(liste),
     )

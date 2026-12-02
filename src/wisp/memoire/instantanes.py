@@ -76,7 +76,7 @@ def episode_de_dict(d: dict[str, Any]) -> Episode:
         return None if o is None else Observation(o["version"], o["explicite"], o["structurel"])
 
     return Episode(**{**d, "observation_avant": obs(d["observation_avant"]), "observation_apres": obs(
-        d["observation_apres"])})  # fmt: skip
+        d["observation_apres"]), "actions_possibles": tuple(d["actions_possibles"])})  # fmt: skip
 
 
 def _ligne(e: Episode) -> str:

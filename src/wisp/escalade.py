@@ -118,13 +118,22 @@ class MoteurAuto:
             json_attendu = self._json_de(adresse)
         except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
             attendu = json_attendu = None
-        self._partir_du_cran_conseille(adresse)
+        # Journal de décision : la première tentative d'une lecture dont les règles de mémoire ont choisi le cran de
+        # départ relève de `regles-memoire` ; les crans possibles sont ceux du niveau d'où elles sont parties (jamais
+        # de descente). Toute montée qui suit relève des règles fixes, depuis le niveau atteint.
+        niveau_du_choix = self._partir_du_cran_conseille(adresse)
+        politique = "regles-fixes" if niveau_du_choix is None else "regles-memoire"
         while True:
             cran = self._actif()
             if self._debit is not None:
                 self._debit.attendre(hote, self._dormir)  # même état de débit pour tous les crans
             memoire = self._memoire
-            avant = memoire.avant(adresse, self._noms[self._niveau]) if memoire is not None else None
+            avant = None
+            if memoire is not None:
+                depuis = self._niveau if niveau_du_choix is None else niveau_du_choix
+                avant = memoire.avant(
+                    adresse, self._noms[self._niveau], politique=politique, possibles=self._noms[depuis:]
+                )
             try:
                 if conditionnel and getattr(cran, "accepte_conditionnel", False):
                     reponse = cran.lire(adresse, conditionnel)
@@ -153,6 +162,7 @@ class MoteurAuto:
             refus = refus_explicite(reponse.statut, reponse.entetes, reponse.html)
             if refus is None and self._doit_monter(verdict) and not trop_longue:  # attente > max : pas de montée
                 self._monter(adresse, reponse, verdict)
+                politique, niveau_du_choix = "regles-fixes", None
                 continue
             self.dernier_verdict, self.derniere_reponse = verdict, reponse
             self._pages[self._noms[self._niveau]] += 1
@@ -215,26 +225,29 @@ class MoteurAuto:
     def crans(self) -> list[str]:
         return list(self._noms)
 
-    def _partir_du_cran_conseille(self, adresse: str) -> None:
+    def _partir_du_cran_conseille(self, adresse: str) -> int | None:
         """Règles de mémoire : partir directement du cran qui a suffi pour ce type de page, s'il est plus haut que le
         cran atteint. Jamais de descente (aucun retour vers un cran refusé dans la passe), et ce n'est pas une montée
-        (aucune tentative n'a échoué). Un cran qui ne s'ouvre pas laisse les règles fixes faire."""
+        (aucune tentative n'a échoué). Un cran qui ne s'ouvre pas laisse les règles fixes faire.
+        Rend le niveau quitté si le départ a bougé (le choix relève alors des règles de mémoire), sinon None."""
         if self._conseil is None:
-            return
+            return None
         try:
             voulu = self._conseil(adresse)
         except Exception:  # noqa: BLE001 — un conseil illisible : règles fixes
-            return
+            return None
         if voulu not in self._noms or self._noms.index(voulu) <= self._niveau:
-            return
+            return None
         quitte = self._noms[self._niveau]
+        niveau_quitte = self._niveau
         self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
         try:
             self._ouvert(voulu)
         except Exception:  # noqa: BLE001 — identité refusée, navigateur absent : la montée normale le dira
-            return  # le cran quitté se rouvre à la lecture (`_actif`)
+            return None  # le cran quitté se rouvre à la lecture (`_actif`)
         self._niveau = self._noms.index(voulu)
         self._departs.append({"adresse": adresse, "de": quitte, "vers": voulu})
+        return niveau_quitte
 
     def _fermer_le_cran(self, nom: str) -> None:
         """Ferme le cran `nom` AVANT d'en ouvrir un autre : deux navigateurs pilotés par Playwright en mode synchrone

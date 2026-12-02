@@ -13,6 +13,11 @@ from collections.abc import Sequence
 from .faits import Faits
 from .schema import CRANS
 
+# La version de chaque politique, écrite ici : on l'incrémente quand la façon de choisir change (jamais le commit).
+# `regles-fixes` : la montée par cran du moteur `auto` (`escalade.py`) ; `regles-memoire` : le cran de départ de
+# `cran_de_depart` ci-dessous.
+VERSIONS_POLITIQUE = {"regles-fixes": "1", "regles-memoire": "1"}
+
 MULTIPLICATEUR_MAX = 4.0
 PAR_LIMITE = 0.5  # chaque limite de débit récente allonge le délai de moitié
 PAR_DEFI = 0.25  # chaque défi récent, d'un quart
