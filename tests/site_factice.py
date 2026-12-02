@@ -53,6 +53,15 @@ ANONYME = (
 PAR_PAGE_API = 3  # citations par page de l'API JSON (`/api/citations?page=N`)
 # Le cran le moins coûteux qui suffit pour chaque type de page du banc à règles cachées (`/rc/`).
 VERITE_CRANS = {"liste": "rapide", "fiche": "navigateur", "zone": "navigateur-identite"}
+# Trois structures de site : `paginee` (listes paginées qui renvoient aux fiches et aux zones), `plate` (une seule liste
+# qui renvoie à tout), `catalogue` (une liste de catégories ; chaque catégorie renvoie à ses fiches et zones : un type
+# de page de plus, `categorie`). Trois jeux de règles cachées : le cran qui suffit pour chaque type de page.
+STRUCTURES_RC = ("paginee", "plate", "catalogue")
+REGLES_RC = {
+    "standard": {**VERITE_CRANS, "categorie": "rapide"},
+    "legere": {"liste": "rapide", "categorie": "rapide", "fiche": "rapide", "zone": "navigateur"},
+    "lourde": {"liste": "navigateur", "categorie": "navigateur", "fiche": "navigateur-identite", "zone": "rapide"},
+}
 DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
     'action="/annonces?__cf_chl_f_tk=zz"></form></body></html>'
@@ -98,7 +107,12 @@ class SiteFactice:
         port: int = 0,
         rc_elements: int = 4,
         rc_par_page: int = 2,
+        rc_structure: str = "paginee",
+        rc_regles: str = "standard",
     ) -> None:
+        if rc_structure not in STRUCTURES_RC or rc_regles not in REGLES_RC:
+            raise ValueError(f"structure {rc_structure!r} ou règles {rc_regles!r} inconnues")
+        self.rc_structure, self.rc_regles = rc_structure, rc_regles
         self._port_voulu = port
         # Banc à règles cachées : la session courante du site (un cookie `rcv` d'une session plus ancienne est celui
         # d'un visiteur connu), le nombre de fiches (et de zones) et leur nombre par page de liste.
@@ -187,7 +201,34 @@ pages:
 
     @property
     def rc_pages(self) -> int:
-        return -(-self.rc_elements // self.rc_par_page)
+        """Le nombre de pages de liste : plusieurs pour une structure paginée, une seule sinon."""
+        return -(-self.rc_elements // self.rc_par_page) if self.rc_structure == "paginee" else 1
+
+    @property
+    def rc_categories(self) -> int:
+        return -(-self.rc_elements // self.rc_par_page) if self.rc_structure == "catalogue" else 0
+
+    @property
+    def verite_crans(self) -> dict[str, str]:
+        """Le cran qui suffit pour chaque type de page que cette structure a, selon le jeu de règles."""
+        types = ("liste", "categorie", "fiche", "zone") if self.rc_structure == "catalogue" else VERITE_CRANS
+        return {t: REGLES_RC[self.rc_regles][t] for t in types}
+
+    def _rc_liens_elements(self, debut: int, fin: int) -> str:
+        return "".join(
+            f'<li class="lien"><a class="fiche" href="/rc/fiche/{i}">Fiche {i}</a></li>'
+            f'<li class="lien"><a class="zone" href="/rc/zone/{i}">Zone {i}</a></li>'
+            for i in range(debut, fin + 1)
+        )
+
+    @staticmethod
+    def _rc_coquille(interieur: str) -> str:
+        """Une page dont le contenu est écrit par JavaScript : le HTML servi n'a que la coquille et le script."""
+        texte = json.dumps(interieur).replace("</", "<\\/")
+        return (
+            '<html><head><title>Page</title></head><body><div id="racine"></div>'
+            f"<script>document.getElementById('racine').innerHTML = {texte};</script></body></html>"
+        )
 
     def verite_regles_cachees(self) -> list[dict[str, Any]]:
         fiches = [{"collection": "annonces", **annonce(i)} for i in range(1, self.rc_elements + 1)]
@@ -201,6 +242,21 @@ pages:
           ville: ".ville"
           prix: {css: ".prix", format: entier}
           surface_m2: {css: ".surface", format: entier}"""
+        if self.rc_structure == "catalogue":
+            liens_liste = '      - {liens: "a.cat", vers: categorie}'
+            categorie = """  categorie:
+    url: '^/rc/cat/\\d+$'
+    requis: ".lien"
+    suivre:
+      - {liens: "a.fiche", vers: fiche}
+      - {liens: "a.zone", vers: zone}
+"""
+        else:
+            liens_liste = (
+                '      - {liens: "a.fiche", vers: fiche}\n      - {liens: "a.zone", vers: zone}\n'
+                '      - {liens: "a.suivante", vers: liste}'
+            )
+            categorie = ""
         return f"""recette: 1
 nom: {nom}
 hotes: [127.0.0.1]
@@ -212,10 +268,8 @@ pages:
     url: '^/rc/liste\\?page=\\d+$'
     requis: ".lien"
     suivre:
-      - {{liens: "a.fiche", vers: fiche}}
-      - {{liens: "a.zone", vers: zone}}
-      - {{liens: "a.suivante", vers: liste}}
-  fiche:
+{liens_liste}
+{categorie}  fiche:
     url: '^/rc/fiche/\\d+$'
     requis: ".annonce"
     enregistrements:
@@ -230,51 +284,52 @@ pages:
 """
 
     def _rc_liste(self, numero: int) -> str | None:
+        """L'intérieur de la page de liste : les éléments (paginée, plate) ou les catégories (catalogue)."""
         if not 1 <= numero <= self.rc_pages:
             return None
-        debut = (numero - 1) * self.rc_par_page + 1
-        fin = min(numero * self.rc_par_page, self.rc_elements)
-        liens = "".join(
-            f'<li class="lien"><a class="fiche" href="/rc/fiche/{i}">Fiche {i}</a></li>'
-            f'<li class="lien"><a class="zone" href="/rc/zone/{i}">Zone {i}</a></li>'
-            for i in range(debut, fin + 1)
-        )
+        if self.rc_structure == "catalogue":
+            liens = "".join(
+                f'<li class="lien"><a class="cat" href="/rc/cat/{k}">Catégorie {k}</a></li>'
+                for k in range(1, self.rc_categories + 1)
+            )
+            return f"<h1>Catalogue</h1><ul>{liens}</ul>"
+        par_page = self.rc_par_page if self.rc_structure == "paginee" else self.rc_elements
+        debut = (numero - 1) * par_page + 1
+        fin = min(numero * par_page, self.rc_elements)
         suivante = (
             f'<a class="suivante" href="/rc/liste?page={numero + 1}">Suivante</a>' if numero < self.rc_pages else ""
         )
-        return f"<html><body><h1>Biens, page {numero}</h1><ul>{liens}</ul>{suivante}</body></html>"
+        return f"<h1>Biens, page {numero}</h1><ul>{self._rc_liens_elements(debut, fin)}</ul>{suivante}"
 
-    def _rc_fiche(self, rang: int) -> str | None:
-        """Une coquille : la fiche est écrite par JavaScript (aucun `.annonce` dans le HTML servi)."""
-        if not 1 <= rang <= self.rc_elements:
+    def _rc_categorie(self, rang: int) -> str | None:
+        if self.rc_structure != "catalogue" or not 1 <= rang <= self.rc_categories:
             return None
-        a = annonce(rang)
-        valeurs = [
-            ("h1", "titre", a["titre"]),
-            ("p", "ref", a["reference"]),
-            ("span", "ville", a["ville"]),
-            ("span", "prix", f"{_milliers(a['prix'])} €"),
-            ("span", "surface", f"{a['surface_m2']} m²"),
-        ]
-        script = "var a = document.createElement('article'); a.className = 'an' + 'nonce';" + "".join(
-            f"var e = document.createElement({json.dumps(t)}); e.className = {json.dumps(c)}; "
-            f"e.textContent = {json.dumps(v)}; a.appendChild(e);"
-            for t, c, v in valeurs
-        )
-        script += "document.getElementById('racine').appendChild(a);"
-        corps = f'<div id="racine"></div><script>{script}</script>'
-        return f"<html><head><title>Fiche</title></head><body>{corps}</body></html>"
+        debut = (rang - 1) * self.rc_par_page + 1
+        fin = min(rang * self.rc_par_page, self.rc_elements)
+        return f"<h1>Catégorie {rang}</h1><ul>{self._rc_liens_elements(debut, fin)}</ul>"
 
     @staticmethod
-    def _rc_zone(rang: int) -> str:
-        z = zone(rang)
+    def _rc_article(c: dict[str, Any]) -> str:
         return (
-            '<html><body><article class="annonce">'
-            f'<h1 class="titre">{z["titre"]}</h1><p class="ref">{z["reference"]}</p>'
-            f'<span class="ville">{z["ville"]}</span>'
-            f'<span class="prix">{_milliers(z["prix"])} €</span><span class="surface">{z["surface_m2"]} m²</span>'
-            "</article></body></html>"
+            '<article class="annonce">'
+            f'<h1 class="titre">{c["titre"]}</h1><p class="ref">{c["reference"]}</p>'
+            f'<span class="ville">{c["ville"]}</span>'
+            f'<span class="prix">{_milliers(c["prix"])} €</span><span class="surface">{c["surface_m2"]} m²</span>'
+            "</article>"
         )
+
+    def _rc_servir(
+        self, type_page: str, interieur: str, connu: bool, entetes: dict[str, str]
+    ) -> tuple[int, str, str, dict[str, str]]:
+        """La page selon la règle cachée de son type : `rapide` (HTML lisible tel quel), `navigateur` (contenu écrit par
+        JavaScript), `navigateur-identite` (HTML lisible, mais 403 pour un visiteur pas encore connu)."""
+        genre = "text/html; charset=utf-8"
+        exigence = REGLES_RC[self.rc_regles][type_page]
+        if exigence == "navigateur-identite" and not connu:
+            return 403, genre, "<html><body><h1>Réservé aux visiteurs connus</h1></body></html>", entetes
+        if exigence == "navigateur":
+            return 200, genre, self._rc_coquille(interieur), entetes
+        return 200, genre, f"<html><body>{interieur}</body></html>", entetes
 
     def _repondre_rc(self, chemin: str, requete: str, entetes_requete: Any) -> tuple[int, str, str, dict[str, str]]:
         cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
@@ -286,20 +341,18 @@ pages:
             entetes["Set-Cookie"] = f"rcv={session}; Path=/; Max-Age=86400"  # durable : le profil Chrome le garde
         connu = trouve is not None and int(trouve.group(1)) < session
         introuvable = (404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>", entetes)
-        html = "text/html; charset=utf-8"
         if chemin == "/rc/liste":
             page = self._rc_liste(int((parse_qs(requete).get("page") or ["0"])[0] or 0))
-            return introuvable if page is None else (200, html, page, entetes)
-        if (fiche := re.fullmatch(r"/rc/fiche/(\d+)", chemin)) is not None:
-            page = self._rc_fiche(int(fiche.group(1)))
-            return introuvable if page is None else (200, html, page, entetes)
-        if (trouvee := re.fullmatch(r"/rc/zone/(\d+)", chemin)) is not None:
-            rang = int(trouvee.group(1))
+            return introuvable if page is None else self._rc_servir("liste", page, connu, entetes)
+        if (cat := re.fullmatch(r"/rc/cat/(\d+)", chemin)) is not None:
+            page = self._rc_categorie(int(cat.group(1)))
+            return introuvable if page is None else self._rc_servir("categorie", page, connu, entetes)
+        if (trouvee := re.fullmatch(r"/rc/(fiche|zone)/(\d+)", chemin)) is not None:
+            rang = int(trouvee.group(2))
             if not 1 <= rang <= self.rc_elements:
                 return introuvable
-            if not connu:
-                return 403, html, "<html><body><h1>Réservé aux visiteurs connus</h1></body></html>", entetes
-            return 200, html, self._rc_zone(rang), entetes
+            contenu = (annonce if trouvee.group(1) == "fiche" else zone)(rang)
+            return self._rc_servir(trouvee.group(1), self._rc_article(contenu), connu, entetes)
         return introuvable
 
     # ── Pages ───────────────────────────────────────────────────────────
