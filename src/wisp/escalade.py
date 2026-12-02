@@ -85,6 +85,9 @@ class MoteurAuto:
         self.derniere_reponse: Reponse | None = None
         self.derniere_penalite: Penalite | None = None
         self._memoire: Producteur | None = None  # la mémoire des sites : une tentative par cran essayé
+        # Règles de mémoire actives (`--cerveau`) : le cran conseillé pour une adresse (None : règles fixes).
+        self._conseil: Callable[[str], str | None] | None = None
+        self._departs: list[dict[str, Any]] = []
 
     # ── Interface `Moteur` ──────────────────────────────────────────────
     def ouvrir(self) -> None:
@@ -111,6 +114,7 @@ class MoteurAuto:
             json_attendu = self._json_de(adresse)
         except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
             attendu = json_attendu = None
+        self._partir_du_cran_conseille(adresse)
         while True:
             cran = self._actif()
             if self._debit is not None:
@@ -193,9 +197,40 @@ class MoteurAuto:
         return self._debit is not None
 
     # ── Mémoire des sites ───────────────────────────────────────────────
-    def brancher_memoire(self, producteur: Producteur | None) -> None:
-        """Le parcours donne son producteur d'épisodes : chaque cran essayé est une tentative notée."""
+    def brancher_memoire(
+        self, producteur: Producteur | None, conseil: Callable[[str], str | None] | None = None
+    ) -> None:
+        """Le parcours donne son producteur d'épisodes (chaque cran essayé est une tentative notée) et, règles de
+        mémoire actives, le cran conseillé pour une adresse (`memoire.regles.cran_de_depart`)."""
         self._memoire = producteur
+        self._conseil = conseil
+
+    @property
+    def crans(self) -> list[str]:
+        return list(self._noms)
+
+    def _partir_du_cran_conseille(self, adresse: str) -> None:
+        """Règles de mémoire : partir directement du cran qui a suffi pour ce type de page, s'il est plus haut que le
+        cran atteint. Jamais de descente (aucun retour vers un cran refusé dans la passe), et ce n'est pas une montée
+        (aucune tentative n'a échoué). Un cran qui ne s'ouvre pas laisse les règles fixes faire."""
+        if self._conseil is None:
+            return
+        try:
+            voulu = self._conseil(adresse)
+        except Exception:  # noqa: BLE001 — un conseil illisible : règles fixes
+            return
+        if voulu not in self._noms or self._noms.index(voulu) <= self._niveau:
+            return
+        quitte = self._noms[self._niveau]
+        try:
+            self._ouvert(voulu)
+        except Exception:  # noqa: BLE001 — identité refusée, navigateur absent : la montée normale le dira
+            return
+        self._niveau = self._noms.index(voulu)
+        self._departs.append({"adresse": adresse, "de": quitte, "vers": voulu})
+        ancien = self._ouverts.pop(quitte, None)
+        if ancien is not None:
+            ancien.fermer()
 
     @property
     def note_sa_memoire(self) -> bool:
@@ -267,6 +302,8 @@ class MoteurAuto:
             # les crans : le lecteur à part, `robots_lecteur.py`, le lit.)
             "pages_par_niveau": dict(self._pages),
             "lectures_par_niveau": dict(self._lectures),
+            # Règles de mémoire actives : les pages lues d'emblée à un cran plus haut (pas des montées).
+            "departs_conseilles": list(self._departs),
             "dernier_verdict": None if verdict is None else {"etat": verdict.etat, "motif": verdict.motif},
         }
 

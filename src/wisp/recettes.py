@@ -590,6 +590,9 @@ class Recette(_Modele):
     resoudre_defis: bool = True
     intervention_humaine: bool = False
     attente_humain_s: float = ATTENTE_HUMAIN_DEFAUT_S
+    # Règles de mémoire (`memoire.regles` : cran de départ, ralentissement), éteintes par défaut. `--cerveau` et
+    # `--sans-cerveau` l'emportent sur cette clé (ligne de commande > recette > défaut).
+    cerveau: bool = False
     pages: dict[str, TypePage]
 
     @field_validator("attente_humain_s")

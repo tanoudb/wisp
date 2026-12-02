@@ -307,6 +307,8 @@ class Options:
     # Mission sensible (`--sensible [NOM]`) : son identifiant. Les épisodes vont dans une mémoire à part, la mémoire
     # partagée n'est que lue (lecture seule) ; gardé dans l'état de la passe, une reprise le retrouve et le dit.
     sensible: str | None = None
+    # Règles de mémoire : `--cerveau` (vrai), `--sans-cerveau` (faux), None : la clé `cerveau` de la recette.
+    cerveau: bool | None = None
 
 
 @dataclass
@@ -486,6 +488,9 @@ class Parcours:
         self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
         self._memoire: Producteur | None = None  # la mémoire des sites de ce lancement (`_ouvrir_memoire`)
         self._cran_memoire = "rapide"
+        self._lues: tuple[Any, Any] = (None, None)  # mémoires lues par les règles (lecture seule)
+        self._faits_cache: dict[tuple[str, str], Any] = {}
+        self._multiplicateur_max = 1.0
 
     @property
     def reglage_defis(self) -> ReglageDefis:
@@ -566,6 +571,8 @@ class Parcours:
                 memoire=bool(gardees.get("memoire", True)) and self.options.memoire,
                 source=gardees.get("source", self.options.source),
                 sensible=mode_sensible_de_la_reprise(gardees, self.options.sensible),
+                # les règles de mémoire : celles de cette reprise si elle le dit, sinon celles de la passe
+                cerveau=self.options.cerveau if self.options.cerveau is not None else gardees.get("cerveau"),
             )
             if self.options.sensible is not None:
                 self._ecran(
@@ -680,9 +687,7 @@ class Parcours:
                 return self._finir_visite_partagee(etat, passe, statut, None)
             self._verifier_le_depart(reprise=reprise)  # robots.txt (cache du disque) avant que le navigateur ne s'ouvre
             self._ouvrir_memoire()  # chaque visite, dans son processus, a son écrivain et sa passe de la mémoire
-            brancher_memoire = getattr(self.moteur, "brancher_memoire", None)
-            if brancher_memoire is not None:
-                brancher_memoire(self._memoire)
+            self._brancher_memoire()
             ouvert = True
             self.moteur.ouvrir()
             self._annoncer(etat, passe, reprise)
@@ -1039,6 +1044,7 @@ class Parcours:
             "memoire": o.memoire,
             "source": o.source,
             "sensible": o.sensible,
+            "cerveau": o.cerveau,
         }
 
     def _pages_max(self) -> int | None:
@@ -1395,10 +1401,66 @@ class Parcours:
         except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
             self._memoire = None
             self._ecran("Mémoire des sites indisponible : la récolte continue sans elle.")
+        if self.regles_actives:
+            self._lues = self._memoires_lues()
+            self._faits_cache = {}
+
+    # ── Règles de mémoire (`--cerveau`) ─────────────────────────────────
+    @property
+    def regles_actives(self) -> bool:
+        """Les règles de mémoire : `--cerveau` / `--sans-cerveau`, sinon `cerveau` de la recette, sinon éteintes ;
+        jamais sans mémoire (`--sans-memoire` coupe aussi la lecture)."""
+        voulu = self.options.cerveau if self.options.cerveau is not None else self.recette.cerveau
+        return bool(voulu) and self.options.memoire
+
+    def _faits_de(self, adresse: str) -> Any:
+        """Les faits de la clé (hôte, type de page, recette) de l'adresse, lus une fois par lancement."""
+        from .memoire.faits import faits
+
+        try:
+            type_page = type_de_page(self.recette, adresse)
+        except RefusParcours:
+            return None
+        cle = (_hote(adresse), type_page)
+        if cle not in self._faits_cache:
+            partagee, privee = self._lues
+            self._faits_cache[cle] = faits(partagee, privee, cle[0], type_page, self.empreinte, self._murale())
+        return self._faits_cache[cle]
+
+    def _cran_conseille(self, adresse: str) -> str | None:
+        from .memoire.regles import cran_de_depart
+
+        crans = getattr(self.moteur, "crans", None) or []
+        return cran_de_depart(self._faits_de(adresse), crans)
+
+    def _ralentir_selon_les_faits(self, adresse: str) -> None:
+        """Règles actives : le multiplicateur (≥ 1) du délai de la prochaine page ; sinon il reste 1."""
+        if not self.regles_actives:
+            return
+        from .memoire.regles import multiplicateur_rythme
+
+        try:
+            self._cadence.multiplicateur = multiplicateur_rythme(self._faits_de(adresse))
+        except Exception:  # noqa: BLE001 — un fait illisible : le rythme de la recette, tel quel
+            self._cadence.multiplicateur = 1.0
+        self._multiplicateur_max = max(self._multiplicateur_max, self._cadence.multiplicateur)
+
+    def _brancher_memoire(self) -> None:
+        """Moteur `auto` : il note lui-même une tentative par cran essayé et, règles actives, part du cran conseillé."""
+        brancher = getattr(self.moteur, "brancher_memoire", None)
+        if brancher is not None:
+            brancher(self._memoire, self._cran_conseille if self.regles_actives else None)
 
     def _fermer_memoire(self) -> None:
         """Fin de la passe de la mémoire ; les épisodes perdus sont dits (jamais une erreur de la récolte)."""
         producteur, self._memoire = self._memoire, None
+        for con in self._lues:
+            if con is not None:
+                try:
+                    con.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        self._lues = (None, None)
         brancher = getattr(self.moteur, "brancher_memoire", None)
         if brancher is not None:
             try:
@@ -1476,9 +1538,7 @@ class Parcours:
         brancher = getattr(self.moteur, "brancher_debit", None)
         if brancher is not None:  # moteur `auto` : ses montées passent par le même état de débit par hôte
             brancher(self._cadence.debit, self._dormir)
-        brancher_memoire = getattr(self.moteur, "brancher_memoire", None)
-        if brancher_memoire is not None:  # moteur `auto` : il note lui-même une tentative par cran essayé
-            brancher_memoire(self._memoire)
+        self._brancher_memoire()
         self._plan = PlanDeLecture(self.options.lecture, self._alea) if self.options.lecture is not None else None
         self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
         # Une visite qui reprend la passe entre par la dernière liste lue, puis y revient.
@@ -1935,6 +1995,7 @@ class Parcours:
         # La durée de lecture se tire ici, pour une page vraiment demandée : une fiche évitée (passe incrémentale) ne
         # prend rien au plan, sinon les blocs de trois de la lecture humaine ne valent plus pour les pages lues.
         self._regler_lecture()
+        self._ralentir_selon_les_faits(page.adresse)
         self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
         conditionnel, anciens = self._conditionnel_de(page, changement)
@@ -2770,6 +2831,12 @@ class Parcours:
                 "echecs": c["echecs"] - self._echecs_debut,
                 "relectures": len(self._relectures),
             },
+        }
+        resume["memoire"] = {
+            "active": self.options.memoire,
+            "sensible": self.options.sensible,
+            "cerveau": self.regles_actives,
+            "multiplicateur_rythme_max": self._multiplicateur_max,
         }
         bilan_escalade = getattr(self.moteur, "bilan_escalade", None)
         if bilan_escalade is not None:  # moteur `auto` : le cran atteint, les montées et leur motif
