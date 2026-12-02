@@ -158,6 +158,10 @@ class Reponse:
     )  # en-têtes de la réponse (clés en minuscules), si le moteur les donne
     corps: bytes | None = None  # le corps tel que reçu (`lire_borne`) : un fichier de sitemap peut être compressé
     tronque: bool = False  # `corps` coupé à la borne demandée
+    # Sous-ressources de la page (hors navigation) : demandées, et refusées par un 403 du même hôte. Un moteur sans
+    # navigateur n'en charge aucune : 0 est alors exact. Seul le navigateur les compte (`ressources_de_la_page`).
+    ressources_demandees: int = 0
+    ressources_refusees: int = 0
 
 
 class Moteur(Protocol):
@@ -212,13 +216,19 @@ class MoteurDriver:
         navigation = self.driver.navigate(adresse)
         etat_page = getattr(self.driver, "etat_page", None)
         entetes = dict(etat_page()[2]) if etat_page is not None else {}
+        html = self._corps_de_page(entetes)
+        # Après la lecture du DOM : l'API synchrone de Playwright ne livre ses événements que pendant un appel.
+        relever = getattr(self.driver, "ressources_de_la_page", None)
+        demandees, refusees = relever() if relever is not None else (0, 0)
         return Reponse(
             navigation.status,
             navigation.url,
-            self._corps_de_page(entetes),
+            html,
             navigation.duration_ms,
             getattr(self.driver, "location", None),
             entetes,
+            ressources_demandees=demandees,
+            ressources_refusees=refusees,
         )
 
     def _corps_de_page(self, entetes: dict[str, str]) -> str:

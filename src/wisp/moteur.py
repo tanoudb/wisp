@@ -257,6 +257,10 @@ class DriverWisp(Driver):
         # `refus_ressources`, qui lit leur corps ; et l'`id` des requêtes de ces réponses qui ont fini (corps arrivé).
         self._refus_ressources: list[Any] = []
         self._refus_finis: set[int] = set()
+        # Les sous-ressources (tout ce qui n'est pas une navigation) que la page a demandées et celles qu'elle s'est vu
+        # refuser (403 du même hôte), depuis le début de la dernière navigation : comptées sans rien garder.
+        self._n_ressources = 0
+        self._n_ressources_refusees = 0
         # Réponses d'appels de données (`fetch`, XHR) reçues par la page, gardées jusqu'à `releve_json`, qui lit le
         # corps de celles du même hôte qui sont du JSON ; et l'`id` des requêtes qui ont fini.
         self._reponses_donnees: list[Any] = []
@@ -636,6 +640,7 @@ class DriverWisp(Driver):
             # UA et marques `sec-ch-ua` au niveau du navigateur (CDP) : couvrent redirections et envois tardifs
             entetes_profil.surveiller_pages(self._contexte, profil)
         self._page.on("request", lambda _: self._compter("request_count"))
+        self._page.on("request", self._compter_ressource)
         self._page.on("requestfailed", lambda _: self._compter("error_count"))
         self._page.on("response", self._noter_reponse)
         self._page.on("requestfinished", self._noter_fin_de_requete)
@@ -743,6 +748,18 @@ class DriverWisp(Driver):
             # Le corps n'est pas lu ici : l'API synchrone de Playwright ne le permet pas dans un gestionnaire
             # d'événement. Il est lu par `refus_ressources`.
             self._refus_ressources.append(reponse)
+            self._n_ressources_refusees += 1
+
+    def _compter_ressource(self, requete) -> None:
+        """Événement `request` : une requête qui n'est pas une navigation est une sous-ressource de la page."""
+        if not requete.is_navigation_request():
+            self._n_ressources += 1
+
+    def ressources_de_la_page(self) -> tuple[int, int]:
+        """(demandées, refusées) : les sous-ressources de la dernière navigation (images, scripts, appels de données,
+        polices, y compris celles que le mode rapide coupe), et parmi elles celles refusées par un 403 du même hôte.
+        Un appel parti après le chargement n'est compté que s'il est arrivé avant la lecture."""
+        return self._n_ressources, self._n_ressources_refusees
 
     def _noter_fin_de_requete(self, requete) -> None:
         """Événement `requestfinished` : si c'est la requête d'un refus gardé, son corps est arrivé et se lit sans
@@ -934,6 +951,7 @@ class DriverWisp(Driver):
         self.verifier(url)
         self._refus_ressources = []  # ceux de la page d'avant ont déjà été lus (ou n'ont plus de sens)
         self._refus_finis = set()
+        self._n_ressources = self._n_ressources_refusees = 0
         self._reponses_donnees, self._donnees_finies = [], set()  # ceux de la page d'avant, idem
         self._autres_donnees = 0
         debut = time.perf_counter()

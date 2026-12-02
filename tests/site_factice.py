@@ -412,7 +412,8 @@ pages:
 
     def page_spa(self, nom: str) -> str | None:
         """`chargement` : la page appelle l'API dès son chargement (et un autre hôte, s'il y en a un : `api_externe`) ;
-        `clic` : elle ne l'appelle qu'au clic sur `#charger` ; `rien` : aucun appel de données."""
+        `clic` : elle ne l'appelle qu'au clic sur `#charger` ; `rien` : aucun appel de données ; `refus` : deux appels
+        dont un reçoit un 403."""
         rendu = (
             "fetch(%s).then(r => r.json()).then(d => { document.getElementById('liste').innerHTML ="
             " d.results.map(c => '<li class=\"citation\">' + c.texte + '</li>').join(''); });"
@@ -423,6 +424,8 @@ pages:
             "chargement": f"{charge}{externe} fetch('/api/texte');",
             "clic": f"document.getElementById('charger').addEventListener('click', () => {{ {charge} }});",
             "rien": "",
+            # deux appels de données dont un est refusé (403 : `/rc/zone/1` n'est servie qu'à un visiteur connu)
+            "refus": "fetch('/api/texte'); fetch('/rc/zone/1');",
         }
         if nom not in scripts:
             return None
