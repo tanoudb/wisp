@@ -47,18 +47,21 @@ from .parcours import (
     RefusParcours,
     Verrou,
     essayer,
+    lecteur_de_recette,
     lignes_alertes,
     nettoyer,
     pages_faites,
+    proxy_masque_de,
 )
 from .profil import profiler, signes_js
 from .profil import texte as profil_texte
+from .proxy_identite import ProxyInvalide
 from .rapide import MoteurRapide
 from .recette_llm import MODELE_DEFAUT, POINT_DEFAUT, ClientOpenAI, ErreurLLM, PointRefuse, RecetteLLMEchec, proposer
 from .recettes import Recette, RecetteInvalide, _est_local, lire_texte
 from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
 from .reglages import RACINE, Reglages, charger
-from .robots import Robots
+from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
 
 MOTEURS = ("http", "navigateur", "auto")
 OK, ALERTE, USAGE = 0, 1, 2
@@ -231,6 +234,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
         _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
         return USAGE
     recette = _recette_de_profil(adresse)
+    lecteur = _lecteur_de_la_ligne(args, recette)
     local = _est_local(recette.hotes[0])
     http = MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
     navigateur = (
@@ -250,6 +254,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                 observateur=navigateur,
                 cliquer=args.cliquer,
                 lire_borne=http.lire_borne,
+                lecteur_robots=lecteur,
             )
         finally:
             if navigateur is not None:
@@ -320,6 +325,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         tout_refaire=args.tout_refaire,
         ignorer_robots=args.ignorer_robots,
         sans_cache=args.sans_cache,
+        proxy_robots=args.proxy_robots,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
     )
@@ -329,6 +335,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         options_reprise=_options_reprise(args),
     )  # fmt: skip
     parcours.verifier_avant_lancer()  # tous les refus qui n'ont pas besoin du site, avant d'ouvrir quoi que ce soit
+    parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
     return _code(parcours.lancer())
 
 
@@ -422,6 +429,7 @@ def _lancer_partage(
         tout_refaire=args.tout_refaire,
         ignorer_robots=args.ignorer_robots,
         sans_cache=args.sans_cache,
+        proxy_robots=args.proxy_robots,
         lecture=LECTURE_PARTAGEE,
         defis=defis,
         hotes_en_plus=hotes_en_plus,
@@ -469,6 +477,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         sans=tuple(gardees.get("sans", ())),
         ignorer_robots=bool(gardees.get("ignorer_robots", False)),
         sans_cache=bool(gardees.get("sans_cache", False)),
+        proxy_robots=gardees.get("proxy_robots"),
         tout_refaire=bool(gardees.get("tout_refaire", False)),
         lecture=LECTURE_PARTAGEE,
         defis=defis,
@@ -883,7 +892,7 @@ def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
     moteur = construire_moteur(args.moteur or recette.moteur, recette, reglages, defis=defis)
     essai = essayer(
         recette, moteur, args.adresse, type_page=args.type, tranche=_tranche(args.tranche),
-        ignorer_robots=args.ignorer_robots,
+        ignorer_robots=args.ignorer_robots, lecteur_robots=_lecteur_de_la_ligne(args, recette),
     )  # fmt: skip
     return _afficher_essai(essai)
 
@@ -922,29 +931,23 @@ def _afficher_essai(essai: Essai) -> int:
 # ═══ Recette proposée par un modèle local ══════════════════════════════════════════════════════
 
 
-def _lire_pour_proposer(moteur: Moteur, adresses: list[str], ignorer_robots: bool) -> list[str]:
-    """Le HTML de chaque adresse (même hôte), robots.txt respecté : une requête par page, plus un robots.txt."""
-    moteur.ouvrir()
-    try:
-        lus: dict[str, Robots] = {}  # un robots.txt par origine : chaque sous-domaine a le sien
-        pages: list[str] = []
+def _lire_pour_proposer(moteur: Moteur, adresses: list[str], ignorer_robots: bool, lecteur: LecteurRobots) -> list[str]:
+    """Le HTML de chaque adresse (même hôte), robots.txt respecté : un robots.txt par origine, lu par le lecteur à part
+    (jamais par le moteur) avant que le moteur ne s'ouvre, puis une requête par page."""
+    if not ignorer_robots:
         for adresse in adresses:
             chemin = urlsplit(adresse)
-            origine = f"{chemin.scheme}://{chemin.netloc}"
-            if not ignorer_robots and origine not in lus:
-                try:
-                    r = moteur.lire(f"{origine}/robots.txt")
-                    lus[origine] = Robots.depuis_reponse(r.statut or 0, r.html, "wisp")
-                except Exception:  # noqa: BLE001 — sans robots.txt lisible, rien n'est permis
-                    lus[origine] = Robots.inaccessible("wisp")
-            robots = lus.get(origine)
-            if robots is not None and (
-                robots.etat == "inaccessible"
-                or not robots.permis(chemin.path + (f"?{chemin.query}" if chemin.query else ""))
+            robots = lecteur.lire(adresse).robots(lecteur.agent)  # un robots.txt par origine (cache compris)
+            if robots.etat == "inaccessible" or not robots.permis(
+                chemin.path + (f"?{chemin.query}" if chemin.query else "")
             ):
                 raise RefusParcours(
                     f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
                 )
+    moteur.ouvrir()
+    try:
+        pages: list[str] = []
+        for adresse in adresses:
             reponse = moteur.lire(adresse)
             if reponse.statut is None or not 200 <= reponse.statut < 300:
                 raise RefusParcours(f"page non lue : {adresse} (statut {reponse.statut or 'aucune réponse'})")
@@ -974,8 +977,9 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
     sortie = Path(args.sortie) if args.sortie else None
     if sortie is not None and sortie.exists() and not args.ecraser:
         raise RefusParcours(f"{sortie} existe déjà (`--ecraser` pour le remplacer)")
-    moteur = construire_moteur(args.moteur, _recette_de_profil(args.adresse, en_plus), reglages)
-    pages = _lire_pour_proposer(moteur, adresses, args.ignorer_robots)
+    recette_profil = _recette_de_profil(args.adresse, en_plus)
+    moteur = construire_moteur(args.moteur, recette_profil, reglages)
+    pages = _lire_pour_proposer(moteur, adresses, args.ignorer_robots, _lecteur_de_la_ligne(args, recette_profil))
     signes = signes_js(pages[0])
     if signes.probable:
         _err(
@@ -1174,6 +1178,36 @@ def _ajouter_defis(parser: argparse.ArgumentParser, *, humain: bool = True) -> N
         )
 
 
+def _ajouter_proxy_robots(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--proxy-robots",
+        metavar="http://HOTE:PORT",
+        help="la sortie réseau de la lecture de robots.txt (jamais le proxy d'une identité) ; sans lui, la lecture "
+        "sort directement, par la même adresse IP que la récolte. Remplace `robots.proxy` de la recette",
+    )
+
+
+def _ajouter_lecture_robots(parser: argparse.ArgumentParser) -> None:
+    """Le lecteur de robots.txt à part (profil, essai, brouillon) : sa sortie et son cache."""
+    _ajouter_proxy_robots(parser)
+    parser.add_argument(
+        "--sans-cache",
+        action="store_true",
+        help="relire robots.txt même s'il est en cache sur disque (`robots.cache_h` heures)",
+    )
+
+
+def _lecteur_de_la_ligne(args: argparse.Namespace, recette: Recette) -> LecteurRobots:
+    """Le lecteur de robots.txt d'une commande qui n'ouvre pas de passe (profil, essai, brouillon). Refus (code 2) si
+    son proxy est celui d'une identité ou de `WISP_PROXY`."""
+    proxy = getattr(args, "proxy_robots", None)
+    try:
+        refuser_proxy_d_identite(proxy or recette.robots.proxy, [os.environ.get("WISP_PROXY")])
+        return lecteur_de_recette(recette, proxy=proxy, sans_cache=getattr(args, "sans_cache", False))
+    except (ProxyInvalide, ValueError) as erreur:
+        raise RefusParcours(str(erreur)) from None
+
+
 def _ajouter_hote(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--hote",
@@ -1239,6 +1273,7 @@ def construire_parser() -> argparse.ArgumentParser:
         help="avec --navigateur : UN clic sur cet élément de la page elle-même (lien, bouton ; jamais un défi ni un "
         "cadre d'un autre site), puis le relevé des réponses JSON qui suivent",
     )
+    _ajouter_lecture_robots(profil)
     recette = groupes.add_parser(
         "recette",
         formatter_class=_formatter,
@@ -1280,6 +1315,7 @@ def construire_parser() -> argparse.ArgumentParser:
     proposition.add_argument(
         "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (ses propres sites)"
     )
+    _ajouter_lecture_robots(proposition)
     recolte = groupes.add_parser(
         "recolte",
         formatter_class=_formatter,
@@ -1324,8 +1360,10 @@ def construire_parser() -> argparse.ArgumentParser:
     lancer.add_argument(
         "--sans-cache",
         action="store_true",
-        help="ne pas demander « inchangée ? » au serveur (ETag, Last-Modified) : toute page relue est retéléchargée",
+        help="ne pas demander « inchangée ? » au serveur (ETag, Last-Modified) : toute page relue est retéléchargée ; "
+        "robots.txt est relu aussi (sinon il reste en cache sur disque, `robots.cache_h` heures)",
     )
+    _ajouter_proxy_robots(lancer)
     _ajouter_sortie(lancer)
 
     reprendre = actions.add_parser(
@@ -1377,6 +1415,7 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     essai.add_argument("--tranche", action="append", default=[], metavar="NOM=VALEUR")
     essai.add_argument("--ignorer-robots", action="store_true")
+    _ajouter_lecture_robots(essai)
     _ajouter_hote(essai)
     _ajouter_defis(essai, humain=False)
 

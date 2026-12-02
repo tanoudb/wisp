@@ -331,7 +331,7 @@ def _origine(adresse: str) -> str:
     return f"{morceaux.scheme.lower()}://{morceaux.netloc.lower()}"
 
 
-def _proxy_masque_de(nom_identite: str) -> str | None:
+def proxy_masque_de(nom_identite: str) -> str | None:
     """Le proxy (masqué) d'une identité persistante, ou None. Une lecture impossible n'est pas notre refus à nous : le
     moteur de l'identité la refusera avec son vrai motif."""
     from .identite import lire_proxy
@@ -593,7 +593,7 @@ class Parcours:
 
         self._controles()
         self._refuser_sitemap_partage()
-        self._refuser_proxy_robots_du_partage([_proxy_masque_de(identite)], None)
+        self._refuser_proxy_robots_du_partage([proxy_masque_de(identite)], None)
         self._identite_partage = identite
         self.options.pages_max = pages_max
         self._debut_visite = self._horodatage()
