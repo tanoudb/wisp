@@ -152,6 +152,13 @@ def principal() -> int:
 
     identite = f"banc-rc-{args.graine}"
     fichier_conditions = base / "conditions.json"
+    faites = [base / f"rep-{r}" / "mesure.json" for r in range(1, args.repetitions + 1)]
+    if fichier_conditions.is_file() and all(f.is_file() for f in faites):
+        # Toutes les répétitions sont faites : le document se réassemble depuis les mesures gardées, sans aucune passe.
+        resultats = json.loads(fichier_conditions.read_text(encoding="utf-8"))
+        if commit_de_wisp() != resultats["commit"]:
+            resultats["assemble_au_commit"] = commit_de_wisp()
+        return assembler(base, resultats, faites, args.document)
     if fichier_conditions.is_file():  # une mesure en cours : mêmes conditions, sinon refus
         resultats = json.loads(fichier_conditions.read_text(encoding="utf-8"))
         if (resultats["commit"], resultats["graine"], resultats["repetitions"]) != (
@@ -179,7 +186,6 @@ def principal() -> int:
     with SiteFactice() as site:
         recette = base / "recette.yaml"  # réécrite à chaque lancement : le port du site change
         recette.write_text(site.recette_regles_cachees(), encoding="utf-8")
-        verite = {f"{e['collection']}:{e['reference']}": e for e in site.verite_regles_cachees()}
         if "preparation" not in resultats:
             os.environ["WISP_MEMOIRE"] = str(base / "preparation" / "memoire")
             code = cli.main(
@@ -216,28 +222,46 @@ def principal() -> int:
                     }
             sans, avec = repetition["sans_memoire"]["enregistrements"], repetition["cerveau"]["enregistrements"]
             repetition["M5_identiques"] = sans == avec
-            sans_collection = lambda d: {k: {c: v for c, v in e.items() if c != "collection"} for k, e in d.items()}  # noqa: E731
-            repetition["conforme_a_la_verite"] = {
-                mode: sans_collection(verite) == sans_collection(repetition[mode]["enregistrements"])
-                for mode in ("sans_memoire", "cerveau")
-            }
             (dossier_rep / "mesure.json").write_text(
                 json.dumps(repetition, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             print(f"répétition {r} : M1 {repetition['sans_memoire']['M1']} → {repetition['cerveau']['M1']}, "
                   f"M2 {repetition['sans_memoire']['M2']} → {repetition['cerveau']['M2']}, "
                   f"M5 {'identiques' if repetition['M5_identiques'] else 'DIFFÉRENTS'}")  # fmt: skip
-    faites = [base / f"rep-{r}" / "mesure.json" for r in range(1, args.repetitions + 1)]
     if not all(f.is_file() for f in faites):
         reste = sum(1 for f in faites if not f.is_file())
         print(f"Mesure en cours : {reste} répétition(s) à faire. Reprendre : --dossier {base}")
         return 0
+    return assembler(base, resultats, faites, args.document)
+
+
+def _par_cle(enregistrements: dict) -> dict:
+    """`collection:clé` → champs, la clé lue comme la vérité l'écrit (l'état la garde en liste JSON : `["REF-001"]`)."""
+    lus = {}
+    for cle, champs in enregistrements.items():
+        collection, _, brute = cle.partition(":")
+        try:
+            valeur = json.loads(brute)
+        except ValueError:
+            valeur = brute
+        valeur = "|".join(map(str, valeur)) if isinstance(valeur, list) else str(valeur)
+        lus[f"{collection}:{valeur}"] = {c: v for c, v in champs.items() if c != "collection"}
+    return lus
+
+
+def assembler(base: Path, resultats: dict, faites: list[Path], chemin_document: Path) -> int:
+    """Le critère et le document, depuis les mesures gardées de chaque répétition (aucune passe ici)."""
+    verite = _par_cle({f"{e['collection']}:{e['reference']}": e for e in SiteFactice().verite_regles_cachees()})
     resultats["repetition"] = [json.loads(f.read_text(encoding="utf-8")) for f in faites]
+    for r in resultats["repetition"]:
+        r["conforme_a_la_verite"] = {
+            mode: _par_cle(r[mode]["enregistrements"]) == verite for mode in ("sans_memoire", "cerveau")
+        }
     resultats["critere"] = juger_le_critere(resultats["repetition"])
     (base / "resultats.json").write_text(json.dumps(resultats, ensure_ascii=False, indent=2), encoding="utf-8")
-    args.document.parent.mkdir(parents=True, exist_ok=True)
-    args.document.write_text(document(resultats), encoding="utf-8")
-    print(f"Document : {args.document}\nDonnées brutes : {base / 'resultats.json'}")
+    chemin_document.parent.mkdir(parents=True, exist_ok=True)
+    chemin_document.write_text(document(resultats), encoding="utf-8")
+    print(f"Document : {chemin_document}\nDonnées brutes : {base / 'resultats.json'}")
     return 0 if resultats["critere"]["tenu"] else 1
 
 
@@ -289,6 +313,12 @@ def document(res: dict) -> str:
         "## Conditions",
         "",
         f"- Commit mesuré : `{res['commit']}`"
+        + (
+            f" ; document assemblé au commit `{res['assemble_au_commit']}` (même mesure, aucune passe relancée)"
+            if res.get("assemble_au_commit")
+            else ""
+        )
+        + ""
         + (" (arbre de travail modifié au moment de la mesure)" if res["arbre_modifie"] else ""),
         f"- Graine : {res['graine']} ; répétitions : {res['repetitions']} ; date : {res['date']}",
         f"- Machine : {res['systeme']}, Python {res['python']} ; Chrome réel (crans navigateur)",
