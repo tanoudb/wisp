@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import date, datetime, timedelta
 
 import pytest
 from outils_memoire import episode, remplacer
@@ -192,3 +193,13 @@ def test_juger_refuse_periodes_communes(capsys):
     code, _, erreur = lancer(capsys, "memoire", "juger", "entr", "eval")
     assert code == 2 and "période" in erreur
     assert lancer(capsys, "memoire", "juger", "entr", "absent")[0] == 2
+
+
+def test_juger_refuse_une_journee_commune(capsys):
+    midi = datetime.combine(date.today() - timedelta(days=3), datetime.min.time()).timestamp() + 12 * 3600
+    remplir([episode(hote="a.test", horodatage=midi - 3600)])  # 11 h
+    remplir([episode(hote="b.test", horodatage=midi + 3600)])  # 13 h, le même jour : les périodes ne se croisent pas
+    lancer(capsys, "memoire", "geler", "entr", "--hote", "a.test")
+    lancer(capsys, "memoire", "geler", "eval", "--hote", "b.test")
+    code, _, erreur = lancer(capsys, "memoire", "juger", "entr", "eval")
+    assert code == 2 and "journée commune" in erreur

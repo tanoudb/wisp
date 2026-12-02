@@ -16,7 +16,7 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -228,17 +228,21 @@ def _periode(liste: list[Episode]) -> tuple[float, float]:
 
 
 def juger(entrainement: str, evaluation: str) -> dict[str, Any]:
-    """Les témoins de fréquence (tâche 1) entraînés sur un instantané, jugés sur un autre. Refus : un hôte commun, une
-    période commune, un instantané vide ou introuvable."""
+    """Les témoins de fréquence (tâche 1) entraînés sur un instantané, jugés sur un autre. Refus (protocole,
+    `docs/ia/objectifs-et-metriques.md` § 6) : un hôte commun, une journée commune (les périodes, comptées en jours
+    calendaires de l'heure locale, se touchent), un instantané vide ou introuvable."""
     a, b = _instantane(entrainement), _instantane(evaluation)
     if not a or not b:
         raise MemoireRefusee("un instantané vide ne s'entraîne ni ne se juge")
     communs = sorted({e.hote for e in a} & {e.hote for e in b})
     if communs:
         raise MemoireRefusee(f"hôte(s) commun(s) aux deux instantanés : {', '.join(communs)} (évaluation hors hôte)")
-    (debut_a, fin_a), (debut_b, fin_b) = _periode(a), _periode(b)
+    (debut_a, fin_a), (debut_b, fin_b) = (tuple(map(date.fromtimestamp, _periode(x))) for x in (a, b))
     if debut_a <= fin_b and debut_b <= fin_a:
-        raise MemoireRefusee("les deux instantanés partagent une période : l'évaluation doit être hors période")
+        raise MemoireRefusee(
+            "les deux instantanés partagent une période (au moins une journée commune) : l'évaluation doit être hors "
+            "période"
+        )
     temoins = {}
     for predicteur in (FrequenceGlobale(), FrequenceHote()):
         predicteur.entrainer(a)
