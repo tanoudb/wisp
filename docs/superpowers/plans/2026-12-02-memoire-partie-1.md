@@ -91,7 +91,7 @@ les métriques tiennent en code pur).
 - le protocole : séparation entraînement et évaluation par hôte **et** par période, comparaison obligatoire aux règles
   fixes et aux témoins, critères écrits avant la mesure.
 
-- [ ] **Step 1: Write the failing tests** — `test_perte_log_uniforme_vaut_ln2` (deux issues à 0,5 : `ln 2` à 1e-9),
+- [x] **Step 1: Write the failing tests** — `test_perte_log_uniforme_vaut_ln2` (deux issues à 0,5 : `ln 2` à 1e-9),
   `test_brier_parfait_vaut_zero`, `test_ece_predicteur_parfaitement_calibre_proche_de_zero` (10 000 tirages graine 7,
   ECE < 0,02), `test_ece_predicteur_trop_confiant_detecte` (ECE > 0,2), `test_psi_identique_vaut_zero`,
   `test_psi_decalage_connu_superieur_a_0_25`, `test_wilson_10_sur_10_borne_basse_0_722` (à 1e-3),
@@ -99,10 +99,10 @@ les métriques tiennent en code pur).
   `test_juge_refuse_un_episode_vu_a_l_entrainement` (ValueError si un `id` d'évaluation est dans l'entraînement),
   `test_oubli_catastrophique_detecte_sur_temoin_fenetre` (un `FrequenceHote` entraîné sur la période A puis seulement
   sur la période B, où l'hôte a changé de comportement, se dégrade sur A : `oubli > 0`, et le rapport le dit).
-- [ ] **Step 2: Run** `uv run pytest tests/test_ia_metriques.py tests/test_ia_juge.py -q` → FAIL (modules absents).
-- [ ] **Step 3: Implement** the functions and classes above; the document `docs/ia/objectifs-et-metriques.md`.
-- [ ] **Step 4: Run** the same command → PASS.
-- [ ] **Step 5: Commit** — `git commit -m "IA : objectifs et métriques écrits avant la mesure, témoins de fréquence, juge"`.
+- [x] **Step 2: Run** `uv run pytest tests/test_ia_metriques.py tests/test_ia_juge.py -q` → FAIL (modules absents).
+- [x] **Step 3: Implement** the functions and classes above; the document `docs/ia/objectifs-et-metriques.md`.
+- [x] **Step 4: Run** the same command → PASS.
+- [x] **Step 5: Commit** — `git commit -m "IA : objectifs et métriques écrits avant la mesure, témoins de fréquence, juge"`.
 
 ### Task 2: Schéma des épisodes et projection en liste blanche
 
