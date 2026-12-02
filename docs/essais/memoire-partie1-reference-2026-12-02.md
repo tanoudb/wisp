@@ -5,6 +5,24 @@ Document **écrit par les scripts de mesure** (`scripts/mesure_memoire.py`, `scr
 pas retouchés à la main. Protocole et critère : `docs/ia/objectifs-et-metriques.md` § 2 (écrits avant la mesure).
 Cet essai ne change aucune décision de Wisp : il mesure ce que Wisp fait aujourd'hui.
 
+**À lire avant les tableaux.**
+
+- Les durées, le processeur et la mémoire de pointe ont été mesurés **pendant un entraînement d'un autre projet** (machine
+  chargée) : les comptes (requêtes, montées de cran, enregistrements, épisodes) valent, les temps et les ressources
+  sont indicatifs (un autre jour, ils seront autres).
+- Aucune unité de la mesure élargie (section A, 90 unités) n'a été coupée par une limite de temps : la limite de 9
+  minutes par lancement n'empêche que de **commencer** une unité qui ne tiendrait pas, une unité commencée va
+  jusqu'au bout (une unité incomplète est refusée à la reprise, jamais complétée). Contrôle sur les données brutes :
+  90 fichiers `mesure.json` pour 90 unités, 279 lancements de récolte (270 passes mesurées et 9 préparations) tous de
+  code 0, aucune erreur de mesure. Même contrôle pour la section B (10 unités, aucune erreur) et la section C (5 graines).
+- Une première tentative de la mesure défaillante s'était arrêtée sur `catalogue-lourde`, graine 2, scénario « fichier
+  illisible » : c'était le disque externe qui ne répondait plus, pas Wisp. Elle est refaite entièrement sur le disque
+  interne (section B) ; la mesure d'avant n'est pas utilisée.
+- Section C : la ligne « épisodes de mémoire perdus » compare les requêtes vues par le site aux épisodes écrits ; elle
+  n'est pas un compte exact de pertes (le moteur `auto` fait des montées qui ajoutent des requêtes et des épisodes, d'où
+  des valeurs négatives). Ce qui prouve l'absence de perte est la comparaison des données récoltées (0 perdue, 0 en trop,
+  0 différente) et le contrôle d'intégrité SQLite.
+
 <!-- debut:elargie -->
 ## A. Mémoire élargie : structures de site × jeux de règles cachées × graines
 
@@ -342,4 +360,33 @@ Rien n'est corrigé : ce qui suit dit ce que Wisp fait aujourd'hui. Le processus
 - Chrome et son pilote laissés en vie par la mort sont dits tels quels ; le script les tue après la mesure.
 
 <!-- fin:reprise -->
+
+<!-- debut:couverture -->
+## D. Couverture des actions pour l'évaluation hors ligne
+
+Source : les épisodes réels (vrai Chrome, moteur `auto`) écrits à l'apprentissage de 10 unités de `outputs/essais/memoire-defaillante-20261202-134400`. Des comptes seulement : rien n'est estimé.
+
+Colonnes : effectif de chaque action choisie, sur toutes les unités ; « unités » = nombre d'unités où chaque action a été choisie au moins une fois sur le nombre d'unités où le type de page existe ; propension minimale de la case (1,0 : l'action choisie l'était avec certitude).
+
+| Combinaison | Type de page | `rapide` | `navigateur` | `navigateur-identite` | Unités (par action) | Propension min |
+|---|---|---|---|---|---|---|
+| `catalogue-lourde` | `categorie` | 0 | 5 | 5 | 0/5 / 5/5 / 5/5 | 1,0 |
+| `catalogue-lourde` | `fiche` | 0 | 5 | 20 | 0/5 / 5/5 / 5/5 | 1,0 |
+| `catalogue-lourde` | `liste` | 5 | 5 | 0 | 5/5 / 5/5 / 0/5 | 1,0 |
+| `catalogue-lourde` | `zone` | 0 | 0 | 20 | 0/5 / 0/5 / 5/5 | 1,0 |
+| `paginee-standard` | `fiche` | 5 | 10 | 10 | 5/5 / 5/5 / 5/5 | 1,0 |
+| `paginee-standard` | `liste` | 5 | 0 | 5 | 5/5 / 0/5 / 5/5 | 1,0 |
+| `paginee-standard` | `zone` | 0 | 5 | 20 | 0/5 / 5/5 / 5/5 | 1,0 |
+
+- Propension minimale de l'ensemble : 1,0. Toutes les politiques de Wisp aujourd'hui (`regles-fixes`, `regles-memoire`) sont déterministes : aucun épisode n'a une propension inférieure à 1,0.
+- Sur 7 cases (combinaison, type de page), 7 couples (case, action) n'ont **aucun** épisode : `catalogue-lourde`/`categorie`/`rapide`, `catalogue-lourde`/`fiche`/`rapide`, `catalogue-lourde`/`liste`/`navigateur-identite`, `catalogue-lourde`/`zone`/`rapide`, `catalogue-lourde`/`zone`/`navigateur`, `paginee-standard`/`liste`/`navigateur`, `paginee-standard`/`zone`/`rapide`.
+
+**Conclusion.** Avec des règles déterministes, une action n'est tentée dans une case que lorsque les règles la choisissent. Une autre politique, qui choisirait dans une case une action jamais tentée (effectif 0 ci-dessus), est **non estimable** hors ligne : un estimateur par pondération pèse chaque épisode par la probabilité que la politique évaluée choisisse son action, divisée par la propension journalisée ; il lui faut une propension strictement positive pour chaque action que la politique évaluée peut choisir. Ici cette propension vaut 0 pour toute action jamais tentée (le rapport est indéfini) et aucune donnée ne dit ce qu'elle aurait donné. Dans une case où une seule action a été tentée (propension 1,0), seule la politique qui choisit cette action y est estimable. Évaluer hors ligne une autre politique demande d'abord des épisodes à propension strictement positive pour chaque action qu'elle pourrait choisir (une exploration, hors de cet essai).
+
+### Limites
+
+- Banc synthétique, deux combinaisons, un seul hôte par unité : la couverture d'un vrai site n'est pas mesurée.
+- Le test `tests/test_memoire_couverture_banc.py` établit la même conclusion sur une passe réelle (propension 1,0, actions sans effectif).
+
+<!-- fin:couverture -->
 
