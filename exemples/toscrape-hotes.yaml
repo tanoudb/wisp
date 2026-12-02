@@ -1,0 +1,54 @@
+# Recette d'essai réel des hôtes par joker : toscrape.com est une page d'accueil qui renvoie vers deux sous-sites
+# (books.toscrape.com et quotes.toscrape.com), bacs à sable publiés pour s'entraîner au scraping.
+#   uv run wisp recolte lancer exemples/toscrape-hotes.yaml
+#   uv run wisp recolte lancer exemples/toscrape-hotes.yaml --sortie /tmp/sans-joker --hote toscrape.com
+# Avec `*.toscrape.com`, les deux sous-sites sont lus (2 pages de liste chacun, chacun avec son robots.txt) ; avec
+# `hotes: [toscrape.com]` seulement, leurs liens sont écartés et comptés par hôte, avec la phrase `ajoutez --hote …`.
+
+recette: 1
+nom: toscrape-hotes
+autorisation: "toscrape.com : sites bac à sable publiés pour l'entraînement au scraping"
+moteur: http
+hotes: [toscrape.com, "*.toscrape.com"]
+depart:
+  - {url: 'http://toscrape.com/', type: accueil}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+  pages_par_heure_max: 2000
+
+bornes:
+  par_type: {liste_livres: 2, liste_citations: 2}
+
+pages:
+  accueil:
+    url: '^/$'
+    suivre:
+      # Seulement la page d'accueil de chaque sous-site (la page d'accueil cite aussi /js, /login… : hors sujet ici).
+      - {liens: "a[href='http://books.toscrape.com']", vers: liste_livres}
+      - {liens: "a[href='http://quotes.toscrape.com'], a[href='http://quotes.toscrape.com/']", vers: liste_citations}
+
+  liste_livres:
+    url: '^/(index\.html|catalogue/page-\d+\.html)?$'
+    requis: "article.product_pod"
+    suivre:
+      - {liens: "li.next a", vers: liste_livres}
+    enregistrements:
+      - collection: livres
+        similaires: "article.product_pod"
+        cle: titre
+        champs:
+          titre: {css: "h3 a", attribut: title}
+
+  liste_citations:
+    url: '^/(page/\d+/)?$'
+    requis: ".quote"
+    suivre:
+      - {liens: "li.next a", vers: liste_citations}
+    enregistrements:
+      - collection: citations
+        similaires: ".quote"
+        cle: texte
+        champs:
+          texte: "span.text"
+          auteur: "small.author"

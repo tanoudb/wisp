@@ -19,6 +19,7 @@ import os
 import random
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -31,6 +32,7 @@ from .blocage import contenu_attendu_present, juger
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
+from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
 from .lecture import LectureHumaine, PlanDeLecture
 from .perimetre import DestinationRefusee
@@ -284,6 +286,10 @@ class Options:
     # Défis (`reglage_defis.py`) : None = ce que dit la recette (clic vrai par défaut). Posé, la valeur est gardée dans
     # l'état de la passe : une reprise garde le même réglage.
     defis: ReglageDefis | None = None
+    # `--hote` : hôtes (ou jokers `*.domaine`) ajoutés à ceux de la recette pour cette récolte. Déjà fondus dans
+    # `recette.hotes` par la ligne de commande (`cli.recette_elargie`) ; gardés ici, dans l'état de la passe, pour
+    # qu'une reprise garde le même périmètre.
+    hotes_en_plus: tuple[str, ...] = ()
 
 
 @dataclass
@@ -502,7 +508,11 @@ class Parcours:
                 entree_a_chaque_lancement=self.options.entree_a_chaque_lancement,
                 # le réglage des défis est celui de la passe (même s'il vient d'une autre ligne de commande)
                 defis=ReglageDefis.depuis_dict(gardees["defis"]) if "defis" in gardees else self.options.defis,
+                # le périmètre de la passe, plus les `--hote` de cette reprise (déjà dans `recette.hotes`)
+                hotes_en_plus=tuple(dict.fromkeys([*gardees.get("hotes_en_plus", ()), *self.options.hotes_en_plus])),
             )
+            if list(self.options.hotes_en_plus) != list(gardees.get("hotes_en_plus", ())):
+                etat.noter_options(passe["numero"], {**gardees, "hotes_en_plus": list(self.options.hotes_en_plus)})
             self._controles(reprise=True)
             self.moteur.ouvrir()
             self._verifier_le_depart(reprise=True)
@@ -700,6 +710,10 @@ class Parcours:
                     "attendre la fin de son processus avant de reprendre"
                 )
             remises = etat.reprendre_passe(passe["numero"])
+            if list(self.options.hotes_en_plus) != list((passe["options"] or {}).get("hotes_en_plus", ())):
+                etat.noter_options(
+                    passe["numero"], {**passe["options"], "hotes_en_plus": list(self.options.hotes_en_plus)}
+                )  # `--hote` de cette reprise : le périmètre de la passe s'élargit, et le reste
             etat.enregistrer_identites(passe["numero"], identites, self._horodatage())
             if politique is not None:
                 etat.noter_politique(passe["numero"], politique)
@@ -922,6 +936,7 @@ class Parcours:
             "sans_cache": o.sans_cache,
             "tout_refaire": o.tout_refaire,
             "defis": self.reglage_defis.en_dict(),
+            "hotes_en_plus": list(o.hotes_en_plus),
         }
 
     def _pages_max(self) -> int | None:
@@ -1000,6 +1015,7 @@ class Parcours:
         self._alerte_sitemap = None
         requetes_avant = self._requetes_sitemap
         entrees, fichiers, hors_hotes, invalides = [], [], 0, 0
+        par_hote_sitemap: Counter[str] = Counter()
         for adresse in sitemaps:
             restant = depart.fichiers_max - len(fichiers)
             budget = ADRESSES_TOTAL_MAX - len(entrees)  # le budget d'adresses est celui de toute la boucle
@@ -1016,7 +1032,9 @@ class Parcours:
             entrees += lu.entrees
             fichiers += lu.fichiers
             hors_hotes += lu.hors_hotes
+            par_hote_sitemap.update(lu.hors_hotes_par_hote)
             invalides += lu.invalides
+        etat.noter_hors_site_hotes(passe, par_hote_sitemap)
         motifs = [f"{f.adresse} : {f.motif}" for f in fichiers if f.motif]
         for motif in motifs:
             self._ecran(f"Sitemap : {motif}")
@@ -1079,7 +1097,7 @@ class Parcours:
         """Un fichier de sitemap, par le chemin d'une page : hôte de la recette, `robots.txt`, rythme et débit,
         redirections contrôlées une à une. Ce n'est pas une page de récolte (ni comptée dans `pages_max`, ni notée dans
         l'état). Un statut d'alerte ou un défi arrête la passe (`_alerte_sitemap`) ; toute autre panne est un motif."""
-        if _hote(adresse) not in self._hotes:
+        if not correspond(_hote(adresse), self._hotes):
             return Lecture(None, motif="hôte hors de la recette")
         crawl_delay = None
         if not self.options.ignorer_robots:
@@ -1157,7 +1175,7 @@ class Parcours:
         self._plafonds = recette.bornes.par_type
         self._ignores = recette.parametres_ignores
         self._sans = set(self.options.sans)
-        self._hotes = set(recette.hotes)
+        self._hotes = tuple(recette.hotes)
         # Récolte incrémentale : les pages lues par les passes d'avant (depuis le dernier --tout-refaire) ne sont
         # redemandées que si la recette le dit (`revisiter`). Aucune passe d'avant, ou --tout-refaire : tout est lu.
         self._base = etat.passe_de_base()
@@ -1357,6 +1375,8 @@ class Parcours:
             self._ecran(
                 f"Récolte terminée : {pages_faites(c['faites'])}, {c['echecs']} échec(s). Données : {dossier_passe}"
             )
+            for ligne in lignes_hors_site(resume["hors_site_hotes"]):
+                self._ecran(ligne)
         code = {"terminee": 0, "limitee": 0, "attente": 0, "finie": 0, "arretee": 3}.get(statut, 1)
         return Bilan(code, statut, passe, arret, resume, dossier_passe)
 
@@ -1478,7 +1498,7 @@ class Parcours:
         passe traité par `_porte_en_cours` (répétition de la course I9 : la porte de 600 s expirait sur un retour à la
         liste, l'Arena servait son défi en 403 et la sentinelle s'arrêtait sur le statut). Rend (alerte, début, page
         demandée)."""
-        if _hote(cible.adresse) not in self._hotes:
+        if not correspond(_hote(cible.adresse), self._hotes):
             return None, self._horloge(), False
         crawl_delay = None
         if not self.options.ignorer_robots:
@@ -1613,7 +1633,7 @@ class Parcours:
         etat, recette = self._etat, self.recette
         quand = self._horodatage
         self._alerte_en_premiere = False
-        if _hote(page.adresse) not in self._hotes:  # défense en profondeur : jamais d'hôte hors recette
+        if not correspond(_hote(page.adresse), self._hotes):  # défense en profondeur : jamais d'hôte hors recette
             etat.terminer_page(page, etat="interdite", decision="hors_hotes", quand=quand())
             return None, 0
         changement = self._changement_lastmod(page) if self._incrementale else None
@@ -2135,9 +2155,11 @@ class Parcours:
         liens: list[tuple[str, str]] = []
         trouves: list[tuple[str, str]] = []  # tous les liens du site, `--sans` compris : gardés pour un 304
         hors_site, exclus = resultat.hors_site, 0  # l'extraction écarte déjà les liens hors de `hotes` et les compte
+        par_hote: Counter[str] = Counter(resultat.hors_site_hotes)
         for lien in resultat.liens:
-            if _hote(lien.adresse) not in self._hotes:  # défense en profondeur : un lien passé autrement
+            if not correspond(_hote(lien.adresse), self._hotes):  # défense en profondeur : un lien passé autrement
                 hors_site += 1
+                par_hote[_hote(lien.adresse)] += 1
                 continue
             trouves.append((lien.adresse, lien.type))
             if lien.type in self._sans:
@@ -2164,6 +2186,7 @@ class Parcours:
                 last_modified=modifiee,
                 octets=len(reponse.html.encode("utf-8")),
             )
+            etat.noter_hors_site_hotes(self._passe, par_hote)
             if etag or modifiee:  # sans validateur, la page ne sera jamais demandée conditionnellement
                 etat.garder_liens(page.canon, trouves)
         return "ok"
@@ -2209,9 +2232,11 @@ class Parcours:
         filtrés comme à la lecture (hôtes de la recette, `--sans`). Jamais une alerte : un 304 n'est pas un refus."""
         liens: list[tuple[str, str]] = []
         hors_site = exclus = 0
+        par_hote: Counter[str] = Counter()
         for adresse, type_page in gardes:
-            if _hote(adresse) not in self._hotes:
+            if not correspond(_hote(adresse), self._hotes):
                 hors_site += 1
+                par_hote[_hote(adresse)] += 1
             elif type_page in self._sans:
                 exclus += 1
             else:
@@ -2234,6 +2259,7 @@ class Parcours:
             last_modified=_valider(reponse.entetes, "last-modified") or modifiee,
             octets=octets,
         )
+        self._etat.noter_hors_site_hotes(self._passe, par_hote)
         return self._sentinelle.noter(page.type, "ok", page.adresse)
 
     def _lire(self, adresse: str, borne: int | None = None, conditionnel: Mapping[str, str] | None = None) -> Reponse:
@@ -2248,7 +2274,9 @@ class Parcours:
                 # de la recette, c'est une redirection vers un autre hôte, même avec un statut 200.
                 if reponse.adresse_finale:
                     morceaux = urlsplit(reponse.adresse_finale)
-                    if morceaux.scheme not in ("http", "https") or _hote(reponse.adresse_finale) not in self._hotes:
+                    if morceaux.scheme not in ("http", "https") or not correspond(
+                        _hote(reponse.adresse_finale), self._hotes
+                    ):
                         hote = _hote(reponse.adresse_finale) or reponse.adresse_finale
                         raise _SautRefuse(Alerte("hors_site", f"redirection vers un autre hôte : {hote}", adresse))
                 else:
@@ -2262,7 +2290,7 @@ class Parcours:
     def _autoriser_saut(self, cible: str, adresse: str) -> str:
         """Hôte dans la recette, puis robots.txt de l'origine ; le périmètre est vérifié par le moteur à la demande."""
         morceaux = urlsplit(cible)
-        if morceaux.scheme not in ("http", "https") or _hote(cible) not in self._hotes:
+        if morceaux.scheme not in ("http", "https") or not correspond(_hote(cible), self._hotes):
             hote = _hote(cible) or cible
             raise _SautRefuse(Alerte("hors_site", f"redirection vers un autre hôte : {hote}", adresse))
         if not self.options.ignorer_robots and not self._robots_de(cible).permis(_chemin_et_requete(cible)):
@@ -2382,11 +2410,16 @@ class Parcours:
             )
         for ligne in lignes_alertes(resume["alertes_lecture"]):
             self._ecran(ligne)
+        for ligne in lignes_hors_site(resume["hors_site_hotes"]):
+            self._ecran(ligne)
         self._ecran(f"Données : {dossier_passe}")
         code = {"terminee": 0, "limitee": 0, "arretee": 3}.get(statut, 1)
         return Bilan(code, statut, passe, arret, resume, dossier_passe)
 
     def _resume(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> dict[str, Any]:
+        # un robots.txt par hôte lu : ceux des sous-domaines lus après le départ sont gardés aussi
+        if self._robots_resume:
+            etat.enregistrer_robots(passe, {**(etat.passe(passe)["robots"] or {}), **self._robots_resume})
         ligne = etat.passe(passe)
         c = etat.compteurs(passe)
         origines = ligne["robots"] or {}
@@ -2431,6 +2464,9 @@ class Parcours:
             "porte_repassages": self._bilan_repassages(),
             "debit": self._cadence.debit.bilan(),
             "alertes_lecture": etat.alertes_lecture(passe),
+            "hotes": list(self.recette.hotes),
+            "hotes_en_plus": list(self.options.hotes_en_plus),
+            "hors_site_hotes": etat.hors_site_par_hote(passe),
             "arret": arret,
             # Ce que CE lancement a demandé (une visite d'une récolte qui dure) : pages de la passe lues (échecs
             # compris), échecs, relectures de la lecture humaine. Passe neuve : les compteurs de la passe.
