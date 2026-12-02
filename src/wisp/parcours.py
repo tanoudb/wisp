@@ -304,6 +304,9 @@ class Options:
     # `synthetique` pour un hôte local, `reel` ailleurs). Gardées dans l'état de la passe.
     memoire: bool = True
     source: str | None = None
+    # Mission sensible (`--sensible [NOM]`) : son identifiant. Les épisodes vont dans une mémoire à part, la mémoire
+    # partagée n'est que lue (lecture seule) ; gardé dans l'état de la passe, une reprise le retrouve et le dit.
+    sensible: str | None = None
 
 
 @dataclass
@@ -395,6 +398,21 @@ def _valider(entetes: Mapping[str, str], nom: str) -> str | None:
                 return None
             return texte
     return None
+
+
+def mode_sensible_de_la_reprise(gardees: Mapping[str, Any], demande: str | None) -> str | None:
+    """Le mode sensible d'une reprise : celui gardé dans l'état de la passe, même sans `--sensible`. Une passe ne
+    change jamais de mémoire en route : `--sensible` sur une passe qui ne l'était pas, ou un autre nom, est refusé.
+    `demande` vide (`--sensible` sans nom) : la mission de la passe, quelle qu'elle soit."""
+    garde = gardees.get("sensible")
+    if demande is None or (demande == "" and garde is not None) or demande == garde:
+        return garde
+    if garde is None:
+        raise RefusParcours(
+            "la passe n'a pas été lancée en mission sensible : elle se reprend sans --sensible (une passe ne change "
+            "pas de mémoire en route)"
+        )
+    raise RefusParcours(f"la passe est la mission sensible « {garde} » : --sensible {demande} ne la reprend pas")
 
 
 def _page_ordinaire(reponse: Reponse | None) -> bool:
@@ -547,7 +565,13 @@ class Parcours:
                 # la mémoire : coupée si la passe ou cette reprise la coupe ; la provenance est celle de la passe
                 memoire=bool(gardees.get("memoire", True)) and self.options.memoire,
                 source=gardees.get("source", self.options.source),
+                sensible=mode_sensible_de_la_reprise(gardees, self.options.sensible),
             )
+            if self.options.sensible is not None:
+                self._ecran(
+                    f"Mission sensible « {self.options.sensible} » (mode gardé dans l'état de la passe) : la mémoire "
+                    "partagée n'est que lue, les épisodes vont dans la mémoire à part."
+                )
             if list(self.options.hotes_en_plus) != list(gardees.get("hotes_en_plus", ())):
                 etat.noter_options(passe["numero"], {**gardees, "hotes_en_plus": list(self.options.hotes_en_plus)})
             self._controles(reprise=True)
@@ -1014,6 +1038,7 @@ class Parcours:
             "hotes_en_plus": list(o.hotes_en_plus),
             "memoire": o.memoire,
             "source": o.source,
+            "sensible": o.sensible,
         }
 
     def _pages_max(self) -> int | None:
@@ -1290,13 +1315,57 @@ class Parcours:
         return "rapide"
 
     def _ecrivain_memoire(self, passe: str) -> Any:
-        """L'écrivain de la mémoire de ce lancement (la mémoire partagée)."""
+        """L'écrivain de la mémoire de ce lancement : la mémoire partagée, ou la mémoire privée d'une mission sensible
+        (`outputs/memoire/sensible/<identifiant>.sqlite3` ; la partagée n'est alors jamais écrite)."""
         from . import memoire as memoire_des_sites
         from .memoire.ecrivain import Ecrivain
 
-        ecrivain = Ecrivain(memoire_des_sites.chemins(None).partagee)
-        ecrivain.debut_passe(passe, self.recette.nom, sensible=False)
+        chemins = memoire_des_sites.chemins(self.options.sensible)
+        ecrivain = Ecrivain(chemins.privee or chemins.partagee)
+        ecrivain.debut_passe(passe, self.recette.nom, sensible=chemins.privee is not None)
         return ecrivain
+
+    def _memoires_lues(self) -> tuple[Any, Any]:
+        """Les mémoires à LIRE (faits) : la partagée, TOUJOURS en lecture seule, et la privée d'une mission sensible
+        (lecture seule aussi). Une mémoire absente ou illisible : None."""
+        from . import memoire as memoire_des_sites
+        from .memoire import base as base_memoire
+
+        chemins = memoire_des_sites.chemins(self.options.sensible)
+        lues: list[Any] = []
+        for chemin in (chemins.partagee, chemins.privee):
+            con = None
+            if chemin is not None and chemin.exists():
+                try:
+                    con = base_memoire.ouvrir(chemin, lecture_seule=True)
+                except Exception:  # noqa: BLE001
+                    con = None
+            lues.append(con)
+        return lues[0], lues[1]
+
+    def _marquer_identite_sensible(self) -> None:
+        """Mission sensible : l'identité utilisée est marquée dans son dossier (`identite.json`, clé `sensible`)."""
+        nom = self._identite_du_moteur()
+        if self.options.sensible is None or nom is None:
+            return
+        try:
+            from .identite import marquer_sensible
+
+            marquer_sensible(nom, self.options.sensible)
+        except Exception:  # noqa: BLE001 — une marque impossible ne casse pas la récolte (elle est retentée à la fin)
+            pass
+
+    def _identite_taire(self) -> bool:
+        """Hors mission sensible, une identité déjà marquée sensible ne verse rien à la mémoire partagée."""
+        nom = self._identite_du_moteur()
+        if self.options.sensible is not None or nom is None:
+            return False
+        try:
+            from .identite import lire_etat
+
+            return bool((lire_etat(nom) or {}).get("sensible"))
+        except Exception:  # noqa: BLE001
+            return True  # dans le doute, rien de cette identité n'est versé
 
     def _ouvrir_memoire(self) -> None:
         """Le producteur d'épisodes de ce lancement (une passe de la mémoire par lancement). Rien si la mémoire est
@@ -1304,6 +1373,7 @@ class Parcours:
         self._memoire = None
         if not self.options.memoire:
             return
+        self._marquer_identite_sensible()
         try:
             from .memoire.producteur import commit_de_wisp
 
@@ -1319,6 +1389,7 @@ class Parcours:
             self._memoire = Producteur(
                 self._ecrivain_memoire(passe), recette.nom, passe, self.options.source, commit_de_wisp(),
                 self.empreinte, identite=self._identite_du_moteur(), type_de=type_de,
+                taire_identite=self._identite_taire(),
             )  # fmt: skip
             self._cran_memoire = self._cran_du_moteur()
         except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
@@ -1336,6 +1407,7 @@ class Parcours:
                 pass
         if producteur is None or producteur.ecrivain is None:
             return
+        self._marquer_identite_sensible()  # moteur `auto` : l'identité n'existe qu'une fois son cran ouvert
         try:
             producteur.ecrivain.fin_passe(producteur.passe)
             bilan = producteur.ecrivain.fermer()

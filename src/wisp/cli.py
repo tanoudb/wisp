@@ -23,6 +23,7 @@ import functools
 import json
 import os
 import random
+import re
 import shlex
 import sys
 from collections.abc import Callable, Iterable, Sequence
@@ -31,6 +32,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import __version__, gestionnaire
+from . import memoire as memoire_des_sites
 from .escalade import moteur_auto_de
 from .etat import Etat
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
@@ -50,6 +52,7 @@ from .parcours import (
     essayer,
     lecteur_de_recette,
     lignes_alertes,
+    mode_sensible_de_la_reprise,
     nettoyer,
     pages_faites,
     proxy_masque_de,
@@ -65,6 +68,7 @@ from .reglages import RACINE, Reglages, charger
 from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
 
 MOTEURS = ("http", "navigateur", "auto")
+NOM_SENSIBLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 OK, ALERTE, USAGE = 0, 1, 2
 # Récolte partagée entre identités (`--identites`).
 EN_FILS = False  # tests : les identités dans des fils au lieu de processus neufs
@@ -234,6 +238,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
         _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
         return USAGE
+    _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette = _recette_de_profil(adresse)
     lecteur = _lecteur_de_la_ligne(args, recette)
     local = _est_local(recette.hotes[0])
@@ -332,6 +337,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         hotes_en_plus=hotes_en_plus,
         memoire=not args.sans_memoire,
         source=args.source,
+        sensible=_identifiant_sensible(args),
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
     parcours = Parcours(
@@ -340,6 +346,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     )  # fmt: skip
     parcours.verifier_avant_lancer()  # tous les refus qui n'ont pas besoin du site, avant d'ouvrir quoi que ce soit
     parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
+    _dire_sensible(options.sensible, ecrit=options.memoire)
     return _code(parcours.lancer())
 
 
@@ -440,7 +447,9 @@ def _lancer_partage(
         hotes_en_plus=hotes_en_plus,
         memoire=not args.sans_memoire,
         source=args.source,
+        sensible=_identifiant_sensible(args),
     )
+    _dire_sensible(options.sensible, ecrit=options.memoire)
     modele = Parcours(
         recette,
         texte,
@@ -492,7 +501,11 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         hotes_en_plus=_hotes_de_la_passe(passe, nouveaux),
         memoire=bool(gardees.get("memoire", True)) and not args.sans_memoire,
         source=gardees.get("source"),
+        sensible=mode_sensible_de_la_reprise(gardees, args.sensible),
     )
+    if options.sensible is not None:
+        print(f"Mission sensible « {options.sensible} » (mode gardé dans l'état de la passe) : la mémoire partagée "
+              "n'est que lue, les épisodes vont dans la mémoire à part.", flush=True)  # fmt: skip
     modele = Parcours(
         recette,
         texte,
@@ -702,7 +715,10 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
     moteur = construire_moteur(nom_moteur, recette, reglages, identite_de_la_passe(passe), defis)  # même identité
     parcours = Parcours(
         recette, texte, passe["chemin_recette"], moteur, dossier,
-        Options(defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux), memoire=not args.sans_memoire),
+        Options(
+            defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux), memoire=not args.sans_memoire,
+            sensible=args.sensible,
+        ),
         options_reprise=_options_reprise(args),
     )  # fmt: skip
     parcours.verifier_avant_reprendre(maintenant=args.maintenant, recette_modifiee=args.recette_modifiee)
@@ -929,6 +945,7 @@ def _etat_partage(partage: dict[str, Any]) -> None:
 
 
 def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
+    _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette, _ = _lire_recette(Path(args.recette))
     recette = recette_elargie(recette, _hotes_de_la_ligne(args))
     defis = _defis_de_la_ligne(args, recette)
@@ -1020,6 +1037,7 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
     sortie = Path(args.sortie) if args.sortie else None
     if sortie is not None and sortie.exists() and not args.ecraser:
         raise RefusParcours(f"{sortie} existe déjà (`--ecraser` pour le remplacer)")
+    _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette_profil = _recette_de_profil(args.adresse, en_plus)
     moteur = construire_moteur(args.moteur, recette_profil, reglages)
     pages = _lire_pour_proposer(moteur, adresses, args.ignorer_robots, _lecteur_de_la_ligne(args, recette_profil))
@@ -1277,6 +1295,41 @@ def _ajouter_memoire(parser: argparse.ArgumentParser, *, source: bool = True) ->
         )
 
 
+def _ajouter_sensible(parser: argparse.ArgumentParser) -> None:
+    """Mission sensible (`docs/memoire.md`) : rien n'est écrit dans la mémoire partagée, qui n'est que lue."""
+    parser.add_argument(
+        "--sensible",
+        nargs="?",
+        const="",
+        metavar="NOM",
+        help="mission sensible : mémoire à part (outputs/memoire/sensible/<NOM>.sqlite3, nom tiré au hasard sans NOM), "
+        "la mémoire partagée n'est que lue",
+    )
+
+
+def _identifiant_sensible(args: argparse.Namespace) -> str | None:
+    """L'identifiant de la mission sensible de la commande : None sans `--sensible`, le nom donné, ou un nom tiré."""
+    valeur = getattr(args, "sensible", None)
+    if valeur is None:
+        return None
+    if valeur == "":
+        return memoire_des_sites.identifiant_sensible()
+    if not NOM_SENSIBLE.fullmatch(valeur):
+        raise RefusParcours("--sensible : un nom court en minuscules, chiffres, - et _ (64 caractères au plus)")
+    return valeur
+
+
+def _dire_sensible(identifiant: str | None, ecrit: bool = True) -> None:
+    if identifiant is None:
+        return
+    if ecrit:
+        chemin = memoire_des_sites.chemins(identifiant).privee
+        print(f"Mission sensible « {identifiant} » : épisodes dans {chemin}, la mémoire partagée n'est que lue.",
+              flush=True)  # fmt: skip
+    else:
+        _err(f"Mission sensible « {identifiant} » : cette commande n'écrit rien dans la mémoire des sites.")
+
+
 def _ajouter_hote(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--hote",
@@ -1343,6 +1396,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "cadre d'un autre site), puis le relevé des réponses JSON qui suivent",
     )
     _ajouter_lecture_robots(profil)
+    _ajouter_sensible(profil)
     recette = groupes.add_parser(
         "recette",
         formatter_class=_formatter,
@@ -1385,6 +1439,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (ses propres sites)"
     )
     _ajouter_lecture_robots(proposition)
+    _ajouter_sensible(proposition)
     recolte = groupes.add_parser(
         "recolte",
         formatter_class=_formatter,
@@ -1434,6 +1489,7 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     _ajouter_proxy_robots(lancer)
     _ajouter_memoire(lancer)
+    _ajouter_sensible(lancer)
     _ajouter_sortie(lancer)
 
     reprendre = actions.add_parser(
@@ -1457,6 +1513,7 @@ def construire_parser() -> argparse.ArgumentParser:
     _ajouter_hote(reprendre)
     _ajouter_rythme(reprendre)
     _ajouter_memoire(reprendre, source=False)
+    _ajouter_sensible(reprendre)
     _ajouter_sortie(reprendre)
 
     etat = actions.add_parser(
@@ -1489,6 +1546,7 @@ def construire_parser() -> argparse.ArgumentParser:
     _ajouter_lecture_robots(essai)
     _ajouter_hote(essai)
     _ajouter_defis(essai, humain=False)
+    _ajouter_sensible(essai)
 
     noter = actions.add_parser(
         "noter",
