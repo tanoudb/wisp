@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
-from site_factice import VERITE_CRANS, SiteFactice
+from site_factice import REGLES_RC, STRUCTURES_RC, VERITE_CRANS, SiteFactice
 
 from wisp import DriverWisp
 from wisp.blocage import juger
@@ -106,3 +106,56 @@ def test_verite_du_banc(tmp_path, monkeypatch):
         site.nouvelle_session()
         assert _etat(lire(adresses["zone"], identite="banc-rc")) == "ok"  # son profil garde le cookie d'avant
         assert _etat(lire(adresses["zone"])) == "bloque"  # un navigateur sans identité : jamais
+
+
+# ── Trois structures × trois jeux de règles ────────────────────────────────────────────────────
+
+TYPES_PAR_STRUCTURE = {
+    "paginee": {"liste", "fiche", "zone"},
+    "plate": {"liste", "fiche", "zone"},
+    "catalogue": {"liste", "categorie", "fiche", "zone"},
+}
+
+
+def _adresse_de(site, type_page: str) -> str:
+    return {
+        "liste": f"{site.racine}/rc/liste?page=1",
+        "categorie": f"{site.racine}/rc/cat/1",
+        "fiche": f"{site.racine}/rc/fiche/1",
+        "zone": f"{site.racine}/rc/zone/1",
+    }[type_page]
+
+
+@pytest.mark.parametrize("regles", sorted(REGLES_RC))
+@pytest.mark.parametrize("structure", STRUCTURES_RC)
+def test_chaque_type_de_chaque_combinaison_reussit_au_cran_rapide_seulement_si_sa_regle_le_dit(structure, regles):
+    """Lu en HTTP seulement : `rapide` réussit exactement les types dont la règle est `rapide` ; un type qui demande
+    `navigateur` rend une coquille (`vide`), un type qui demande `navigateur-identite` rend 403 à un visiteur neuf."""
+    with SiteFactice(rc_structure=structure, rc_regles=regles) as site:
+        recette = lire_texte(site.recette_regles_cachees())
+        rapide = MoteurRapide(REGLAGES.hotes_autorises, tuple(recette.hotes), verifier_tls=False)
+        rapide.ouvrir()
+        try:
+            assert set(site.verite_crans) == TYPES_PAR_STRUCTURE[structure]
+            for type_page, cran in site.verite_crans.items():
+                requis = ".lien" if type_page in ("liste", "categorie") else ".annonce"
+                reponse = rapide.lire(_adresse_de(site, type_page))
+                etat = juger(reponse.statut, reponse.entetes, reponse.html, attendu=[requis]).etat
+                attendu = {"rapide": "ok", "navigateur": "vide", "navigateur-identite": "bloque"}[cran]
+                assert etat == attendu, (structure, regles, type_page, cran, etat)
+        finally:
+            rapide.fermer()
+
+
+@pytest.mark.parametrize("structure", STRUCTURES_RC)
+def test_la_recette_de_chaque_structure_se_lit_et_decrit_ses_types(structure):
+    with SiteFactice(rc_structure=structure) as site:
+        recette = lire_texte(site.recette_regles_cachees())
+        assert set(recette.pages) == TYPES_PAR_STRUCTURE[structure]
+
+
+def test_les_regles_et_structures_inconnues_sont_refusees():
+    with pytest.raises(ValueError):
+        SiteFactice(rc_structure="ronde")
+    with pytest.raises(ValueError):
+        SiteFactice(rc_regles="secrete")
