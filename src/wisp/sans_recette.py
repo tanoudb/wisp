@@ -42,6 +42,7 @@ import httpx
 from parsel import Selector
 
 from . import perimetre
+from .hotes import hotes_du_site
 from .reglages import charger
 from .robots import Robots
 from .robots_lecteur import LecteurRobots
@@ -1151,10 +1152,35 @@ def confiance_faible(schema: Schema | None, enregistrements: int) -> str | None:
         return "aucun bloc répété trouvé"
     if len(schema.champs) < CHAMPS_LISTE_MIN:
         return f"{len(schema.champs)} champ reconnu (il en faut au moins {CHAMPS_LISTE_MIN})"
+    # Sans prix ni lien vers la fiche, une liste d'annonces n'est pas exploitable : deux champs de détail (surface,
+    # pièces) ne suffisent pas.
+    if "prix" not in schema.champs:
+        return "aucun prix reconnu : une annonce sans prix n'est pas exploitable"
+    if not any(c.lien for c in schema.champs.values()):
+        return "aucun lien vers la fiche reconnu : l'annonce ne peut pas être suivie"
     moyenne = fmean(c.confiance for c in schema.champs.values())
     if moyenne < CONFIANCE_LISTE_MIN:
         return f"confiance moyenne des champs {moyenne:.2f} < {CONFIANCE_LISTE_MIN}"
     return None
+
+
+AIDE = (
+    "usage : python -m wisp.sans_recette <url de liste> [--liste-seule] [--hote HÔTE]... "
+    "[--llm [--point URL] [--modele NOM]]\n"
+    "  Les hôtes autorisés sont ceux de l'adresse (son hôte sans www. et ses sous-domaines) ;\n"
+    "  --hote en ajoute un autre (un CDN de fiches, par exemple). robots.txt\n"
+    "  et le périmètre WISP_HOTES_AUTORISES s'appliquent toujours."
+)
+
+
+def hotes_de_la_ligne(args: list[str]) -> tuple[str, ...]:
+    """Les hôtes que la ligne de commande autorise : ceux du site de l'adresse (`hotes_du_site`), plus chaque `--hote`.
+    Rien d'autre : jamais un site tiers sans qu'il soit écrit."""
+    hotes = list(hotes_du_site(args[0]))
+    for i, a in enumerate(args):
+        if a == "--hote" and i + 1 < len(args):
+            hotes.append(args[i + 1])
+    return tuple(dict.fromkeys(hotes))
 
 
 def _valeur_option(args: list[str], nom: str, defaut: str) -> str:
@@ -1172,10 +1198,11 @@ def principal(argv: list[str] | None = None) -> int:
     import sys
 
     args = sys.argv[1:] if argv is None else argv
-    if not args:
-        print(
-            "usage : sans_recette <url de liste> [--liste-seule] [--llm [--point URL] [--modele NOM]]", file=sys.stderr
-        )
+    if args and args[0] in ("--help", "-h"):
+        print(AIDE)
+        return 0
+    if not args or args[0].startswith("-") or ("--hote" in args and args[-1] == "--hote"):
+        print(AIDE, file=sys.stderr)
         return 2
     client = None
     if "--llm" in args:
@@ -1193,7 +1220,7 @@ def principal(argv: list[str] | None = None) -> int:
         emb.vecteurs(["test"])
     except OSError:
         emb = None
-    recup = Recuperateur()
+    recup = Recuperateur(hotes_de_la_ligne(args))
     try:
         r = extraire_site(args[0], Extracteur(emb), recup, suivre_fiches="--liste-seule" not in args)
     finally:
