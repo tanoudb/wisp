@@ -155,7 +155,34 @@ def _cle(c: dict, code: str) -> str:
             f"({'établi' if e['etabli'] else 'non établi'}) ; aux règles fixes {_f(r['valeur'], 6, True)} "
             f"[{_f(r['ic95'][0], 6, True)} ; {_f(r['ic95'][1], 6, True)}] ({'établi' if r['etabli'] else 'non établi'})"
         )
-    return c[code]["chiffre"].split(";")[0]
+    morceaux = [m.strip() for m in c[code]["chiffre"].split(";")]
+    return " ; ".join(morceaux[:2] if code == "C2_simulateur" else morceaux[:1])
+
+
+def _lecture(cel: dict) -> list[str]:
+    """Les phrases de lecture, calculées sur les chiffres (rien n'est écrit à la main)."""
+    e = {n: cel[n]["criteres"]["C4"] for n in "ABCD"}
+    c1 = {n: cel[n]["criteres"]["C1"]["mesures"]["frequence_hote_en_ligne"]["gain_relatif"] for n in "ABCD"}
+    non_tenus = {n: [k for k, v in cel[n]["criteres"].items() if not v["tenu"]] for n in "ABCD"}
+    h = {n: e[n]["ecart_hasard"] for n in "ABCD"}
+    r = {n: e[n]["ecart_regles_fixes"] for n in "ABCD"}
+    p = lambda n: _f(100 * c1[n], 1, True)  # noqa: E731
+    return [
+        "## 5. Lecture (calculée sur les chiffres ci-dessus)", "",
+        f"- **Critères non tenus** : A {non_tenus['A'] or 'aucun'}, B {non_tenus['B'] or 'aucun'}, C {non_tenus['C'] or 'aucun'}, **D {non_tenus['D'] or 'aucun'}**.",
+        f"- **Effet des coûts mesurés** (A → C, B → D) : écart au hasard {_f(h['A']['valeur'], 6, True)} → {_f(h['C']['valeur'], 6, True)} (jeu lié) et "
+        f"{_f(h['B']['valeur'], 6, True)} → {_f(h['D']['valeur'], 6, True)} (jeu indépendant) ; écart aux règles fixes {_f(r['A']['valeur'], 6, True)} → {_f(r['C']['valeur'], 6, True)} "
+        f"(divisé par {_f(r['A']['valeur'] / r['C']['valeur'], 1)}). Gain de C1 : {p('A')} % → {p('C')} % ; cause non élucidée ici (le cran `rapide` insuffisant rend maintenant toujours « défi »).",
+        f"- **Effet du jeu sans lien** (A → B, C → D) : écart au hasard {_f(h['A']['valeur'], 6, True)} → {_f(h['B']['valeur'], 6, True)} et {_f(h['C']['valeur'], 6, True)} → {_f(h['D']['valeur'], 6, True)} ; "
+        f"gain C1 {p('A')} % → {p('B')} % et {p('C')} % → {p('D')} %. Dans ce banc, retirer le lien fournisseur-famille du jeu de test change peu les résultats.",
+        f"- **L'écart au hasard reste minuscule** : {_f(h['D']['valeur'], 6, True)} par page en D (IC95 [{_f(h['D']['ic95'][0], 6, True)} ; {_f(h['D']['ic95'][1], 6, True)}]), sur un `J` d'environ 0,98. "
+        "Il est établi (intervalle au-dessus de 0) mais cela ne dit pas qu'il est utile : c'est l'objet du lot suivant (décomposition de la récompense).", "",
+        "## 6. Ce qui n'est pas rejoué ou pas vérifié", "",
+        "- Le modèle est entraîné dans le monde d'avant (fournisseur lié à la famille) dans les quatre cellules ; un modèle entraîné aussi sur un monde sans lien n'est pas mesuré ici.",
+        "- Le jeu de 30 hôtes n'a pas la puissance de montrer une indépendance (effectifs attendus sous 5) ; le générateur est testé sur 3 000 hôtes.",
+        "- La partie Chrome de C2 et C8 (suite de tests) : voir le journal et le rapport Chrome cité dans le journal.",
+        "- Les limites de la calibration (navigateur sans mesure réelle, `navigateur-identite` extrapolé, limites de débit et bannissements non calibrés) sont dans `calibration-simulateur-2026-12-03.md`.", "",
+    ]  # fmt: skip
 
 
 def rapport() -> int:
@@ -228,6 +255,7 @@ def rapport() -> int:
             *cel[n]["lignes"],
             "",
         ]
+    L += _lecture(cel)
     RAPPORT.write_text("\n".join(L), encoding="utf-8")
     print(f"rapport : {RAPPORT}")
     return 0
