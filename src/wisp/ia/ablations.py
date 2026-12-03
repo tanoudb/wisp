@@ -242,12 +242,15 @@ def rejouer(
     graine: int,
     bruit_reseau: float = 0.01,
     calibration: Calibration | None = None,
+    montee: bool = True,
+    redescente: float = 0.0,
+    oracle=None,
 ) -> ResultatRejeu:
     """Rejoue des passes complètes (jour après jour, hôte après hôte) dans le simulateur, **sans exploration** : les
     faits sont figés au début de chaque passe et recalculés entre les passes ; la mémoire initiale est vide."""
     c = collecter(
         hotes, jours, pages=pages, epsilon=0.0, graine=graine, decideur=decideur, bruit_reseau=bruit_reseau,
-        calibration=calibration,
+        calibration=calibration, montee=montee, redescente=redescente, oracle=oracle,
     )  # fmt: skip
     total_pages = sum(p.pages for p in c.passes)
     recompense = sum(recompense_cran(e.issue or "erreur_reseau", e.cout_requetes, e.cout_ms) for e in c.episodes)
