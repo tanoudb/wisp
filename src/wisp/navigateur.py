@@ -102,6 +102,12 @@ class MoteurNavigateur(MoteurDriver):
         """Une personne peut-elle voir la page et agir dessus ? Vrai si le navigateur a une fenêtre (pas `headless`)."""
         return not self.driver.options.get("headless", True)
 
+    def recevoir_cookies(self, cookies: list[dict[str, Any]]) -> None:
+        """Les cookies du cran HTTP qui a précédé (moteur `auto`) : le navigateur arrive avec, même visiteur."""
+        ajouter = getattr(self.driver, "ajouter_cookies", None)
+        if ajouter is not None:
+            ajouter(cookies)
+
     def ouvrir(self) -> None:
         manque = DriverWisp.manque()
         if manque:
