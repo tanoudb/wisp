@@ -142,7 +142,8 @@ class MoteurLent:
                 self._en_vol -= 1
 
 
-def test_un_429_ramene_a_une_requete_a_la_fois(tmp_path):
+def test_un_429_divise_par_deux_le_nombre_de_requetes_en_meme_temps(tmp_path):
+    """Avant le plafond appris (`test_plafond_hote.py`), un 429 ramenait à 1 : désormais 4 devient 2, et reste 2."""
     adresses = ", ".join(f"{{url: 'http://exemple.test/a/{i}', type: p}}" for i in range(1, 13))
     texte = _BASE.replace("depart: [{url: 'http://exemple.test/a/1', type: p}]", f"depart: [{adresses}]")
     texte += "concurrence: 4\nrythme: libre\n"
@@ -156,4 +157,4 @@ def test_un_429_ramene_a_une_requete_a_la_fois(tmp_path):
     assert max(n for _, n in moteur.appels) >= 2  # le premier lot était bien parallèle
     reprise = max(i for i, a in enumerate(adresses_lues) if a == moteur.limite_sur)  # la relecture après le 429
     apres = moteur.appels[reprise + 1 :]  # la relecture elle-même peut croiser les lectures du premier lot
-    assert len(apres) >= 5 and all(n == 1 for _, n in apres)
+    assert len(apres) >= 5 and all(n <= 2 for _, n in apres)

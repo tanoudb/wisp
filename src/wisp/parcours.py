@@ -526,11 +526,16 @@ class Parcours:
         self._refus_ressource_vu: Alerte | None = None  # le dernier refus franc d'une ressource (compteur d'usure)
         self._reservee: Page | None = None
         # Concurrence (`concurrence` de la recette, moteur http) : les pages prises ensemble, leur lecture déjà lancée
-        # (par adresse) et le fil de lecture. `_largeur` retombe à 1 au premier 429 ou 503 de la passe.
+        # (par adresse) et le fil de lecture. `_largeur` est le plafond de pages lues ensemble : divisé par deux à un
+        # 429 ou 503 (une rafale de refus compte pour un seul, `_epoque`), jamais remonté, retenu par la mémoire.
         self._lot: deque[Page] = deque()
         self._prelues: dict[str, Future[Reponse]] = {}
         self._fils: ThreadPoolExecutor | None = None
         self._largeur = 1
+        self._largeur_depart = 1  # le plafond du début de passe (le `N` de la recette, ou le niveau sûr retenu)
+        self._epoque = 0  # +1 à chaque division du plafond
+        self._epoques: dict[str, int] = {}  # l'époque où la lecture de chaque adresse a été lancée
+        self._epoque_de_la_lecture = 0
         self._debut_visite = ""
         self._lues_identite_debut = (0, 0)
         self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
@@ -1838,7 +1843,69 @@ class Parcours:
             raise RefusParcours("concurrence : plusieurs pages à la fois demande le moteur http")
         if self._plan is not None or self.recette.porte_entree is not None or self._identite_partage is not None:
             return 1
+        if voulue > 1:
+            voulue = min(voulue, self._plafond_retenu() or voulue)  # jamais plus que le `N` de la recette
+        self._largeur_depart = voulue
         return voulue
+
+    # ── Plafond de l'hôte (appris au 429, gelé, retenu par la mémoire) ───
+    def _partition_memoire(self, hote: str) -> str:
+        from .memoire.producteur import source_par_defaut
+        from .memoire.schema import PARTITION, SOURCES
+
+        source = self.options.source if self.options.source in SOURCES else source_par_defaut(hote)
+        return PARTITION[source]
+
+    def _plafond_retenu(self) -> int | None:
+        """Le plus bas plafond que la mémoire retient pour les hôtes de départ de la recette (None : aucun). Une mémoire
+        illisible, ou coupée (`--sans-memoire`), ne retient rien."""
+        if not self.options.memoire:
+            return None
+        from . import memoire as memoire_des_sites
+        from .memoire import base as base_memoire
+        from .memoire import plafonds
+
+        chemins = memoire_des_sites.chemins(self.options.sensible)
+        trouves: list[int] = []
+        for chemin in (chemins.partagee, chemins.privee):
+            if chemin is None or not chemin.exists():
+                continue
+            try:
+                con = base_memoire.ouvrir(chemin, lecture_seule=True)
+            except Exception:  # noqa: BLE001 — une mémoire illisible ne retient rien
+                continue
+            try:
+                for hote in {_hote(d.url) for d in self.recette.depart}:
+                    plafond = plafonds.lire(con, hote, self._partition_memoire(hote), self.empreinte, self._murale())
+                    if plafond is not None:
+                        trouves.append(plafond)
+            finally:
+                con.close()
+        return min(trouves) if trouves else None
+
+    def _reduire_le_plafond(self, hote: str) -> None:
+        """Un 429 ou 503 : le plafond est divisé par deux (au moins 1), puis **gelé** : aucune remontée, jamais de
+        sonde. Les refus d'une même rafale (lectures lancées avant la division) comptent pour un seul. Le niveau est
+        retenu."""
+        if self._epoque_de_la_lecture != self._epoque or self._largeur <= 1:
+            return
+        self._epoque += 1
+        self._largeur = max(1, self._largeur // 2)
+        if self._largeur_depart > 1 and self.options.memoire:
+            self._retenir_le_plafond(hote, self._largeur)
+
+    def _retenir_le_plafond(self, hote: str, plafond: int) -> None:
+        from . import memoire as memoire_des_sites
+        from .memoire import plafonds
+
+        try:
+            chemins = memoire_des_sites.chemins(self.options.sensible)
+            plafonds.retenir(
+                chemins.privee or chemins.partagee, hote, self._partition_memoire(hote), self.empreinte, plafond,
+                self._murale(),
+            )  # fmt: skip
+        except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
+            pass
 
     def _remplir_lot(self, restant: int | None) -> None:
         """Prend jusqu'à `_largeur` pages et lance la lecture de chacune. Le départ de chaque requête passe par la
@@ -1871,6 +1938,7 @@ class Parcours:
         self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         if self._fils is None:
             self._fils = ThreadPoolExecutor(max_workers=self._largeur, thread_name_prefix="wisp-lecture")
+        self._epoques[page.adresse] = self._epoque
         self._prelues[page.adresse] = self._fils.submit(self.moteur.lire, page.adresse)
 
     def _rendre_le_lot(self) -> None:
@@ -2917,8 +2985,10 @@ class Parcours:
         """Note la réponse dans l'état de débit de l'hôte (statut, `Retry-After`, latence, verdict limite ou bloque),
         et la tentative dans la mémoire des sites (le même verdict : aucun jugement de plus)."""
         verdict = juger(reponse.statut, reponse.entetes, reponse.html)
-        if reponse.statut in STATUTS_LIMITE or verdict.etat in ("limite", "bloque"):
-            self._largeur = 1  # le site demande de ralentir : une page à la fois, jusqu'à la fin de la passe
+        if reponse.statut in STATUTS_LIMITE or verdict.etat == "limite":
+            self._reduire_le_plafond(hote)  # le site demande de ralentir : moitié moins de pages ensemble, gelé
+        elif verdict.etat == "bloque":
+            self._largeur = 1  # un refus n'est pas une limite de débit : une page à la fois, jusqu'à la fin de la passe
         if memoire is not None:
             memoire.apres(avant, verdict, reponse)
         return self._cadence.debit.noter(hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat)
@@ -2955,6 +3025,10 @@ class Parcours:
             avant = memoire.avant(adresse, self._cran_memoire) if memoire is not None else None
             try:
                 prelue = self._prelues.pop(adresse, None) if essai == 0 and limites == 0 else None
+                # l'époque du plafond quand cette lecture a été lancée (une lecture sans avance : l'époque présente)
+                self._epoque_de_la_lecture = (
+                    self._epoques.pop(adresse, self._epoque) if prelue is not None else self._epoque
+                )
                 if prelue is not None:  # lecture lancée en avance (concurrence) : seule sa première tentative
                     reponse = prelue.result()
                 elif corps_post is not None:
