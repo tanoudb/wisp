@@ -32,7 +32,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .blocage import Verdict, juger
 from .entetes_locaux import entetes_du_chrome_local
-from .gardes import refus_explicite
+from .gardes import cran_permis, refus_explicite
+from .ia.decision import Decideur, Decision, decision_deterministe
 from .identite import IdentiteRefusee
 from .memoire.producteur import Producteur
 from .navigateur import MoteurNavigateur
@@ -96,6 +97,10 @@ class MoteurAuto:
         # Règles de mémoire actives (`--cerveau`) : le cran conseillé pour une adresse (None : règles fixes).
         self._conseil: Callable[[str], str | None] | None = None
         self._departs: list[dict[str, Any]] = []
+        # Partie 2 : un décideur appris et/ou la collecte à exploration (None : le comportement d'avant).
+        self._decideur: Decideur | None = None
+        self._faits_de: Callable[[str], Any] | None = None
+        self._exploration: Any = None
 
     # ── Interface `Moteur` ──────────────────────────────────────────────
     def ouvrir(self) -> None:
@@ -125,8 +130,15 @@ class MoteurAuto:
         # Journal de décision : la première tentative d'une lecture dont les règles de mémoire ont choisi le cran de
         # départ relève de `regles-memoire` ; les crans possibles sont ceux du niveau d'où elles sont parties (jamais
         # de descente). Toute montée qui suit relève des règles fixes, depuis le niveau atteint.
-        niveau_du_choix = self._partir_du_cran_conseille(adresse)
-        politique = "regles-fixes" if niveau_du_choix is None else "regles-memoire"
+        decision, niveau_du_choix = (None, None)
+        if self._decideur is not None or self._exploration is not None:
+            decision, niveau_du_choix = self._decision_de_depart(adresse, hote)
+        if decision is None:
+            niveau_du_choix = self._partir_du_cran_conseille(adresse)
+        if decision is not None:
+            politique = decision.politique
+        else:
+            politique = "regles-fixes" if niveau_du_choix is None else "regles-memoire"
         while True:
             cran = self._actif()
             if self._debit is not None:
@@ -135,8 +147,15 @@ class MoteurAuto:
             avant = None
             if memoire is not None:
                 depuis = self._niveau if niveau_du_choix is None else niveau_du_choix
+                en_plus: dict[str, Any] = {}
+                if decision is not None:  # la propension, la distribution et la version du modèle (1ʳᵉ tentative)
+                    en_plus = {
+                        "propension": decision.propension,
+                        "distribution": decision.distribution,
+                        "version_politique": decision.version_politique,
+                    }
                 avant = memoire.avant(
-                    adresse, self._noms[self._niveau], politique=politique, possibles=self._noms[depuis:]
+                    adresse, self._noms[self._niveau], politique=politique, possibles=self._noms[depuis:], **en_plus
                 )
             try:
                 a_lire = sans_parametres(adresse, self._parametres_ignores) if self._niveau >= 1 else adresse
@@ -165,9 +184,11 @@ class MoteurAuto:
             trop_longue = self.derniere_penalite is not None and self.derniere_penalite.trop_longue
             # Un refus explicite d'accès (`gardes`) n'est jamais contourné : le parcours arrête l'hôte.
             refus = refus_explicite(reponse.statut, reponse.entetes, reponse.html)
+            if refus is not None and self._exploration is not None:
+                self._exploration.hote_arrete(hote)  # avant toute autre décision : plus aucune exploration ici
             if refus is None and self._doit_monter(verdict) and not trop_longue:  # attente > max : pas de montée
                 self._monter(adresse, reponse, verdict)
-                politique, niveau_du_choix = "regles-fixes", None
+                politique, niveau_du_choix, decision = "regles-fixes", None, None
                 continue
             self.dernier_verdict, self.derniere_reponse = verdict, reponse
             self._pages[self._noms[self._niveau]] += 1
@@ -230,6 +251,56 @@ class MoteurAuto:
     def crans(self) -> list[str]:
         return list(self._noms)
 
+    def brancher_decideur(
+        self, decideur: Decideur | None, faits_de: Callable[[str], Any] | None, exploration: Any = None
+    ) -> None:
+        """Partie 2 : un décideur appris (`wisp.ia`) et/ou la collecte à exploration. Ordre fixe au départ d'une page :
+        (1) les gardes fixent les crans permis (au moins le niveau atteint) ; (2) le décideur propose ;
+        (3) l'exploration, si l'hôte est d'expérience ; (4) `gardes.cran_permis` filtre ; refusé, ou aucune décision :
+        les règles de mémoire puis les règles fixes, comme avant. Sans décideur ni exploration, rien ne change."""
+        self._decideur, self._faits_de, self._exploration = decideur, faits_de, exploration
+
+    def _decision_de_depart(self, adresse: str, hote: str) -> tuple[Decision | None, int | None]:
+        niveau = self._niveau
+        possibles = tuple(self._noms[niveau:])  # (1) les gardes : jamais un cran sous le niveau atteint
+        exploration = self._exploration
+        permise = exploration is not None and exploration.permise(hote)  # avant tout tirage, du modèle compris
+        contexte = self._memoire.contexte(adresse) if self._memoire is not None else {}
+        faits = None
+        if self._faits_de is not None:
+            try:
+                faits = self._faits_de(adresse)
+            except Exception:  # noqa: BLE001 — des faits illisibles : le décideur s'en passe
+                faits = None
+        d: Decision | None = None
+        if self._decideur is not None:
+            try:
+                d = self._decideur.decider("cran", contexte, possibles, faits, exploration_permise=permise)
+            except Exception:  # noqa: BLE001 — un modèle qui plante : règles fixes, sans erreur pour la récolte
+                d = None
+        if permise:
+            if d is None:  # la base de la collecte : le cran que les règles auraient pris
+                conseil = None
+                if self._conseil is not None:
+                    try:
+                        conseil = self._conseil(adresse)
+                    except Exception:  # noqa: BLE001
+                        conseil = None
+                base = conseil if conseil in possibles else possibles[0]
+                d = decision_deterministe(
+                    "cran", base, possibles, contexte, politique="regles-fixes", version_politique="1"
+                )
+            try:
+                d = exploration.choisir("cran", hote, d, possibles)
+            except Exception:  # noqa: BLE001
+                pass
+        if d is None or d.point != "cran" or not cran_permis(str(d.action), possibles, self._noms, niveau):
+            return None, None  # (4) refusé par les gardes : règles fixes
+        voulu = str(d.action)
+        if self._noms.index(voulu) > niveau and self._partir_du_cran(voulu, adresse) is None:
+            return None, None
+        return d, niveau
+
     def _partir_du_cran_conseille(self, adresse: str) -> int | None:
         """Règles de mémoire : partir directement du cran qui a suffi pour ce type de page, s'il est plus haut que le
         cran atteint. Jamais de descente (aucun retour vers un cran refusé dans la passe), et ce n'est pas une montée
@@ -243,6 +314,11 @@ class MoteurAuto:
             return None
         if voulu not in self._noms or self._noms.index(voulu) <= self._niveau:
             return None
+        return self._partir_du_cran(voulu, adresse)
+
+    def _partir_du_cran(self, voulu: str, adresse: str) -> int | None:
+        """Part directement du cran `voulu` (plus haut que le niveau atteint) ; rend le niveau quitté, ou None si le
+        cran ne s'ouvre pas (le niveau ne bouge pas : la montée normale le dira)."""
         quitte = self._noms[self._niveau]
         niveau_quitte = self._niveau
         self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
