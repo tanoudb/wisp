@@ -164,7 +164,8 @@ depart:
 sitemaps imbriqués, compressé ou non : lu **sans analyseur XML** (aucune entité externe), borné (50 000 adresses et 50 Mo
 décompressés par fichier, 3 niveaux d'index, 50 fichiers au plus par défaut) ; une adresse d'un autre hôte est écartée et
 comptée. Chaque fichier est une requête comptée comme une page pour le rythme, le débit et `robots.txt`, mais ce n'est pas
-une page de récolte. Moteur `http` seulement. Exemple réel,
+une page de récolte. Moteurs `http` et `auto` (les fichiers sont lus par le cran HTTP, sans jamais monter au navigateur) ;
+le moteur `navigateur` est refusé. Exemple réel,
 [`exemples/web-scraping-dev-sitemap.yaml`](exemples/web-scraping-dev-sitemap.yaml) : 25 fiches de `web-scraping.dev` (28 au
 sitemap) en 52 s, puis une seconde passe sans relire aucune fiche (25 « inchangées »). Voir
 [`docs/recettes.md`](docs/recettes.md) et [`docs/essais/sitemap-2026-12-01.md`](docs/essais/sitemap-2026-12-01.md).
@@ -267,6 +268,7 @@ Le **proxy d'une identité** se déclare dans son dossier, jamais en option de c
 
 ```python
 from wisp.identite import declarer_proxy
+
 declarer_proxy("ident-a", "http://proxy.exemple:3128", "utilisateur", "mot-de-passe")  # ou socks5://…
 ```
 

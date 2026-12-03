@@ -96,6 +96,7 @@ enregistrements:
 | `motif` | Expression régulière appliquée au texte lu ; le **groupe 1** est la valeur gardée. Sans correspondance : valeur vide **et** alerte de lecture. |
 | `format` | `texte` (défaut), `entier` (`« 401 500 € »` → `401500`), `nombre` (convention française par défaut : virgule décimale), `duree_ms` (`9:58.7` → `598700`). Un symbole monétaire ou un code de 3 majuscules avant le nombre (`£51.77`, `EUR 12`) et une unité après (`12 €`) sont ignorés ; tout autre texte devant (`Page 3`, `x12`) donne une valeur vide et une alerte. Le signe moins typographique (`−12`, `–12`) vaut `-12`. Au-delà de 30 chiffres, le champ est vide, avec une alerte. Une valeur illisible donne une valeur vide et une alerte, jamais une valeur devinée. |
 | `decimale` | Avec `format: entier` ou `nombre` : `virgule` (défaut : `1 234,5` et `1.234,5` → `1234.5`, `1.234` → `1234`) ou `point` (le point est la virgule décimale, la virgule sépare les milliers : `1,234.56` → `1234.56`, `£51.77` → `51.77`). Refusé sans format numérique. |
+| `montant` | Avec `format: entier` ou `nombre` : `seul` (défaut) ou `premier`. Par défaut, un texte qui colle plusieurs montants (`259,00 € 309,00 € -16%` : prix remisé, ancien prix, remise) donne une valeur vide **et** une alerte : Wisp ne choisit jamais un des montants en silence. `premier` est un choix **explicite** de la recette : si le texte entier n'est pas lisible, le premier montant est lu (`259,00 € 309,00 € -16%` → `259.0`). Il faut une unité ou un symbole après ce premier montant (`€`, `£`, `km`…) ; sans cela, ou si le texte commence par un pourcentage, le champ reste vide avec une alerte. À utiliser quand on a vérifié que le site écrit le prix à payer en premier ; sinon, viser l'élément du prix avec un `css` plus précis. `motif` (groupe 1) reste possible pour un cas particulier. Refusé sans format numérique. |
 | `correspondance` | Table `{texte lu: valeur}` (`{One: 1, Two: 2}`), appliquée après `motif` et avant `format`. Sans `format`, la valeur de la table est rendue telle quelle (`1` reste un nombre) ; avec un `format`, elle est prise en texte et lue par lui. Un texte absent de la table donne une valeur vide et une alerte. Refusée avec `tous`, `present`, `adresse`. |
 | `vide_si` | Textes qui valent « pas de valeur ». |
 | `tous` | Rendre la liste de toutes les valeurs au lieu de la première. |
@@ -289,8 +290,11 @@ adresse écartée par le `filtre` seul n'est pas une erreur. Une reprise ne reli
 adresses, adresses avec `lastmod`, motif), `adresses_lues`, `avec_lastmod`, `ecartees_par_filtre`, `hors_hotes`, `invalides`,
 `mises_en_file`, `exclues_par_plafond`. La clé `incrementale` y ajoute `pages_inchangees` (comptées parmi `pages_evitees`).
 
-**Moteur.** Le moteur `http` lit le fichier tel quel et borné (`navigateur` et `auto` sont refusés avant toute requête : Chrome
-affiche un fichier XML dans sa propre page). Un départ par sitemap ne se partage pas entre identités (`--identites`).
+**Moteur.** Le moteur `http` lit le fichier tel quel et borné. Le moteur `auto` aussi : les fichiers de sitemap sont lus
+par son seul cran HTTP, **sans jamais monter** au navigateur (un refus ou un défi sur le fichier arrête la passe sur une
+alerte) ; les fiches, elles, suivent l'escalade habituelle. Le moteur `navigateur` est refusé avant toute requête : Chrome
+affiche un fichier XML dans sa propre page au lieu de le rendre tel quel. Un départ par sitemap ne se partage pas entre
+identités (`--identites`).
 
 Exemple réel : [`exemples/web-scraping-dev-sitemap.yaml`](../exemples/web-scraping-dev-sitemap.yaml) ; essai daté :
 [`docs/essais/sitemap-2026-12-01.md`](essais/sitemap-2026-12-01.md).
@@ -391,6 +395,20 @@ renouvellement:
   suivie hors périmètre), verrou réseau du navigateur, relais des identités. **Chaque hôte a son `robots.txt`**, lu et respecté
   avant sa première page.
 - `autorisation` reste obligatoire dès qu'un hôte n'est pas local, joker compris.
+
+### Sites à certificat TLS incomplet
+
+Certains sites n'envoient pas leur certificat **intermédiaire** : un navigateur le retrouve parfois par un autre moyen
+(cache, téléchargement annoncé dans le certificat), pas un client HTTP. Wisp répond alors `CertificateVerifyError` (client
+HTTP) ou `SSLCertVerificationError` (lecteur de `robots.txt`), et `wisp profiler` recommande l'arrêt en le disant
+(« le certificat TLS du site n'est pas vérifiable… »).
+
+- **Wisp ne désactive jamais la vérification des certificats** (seuls les sites locaux de test n'en ont pas).
+- **Wisp ne complète pas la chaîne de lui-même.** Télécharger l'intermédiaire annoncé par le certificat serait une requête
+  vers un hôte que la recette n'a pas déclaré, ce que le périmètre interdit ; et le client HTTP ne lit que ses propres
+  autorités racines, pas celles du système.
+- Que faire : faire corriger la chaîne côté site (son responsable doit servir le certificat intermédiaire), ou choisir une
+  autre source de ces données avec l'accord du client. Le site reste non lu tant que la chaîne n'est pas complète.
 
 ### `robots.txt` lu à part
 
