@@ -99,7 +99,7 @@ def test_la_lecture_de_la_passe_n_envoie_pas_le_nom_du_produit(tmp_path):
     with SiteFactice(annonces=4, par_page=4) as site, Proxy() as proxy:
         assert parcours(tmp_path, site, proxy_robots=proxy.adresse).lancer().code == 0
         [agent] = proxy.agents
-        assert agent.startswith("python-httpx/") and "wisp" not in agent.lower()
+        assert "Chrome/" in agent and "python" not in agent.lower() and "wisp" not in agent.lower()  # empreinte Chrome
 
 
 def test_user_agent_robots_de_la_recette_et_de_la_ligne(tmp_path):

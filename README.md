@@ -307,7 +307,8 @@ exports sont réécrits en entier à chaque arrêt.
   fichier : le lire avec Chrome, ses cookies et la sortie réseau d'une identité aurait dit « robot » et permis au site
   de lier la lecture à l'identité. Un lecteur unique (`src/wisp/robots_lecteur.py`) le lit pour toute la récolte, le
   sitemap annoncé (même avec `--ignorer-robots`), `wisp profiler`, `wisp recette proposer`, `wisp recolte essayer` et
-  le repli `sans_recette` : un client HTTP simple, **sans cookie ni en-tête d'identité** (`User-Agent` de `httpx`, jamais le nom du produit ; réglable :
+  le repli `sans_recette` : le client HTTP de Wisp (empreinte Chrome, jamais une empreinte Python), **sans cookie ni profil d'identité** (`User-Agent` de
+  Chrome, jamais le nom du produit ; réglable :
   `robots: {user_agent: …}` ou `--user-agent-robots`), avant
   qu'une identité ou un navigateur ne s'ouvre. Il sort par le **proxy « robots »** s'il est réglé
   (`robots: {proxy: http://hote:port}` dans la recette, ou `--proxy-robots` ; jamais le proxy d'une identité, refusé

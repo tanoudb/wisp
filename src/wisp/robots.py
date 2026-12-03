@@ -11,8 +11,9 @@ Règles retenues :
   1 000 règles gardées par groupe (un vrai fichier en a quelques dizaines ; au-delà c'est du bourrage) ;
   ce qui est ignoré est compté et rendu par `resume` ;
 - `Crawl-delay` : nombre de secondes positif du groupe retenu (hors RFC, d'usage courant) ;
-- fichier absent (4xx, sauf 429) = tout permis ; erreur serveur (5xx), 429 ou pas de réponse = rien de permis
-  pour cette passe.
+- fichier absent (4xx, sauf 429) = tout permis (RFC 9309, § 2.3.1.3) ; erreur serveur (5xx), 429 ou pas de réponse =
+  rien de permis pour cette passe (§ 2.3.1.4 : fichier injoignable). Un 403 ou 503 dû à l'empreinte du lecteur se
+  corrige à la source (le lecteur a l'empreinte Chrome du cran HTTP : `robots_lecteur.py`), jamais en assouplissant la règle.
 """
 
 from __future__ import annotations

@@ -418,13 +418,17 @@ unique le lit, **avant** qu'une identité ou un navigateur ne s'ouvre : récolte
 compris avec `--ignorer-robots`), sous-domaine découvert en cours de route, `wisp profiler`, `wisp recette proposer`,
 `wisp recolte essayer`.
 
-- **Client** : HTTP simple, sans cookie, sans variable d'environnement de proxy. En-tête
-  `User-Agent` : par défaut celui que `httpx` envoie de lui-même (`python-httpx/<version>`, très répandu, rien de propre
-  à Wisp : aucun « wisp » dans un en-tête) ; réglable par `robots.user_agent` (ou `--user-agent-robots`, qui l'emporte).
+- **Client** : le client HTTP de Wisp (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome : la même que le cran HTTP de la
+  récolte), jamais une empreinte Python reconnaissable (des protections refusaient `robots.txt` à `python-httpx` : 403
+  ou 503 avant même la récolte). Sans cookie, sans variable d'environnement de proxy, sans profil ni identité. En-tête
+  `User-Agent` : par défaut celui de Chrome (rien de propre à Wisp : aucun « wisp » dans un en-tête) ; réglable par
+  `robots.user_agent` (ou `--user-agent-robots`, qui l'emporte).
   `robots.agent` (`wisp` par défaut) est le nom sous lequel les règles sont lues : il ne part jamais sur le réseau.
   Périmètre (`hotes`, `WISP_HOTES_AUTORISES`) vérifié ; jusqu'à 5 redirections, chacune contrôlée (une redirection vers
-  un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts : 4xx (sauf 429) = absent, tout est permis ; 5xx,
-  429 ou pas de réponse = rien n'est permis pour la passe.
+  un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts, selon la RFC 9309 : 4xx (sauf 429) = fichier
+  « indisponible » (§ 2.3.1.3), tout est permis ; 5xx, 429 ou pas de réponse = fichier « injoignable » (§ 2.3.1.4), rien
+  n'est permis pour la passe. Règle choisie : on ne la contourne pas, on corrige la cause (l'empreinte ci-dessus) ; un
+  5xx n'est jamais gardé en cache, la passe suivante relit.
 - **Sortie** : `robots.proxy` (ou `--proxy-robots`, qui l'emporte) ; un proxy SOCKS5 n'est pas accepté. Sans proxy,
   la lecture sort directement, par la même adresse IP que la récolte : la passe l'écrit une fois dans son journal (« même
   adresse IP que la récolte »). Un proxy qui est celui d'une identité (`proxy.json`, réserve du renouvellement) ou
