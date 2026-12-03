@@ -1,0 +1,186 @@
+"""Le banc synthétique : règles cachées par hôte et par période, et un simulateur sans réseau ni navigateur.
+
+Une règle cachée dit, pour un type de page, le cran le moins coûteux qui suffit. Les mêmes règles servent le faux site
+HTTP des tests (`tests/site_factice.py` les importe d'ici) et le simulateur : un test de parité les garde d'accord.
+
+Le temps est **simulé** : `tenter(..., t)` reçoit l'heure en secondes ; une limite de débit compte les tentatives
+dans une fenêtre de `FENETRE_S` secondes, donc ralentir (allonger le délai entre deux pages) change vraiment le risque.
+Le fournisseur d'un hôte n'est observable qu'après une première tentative sur lui (comme dans le moteur, où il vient
+d'un verdict). Aucun aléa global : chaque simulateur tient son propre `random.Random`.
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+
+from ..memoire.schema import CRANS, FOURNISSEURS, ISSUES
+
+TYPES_PAGE = ("liste", "categorie", "fiche", "zone")
+FAMILLES = ("legere", "standard", "lourde")
+VERITE_CRANS = {"liste": "rapide", "fiche": "navigateur", "zone": "navigateur-identite"}
+REGLES_FAMILLE: dict[str, dict[str, str]] = {
+    "standard": {**VERITE_CRANS, "categorie": "rapide"},
+    "legere": {"liste": "rapide", "categorie": "rapide", "fiche": "rapide", "zone": "navigateur"},
+    "lourde": {"liste": "navigateur", "categorie": "navigateur", "fiche": "navigateur-identite", "zone": "rapide"},
+}
+FOURNISSEUR_DE_FAMILLE = {"legere": "aucun", "standard": "cloudflare", "lourde": "datadome"}
+
+JOUR_DU_CHANGEMENT = 3
+FENETRE_S = 10.0
+DELAI_DE_BASE_S = 1.0
+# Coûts initiaux (objectifs v2) : secondes d'une tentative par cran, 1 requête par tentative.
+SECONDES_PAR_CRAN = {"rapide": 0.05, "navigateur": 1.2, "navigateur-identite": 1.4}
+OCTETS_PAR_CRAN = {"rapide": 4_000, "navigateur": 60_000, "navigateur-identite": 60_000}
+PAR_REQUETE = 0.01
+PAR_SECONDE = 0.001
+REPRISES_APRES_ECHEC = 2
+
+
+@dataclass(frozen=True)
+class Periode:
+    a_partir_du_jour: int
+    regles: Mapping[str, str]  # type de page → cran qui suffit
+    limite_par_fenetre: int | None = None  # tentatives tolérées par fenêtre de FENETRE_S, au-delà : `limite`
+    bannir_apres: int | None = None  # pages lues par une même identité avant bannissement
+    refus_apres: int | None = None  # pages lues sur l'hôte avant un refus explicite (401), pour tout le monde
+
+
+@dataclass(frozen=True)
+class HoteSimule:
+    nom: str
+    famille: str
+    fournisseur: str
+    periodes: tuple[Periode, ...]
+
+    def regles_au_jour(self, jour: int) -> Periode:
+        courante = self.periodes[0]
+        for p in self.periodes:
+            if p.a_partir_du_jour <= jour:
+                courante = p
+        return courante
+
+
+def generer_hotes(
+    graine: int,
+    nombre: int,
+    *,
+    avec_changement: bool = True,
+    fournisseur_decorrele: bool = False,
+    premier: int = 0,
+) -> list[HoteSimule]:
+    """Les hôtes `premier` à `premier + nombre − 1` de la graine (même numéro, même hôte, quel que soit `nombre`).
+    Avec `fournisseur_decorrele`, le fournisseur est tiré sans lien avec la famille (banc de généralisation)."""
+    hotes: list[HoteSimule] = []
+    for i in range(premier, premier + nombre):
+        rng = random.Random(f"banc:{graine}:{i}")
+        famille = rng.choice(FAMILLES)
+        regles = dict(REGLES_FAMILLE[famille])
+        if rng.random() < 0.15:  # un hôte atypique : un type de page tire un cran au hasard
+            regles[rng.choice(TYPES_PAGE)] = rng.choice(CRANS)
+        fournisseur = FOURNISSEUR_DE_FAMILLE[famille]
+        if fournisseur_decorrele:
+            fournisseur = rng.choice(("aucun", "cloudflare", "datadome", "akamai"))
+        limite = rng.choice((None, 4, 6))
+        bannir = rng.choice((None, None, 30))
+        periodes = [Periode(0, regles, limite, bannir)]
+        if avec_changement:
+            regles2 = dict(regles)
+            type_change = rng.choice(TYPES_PAGE)
+            regles2[type_change] = rng.choice([c for c in CRANS if c != regles[type_change]])
+            periodes.append(Periode(JOUR_DU_CHANGEMENT, regles2, limite, bannir))
+        hotes.append(HoteSimule(f"hote-{i:03d}.localhost", famille, fournisseur, tuple(periodes)))
+    return hotes
+
+
+@dataclass(frozen=True)
+class Tentative:
+    issue: str
+    motif: str
+    cout_requetes: int
+    cout_ms: int
+    cout_octets: int
+
+
+def recompense_cran(issue: str, cout_requetes: int, cout_ms: int) -> float:
+    """La récompense du point `cran` (objectifs v2) : 1[issue ∈ {ok, 304}] − 0,01 × requêtes − 0,001 × secondes."""
+    return (1.0 if issue in ("ok", "304") else 0.0) - PAR_REQUETE * cout_requetes - PAR_SECONDE * cout_ms / 1000
+
+
+def issue_des_regles(regle: str, cran: str) -> tuple[str, str]:
+    """Ce qu'un cran obtient face à un type de page dont le cran qui suffit est `regle` (sans état ni bruit)."""
+    suffit = CRANS.index(regle)
+    obtenu = CRANS.index(cran)
+    if obtenu >= suffit:
+        return "ok", "aucun"
+    if regle == "navigateur":
+        return "vide", "vide"
+    return "bloque", "statut_4xx"
+
+
+@dataclass
+class Simulateur:
+    hotes: Sequence[HoteSimule]
+    graine: int
+    bruit_reseau: float = 0.01
+    _rng: random.Random = field(init=False, repr=False)
+    _par_nom: dict[str, HoteSimule] = field(init=False, repr=False)
+    _tentatives: dict[str, list[float]] = field(init=False, repr=False, default_factory=dict)
+    _vus: set[str] = field(init=False, repr=False, default_factory=set)
+    _pages: dict[tuple[str, str], int] = field(init=False, repr=False, default_factory=dict)
+    _pages_hote: dict[str, int] = field(init=False, repr=False, default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self._rng = random.Random(f"simulateur:{self.graine}")
+        self._par_nom = {h.nom: h for h in self.hotes}
+
+    def hote(self, nom: str) -> HoteSimule:
+        return self._par_nom[nom]
+
+    def cran_suffisant(self, hote: str, type_page: str, jour: int) -> str:
+        return self._par_nom[hote].regles_au_jour(jour).regles[type_page]
+
+    def fournisseur_observe(self, hote: str) -> str:
+        """Le fournisseur connu de Wisp : `aucun` tant qu'aucune tentative n'a eu lieu sur l'hôte."""
+        if hote not in self._vus:
+            return "aucun"
+        f = self._par_nom[hote].fournisseur
+        return f if f in FOURNISSEURS else "autre"
+
+    def tenter(
+        self, hote: str, type_page: str, cran: str, jour: int, identite: str = "id-0", t: float = 0.0
+    ) -> Tentative:
+        periode = self._par_nom[hote].regles_au_jour(jour)
+        passees = self._tentatives.setdefault(hote, [])
+        self._vus.add(hote)
+        dans_la_fenetre = sum(1 for x in passees if t - FENETRE_S < x <= t)
+        limitee = periode.limite_par_fenetre is not None and dans_la_fenetre >= periode.limite_par_fenetre
+        if not limitee:
+            passees.append(t)  # une requête refusée pour débit ne compte pas dans la fenêtre : le client peut revenir
+        pages_hote = self._pages_hote.get(hote, 0)
+        self._pages_hote[hote] = pages_hote + 1
+        pages_identite = self._pages.get((hote, identite), 0)
+        self._pages[(hote, identite)] = pages_identite + 1
+        cout = (1, int(SECONDES_PAR_CRAN[cran] * 1000), OCTETS_PAR_CRAN[cran])
+        tirage = self._rng.random()  # un tirage par tentative : le flux ne dépend pas de la branche prise
+        if periode.refus_apres is not None and pages_hote >= periode.refus_apres:
+            return Tentative("bloque", "refus_explicite", *cout)
+        if limitee:
+            return Tentative("limite", "retry_after", *cout)
+        if periode.bannir_apres is not None and pages_identite >= periode.bannir_apres:
+            return Tentative("bloque", "bannissement", *cout)
+        if tirage < self.bruit_reseau:
+            return Tentative("erreur_reseau", "reseau", *cout)
+        issue, motif = issue_des_regles(periode.regles[type_page], cran)
+        assert issue in ISSUES
+        return Tentative(issue, motif, *cout)
+
+    def valeur(self, t: Tentative) -> float:
+        return recompense_cran(t.issue, t.cout_requetes, t.cout_ms)
+
+    def recompense_attendue(self, hote: str, type_page: str, cran: str, jour: int) -> float:
+        """La récompense `cran` d'une première tentative sans limite ni bruit : la vérité de contrôle du simulateur."""
+        regle = self._par_nom[hote].regles_au_jour(jour).regles[type_page]
+        issue, _ = issue_des_regles(regle, cran)
+        return recompense_cran(issue, 1, int(SECONDES_PAR_CRAN[cran] * 1000))
