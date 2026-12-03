@@ -537,6 +537,16 @@ page qui échoue coûte en moyenne 2 lectures de plus) ; le protocole (séparati
 - [ ] **Step 4: Run** la même commande → PASS.
 - [ ] **Step 5: Commit** — `git commit -m "IA : bandit contextuel de référence (régression logistique par action, Thompson), en Python pur à la décision"`.
 
+**Écart (tâche 9, fait) :** (a) `rythme` et `retrait` ont une tête **linéaire** (ridge, forme fermée) qui prédit la
+récompense mesurée, et non une tête binaire : leurs récompenses sont continues (coût en secondes, pénalités), pas des
+succès/échecs. (b) Newton **à borne de Böhning** (hessienne majorée par ½·XᵀX), pas Newton diagonal : le test
+`test_le_bandit_apprend_une_regle_simple` a montré que la version diagonale diverge quand le biais et le fournisseur
+sont corrélés. La variance de Laplace reste diagonale (`1 / (λ + Σ p(1−p) x²)`). (c) Le tirage de Thompson porte sur le
+**logit** de chaque classe (même loi que de tirer les poids, variance diagonale) : coût réduit, p99 mesuré 0,53 ms.
+(d) Une action avec moins de 30 exemples n'a pas de tête et n'est jamais proposée (`None` si aucune). (e) La graine est
+dans `empreinte_poids` (elle fixe les tirages) : l'entraînement lui-même ne contient aucun aléa. (f) Test de
+concentration : 20 000 exemples (à 6 000, la distribution du jeu jouet atteint 0,91, pas 0,95). Mesure : 777 paramètres.
+
 ### Tâche 10 : Chargeur sûr, registre des candidats et commandes `wisp modele`
 
 **Files:**
