@@ -41,6 +41,7 @@ CONTEXTE_DECISION = (
         "secondes_depuis_derniere", "debit_recent_par_min", "fournisseur", "json_vu", "api_vue",
     )),
     "cran_qui_suffit", "crans_perdants", "limites_recentes", "defis_recents", "age_j",
+    "pages_identite",  # le nombre de pages lues par l'identité (point `retrait`) : l'état de l'identité
 )  # fmt: skip
 
 # Codes fermés du motif d'une issue : jamais le texte d'un verdict (`projection.motif_code`).

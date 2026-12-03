@@ -36,6 +36,13 @@ OCTETS_PAR_CRAN = {"rapide": 4_000, "navigateur": 60_000, "navigateur-identite":
 PAR_REQUETE = 0.01
 PAR_SECONDE = 0.001
 REPRISES_APRES_ECHEC = 2
+# Récompenses des points `rythme` et `retrait` (objectifs v2) et leurs horizons, en pages suivantes.
+PAR_SECONDE_DE_DELAI = 0.001
+PENALITE_LIMITE = 0.5
+PENALITE_BANNISSEMENT = 1.0
+COUT_RETRAIT = 0.2
+PAGES_RYTHME = 3
+PAGES_RETRAIT = 10
 
 
 @dataclass(frozen=True)
