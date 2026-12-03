@@ -29,8 +29,19 @@ CRANS = ("rapide", "navigateur", "navigateur-identite")
 
 # La politique qui a choisi l'action : les règles fixes du moteur, ou les règles de mémoire (`--cerveau`) quand elles
 # ont choisi le cran de départ. Leur version est écrite dans le code (`regles.VERSIONS_POLITIQUE`), pas le commit.
-POLITIQUES = ("regles-fixes", "regles-memoire")
+POLITIQUES = ("regles-fixes", "regles-memoire", "collecte-eps", "bandit-reference")
 TOLERANCE_DISTRIBUTION = 1e-9
+# Les trois points de décision de la partie 2 ; leurs décisions `rythme` et `retrait` n'existent pas dans les
+# épisodes : elles ont leur journal (`LigneDecision`, table `decisions_<partition>`).
+POINTS = ("cran", "rythme", "retrait")
+# Les seuls noms que le contexte d'une décision peut porter (bloc explicite sans cran ni type de page, plus les faits).
+CONTEXTE_DECISION = (
+    *(n for n in (
+        "numero_tentative", "pages_hote_passe", "defis_hote_passe", "refus_hote_passe", "limites_hote_passe",
+        "secondes_depuis_derniere", "debit_recent_par_min", "fournisseur", "json_vu", "api_vue",
+    )),
+    "cran_qui_suffit", "crans_perdants", "limites_recentes", "defis_recents", "age_j",
+)  # fmt: skip
 
 # Codes fermés du motif d'une issue : jamais le texte d'un verdict (`projection.motif_code`).
 MOTIFS = frozenset(
@@ -295,4 +306,72 @@ def valider(e: Episode) -> list[str]:
         defauts.append("observation avant absente")
     defauts += defauts_observation(e.observation_avant, "observation avant")
     defauts += defauts_observation(e.observation_apres, "observation après")
+    return defauts
+
+
+@dataclass(frozen=True)
+class LigneDecision:
+    """Une décision journalisée (les points `rythme` et `retrait`, et le point `cran` quand on veut la relier).
+
+    `id_episode` relie la décision `cran` à l'épisode de sa première tentative ; `identite` (alias haché) et `passe`
+    relient les autres aux pages suivantes de la même identité. `resultat` : la récompense observée une fois l'horizon
+    écoulé ; None tant qu'elle n'est pas connue, ou si la trajectoire est censurée (jamais « aucun incident »)."""
+
+    id: str
+    passe: str
+    mission: str
+    source: str
+    hote: str
+    point: str
+    horodatage: float
+    action: str  # l'action, en texte (`1.5` pour un multiplicateur)
+    actions_possibles: tuple[str, ...]
+    propension: float
+    distribution: dict[str, float]
+    politique: str
+    version_politique: str
+    contexte: dict[str, float | str]
+    identite: str = ""
+    id_episode: str = ""
+    jour: int = 0
+    resultat: float | None = None
+
+
+def valider_decision(d: LigneDecision) -> list[str]:
+    """Les défauts lisibles d'une décision journalisée ; vide si elle est valide. Ne lève jamais."""
+    defauts: list[str] = []
+    if not (isinstance(d.id, str) and _UUID.fullmatch(d.id)):
+        defauts.append("id : un uuid4 attendu")
+    if d.point not in POINTS:
+        defauts.append(f"point inconnu ({d.point!r})")
+    if d.source not in SOURCES:
+        defauts.append(f"source inconnue ({d.source!r})")
+    if d.politique not in POLITIQUES:
+        defauts.append(f"politique inconnue ({d.politique!r})")
+    if not (isinstance(d.version_politique, str) and d.version_politique and len(d.version_politique) <= 64):
+        defauts.append("version_politique : texte court attendu")
+    if not (isinstance(d.hote, str) and _HOTE.fullmatch(d.hote)):
+        defauts.append("hôte non normalisé")
+    if d.identite != "" and not (isinstance(d.identite, str) and _HEX16.fullmatch(d.identite)):
+        defauts.append("identité : alias haché ou vide")
+    if not _nombre_valide(d.horodatage):
+        defauts.append("horodatage invalide")
+    possibles = d.actions_possibles
+    if not (isinstance(possibles, tuple) and possibles and len(set(possibles)) == len(possibles)):
+        defauts.append("actions_possibles : au moins une, sans doublon")
+    elif d.action not in possibles:
+        defauts.append("actions_possibles : l'action choisie n'y figure pas")
+    if not (_nombre_valide(d.propension) and 0 < float(d.propension) <= 1):
+        defauts.append("propension : nombre dans ]0, 1] attendu")
+    dist = d.distribution
+    if not isinstance(dist, dict) or set(dist) != set(possibles):
+        defauts.append("distribution : exactement les actions possibles")
+    elif abs(sum(dist.values()) - 1) > TOLERANCE_DISTRIBUTION or any(not (0 <= v <= 1) for v in dist.values()):
+        defauts.append("distribution : probabilités dans [0, 1], somme 1")
+    elif d.action in dist and dist[d.action] != d.propension:
+        defauts.append("distribution : la probabilité de l'action choisie doit égaler la propension")
+    if not isinstance(d.contexte, dict) or any(k not in CONTEXTE_DECISION for k in d.contexte):
+        defauts.append("contexte : signal hors liste")
+    if d.resultat is not None and not (isinstance(d.resultat, int | float) and math.isfinite(float(d.resultat))):
+        defauts.append("resultat : nombre fini ou vide")
     return defauts

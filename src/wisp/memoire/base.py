@@ -16,7 +16,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from .schema import PARTITION, VERSION_SCHEMA, Episode, Observation
+from .schema import PARTITION, VERSION_SCHEMA, Episode, LigneDecision, Observation
 
 ATTENTE_VERROU_MS = 50
 TABLES_EPISODES = ("episodes_reel", "episodes_banc")
@@ -142,6 +142,7 @@ def ouvrir(chemin: Path, lecture_seule: bool = False) -> sqlite3.Connection:
             for table in TABLES_EPISODES:
                 con.executescript(_DDL_EPISODES.format(table=table))
             con.executescript(_DDL)
+            creer_tables_decisions(con)
             con.execute("INSERT OR IGNORE INTO meta (cle, valeur) VALUES ('version_schema', ?)", (str(VERSION_SCHEMA),))
     except BaseException:
         con.close()
@@ -272,3 +273,85 @@ def debut_passe(con: sqlite3.Connection, passe: str, mission: str, debut: float,
 def fin_passe(con: sqlite3.Connection, passe: str, fin: float) -> None:
     with con:
         con.execute("UPDATE passes SET fin = ? WHERE passe = ?", (fin, passe))
+
+
+# ── Journal des décisions (points `rythme` et `retrait`, liaison du point `cran`) ───────────────────────────────
+TABLES_DECISIONS = ("decisions_reel", "decisions_banc")
+COLONNES_DECISION = (
+    "id", "passe", "mission", "source", "hote", "point", "horodatage", "action", "actions_possibles",
+    "propension", "distribution", "politique", "version_politique", "contexte", "identite", "id_episode", "jour",
+    "resultat",
+)  # fmt: skip
+_DDL_DECISIONS = """
+CREATE TABLE IF NOT EXISTS {table} (
+    id TEXT PRIMARY KEY,
+    passe TEXT NOT NULL,
+    mission TEXT NOT NULL,
+    source TEXT NOT NULL,
+    hote TEXT NOT NULL,
+    point TEXT NOT NULL,
+    horodatage REAL NOT NULL,
+    action TEXT NOT NULL,
+    actions_possibles TEXT NOT NULL,
+    propension REAL NOT NULL,
+    distribution TEXT NOT NULL,
+    politique TEXT NOT NULL,
+    version_politique TEXT NOT NULL,
+    contexte TEXT NOT NULL,
+    identite TEXT NOT NULL,
+    id_episode TEXT NOT NULL,
+    jour INTEGER NOT NULL,
+    resultat REAL
+);
+CREATE INDEX IF NOT EXISTS {table}_hote ON {table} (hote, point, horodatage);
+"""
+
+
+def creer_tables_decisions(con: sqlite3.Connection) -> None:
+    for table in TABLES_DECISIONS:
+        con.executescript(_DDL_DECISIONS.format(table=table))
+
+
+def ligne_de_decision(d: LigneDecision) -> tuple[Any, ...]:
+    return (
+        d.id, d.passe, d.mission, d.source, d.hote, d.point, d.horodatage, d.action,
+        _json(list(d.actions_possibles)), d.propension, _json(d.distribution), d.politique, d.version_politique,
+        _json(d.contexte), d.identite, d.id_episode, d.jour, d.resultat,
+    )  # fmt: skip
+
+
+def decision_de(ligne: Sequence[Any]) -> LigneDecision:
+    v = dict(zip(COLONNES_DECISION, ligne, strict=True))
+    return LigneDecision(
+        **{
+            **v,
+            "actions_possibles": tuple(json.loads(v["actions_possibles"])),
+            "distribution": json.loads(v["distribution"]),
+            "contexte": json.loads(v["contexte"]),
+        }
+    )
+
+
+def inserer_decisions(con: sqlite3.Connection, decisions: Sequence[LigneDecision]) -> int:
+    """Insère les décisions dans leur partition ; rend le nombre écrit (un identifiant déjà là est ignoré)."""
+    par_table: dict[str, list[tuple[Any, ...]]] = {}
+    for d in decisions:
+        par_table.setdefault(f"decisions_{PARTITION[d.source]}", []).append(ligne_de_decision(d))
+    places = ", ".join("?" * len(COLONNES_DECISION))
+    avant = con.total_changes
+    with con:
+        for table, lignes in par_table.items():
+            con.executemany(f"INSERT OR IGNORE INTO {table} ({', '.join(COLONNES_DECISION)}) VALUES ({places})", lignes)
+    return con.total_changes - avant
+
+
+def lire_decisions(
+    con: sqlite3.Connection, ou: str = "", parametres: Sequence[Any] = (), tables: Sequence[str] = TABLES_DECISIONS
+) -> Iterator[LigneDecision]:
+    for table in tables:
+        clause = f" WHERE {ou}" if ou else ""
+        try:
+            lignes = con.execute(f"SELECT {', '.join(COLONNES_DECISION)} FROM {table}{clause}", tuple(parametres))
+            yield from (decision_de(ligne) for ligne in lignes.fetchall())
+        except sqlite3.OperationalError:  # mémoire de la partie 1, sans table de décisions : aucune décision
+            continue
