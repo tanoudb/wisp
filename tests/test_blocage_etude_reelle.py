@@ -1,0 +1,61 @@
+"""Défauts 2 et 3 de l'étude réelle : un 429 Kasada est un défi, un script de protection passif sur une page pleine n'en
+est pas un. Pages écrites à la main d'après le mécanisme observé (aucun contenu de site réel)."""
+
+from __future__ import annotations
+
+from wisp.blocage import juger
+
+PAGE_PLEINE = (
+    "<html><body><main>"
+    + "".join(f"<article><h2>Fiche {i}</h2><p>Texte {i}</p></article>" for i in range(80))
+    + "</main>"
+)
+
+
+def test_un_429_avec_l_entete_kasada_est_un_defi_qui_fait_monter():
+    verdict = juger(429, {"x-kpsdk-ct": "0abc"}, "")
+    assert verdict.etat == "defi" and verdict.fournisseur == "kasada"
+    assert verdict.escalade
+
+
+def test_un_429_ordinaire_reste_une_limite_qui_ne_monte_pas():
+    verdict = juger(429, {"retry-after": "5"}, "")
+    assert verdict.etat == "limite" and not verdict.escalade
+
+
+def test_script_aws_waf_passif_sur_une_page_pleine_n_est_pas_un_defi():
+    html = (
+        PAGE_PLEINE
+        + '<script src="https://x.edge.sdk.awswaf.com/x/challenge.js"></script><script>AwsWafIntegration.saveReferrer();</script></body></html>'
+    )
+    assert juger(200, {}, html).etat == "ok"
+
+
+def test_script_aws_waf_sur_une_page_courte_reste_un_defi():
+    html = '<html><body><script>window.gokuProps={"key":"k"};</script><script src="https://x.awswaf.com/x/challenge.js"></script></body></html>'
+    assert juger(202, {}, html).etat == "defi"
+
+
+def test_script_turnstile_passif_sur_une_coquille_de_spa_pleine_n_est_pas_un_defi_cloudflare():
+    html = (
+        PAGE_PLEINE
+        + '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async></script></body></html>'
+    )
+    assert juger(200, {}, html, attendu="article").etat == "ok"
+
+
+def test_le_moteur_auto_monte_au_navigateur_sur_un_429_kasada():
+    from tests.test_escalade import BONNE, Cran, auto, lire
+
+    rapide = Cran("rapide", [(429, "", {"x-kpsdk-ct": "0abc"})])
+    nav = Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.html == BONNE and nav.ouvert
+    montee = moteur.bilan_escalade()["montees"][0]
+    assert montee["verdict"] == "defi" and montee["fournisseur"] == "kasada"
+
+
+def test_le_vrai_cadre_de_defi_cloudflare_reste_un_defi():
+    html = '<html><body><script src="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/x"></script></body></html>'
+    assert juger(200, {}, html).etat == "defi"
