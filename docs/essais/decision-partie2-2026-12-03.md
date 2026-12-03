@@ -71,3 +71,42 @@ Hôtes d'évaluation 60 à 74, graines 1 à 5 (5 graines), ε = 0.15, 40 pages p
 
 <!-- fin:hors_ligne_validation -->
 
+<!-- debut:chrome -->
+## Mesure avec le vrai moteur et un vrai Chrome (faux site à hôtes simulés), 2026-12-03
+
+Commit d86de291d6ed (arbre modifié) ; 5 unités (un hôte `chrome-NNN.localhost` et une graine chacune, graines 1 à 5) ; période de règles du jour 3 ; 2 lancement(s) ; 3.12.15, Darwin 27.2.0 arm64. Candidat : version `b1857290517e`, empreinte des poids `sha256:b1857290517e…`, instantané `chrome-entrainement` (empreinte `sha256:e97e226038e0…`, 8123 épisodes dont 42 du vrai moteur), graine 1.
+
+Trois passes par unité, chacune dans un état de site neuf, `--sans-cache`, moteur `auto`, une identité : `regles_fixes` (apprentissage de la mémoire), `regles_memoire` (`--cerveau`), `bandit` (`--cerveau` et le candidat actif du registre de test). **Les durées, le processeur et la mémoire sont indicatifs** (machine non isolée) ; les comptes de requêtes et de pages valent.
+
+| Passe | Pages récoltées | Requêtes par page (médiane) | Requêtes par page (moyenne) | Montées évitables (M1) | Secondes | CPU (s) | Pic mémoire (Mo) |
+|---|---|---|---|---|---|---|---|
+| regles_fixes | 100.0 % | 1.600 | 1.805 | 6 | 37 | 14 | 1442 |
+| regles_memoire | 100.0 % | 1.250 | 1.333 | 0 | 18 | 9 | 1445 |
+| bandit | 100.0 % | 1.167 | 1.217 | 0 | 10 | 14 | 1434 |
+
+Différences bandit − règles fixes, unité par unité :
+
+| Unité | Requêtes par page | Taux de pages récoltées |
+|---|---|---|
+| chrome-000-g1 | -0.833 | +0.0 points |
+| chrome-001-g2 | -0.091 | +0.0 points |
+| chrome-002-g3 | -0.333 | +0.0 points |
+| chrome-003-g4 | -0.433 | +0.0 points |
+| chrome-004-g5 | -1.250 | +0.0 points |
+
+**C2 (partie Chrome réel) : tenu** : taux du bandit 100.0 % contre 100.0 % pour les règles fixes (≥ : tenu) ; requêtes par page médianes 1.167 contre 1.600 (strictement plus basses : tenu). Cinq unités ne donnent pas d'intervalle de bootstrap : le critère se lit sur les médianes et sur les différences ci-dessus.
+
+Journal du bandit sur le vrai moteur : 36 épisodes écrits par `bandit-reference`, 0 sans `version_politique` ; gardes franchies 0 (décisions invalides 0, multiplicateurs sous 1 : 0).
+
+### Calibration des coûts du simulateur (tableau daté 2026-12-03)
+
+Secondes réelles par tentative et par cran sur ces passes (Chrome réel), contre les constantes du simulateur. Elles préparent une version 3 des objectifs ; **la version 2 n'est pas retouchée**.
+
+| Cran | Tentatives mesurées | Secondes réelles par tentative | Constante du simulateur |
+|---|---|---|---|
+| navigateur | 46 | 0.024 | 1.2 |
+| navigateur-identite | 35 | 0.022 | 1.4 |
+| rapide | 35 | 0.001 | 0.05 |
+
+<!-- fin:chrome -->
+

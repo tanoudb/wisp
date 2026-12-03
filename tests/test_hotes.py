@@ -203,6 +203,12 @@ def test_verrou_reseau_du_navigateur():
     assert verrou is not None and verrou["bypass"] == "*.exemple.fr,exemple.fr"
 
 
+def test_verrou_reseau_joint_les_hotes_localhost_en_direct():
+    # Chrome ne contourne pas le mandataire pour `x.localhost` avec la seule règle `*.localhost` : on ajoute `localhost`
+    assert liste_directe(("chrome-000.localhost",)) == ["chrome-000.localhost", "localhost"]
+    assert liste_directe(("*.localhost", "localhost")) == ["*.localhost", "localhost"]
+
+
 class RouteFausse:
     """Une requête de navigation du cadre principal, comme Playwright la donne à `DriverWisp._filtrer`."""
 
