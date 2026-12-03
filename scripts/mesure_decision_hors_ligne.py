@@ -72,13 +72,25 @@ def _par_hote_requetes(resultat) -> dict[str, list[float]]:
     return sortie
 
 
-def mesurer_graine(g: int, lot: dict, epsilon: float, pages: int) -> dict:
-    hotes_train = generer_hotes(MONDE, 60, premier=0)
-    hotes_eval = generer_hotes(MONDE, lot["nombre"], premier=lot["premier"])
-    train = collecter(hotes_train, JOURS_ENTRAINEMENT, pages=pages, epsilon=epsilon, graine=g)
-    evaluation = collecter(hotes_eval, JOURS_EVALUATION, pages=pages, epsilon=epsilon, graine=g)
+def entrainer(g: int, epsilon: float, pages: int, calibration=None):
+    """La collecte d'entraînement (hôtes 0 à 59, jours 0 à 2) et les variantes entraînées dessus."""
+    train = collecter(
+        generer_hotes(MONDE, 60, premier=0), JOURS_ENTRAINEMENT, pages=pages, epsilon=epsilon, graine=g,
+        calibration=calibration,
+    )  # fmt: skip
+    return train, {nom: entrainer_variante(nom, train.episodes, train.decisions, g) for nom in VARIANTES}
+
+
+def mesurer_graine(g: int, lot: dict, epsilon: float, pages: int, *, calibration=None, hotes_eval=None) -> dict:
+    """`calibration` : les coûts du simulateur (défaut : la table versionnée) ; `hotes_eval` : les hôtes d'évaluation
+    (défaut : ceux du monde d'avant, `generer_hotes(MONDE, ...)`)."""
+    if hotes_eval is None:
+        hotes_eval = generer_hotes(MONDE, lot["nombre"], premier=lot["premier"])
+    train, variantes = entrainer(g, epsilon, pages, calibration)
+    evaluation = collecter(
+        hotes_eval, JOURS_EVALUATION, pages=pages, epsilon=epsilon, graine=g, calibration=calibration
+    )
     contexte = ContexteV1()
-    variantes = {nom: entrainer_variante(nom, train.episodes, train.decisions, g) for nom in VARIANTES}
     bandit: BanditReference = variantes["complet"]  # type: ignore[assignment]
     # ── C1 : prédiction en flux sur des hôtes jamais vus ───────────────────────────────────────────
     entr = echantillons_cran(train.episodes, contexte)
@@ -101,7 +113,9 @@ def mesurer_graine(g: int, lot: dict, epsilon: float, pages: int) -> dict:
         if nom == "regles_fixes":
             decideur = RegleFixe()
         compteurs[nom] = Compteur(decideur)
-        rejeux[nom] = rejouer(hotes_eval, JOURS_EVALUATION, compteurs[nom], pages=pages, graine=g)
+        rejeux[nom] = rejouer(
+            hotes_eval, JOURS_EVALUATION, compteurs[nom], pages=pages, graine=g, calibration=calibration
+        )
     complet = rejeux["complet"]
     politique_ecrite = [e for p in complet.passes for e in p.episodes if e.politique == "bandit-reference"]
     lignes = defaultdict(int)
@@ -135,6 +149,7 @@ def mesurer_graine(g: int, lot: dict, epsilon: float, pages: int) -> dict:
         "echantillons": {"entrainement": len(entr), "evaluation": len(ech)},
         "nb_parametres": bandit.nb_parametres,
         "empreinte_poids": bandit.empreinte_poids(),
+        "empreintes_variantes": {nom: v.empreinte_poids() for nom, v in variantes.items() if hasattr(v, "empreinte_poids")},
         "c1": c1,
         "c1_blocs": c1_blocs,
         "rejeux": {
