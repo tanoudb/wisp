@@ -369,9 +369,27 @@ class RegleSuivre(_Modele):
         return self
 
 
+CORPS_POST_MAX = 20_000  # caractères du corps d'un POST JSON écrit dans une recette
+
+
+class PostJson(_Modele):
+    """L'API de ce type de page se lit en POST JSON : `corps` est le corps de la requête, écrit dans la recette (jamais
+    deviné), envoyé tel quel avec `Content-Type: application/json`. Une seule requête par adresse de départ."""
+
+    corps: dict[str, Any] | list[Any]
+
+    @field_validator("corps")
+    @classmethod
+    def corps_borne(cls, valeur: dict[str, Any] | list[Any]) -> dict[str, Any] | list[Any]:
+        if len(json.dumps(valeur, ensure_ascii=False)) > CORPS_POST_MAX:
+            raise ValueError(f"post.corps : {CORPS_POST_MAX} caractères au plus")
+        return valeur
+
+
 class TypePage(_Modele):
     url: str
     reponse: Literal["html", "json"] = "html"  # `json` : le corps de la réponse est du JSON (une API), pas une page
+    post: PostJson | None = None  # une API en POST JSON : le corps de la requête, écrit ici
     requis: str | None = None
     attendre: str | None = None
     revisiter: str | None = None
@@ -449,7 +467,7 @@ class Depart(_Modele):
 
 class Robots(_Modele):
     """`agent` : le nom sous lequel les règles de robots.txt sont lues (jamais envoyé au site). `user_agent` : l'en-tête
-    `User-Agent` de la lecture ; sans lui, celui de `httpx` (`python-httpx/<version>`), sans rien de propre à Wisp.
+    `User-Agent` de la lecture ; sans lui, celui de Chrome (le client HTTP de Wisp), sans rien de propre à Wisp.
     `cache_h` : combien d'heures un robots.txt lu
     est gardé sur disque (de 1 à 168). `proxy` : la sortie réseau de la lecture de robots.txt (`http://hote:port`,
     jamais un proxy d'identité) ; sans lui, la lecture sort directement (même adresse IP que la récolte)."""
@@ -677,6 +695,8 @@ def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
     la clé qui la porte."""
     fautes: list[_Faute] = []
     json_ = page.reponse == "json"
+    if page.post is not None and not json_:
+        fautes.append(_Faute(("pages", nom, "post"), "post n'a de sens qu'avec reponse: json (une API)"))
     if json_:
         for cle in ("requis", "attendre"):
             if getattr(page, cle) is not None:
@@ -761,6 +781,13 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
             fautes.append(_Faute(("bornes", "par_type", type_page), "type de page absent de pages"))
     for nom, page in recette.pages.items():
         fautes += _controles_reponse(nom, page)
+        if page.post is not None and recette.moteur == "navigateur":
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "post"),
+                    "post demande le moteur http ou auto : un navigateur ne rappelle pas une API",
+                )
+            )
         for i, regle in enumerate(page.suivre):
             if regle.vers not in recette.pages:
                 fautes.append(
