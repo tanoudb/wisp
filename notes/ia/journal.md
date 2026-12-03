@@ -398,3 +398,13 @@ type: note
 **Vérifié.** `uv run pytest -q` : 1648 passés en 7 min 23 ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
 
 **Reste / non vérifié.** Banc synthétique seulement ; mort tirée par sondage de l'état (pas un instant aléatoire) ; pas de coupure de courant ; temps et ressources indicatifs (machine chargée) ; le critère M2 ≥ 30 % de la section A reste non tenu sur 4 combinaisons sur 9.
+
+## 2026-12-02 (20h15) — Premier banc d'essai réel de Wisp : recherche de mini-serveurs d'occasion (Antigravity)
+
+**Fait.** Test en conditions réelles de `wisp` (sans aucune modification du code) depuis `outputs/codex/` :
+1. Profilage (`wisp profiler`) de 7 sites : `leboncoin.fr` (JSON `next_data`), `vinted.fr` (HTML SSR + `ld+json`), `afbshop.fr` (HTML + `ld+json` sur URLs sans `?`), et respect strict des verdicts `ARRET` sur `ebay.fr` (`Disallow: /sch/`), `afbshop.fr/search?...` (`Disallow: /*?`), `paruvendu.fr` (`301` → `404`), `backmarket.fr` (`404`) et `plusdepc.com` (`CertificateVerifyError` TLS).
+2. Écriture et mise au point (`wisp recolte essayer`) de 6 recettes dans `outputs/codex/` (`leboncoin.yaml`, `vinted.yaml`, `afbshop.yaml`, `leboncoin-fiches.yaml`, `leboncoin-fiches-2.yaml`, `vinted-fiches.yaml`).
+3. Exécution de 6 passes (`--moteur auto --pages-max 20`) : **120 pages lues en cran `rapide` (`http`), 0 montée navigateur, 0 échec, 0 alerte de lecture**, 2 024 annonces uniques + 78 fiches complètes extraites. Contrôle `wisp memoire qualite` : 135 épisodes, 0 défaut de schéma, 0 doublon, 0 dérive.
+4. Production des livrables d'analyse dans `outputs/codex/` (`top20_serveurs_analyses.csv`/`.jsonl`, `toutes_annonces_recoltees.csv`/`.jsonl`, `RAPPORT_MINI_SERVEURS.md`).
+
+**Constats pour la suite du produit.** (1) `curl_cffi` + lecture `next_data` / `similaires` passent en cran `rapide` devant CloudFront+DataDome et Cloudflare+DataDome à rythme prudent (~4,5 s médiane). (2) Limites observées : `moteur: auto` refuse un départ `sitemap:` avant requête ; sur Shopware (`afbshop`), `format: nombre` échoue quand un bloc prix concatène prix remisé, ancien prix et pourcentage (`259,00 € 309,00 € -16%`) ; certains sites ont une chaîne TLS incomplète (`plusdepc.com`).
