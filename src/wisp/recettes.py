@@ -1333,7 +1333,7 @@ class _Lecteur:
             trouve = re.search(champ.motif, self.borner(valeur, f"champ « {nom} »"))
             if not trouve:
                 self.alerter(f"champ « {nom} » : le motif ne correspond pas à « {valeur[:60]} »")
-            valeur = (trouve.group(1) or "") if trouve else ""
+            valeur = ((trouve.group(1) or "") if trouve else "").strip()  # le motif peut laisser une espace en bout
             if not valeur:
                 return None
         rendue: Any = valeur
