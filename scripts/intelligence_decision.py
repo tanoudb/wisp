@@ -42,6 +42,12 @@ HOTES_LUS = [(0, 194), (210, 234), (235, 264)]
 GRAINES_LUES = [(1, 5), (11, 25), (75, 104), (101, 105), (201, 205), (301, 305), (401, 405), (501, 505)]
 
 
+CLES_ADAPTATION = (
+    "pages", "depart_suffisant", "regret_complete", "requetes", "rec_complete", "recoltees",
+    *(f"{k}_{cl}" for cl in ("se_valent", "compte_peu", "compte") for k in ("n", "suffisant", "regret")),
+)  # fmt: skip
+
+
 def controler_graines_et_hotes() -> None:
     assert min(c.GRAINES) > 600, "graines de test au-delà de 600 seulement"
     for nom, (premier, _nombre) in {"test": c.HOTES_TEST, "q5": c.HOTES_Q5, "q7": c.HOTES_Q7}.items():
@@ -97,7 +103,10 @@ def _flux(modele, echantillons):
 
 
 def _pertes(probas, echantillons):
-    return [-np.log(min(max(p.get(e.issue, 0.0), BORNE_PROBA), 1 - BORNE_PROBA)) for p, e in zip(probas, echantillons, strict=True)]
+    return [
+        -np.log(min(max(p.get(e.issue, 0.0), BORNE_PROBA), 1 - BORNE_PROBA))
+        for p, e in zip(probas, echantillons, strict=True)
+    ]
 
 
 def _perte_par_hote(probas, echantillons) -> dict[str, list[float]]:
@@ -192,7 +201,32 @@ def principal(args) -> int:
             "duree_s": time.time() - t0,
         }  # fmt: skip
         chemin = c.ecrire_json(f"c3-principal-{g}.json", sortie)
-        print(f"graine {g} : {time.time() - t0:.0f} s ; J complet {resume['complet']['j']:.5f}, hasard {resume['hasard']['j']:.5f}, règles fixes {resume['regles_fixes']['j']:.5f} → {chemin}")
+        print(
+            f"graine {g} : {time.time() - t0:.0f} s ; J complet {resume['complet']['j']:.5f}, hasard {resume['hasard']['j']:.5f}, règles fixes {resume['regles_fixes']['j']:.5f} → {chemin}"
+        )
+    return 0
+
+
+def departs(args) -> int:
+    """Quel cran de départ chaque politique prend, selon le niveau atteint et le cran suffisant (éclaire la question 1)."""
+    gel = c.lire_gel()
+    controler_graines_et_hotes()
+    hotes = c.hotes_de(gel, c.HOTES_TEST)
+    for g in _graines(args.graine):
+        t0 = time.time()
+        m = c.modeles_de(c.Donnees.faire(g), gel)
+        politiques = {
+            "complet": m["principal:complet"],
+            "hasard": c.Hasard(g),
+            "regles_fixes": RegleFixe(),
+            "regles_memoire": RegleMemoire(),
+        }
+        sortie = {
+            nom: c.departs_de(rejouer(hotes, c.JOURS_EVALUATION, dec, pages=c.PAGES, graine=g).passes, hotes)
+            for nom, dec in politiques.items()
+        }
+        chemin = c.ecrire_json(f"c3-departs-{g}.json", {"graine": g, "departs": sortie, "duree_s": time.time() - t0})
+        print(f"graine {g} : {time.time() - t0:.0f} s → {chemin}")
     return 0
 
 
@@ -205,7 +239,9 @@ def courbes(args) -> int:
         d = c.Donnees.faire(g)
         m = c.modeles_de(d, gel)
         contexte = ContexteV1()
-        ech = echantillons_cran(collecter(hotes, c.JOURS_EVALUATION, pages=c.PAGES, epsilon=c.EPSILON, graine=g).episodes, contexte)
+        ech = echantillons_cran(
+            collecter(hotes, c.JOURS_EVALUATION, pages=c.PAGES, epsilon=c.EPSILON, graine=g).episodes, contexte
+        )
         courbe = {}
         for n in c.NOMBRES_COURBE:
             modele = m[f"courbe:{n}"]
@@ -220,7 +256,9 @@ def courbes(args) -> int:
         globale = FrequenceGlobaleCran()
         globale.entrainer(echantillons_cran(d.train60.episodes, contexte))
         refs["perte_globale"] = _perte_par_hote([globale.predire(e, []) for e in ech], ech)
-        chemin = c.ecrire_json(f"c3-courbes-{g}.json", {"graine": g, "courbe": courbe, "references": refs, "duree_s": time.time() - t0})
+        chemin = c.ecrire_json(
+            f"c3-courbes-{g}.json", {"graine": g, "courbe": courbe, "references": refs, "duree_s": time.time() - t0}
+        )
         print(f"graine {g} : {time.time() - t0:.0f} s → {chemin}")
     return 0
 
@@ -236,7 +274,11 @@ def adaptation(args) -> int:
         d = c.Donnees.faire(g)
         m = c.modeles_de(d, gel)
         politiques = {"bandit": m["principal:complet"], "memoire": RegleMemoire(), "regles_fixes": RegleFixe()}
-        conditions = {"sans_exploration": (0.0, None), "oubli_jour_5": (0.0, {h.nom: 5 for h in hotes}), "avec_exploration": (c.EPSILON, None)}
+        conditions = {
+            "sans_exploration": (0.0, None),
+            "oubli_jour_5": (0.0, {h.nom: 5 for h in hotes}),
+            "avec_exploration": (c.EPSILON, None),
+        }
         sortie: dict = {}
         for nom_pol, dec in politiques.items():
             for nom_cond, (eps, oublis) in conditions.items():
@@ -248,12 +290,14 @@ def adaptation(args) -> int:
                     blocs = c.blocs_de([p for p in passes if p.jour == j], hotes)
                     cumul: dict = defaultdict(lambda: defaultdict(float))
                     for h, b in blocs.items():
-                        for k in ("pages", "depart_suffisant", "regret_complete", "requetes", "rec_complete", "recoltees"):
+                        for k in CLES_ADAPTATION:
                             cumul[sorte[h]][k] += b.get(k, 0.0)
                             cumul["tous"][k] += b.get(k, 0.0)
                     par_jour[str(j)] = {s: dict(v) for s, v in cumul.items()}
                 sortie[f"{nom_pol}|{nom_cond}"] = par_jour
-        chemin = c.ecrire_json(f"c3-adaptation-{g}.json", {"graine": g, "resultats": sortie, "duree_s": time.time() - t0})
+        chemin = c.ecrire_json(
+            f"c3-adaptation-{g}.json", {"graine": g, "resultats": sortie, "duree_s": time.time() - t0}
+        )
         print(f"graine {g} : {time.time() - t0:.0f} s → {chemin}")
     return 0
 
@@ -278,7 +322,9 @@ def fuites(args) -> int:
             verifier_separation(d.train150.episodes, evaluation.episodes, c.JOURS_EVALUATION.start)
         except Exception as erreur:  # noqa: BLE001 — le contrôle se publie, il ne plante pas
             separation = {"ok": False, "erreur": str(erreur)}
-        separation["hotes_entrainement_vus_a_l_evaluation"] = len({e.hote for e in d.train150.episodes} & {e.hote for e in evaluation.episodes})
+        separation["hotes_entrainement_vus_a_l_evaluation"] = len(
+            {e.hote for e in d.train150.episodes} & {e.hote for e in evaluation.episodes}
+        )
         separation["jours_entrainement"] = sorted({c.jour_de(e) for e in d.train150.episodes})
         separation["jours_evaluation"] = sorted({c.jour_de(e) for e in evaluation.episodes})
         separation["episodes_communs"] = len({e.id for e in d.train150.episodes} & {e.id for e in evaluation.episodes})
@@ -306,18 +352,34 @@ def fuites(args) -> int:
             "permute_test": _perte_par_hote(_flux(m["permute:etiquettes"], ech), ech),
             "independant_test": _perte_par_hote(_flux(m["monde:independant"], ech), ech),
         }
-        permute = {"blocs": c.blocs_de(rejouer(hotes, c.JOURS_EVALUATION, m["permute:etiquettes"], pages=c.PAGES, graine=g).passes, hotes)}
-        independant = {"blocs": c.blocs_de(rejouer(hotes, c.JOURS_EVALUATION, m["monde:independant"], pages=c.PAGES, graine=g).passes, hotes)}
-        regles = {"regles_fixes": c.blocs_de(rejouer(hotes, c.JOURS_EVALUATION, RegleFixe(), pages=c.PAGES, graine=g).passes, hotes)}
+        permute = {
+            "blocs": c.blocs_de(
+                rejouer(hotes, c.JOURS_EVALUATION, m["permute:etiquettes"], pages=c.PAGES, graine=g).passes, hotes
+            )
+        }
+        independant = {
+            "blocs": c.blocs_de(
+                rejouer(hotes, c.JOURS_EVALUATION, m["monde:independant"], pages=c.PAGES, graine=g).passes, hotes
+            )
+        }
+        regles = {
+            "regles_fixes": c.blocs_de(
+                rejouer(hotes, c.JOURS_EVALUATION, RegleFixe(), pages=c.PAGES, graine=g).passes, hotes
+            )
+        }
         # famille absente : tous les hôtes du lot 500-649, séparés ensuite par famille
-        ech7 = echantillons_cran(collecter(hotes7, c.JOURS_EVALUATION, pages=c.PAGES, epsilon=c.EPSILON, graine=g).episodes, contexte)
+        ech7 = echantillons_cran(
+            collecter(hotes7, c.JOURS_EVALUATION, pages=c.PAGES, epsilon=c.EPSILON, graine=g).episodes, contexte
+        )
         absentes: dict = {"famille_de_l_hote": famille7, "blocs": {}, "pertes": {}}
         politiques7 = {"regles_fixes": RegleFixe(), "regles_memoire": RegleMemoire(), "complet": complet}
         for fam in c.FAMILLES:
             politiques7[f"absente_{fam}"] = m[f"famille:absente_{fam}"]
             politiques7[f"controle_{fam}"] = m[f"famille:controle_{fam}"]
         for nom, dec in politiques7.items():
-            absentes["blocs"][nom] = c.blocs_de(rejouer(hotes7, c.JOURS_EVALUATION, dec, pages=c.PAGES, graine=g).passes, hotes7)
+            absentes["blocs"][nom] = c.blocs_de(
+                rejouer(hotes7, c.JOURS_EVALUATION, dec, pages=c.PAGES, graine=g).passes, hotes7
+            )
             if hasattr(dec, "predire_echantillon"):
                 absentes["pertes"][nom] = _perte_par_hote(_flux(dec, ech7), ech7)
         chemin = c.ecrire_json(
@@ -337,10 +399,18 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sous = p.add_subparsers(dest="commande", required=True)
     sous.add_parser("geler")
-    for nom in ("principal", "courbes", "adaptation", "fuites"):
+    for nom in ("principal", "departs", "courbes", "adaptation", "fuites"):
         sous.add_parser(nom).add_argument("--graine", default=None, help="a-b ou a, parmi 601 à 608 (défaut : toutes)")
     a = p.parse_args(argv)
-    return {"geler": geler, "principal": principal, "courbes": courbes, "adaptation": adaptation, "fuites": fuites}[a.commande](a)
+    commandes = {
+        "geler": geler,
+        "principal": principal,
+        "departs": departs,
+        "courbes": courbes,
+        "adaptation": adaptation,
+        "fuites": fuites,
+    }
+    return commandes[a.commande](a)
 
 
 if __name__ == "__main__":
