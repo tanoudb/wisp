@@ -124,12 +124,16 @@ def juger_candidat(mesures: Mapping[str, Any], *, active: Mapping[str, Any] | No
     raisons = [f"{c.code} {'non mesuré' if c.tenu is None else 'non tenu'}" for c in criteres if c.tenu is not True]
     comparaison = None
     if active is not None:
-        comparaison = {
-            "c1_gain_relatif": {"candidat": gain, "active": active.get("c1_gain_relatif")},
-            "c3_part": {"candidat": part, "active": active.get("c3_part")},
-        }
-        for cle in ("c1_gain_relatif", "c3_part"):
+        # (clé, plus grand = meilleur) : C1 et C3 comme dans le document ; C2 aussi (taux, requêtes par page)
+        compares = (
+            ("c1_gain_relatif", True),
+            ("c3_part", True),
+            ("c2_taux", True),
+            ("c2_diff_mediane_requetes", False),
+        )
+        comparaison = {cle: {"candidat": mesures.get(cle), "active": active.get(cle)} for cle, _ in compares}
+        for cle, plus_grand_mieux in compares:
             a, c = active.get(cle), mesures.get(cle)
-            if a is None or c is None or c < a:
+            if a is None or c is None or (c < a if plus_grand_mieux else c > a):
                 raisons.append(f"moins bon que la version active sur {cle} ({c} contre {a})")
     return VerdictCandidat(not raisons, criteres, comparaison, tuple(raisons))
