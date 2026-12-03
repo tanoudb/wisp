@@ -272,6 +272,8 @@ class BanditReference:
         candidats = [a for a in possibles if self._entraine(point, a)]
         if not candidats:
             return None
+        if point != "cran" and len(candidats) < len(possibles):
+            return None  # rythme et retrait : une action sans tête (trop peu d'exemples) ne se compare à rien
         x = self.contexte.vectoriser(contexte)
         ctx = {k: v for k, v in contexte.items() if k in CONTEXTE_DECISION}
         lois = self._lois(point, x, candidats)
