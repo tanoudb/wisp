@@ -27,7 +27,11 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   ne se lit qu'**une fois**) ; `uv run python scripts/mesure_decision.py --repetitions 5 --graine 1 --par-lancement 3`
   puis `--dossier <dossier affiché>` (vrai Chrome, environ 10 min au total, chaque lancement sous 9 min) ;
   `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json`.
-  La suite complète fait environ 7 min 20 (1854 tests au 03/12/2026).
+  La suite complète fait environ 8 min 30 (1906 tests au 03/12/2026 : `uv run python -m pytest -q`).
+- Consolidation C2 (protocole `docs/ia/objectifs-et-metriques-v3.md`) : `scripts/calibrer_simulateur.py` (table de coûts,
+  sources en arguments) ; `scripts/mesure_decision_calibre.py geler`, puis `cellule A|B|C|D`, puis `rapport` (chaque appel
+  sous 10 min). Le gel se commite **avant** les cellules : les hôtes de test en sont tirés. Chrome sur hôtes du gel :
+  `scripts/mesure_decision.py --hotes-apres-gel docs/essais/gel-calibre-<date>.json --document <autre fichier>`.
 
 ## Carte du code : décision apprise (partie 2)
 - `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation
@@ -37,6 +41,10 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `evaluation`, `hors_politique` (IPW, SNIPW, doublement robuste), `ablations` (variantes et rejeu), `banc` (simulateur),
   `collecte`. `wisp.ia` n'importe jamais le moteur ; `wisp.gardes` n'importe jamais `wisp.ia`. Le moteur importe `ia`.
 - `src/wisp/encodeurs/registre.py` : versions de modèle (actif, candidat, retiré), rapport lié aux poids, retour arrière.
+- Simulateur calibré : `ia/calibration.py` (`charger()` lit `ia/calibration_simulateur.json`, écrit par le script de
+  calibration ; `ANCIENNE` = constantes d'avant, reproduit l'ancien simulateur à l'identique) ; `Simulateur(calibration=…)`,
+  `collecter(…, calibration=…)`, `rejouer(…, calibration=…)`. Jeux neufs : `banc.generer_hotes_apres_gel` (tirage dépendant de
+  l'empreinte du modèle gelé, fournisseur indépendant de la famille), test d'indépendance `ia/independance.py` (χ², seuil 13,277).
 - Mesures : `scripts/mesure_decision_hors_ligne.py`, `scripts/mesure_decision.py`, `scripts/mesure_decision_synthese.py`
   (sections de `docs/essais/decision-partie2-<date>.md`, jamais retouchées à la main).
 
