@@ -18,8 +18,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..encodeurs import registre
 from .. import memoire as memoire_des_sites
+from ..encodeurs import registre
 from ..memoire import base as base_memoire
 from ..memoire.instantanes import (
     InstantaneRefuse,

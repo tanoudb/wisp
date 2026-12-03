@@ -201,7 +201,7 @@ class ResultatRejeu:
         return dict(sortie)
 
     def recompense_par_hote(self) -> dict[str, tuple[float, int]]:
-        """Par hôte : (somme des récompenses `cran`, nombre de pages) : la valeur J d'un hôte, toutes passes ensemble."""
+        """Par hôte : (somme des récompenses `cran`, nombre de pages), toutes passes ensemble."""
         somme: dict[str, float] = defaultdict(float)
         pages: dict[str, int] = defaultdict(int)
         for p in self.passes:

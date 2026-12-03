@@ -17,7 +17,12 @@ class Faux:
         if self.action is None:
             return None
         return decision_deterministe(
-            point, self.action, possibles, contexte, politique="bandit-reference", version_politique="bandit-reference@1"
+            point,
+            self.action,
+            possibles,
+            contexte,
+            politique="bandit-reference",
+            version_politique="bandit-reference@1",
         )
 
 

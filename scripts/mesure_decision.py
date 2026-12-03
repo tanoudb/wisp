@@ -345,6 +345,13 @@ def principal(argv: list[str] | None = None) -> int:
     parser.add_argument("--duree-max-s", type=int, default=540, help="ne pas commencer une unité au-delà de ce temps")
     parser.add_argument("--document", type=Path, default=None)
     parser.add_argument("--interaction-humaine", action="store_true")
+    parser.add_argument(
+        "--premier-hote", type=int, default=PREMIER_HOTE_UNITE,
+        help="indice (monde Chrome) du premier hôte d'unité ; un nouveau lot de mesure prend d'autres hôtes et d'autres graines",
+    )  # fmt: skip
+    parser.add_argument(
+        "--section", default="chrome", help="section du rapport où écrire (un autre lot : une autre section)"
+    )
     args = parser.parse_args(argv)
     debut_lancement = time.monotonic()
     base = (
@@ -371,7 +378,7 @@ def principal(argv: list[str] | None = None) -> int:
     fichier = base / "conditions.json"
     if fichier.is_file():
         resultats = json.loads(fichier.read_text(encoding="utf-8"))
-        if resultats["plan"] != plan:
+        if resultats["plan"] != plan or resultats.get("premier_hote", PREMIER_HOTE_UNITE) != args.premier_hote:
             print("Refus : le plan (répétitions, graine) diffère de celui de la mesure en cours.")
             return 2
         if resultats["commit"] != commit_de_wisp() and a_faire(decouper(**plan), base):
@@ -384,7 +391,7 @@ def principal(argv: list[str] | None = None) -> int:
             ["git", "status", "--porcelain", "--untracked-files=no"], cwd=RACINE, capture_output=True, text=True
         ).stdout.strip()
         resultats = {
-            "commit": commit_de_wisp(), "arbre_modifie": bool(arbre), "plan": plan,
+            "commit": commit_de_wisp(), "arbre_modifie": bool(arbre), "plan": plan, "premier_hote": args.premier_hote,
             "date": datetime.now().isoformat(timespec="seconds"), "python": platform.python_version(),
             "systeme": f"{platform.system()} {platform.release()} {platform.machine()}", "lancements": 0,
         }  # fmt: skip
@@ -408,7 +415,7 @@ def principal(argv: list[str] | None = None) -> int:
             or time.monotonic() - debut_lancement + duree_max_unite > args.duree_max_s
         ):
             break
-        hote = hotes_chrome(PREMIER_HOTE_UNITE + rang, 1, "chrome")[0]
+        hote = hotes_chrome(args.premier_hote + rang, 1, "chrome")[0]
         hote = dataclasses.replace(hote, nom=f"chrome-{rang:03d}.localhost")
         nom = nom_unite(rang, graine)
         dossier_unite = base / nom
@@ -472,7 +479,7 @@ def principal(argv: list[str] | None = None) -> int:
     agr = agreger(mesures)
     resultats["agregat"] = agr
     (base / "resultats.json").write_text(json.dumps(resultats, ensure_ascii=False, indent=2), encoding="utf-8")
-    ecrire_section(document, "chrome", rendre_section(resultats, mesures, agr), date.today().isoformat())
+    ecrire_section(document, args.section, rendre_section(resultats, mesures, agr), date.today().isoformat())
     print(f"Document : {document}\nDonnées brutes : {base / 'resultats.json'}")
     print(f"C2 (Chrome) : {'tenu' if agr['c2_chrome']['tenu'] else 'non tenu'}")
     return 0

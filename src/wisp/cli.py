@@ -908,9 +908,10 @@ def _retrait_appris(
     options: Options, recette: Recette, texte: str, nom: str, ecran: Callable[[str], None]
 ) -> tuple[Callable[[dict[str, Any]], bool | None] | None, Callable[[], None]]:
     """Le point `retrait` appris, entre deux visites d'une identité : `(décideur, fermer le journal)`, ou
-    `(None, rien)` : `--sans-modele`, mission sensible (rien n'y entre dans un jeu d'entraînement), aucun modèle actif ou
-    illisible. La décision est journalisée dans la mémoire (hôte : le premier de la recette ; identité hachée), sauf
-    pour une identité marquée sensible ; les résultats se rattachent à l'entraînement. La garde est `retrait_final`."""
+    `(None, rien)` : `--sans-modele`, mission sensible (rien n'y entre dans un jeu d'entraînement), aucun modèle
+    actif ou illisible. La décision est journalisée dans la mémoire (hôte : le premier de la recette ; identité
+    hachée), sauf pour une identité marquée sensible ; les résultats se rattachent à l'entraînement. La garde est
+    `retrait_final`."""
     rien: tuple[None, Callable[[], None]] = (None, lambda: None)
     if options.sans_modele or options.sensible is not None:
         return rien
