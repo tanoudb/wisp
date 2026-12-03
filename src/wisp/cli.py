@@ -38,6 +38,7 @@ from . import memoire as memoire_des_sites
 from .escalade import moteur_auto_de
 from .etat import Etat
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
+from .ia import commandes as commandes_modele
 from .identite import IdentiteRefusee, lire_etat
 from .identite import verifier_nom as verifier_nom_identite
 from .lecture import LectureHumaine
@@ -285,6 +286,8 @@ def executer(args: argparse.Namespace, reglages: Reglages) -> int:
         return _executer_protege(lambda: _proposer(args, reglages))
     if args.groupe == "memoire":
         return _executer_protege(lambda: _action_de_memoire(args))
+    if args.groupe == "modele":
+        return _executer_protege(lambda: _action_de_modele(args))
     return _executer_protege(lambda: _action_de_recolte(args, reglages))
 
 
@@ -417,6 +420,53 @@ def _memoire_juger(args: argparse.Namespace) -> int:
     for nom, r in d["temoins"].items():
         lignes.append(f"  {nom} : perte log {r['perte_log']:.4f} ; Brier {r['brier']:.4f} ; jugés {r['effectif']}")
     print(_lignes_nettoyees("\n".join(lignes)))
+    return OK
+
+
+# ═══ Modèles appris (`wisp modele`) ══════════════════════════════════════════════════════════════
+
+
+def _action_de_modele(args: argparse.Namespace) -> int:
+    """Le groupe `wisp modele` : 0 succès, 2 entrée invalide (refus écrit sur la sortie d'erreur)."""
+    try:
+        return {
+            "entrainer": _modele_entrainer,
+            "lister": _modele_lister,
+            "revenir": _modele_revenir,
+        }[args.action](args)
+    except (commandes_modele.ModeleRefuse, commandes_memoire.InstantaneRefuse) as erreur:
+        _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
+
+
+def _modele_entrainer(args: argparse.Namespace) -> int:
+    m = commandes_modele.entrainer(
+        args.instantane, nom=args.nom, graine=args.graine, jour_de_coupure=args.jour_de_coupure
+    )
+    print(_lignes_nettoyees(
+        f"Candidat « {m['nom']} » version {m['version']} ({m['nb_parametres']} paramètres, graine {m['graine']}). "
+        "Il n'est pas actif : `wisp modele evaluer` puis `wisp modele activer`."
+    ))  # fmt: skip
+    return OK
+
+
+def _modele_lister(args: argparse.Namespace) -> int:
+    versions = commandes_modele.lister(args.nom)
+    if args.json:
+        print(_json(versions))
+        return OK
+    if not versions:
+        print(f"Aucune version de « {args.nom} ».")
+    for v in versions:
+        verdict = v["verdict"] or "pas évalué"
+        print(
+            _lignes_nettoyees(f"{v['version']}  {v['statut']:<8}  {verdict:<10}  instantané {v['instantane']['nom']}")
+        )
+    return OK
+
+
+def _modele_revenir(args: argparse.Namespace) -> int:
+    print(f"Version active rétablie : {commandes_modele.revenir(args.nom)}")
     return OK
 
 
@@ -1754,6 +1804,7 @@ def construire_parser() -> argparse.ArgumentParser:
     noter.add_argument("--seuil", type=float, default=1.0, metavar="X", help="taux à atteindre, de 0 à 1 (défaut : 1)")
     _ajouter_sortie(noter)
     _ajouter_groupe_memoire(groupes)
+    _ajouter_groupe_modele(groupes)
     return parser
 
 
@@ -1837,6 +1888,33 @@ def _ajouter_groupe_memoire(groupes: Any) -> None:
     juger.add_argument("entrainement", metavar="INSTANTANÉ_ENTRAÎNEMENT")
     juger.add_argument("evaluation", metavar="INSTANTANÉ_ÉVALUATION")
     juger.add_argument("--json", action="store_true", help="écrire en JSON")
+
+
+def _ajouter_groupe_modele(groupes: Any) -> None:
+    modele = groupes.add_parser(
+        "modele",
+        formatter_class=_formatter,
+        help="entraîner, lister et rétablir les modèles de décision",
+        description="Les modèles de décision (docs/decision.md). Aucune requête réseau. Un modèle entraîné est un "
+        "candidat : il n'est jamais actif sans évaluation et activation explicite. Codes de sortie : 0 succès, "
+        "2 entrée invalide.",
+        epilog=EPILOGUE,
+    )
+    actions = modele.add_subparsers(dest="action", metavar="<action>", required=True)
+    entrainer = actions.add_parser(
+        "entrainer", formatter_class=_formatter, help="entraîner un candidat sur un instantané gelé"
+    )
+    entrainer.add_argument("--instantane", required=True, metavar="NOM", help="l'instantané d'entraînement")
+    entrainer.add_argument("--nom", default="decision-bandit", metavar="NOM")
+    entrainer.add_argument("--graine", type=int, default=1)
+    entrainer.add_argument(
+        "--jour-de-coupure", type=int, default=None, metavar="J", help="n'entraîner que sur les jours avant J (banc)"
+    )
+    lister = actions.add_parser("lister", formatter_class=_formatter, help="les versions, leur statut et leur verdict")
+    lister.add_argument("nom", nargs="?", default="decision-bandit")
+    lister.add_argument("--json", action="store_true", help="écrire en JSON")
+    revenir = actions.add_parser("revenir", formatter_class=_formatter, help="rétablir la version active précédente")
+    revenir.add_argument("nom", nargs="?", default="decision-bandit")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

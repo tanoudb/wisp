@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -40,12 +41,13 @@ def _ecrire(chemin: Path, donnees: Any) -> None:
 def _etat(racine: Path, type_composant: str, nom: str) -> dict[str, Any]:
     chemin = racine / type_composant / nom / "active.json"
     if not chemin.is_file():
-        return {"active": None, "precedentes": []}
-    return json.loads(chemin.read_text(encoding="utf-8"))
+        return {"active": None, "precedentes": [], "retirees": []}
+    return {"retirees": [], **json.loads(chemin.read_text(encoding="utf-8"))}
 
 
-def enregistrer(racine: Path, type_composant: str, manifeste: dict) -> Path:
-    """Range le manifeste (il porte `nom` et `version`) ; refuse d'écraser une version déjà enregistrée."""
+def enregistrer(racine: Path, type_composant: str, manifeste: dict, fichiers: Mapping[str, Any] | None = None) -> Path:
+    """Range le manifeste (il porte `nom` et `version`) et, à côté, les `fichiers` JSON demandés (les poids d'un
+    modèle) ; refuse d'écraser une version déjà enregistrée."""
     nom, version = manifeste.get("nom"), manifeste.get("version")
     _verifier(type_composant, nom, version)  # type: ignore[arg-type]
     dossier = Path(racine) / type_composant / nom / version  # type: ignore[operator]
@@ -53,8 +55,34 @@ def enregistrer(racine: Path, type_composant: str, manifeste: dict) -> Path:
         raise RegistreRefuse(f"{type_composant} {nom} version {version} : déjà enregistré, jamais écrasé")
     dossier.mkdir(parents=True)
     chemin = dossier / "manifeste.json"
+    for nom_fichier, contenu in (fichiers or {}).items():
+        _ecrire(dossier / nom_fichier, contenu)
     _ecrire(chemin, manifeste)
     return chemin
+
+
+def dossier_de(racine: Path, type_composant: str, nom: str, version: str) -> Path:
+    _verifier(type_composant, nom, version)
+    return Path(racine) / type_composant / nom / version
+
+
+def version_active(racine: Path, type_composant: str, nom: str) -> str | None:
+    _verifier(type_composant, nom)
+    return _etat(Path(racine), type_composant, nom)["active"]
+
+
+def ecrire_rapport(racine: Path, type_composant: str, nom: str, version: str, rapport: dict) -> Path:
+    """Le rapport d'évaluation d'une version (`rapport.json` à côté du manifeste, qui reste immuable)."""
+    dossier = dossier_de(racine, type_composant, nom, version)
+    if not (dossier / "manifeste.json").is_file():
+        raise RegistreRefuse(f"{type_composant} {nom} version {version} : jamais enregistré")
+    _ecrire(dossier / "rapport.json", rapport)
+    return dossier / "rapport.json"
+
+
+def lire_rapport(racine: Path, type_composant: str, nom: str, version: str) -> dict | None:
+    chemin = dossier_de(racine, type_composant, nom, version) / "rapport.json"
+    return json.loads(chemin.read_text(encoding="utf-8")) if chemin.is_file() else None
 
 
 def activer(racine: Path, type_composant: str, nom: str, version: str) -> None:
@@ -77,20 +105,28 @@ def revenir(racine: Path, type_composant: str, nom: str) -> str:
     etat = _etat(Path(racine), type_composant, nom)
     if not etat["precedentes"]:
         raise RegistreRefuse(f"{type_composant} {nom} : aucune version précédente à rétablir")
+    etat["retirees"].append(etat["active"])
     etat["active"] = etat["precedentes"].pop()
     _ecrire(Path(racine) / type_composant / nom / "active.json", etat)
     return etat["active"]
 
 
 def lister(racine: Path, type_composant: str, nom: str) -> list[dict]:
-    """Les manifestes du composant, triés par version (ordre naturel des nombres), chacun avec `active`."""
+    """Les manifestes du composant, triés par version (ordre naturel des nombres), chacun avec `active`, `statut`
+    (`actif`, `candidat`, `retire`) et `verdict` du rapport (`passe`, `echoue`, ou None sans rapport)."""
     _verifier(type_composant, nom)
     dossier = Path(racine) / type_composant / nom
-    active = _etat(Path(racine), type_composant, nom)["active"]
+    etat = _etat(Path(racine), type_composant, nom)
+    active = etat["active"]
+    sortis = {*etat["precedentes"], *etat["retirees"]}
     manifestes = []
     for chemin in dossier.glob("*/manifeste.json") if dossier.is_dir() else []:
         donnees = json.loads(chemin.read_text(encoding="utf-8"))
-        manifestes.append({**donnees, "active": donnees.get("version") == active})
+        version = donnees.get("version")
+        rapport = chemin.with_name("rapport.json")
+        verdict = json.loads(rapport.read_text(encoding="utf-8")).get("verdict") if rapport.is_file() else None
+        statut = "actif" if version == active else "retire" if version in sortis else "candidat"
+        manifestes.append({**donnees, "active": version == active, "statut": statut, "verdict": verdict})
 
     def cle(m: dict) -> tuple:
         return tuple(int(p) if p.isdigit() else p for p in re.split(r"(\d+)", str(m.get("version"))))

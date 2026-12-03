@@ -1467,6 +1467,19 @@ class Parcours:
             self._lues = self._memoires_lues()
             self._faits_cache = {}
         self._exploration = self._creer_exploration()
+        self._decideur = self._charger_decideur()
+
+    def _charger_decideur(self) -> Any:
+        """Le modèle actif du registre (`wisp modele activer`), ou None : `--sans-modele`, aucun modèle actif, ou un
+        modèle illisible (alerte écrite, règles fixes). Jamais d'exception."""
+        if self.options.sans_modele:
+            return None
+        try:
+            from .ia.chargeur import charger_decideur
+
+            return charger_decideur(alerte=self._ecran)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _creer_exploration(self) -> Any:
         """La collecte à exploration de ce lancement (`--exploration ε`), ou None. Les hôtes d'expérience sont
