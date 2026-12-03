@@ -118,3 +118,39 @@ def test_apres_changement_de_regles_le_bon_cran_revient_en_20_decisions(entraine
     part = sum(d == s for d, s in posterieures) / len(posterieures)
     print(f"cas 3 : part du cran suffisant après les 20 premières décisions = {part:.3f} sur {len(posterieures)}")
     assert part >= 0.9
+
+
+def _main_du_script():
+    import sys
+    from pathlib import Path
+
+    pytest.importorskip("numpy")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from mesure_decision_hors_ligne import main
+
+    return main
+
+
+def test_le_script_ecrit_sa_section_et_le_json(tmp_path, capsys) -> None:
+    import json
+
+    main = _main_du_script()
+    argv = ["--lot", "validation", "--graines", "1-1", "--hotes-evaluation", "6", "--sortie", str(tmp_path),
+            "--rapport", str(tmp_path / "rapport.md")]  # fmt: skip
+    assert main(argv) == 0
+    sortie = capsys.readouterr().out
+    assert all(f"C{i}" in sortie for i in (1, 3, 4, 5, 6, 7, 9))
+    (brut,) = tmp_path.glob("decision-hors-ligne-validation-*.json")
+    donnees = json.loads(brut.read_text())
+    assert {"C1", "C3", "C5", "C6", "C7", "C9"} <= set(donnees["criteres"])
+    texte = (tmp_path / "rapport.md").read_text()
+    assert "<!-- debut:hors_ligne_validation -->" in texte and "tenu" in texte
+
+
+def test_le_lot_final_ne_se_lit_qu_une_fois(tmp_path, capsys) -> None:
+    main = _main_du_script()
+    argv = ["--lot", "final", "--graines", "101-101", "--hotes-evaluation", "4", "--sortie", str(tmp_path),
+            "--rapport", str(tmp_path / "rapport.md")]  # fmt: skip
+    assert main(argv) == 0
+    assert main(argv) == 2  # déjà lu
+    assert "ne se lit qu'une fois" in capsys.readouterr().out

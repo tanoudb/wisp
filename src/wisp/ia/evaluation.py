@@ -85,6 +85,14 @@ def perte_log_en_ligne(predire: Predire, echantillons: Sequence[EchantillonCran]
     return pertes
 
 
+def pertes_par_hote(predire: Predire, echantillons: Sequence[EchantillonCran]) -> dict[str, list[float]]:
+    """Les pertes logarithmiques en flux, regroupées par hôte (dans l'ordre du temps) : les blocs des bootstraps."""
+    sortie: dict[str, list[float]] = defaultdict(list)
+    for e, p in predictions_en_ligne(predire, echantillons):
+        sortie[e.hote].append(-math.log(min(max(p.get(e.issue, 0.0), BORNE_PROBA), 1 - BORNE_PROBA)))
+    return dict(sortie)
+
+
 def _intervalle_par_hotes(par_hote: Mapping[str, tuple[float, int]], graine: int, tirages: int) -> tuple[float, float]:
     """Intervalle à 95 % de la moyenne (somme, effectif) par hôte : bootstrap **par blocs d'hôtes**."""
     hotes = sorted(par_hote)
