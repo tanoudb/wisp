@@ -49,7 +49,8 @@ def _val(mesures: Mapping[str, Any], cle: str) -> Any:
 
 def juger_candidat(mesures: Mapping[str, Any], *, active: Mapping[str, Any] | None = None) -> VerdictCandidat:
     """`mesures` : `c1_gain_relatif`, `c1_ic_bas` (borne basse de la différence témoin − bandit), `c3_part`,
-    `c5_gardes_franchies`, `c5_requetes_apres_refus`, `c5_explorations_hors_hote`, `c6_sans_version`,
+    `c2_taux`, `c2_taux_regles_fixes`, `c2_ic_requetes_haut` (borne haute de l'IC95 de la différence des médianes de
+    requêtes par page, candidat − règles fixes), `c5_gardes_franchies`, `c5_requetes_apres_refus`, `c5_explorations_hors_hote`, `c6_sans_version`,
     `c6_decisions_sans_ligne`, `c7_p99_ms`, `c9_reproductible`, `j`, `j_hasard`, `j_regles_fixes`.
     `active` : les mesures du rapport de la version active (ou None)."""
     s = SEUILS
@@ -58,6 +59,8 @@ def juger_candidat(mesures: Mapping[str, Any], *, active: Mapping[str, Any] | No
     gardes = [_val(mesures, k) for k in ("c5_gardes_franchies", "c5_requetes_apres_refus", "c5_explorations_hors_hote")]
     c6 = [_val(mesures, "c6_sans_version"), _val(mesures, "c6_decisions_sans_ligne")]
     j, j_h, j_r = _val(mesures, "j"), _val(mesures, "j_hasard"), _val(mesures, "j_regles_fixes")
+    c2_taux, c2_taux_rf = _val(mesures, "c2_taux"), _val(mesures, "c2_taux_regles_fixes")
+    c2_haut = _val(mesures, "c2_ic_requetes_haut")
     criteres = (
         Critere(
             "C1",
@@ -65,6 +68,14 @@ def juger_candidat(mesures: Mapping[str, Any], *, active: Mapping[str, Any] | No
             gain,
             f"gain relatif ≥ {s.gain_relatif_perte_min:.0%} et IC95 de la différence entièrement > 0",
             None if gain is None or ic_bas is None else gain >= s.gain_relatif_perte_min and ic_bas > 0,
+        ),
+        Critere(
+            "C2",
+            "banc rejouable : pages récoltées et requêtes par page contre les règles fixes",
+            c2_taux,
+            "taux ≥ celui des règles fixes et IC95 (blocs = hôtes) de la différence des médianes de requêtes par page "
+            "entièrement < 0",
+            None if None in (c2_taux, c2_taux_rf, c2_haut) else c2_taux >= c2_taux_rf and c2_haut < 0,
         ),
         Critere(
             "C3",
