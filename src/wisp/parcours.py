@@ -1046,10 +1046,10 @@ class Parcours:
         self.refuser_proxy_robots()
         if any(d.sitemap is not None for d in recette.depart):
             nom = str(self.moteur.description().get("nom", ""))
-            if nom == "auto" or nom.startswith("navigateur"):
+            if nom.startswith("navigateur"):  # `auto` lit le fichier par son cran HTTP (`MoteurAuto.lire_borne`)
                 raise RefusParcours(
-                    f"un départ par sitemap se lit avec le moteur http (le moteur « {nom} » ne rend pas le fichier tel "
-                    "quel) : `--moteur http`"
+                    f"un départ par sitemap se lit avec le moteur http ou auto (le moteur « {nom} » ne rend pas le "
+                    "fichier tel quel : Chrome affiche un fichier XML dans sa propre page) : `--moteur http`"
                 )
 
     def refuser_proxy_robots(self, proxys_identites: Iterable[str | None] = ()) -> None:

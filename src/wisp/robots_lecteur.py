@@ -23,6 +23,7 @@ import fcntl
 import hashlib
 import json
 import os
+import ssl
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -313,4 +314,6 @@ class LecteurRobots:
                         return lecture(reponse.status_code, texte)
                 return lecture(None, erreur=f"plus de {REDIRECTIONS_MAX} redirections")
         except httpx.HTTPError as erreur:
-            return lecture(None, erreur=type(erreur).__name__)
+            cause = erreur.__cause__ or erreur.__context__
+            detail = type(cause).__name__ if isinstance(cause, ssl.SSLCertVerificationError) else None
+            return lecture(None, erreur=f"{type(erreur).__name__} ({detail})" if detail else type(erreur).__name__)
