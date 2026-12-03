@@ -430,3 +430,14 @@ type: note
 **Vérifié.** `uv run pytest -q` : 1661 passés ; ruff propre.
 
 **Non vérifié.** Le banc devant la vraie protection (06scorr) : on ignore si le labo attribue au passage un Chrome qui arrive sans `?sl=` (nouvelle session) ; la corrélation d'empreinte du niveau 05 n'est pas corrigeable côté Wisp.
+
+## 2026-12-03 (12 h 40) — Correction : la vérification du second correctif du moteur `auto` n'est pas valable (coordination)
+
+**Constat.** Le banc du lot 2 montre que le navigateur de `auto`, arrivé sans le jeton de session de l'adresse de départ
+(second correctif, `parametres_ignores`), n'est **pas jugé** par la protection du banc : elle ne juge que les requêtes qui
+portent ce jeton et range les autres hors de tout passage. Le « 5/5 aux niveaux 05 et 06 » de la seconde vérification
+(campagne 159) ne prouve donc rien sur la protection ; seule la réussite d'extraction est réelle.
+
+**Ce qui reste valable.** Premier correctif (identité commune au cran HTTP et à Chrome), vérifié avec le jeton : niveau 04
+de 0/5 à 5/5, niveau 05 de 0/5 à 4/5 (campagne 158). Le second correctif est gardé (il vaut pour un site qui lie une session
+à la connexion), mais il est **non vérifié** jusqu'à ce que le banc juge aussi une visite sans jeton.
