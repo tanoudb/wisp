@@ -43,9 +43,14 @@ def _pages_suivantes(episodes: Sequence[Episode], apres: float, nombre: int) -> 
     return list(pages.values())
 
 
-def completer_resultats(decisions: Sequence[LigneDecision], episodes: Sequence[Episode]) -> list[LigneDecision]:
+def completer_resultats(
+    decisions: Sequence[LigneDecision], episodes: Sequence[Episode], *, delai_connu: bool = True
+) -> list[LigneDecision]:
     """Remplit `resultat` des décisions `rythme` et `retrait` depuis les épisodes qui suivent, ou le laisse None
-    (censure). Les décisions `cran` n'ont pas de résultat ici : leur récompense est celle de leur épisode."""
+    (censure). Les décisions `cran` n'ont pas de résultat ici : leur récompense est celle de leur épisode.
+    `delai_connu` : vrai pour le simulateur, dont le délai de base est fixé (`DELAI_DE_BASE_S`) ; faux pour des
+    données réelles, où le délai ajouté dépend du rythme configuré et n'est pas journalisé : le résultat d'un
+    `rythme` reste alors censuré plutôt que calculé avec un délai inventé."""
     par_passe: dict[str, list[Episode]] = defaultdict(list)
     for e in sorted(episodes, key=lambda x: (x.horodatage, x.tentative)):
         par_passe[e.passe].append(e)
@@ -53,7 +58,7 @@ def completer_resultats(decisions: Sequence[LigneDecision], episodes: Sequence[E
     for d in decisions:
         resultat = d.resultat
         suite = par_passe.get(d.passe, [])
-        if resultat is None and d.point == "rythme":
+        if resultat is None and d.point == "rythme" and delai_connu:
             pages = _pages_suivantes([e for e in suite if e.hote == d.hote], d.horodatage, PAGES_RYTHME)
             if len(pages) >= PAGES_RYTHME:
                 limite = any(e.issue == "limite" for page in pages for e in page)

@@ -102,6 +102,48 @@ def test_les_trajectoires_censurees_sont_exclues(collecte) -> None:
     )
 
 
+def _decision(passe: str, point: str, action: str, jour: int, identite: str = "id-a", source: str = "reel"):
+    from wisp.memoire.schema import LigneDecision
+
+    return LigneDecision(
+        id=str(__import__("uuid").uuid4()), passe=passe, mission="essai", source=source, hote="a.test", point=point,
+        horodatage=DEBUT_EPOQUE + jour * 86_400 + 80_000, action=action, actions_possibles=(action,), propension=1.0,
+        distribution={action: 1.0}, politique="regles-fixes", version_politique="1", contexte={}, identite=identite,
+        jour=jour,
+    )  # fmt: skip
+
+
+def test_le_rattachement_respecte_la_coupure_d_entrainement(monkeypatch) -> None:
+    """Revue 2 : une décision juste avant la coupure ne garde pas une récompense calculée avec les pages d'après."""
+    from wisp.ia import commandes
+
+    passe = "p-minuit"
+    avant = [_ep("a.test", 0, passe, identite="id-a")]
+    apres = [
+        episode(hote="a.test", passe=passe, identite="id-a", horodatage=DEBUT_EPOQUE + 86_400 + 100 + i)
+        for i in range(12)
+    ]  # les 10 pages suivantes tombent le lendemain, après la coupure
+    decisions = [_decision(passe, "retrait", "garder", 0)]
+    monkeypatch.setattr(commandes, "lire_episodes", lambda nom, racine=None: avant + apres)
+    monkeypatch.setattr(commandes, "lire_decisions", lambda nom, racine=None: decisions)
+    episodes, rattachees = commandes._jeu_d_entrainement("x", 1, None)
+    assert [e.horodatage for e in episodes] == [e.horodatage for e in avant]
+    assert [d.resultat for d in rattachees] == [None]  # censurée : l'horizon dépasse la coupure
+    _, sans_coupure = commandes._jeu_d_entrainement("x", None, None)
+    assert [d.resultat for d in sans_coupure] == [0.0]  # sans coupure, l'horizon est complet
+
+
+def test_un_rythme_reel_reste_censure_faute_de_delai_observe() -> None:
+    """Revue 2 : le délai de base du simulateur (1 s) ne dit rien d'une cadence réelle (libre : 0 s d'attente)."""
+    from wisp.ia.jeux import completer_resultats
+
+    pages = [_ep("a.test", 0, "p", identite="id-a") for _ in range(5)]
+    d = _decision("p", "rythme", "4.0", 0, source="reel")
+    d = dataclasses.replace(d, horodatage=DEBUT_EPOQUE)
+    assert completer_resultats([d], pages, delai_connu=False)[0].resultat is None
+    assert completer_resultats([d], pages)[0].resultat is not None  # simulateur : le délai est connu
+
+
 def test_construire_jeu_refuse_le_sensible_et_le_melange_non_declare(tmp_path) -> None:
     from wisp.memoire import base
 
