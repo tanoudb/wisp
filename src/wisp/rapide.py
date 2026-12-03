@@ -95,6 +95,8 @@ class MoteurRapide:
     nom = "rapide"
     reessaie_les_limites = False
     accepte_conditionnel = True  # `lire(adresse, conditionnel)` : le parcours peut demander « inchangée ? » (304)
+    accepte_post = True  # `lire(adresse, corps_post=…)` : une API en POST JSON déclarée par la recette
+    lecture_parallele = True  # `lire` peut être appelé par plusieurs fils à la fois (`concurrence` de la recette)
 
     def __init__(
         self,
@@ -144,20 +146,32 @@ class MoteurRapide:
             rendus.append(rendu)
         return rendus
 
-    def lire(self, adresse: str, conditionnel: Mapping[str, str] | None = None) -> Reponse:
+    def lire(
+        self, adresse: str, conditionnel: Mapping[str, str] | None = None, *, corps_post: Any | None = None
+    ) -> Reponse:
         """`conditionnel` : les en-têtes `If-None-Match` / `If-Modified-Since` d'une page déjà lue ; le serveur peut
-        répondre 304 (sans corps, `html` vide) : la page n'a pas changé."""
+        répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
+        recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET."""
         verifier_url(adresse, self.hotes_autorises)
         if self._session is None:
             self.ouvrir()
         debut = time.perf_counter()
-        reponse = self._session.get(
-            adresse,
-            timeout=self._timeout,
-            verify=self._verifier_tls,
-            allow_redirects=False,
-            **({"headers": dict(conditionnel)} if conditionnel else {}),
-        )
+        if corps_post is not None:
+            reponse = self._session.post(
+                adresse,
+                json=corps_post,
+                timeout=self._timeout,
+                verify=self._verifier_tls,
+                allow_redirects=False,
+            )
+        else:
+            reponse = self._session.get(
+                adresse,
+                timeout=self._timeout,
+                verify=self._verifier_tls,
+                allow_redirects=False,
+                **({"headers": dict(conditionnel)} if conditionnel else {}),
+            )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)

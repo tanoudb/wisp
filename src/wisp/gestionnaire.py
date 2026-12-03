@@ -64,7 +64,8 @@ ATTENTE_VERROU_S = 5.0  # un autre processus peut tenir ce verrou une fraction d
 # Écrit dans le dossier de profil Chrome de l'identité, au premier passage par le gestionnaire : un profil copié dans
 # une autre identité porte encore le nom de la première. Chrome ignore ce fichier.
 MARQUEUR_PROFIL = ".identite-recolte.json"
-ATTENTE_FILE_S = 30.0  # rien à prendre (les autres identités tiennent les dernières pages) : la file est relue après
+ATTENTE_FILE_S = 30.0  # rien à prendre (les autres tiennent les dernières pages) : plafond de l'attente de la file
+PAS_REVEIL_S = 0.5  # l'attente de la file regarde l'événement (et la demande d'arrêt) à ce rythme
 PAS_ARRET_S = 5.0  # une attente longue (écart, alerte) regarde la demande d'arrêt à ce rythme
 # Fin d'une identité dans une récolte partagée, et code de sortie de son processus.
 FINS = {"fini": 0, "bannie": 3, "interrompue": 4, "retiree": 5}
@@ -514,6 +515,7 @@ def vie_d_une_identite(
     attente_file_s: float = ATTENTE_FILE_S,
     ecran: Callable[[str], None] = lambda _message: None,
     seuil_usure: float | None = usure.SEUIL_DEFAUT,
+    reveil: Callable[[], bool] | None = None,
 ) -> str:
     """Les visites d'une identité dans une récolte partagée, jusqu'à la fin. Rend `fini` (plus rien à faire pour
     personne), `bannie`, `retiree` (usée) ou `interrompue`.
@@ -524,7 +526,9 @@ def vie_d_une_identite(
     commence à l'heure de son ordonnanceur (tiré de
     SA graine) et lit au plus le nombre de pages qu'il donne : `visiter(pages, alea)`, où `alea` vient aussi de sa
     graine. Une visite qui n'a rien pu prendre (les autres tiennent les dernières pages) n'est pas comptée : la file
-    est relue après `attente_file_s`."""
+    est relue à l'événement que dit `reveil` (une page est revenue en file, ou plus personne ne tient rien), regardé
+    toutes les `PAS_REVEIL_S`, au plus `attente_file_s` plus tard (le plafond ; sans `reveil`, c'est la durée de
+    l'attente)."""
 
     def patienter(secondes: float) -> None:
         fin = horloge() + timedelta(seconds=secondes)
@@ -535,6 +539,20 @@ def vie_d_une_identite(
             if reste <= 0:
                 return
             dormir(min(reste, PAS_ARRET_S))
+
+    def patienter_la_file() -> None:
+        """Attend un événement de la file, au plus `attente_file_s` ; sans `reveil`, la durée entière."""
+        if reveil is None:
+            patienter(attente_file_s)
+            return
+        fin = horloge() + timedelta(seconds=attente_file_s)
+        while True:
+            if arret():
+                raise _Arret
+            reste = (fin - horloge()).total_seconds()
+            if reste <= 0 or reveil():
+                return
+            dormir(min(reste, PAS_REVEIL_S))
 
     ordonnanceur = rythme.ordonnanceur(graine, horloge, patienter)
     numero = 0
@@ -567,7 +585,7 @@ def vie_d_une_identite(
             except IdentiteRefusee as refus:  # l'état relu au tour suivant décide ; prise ailleurs : on réessaie
                 ecran(f"identité {nom} : {refus}")
                 if (lire_etat(nom) or {}).get("etat", "ok") == "ok":
-                    patienter(attente_file_s)
+                    patienter_la_file()
                 continue
             if bilan.statut == "interrompue":
                 return "interrompue"
@@ -576,7 +594,7 @@ def vie_d_une_identite(
             lancement = bilan.resume["lancement"]
             demandees = lancement["pages"] + lancement.get("relectures", 0)
             if bilan.statut in ("attente", "finie") and demandees == 0:
-                patienter(attente_file_s)  # rien n'a été demandé : ce n'est pas une visite
+                patienter_la_file()  # rien n'a été demandé : ce n'est pas une visite
                 continue
             ordonnanceur.terminer(prevue, demandees)
     except (_Arret, KeyboardInterrupt):

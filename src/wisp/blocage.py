@@ -123,13 +123,6 @@ SIGNATURES: tuple[_Signature, ...] = (
     ),
     ("imperva", "bloque", "page « Incapsula incident ID » (Imperva)", _re(r"Incapsula\s+incident\s+ID"), True),
     (
-        "awswaf",
-        "defi",
-        "défi AWS WAF (AwsWafIntegration, gokuProps ou script awswaf.com)",
-        _re(r"AwsWafIntegration|window\.gokuProps|awswaf\.com/[^\s\"'<>]{0,100}(?:challenge|captcha)\.js"),
-        False,
-    ),
-    (
         "cloudfront",
         "bloque",
         "page d'erreur CloudFront (The request could not be satisfied)",
@@ -147,8 +140,17 @@ SIGNATURES: tuple[_Signature, ...] = (
 )
 
 # Signatures trop répandues sur des pages ordinaires de sites protégés (le script d'amorce est posé partout) :
-# elles ne comptent que sur une page courte ou en erreur, ou quand le contenu attendu est absent.
+# elles ne comptent que sur une page courte ou en erreur, ou quand le contenu attendu est absent. Le script d'AWS WAF
+# est de celles-là : posé en veille sur des pages pleines, son vrai défi est une petite page (ou porte l'en-tête
+# `x-amzn-waf-action`, jugé avant).
 FAIBLES: tuple[_Signature, ...] = (
+    (
+        "awswaf",
+        "defi",
+        "défi AWS WAF (AwsWafIntegration, gokuProps ou script awswaf.com) sur une page sans contenu",
+        _re(r"AwsWafIntegration|window\.gokuProps|awswaf\.com/[^\s\"'<>]{0,100}(?:challenge|captcha)\.js"),
+        False,
+    ),
     (
         "perimeterx",
         "bloque",
@@ -441,6 +443,10 @@ def _juger(
     # Couche 0 : ce que dit la réponse hors du corps.
     if en.get("cf-mitigated", "").strip().lower() == "challenge":
         return Verdict("defi", "en-tête cf-mitigated: challenge", "cloudflare")
+    if (
+        statut == 429 and "x-kpsdk-ct" in en
+    ):  # Kasada refuse ainsi un client sans preuve JavaScript : un défi, pas un débit
+        return Verdict("defi", "429 avec l'en-tête x-kpsdk-ct (défi Kasada)", "kasada")
     refus = en.get(ENTETE_REFUS, "").strip()
     if refus:
         return Verdict("bloque", f"refus annoncé par le site ({refus})")

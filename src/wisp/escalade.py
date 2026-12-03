@@ -57,6 +57,7 @@ class MoteurAuto:
     nom = "auto"
     reessaie_les_limites = False  # c'est le parcours qui possède la reprise sur 429 (voir `Parcours._lire_une`)
     accepte_conditionnel = True  # transmis au cran `rapide` seulement
+    accepte_post = True  # une API en POST JSON déclarée par la recette : lue par le cran `rapide` seul, sans montée
 
     def __init__(
         self,
@@ -112,9 +113,38 @@ class MoteurAuto:
         if erreur is not None:
             raise erreur
 
-    def lire(self, adresse: str, conditionnel: Mapping[str, str] | None = None) -> Reponse:
+    def _lire_post(self, adresse: str, corps_post: Any) -> Reponse:
+        """Une API en POST JSON : le cran `rapide` seul la rappelle (un navigateur ne rejoue pas un POST), donc jamais
+        de montée ; un refus ou un défi est rendu tel quel au parcours, qui arrête la passe. Débit tenu comme pour une
+        page."""
+        nom = self._noms[0]
+        cran = self._ouvert(nom)
+        hote = (urlsplit(adresse).hostname or "").lower()
+        if self._debit is not None:
+            self._debit.attendre(hote, self._dormir)
+        reponse = cran.lire(adresse, corps_post=corps_post)
+        try:
+            json_attendu = self._json_de(adresse)
+        except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
+            json_attendu = None
+        verdict = juger(reponse.statut, reponse.entetes, reponse.html, contenu_json=json_attendu)
+        if self._debit is not None:
+            self.derniere_penalite = self._debit.noter(
+                hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
+            )
+        self._lectures[nom] += 1
+        self._pages[nom] += 1
+        self.dernier_verdict, self.derniere_reponse = verdict, reponse
+        return reponse
+
+    def lire(
+        self, adresse: str, conditionnel: Mapping[str, str] | None = None, *, corps_post: Any | None = None
+    ) -> Reponse:
         """`conditionnel` n'est envoyé que par un cran qui le sait (le cran `rapide`) ; un cran navigateur lit comme
-        toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il ne fait jamais monter."""
+        toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il ne fait jamais monter. `corps_post` : une
+        API en POST JSON (`_lire_post`)."""
+        if corps_post is not None:
+            return self._lire_post(adresse, corps_post)
         morceaux = urlsplit(adresse)
         hote = (morceaux.hostname or "").lower()
         try:

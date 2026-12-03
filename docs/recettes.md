@@ -40,6 +40,8 @@ pages:
 | `variables` | Variables nommées, avec leur valeur par défaut, utilisables dans `garder_si` (voir plus bas). | aucune |
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
+| `concurrence` | De 1 à 8 : pages lues en parallèle (moteur `http` seulement ; voir « Pages lues en parallèle » plus bas). | `1` |
+| `flanerie` | `humaine` ou `reduite` : durée de lecture des pages (voir « Flânerie » plus bas). | `humaine` |
 | `robots` | `{agent: nom, cache_h: N, proxy: http://hote:port}` : `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
 | `bornes` | `{pages_max: N, par_type: {fiche: N}}` : plafonds de pages. | aucune |
@@ -224,6 +226,24 @@ pages:
   HTML. Une valeur absente, `null` ou vide est la fin de la liste ; une valeur qui n'est pas un texte donne une alerte.
   `garder_si` ne se combine pas avec `json`. Une règle `suivre` a `liens` (page HTML) **ou** `json`, jamais les deux.
 - Le moteur `http` suffit (les moteurs `navigateur` et `auto` ne conviennent qu'aux pages ; voir le README).
+- **API en POST JSON** : `post: {corps: {…}}` sur un type `reponse: json` envoie une requête POST avec `Content-Type:
+  application/json` et ce corps, **écrit dans la recette** (jamais deviné : sans `post`, la lecture reste un GET). Pour
+  une recherche GraphQL ou Elasticsearch :
+
+  ```yaml
+  pages:
+    recherche:
+      url: '^/api/recherche$'
+      reponse: json
+      post: {corps: {query: "appartement", taille: 50}}
+      enregistrements:
+        - {collection: annonces, cle: id, json: {bloc: reponse, elements: "hits[*]"}, champs: {id: {json: id}}}
+  ```
+
+  Limites : une requête par adresse de départ (la pagination par le corps se fait avec un type par page, ou une
+  recette par corps) ; moteur `http` ou `auto` (jamais `navigateur`, refusé à la lecture de la recette) ; avec `auto`,
+  le POST reste au cran HTTP et ne monte pas (un navigateur ne rejoue pas un POST) ; une redirection d'un POST n'est
+  pas suivie ; corps de 20 000 caractères au plus ; `robots.txt`, périmètre et rythme s'appliquent comme à toute page.
 
 Exemple réel : [`exemples/oscars-scrapethissite.yaml`](../exemples/oscars-scrapethissite.yaml) (six adresses de départ,
 une par année, pas de pagination).
@@ -330,6 +350,46 @@ rythme:
 `robots.txt` peut imposer son propre `Crawl-delay` ; le plus long des deux gagne. Quand le site répond 429 ou 503 avec
 `Retry-After`, Wisp obéit à la valeur (au plus 600 s) et reprend, deux fois au plus.
 
+### Pages lues en parallèle (`concurrence`)
+
+Par défaut, une page à la fois (`concurrence: 1`) : rien ne change si la recette n'en dit rien. `concurrence: N` (de 1 à
+8) lit jusqu'à N pages en même temps, ce qui recouvre le temps de réponse du site. Réservé au moteur `http` (un navigateur
+ou l'escalade `auto` garde un état d'une page à l'autre : refus avec un message clair).
+
+Ce que la concurrence ne change pas :
+
+- le `rythme` fixe toujours le départ de chaque requête (délai, plafond par heure, `Crawl-delay`) : avec `prudent`, les
+  requêtes partent à 3 à 30 s d'écart, la concurrence n'y gagne rien ; elle sert avec `libre` ou un délai court ;
+- `robots.txt`, le périmètre des hôtes et les redirections se contrôlent page par page, comme sans concurrence ;
+- un 429 ou un 503 ramène à une page à la fois pour le reste de la passe, et l'attente demandée par le site s'applique
+  avant la requête suivante ;
+- une limite de pages (`--pages-max`, `bornes.pages_max`) n'est jamais dépassée ; les pages prises en avance et non lues
+  reviennent en file, la reprise les retrouve.
+
+Les pages de départ, les liens suivis et les enregistrements sont les mêmes qu'en séquence ; seul l'ordre d'écriture
+dans les fichiers de sortie peut différer. Le site voit N connexions à la fois : à choisir selon ce que l'autorisation
+du client permet.
+
+```yaml
+rythme: libre
+concurrence: 4
+```
+
+### Flânerie (`flanerie`)
+
+Dans une récolte lancée par `wisp recolte`, chaque page est lue à la façon d'un visiteur : 1,5 à 30 s par page (médiane
+4,5 s, environ 7 s en moyenne avec les gestes), et des retours à la liste. C'est le réglage par défaut
+(`flanerie: humaine`) et il ne change pas si la recette n'en dit rien.
+
+Sur un site que `wisp profiler` montre sans protection, ce temps est inutile. `flanerie: reduite` le ramène à 0,5 à 3 s
+par page (médiane 1 s), toujours avec l'interaction légère ; les retours à la liste et le rythme (`rythme`, `robots.txt`,
+429/503) restent tels quels. Wisp ne la choisit jamais seul : c'est une ligne que la recette écrit, après lecture du
+profil.
+
+```yaml
+flanerie: reduite
+```
+
 ## Porte d'entrée
 
 ```yaml
@@ -418,13 +478,17 @@ unique le lit, **avant** qu'une identité ou un navigateur ne s'ouvre : récolte
 compris avec `--ignorer-robots`), sous-domaine découvert en cours de route, `wisp profiler`, `wisp recette proposer`,
 `wisp recolte essayer`.
 
-- **Client** : HTTP simple, sans cookie, sans variable d'environnement de proxy. En-tête
-  `User-Agent` : par défaut celui que `httpx` envoie de lui-même (`python-httpx/<version>`, très répandu, rien de propre
-  à Wisp : aucun « wisp » dans un en-tête) ; réglable par `robots.user_agent` (ou `--user-agent-robots`, qui l'emporte).
+- **Client** : le client HTTP de Wisp (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome : la même que le cran HTTP de la
+  récolte), jamais une empreinte Python reconnaissable (des protections refusaient `robots.txt` à `python-httpx` : 403
+  ou 503 avant même la récolte). Sans cookie, sans variable d'environnement de proxy, sans profil ni identité. En-tête
+  `User-Agent` : par défaut celui de Chrome (rien de propre à Wisp : aucun « wisp » dans un en-tête) ; réglable par
+  `robots.user_agent` (ou `--user-agent-robots`, qui l'emporte).
   `robots.agent` (`wisp` par défaut) est le nom sous lequel les règles sont lues : il ne part jamais sur le réseau.
   Périmètre (`hotes`, `WISP_HOTES_AUTORISES`) vérifié ; jusqu'à 5 redirections, chacune contrôlée (une redirection vers
-  un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts : 4xx (sauf 429) = absent, tout est permis ; 5xx,
-  429 ou pas de réponse = rien n'est permis pour la passe.
+  un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts, selon la RFC 9309 : 4xx (sauf 429) = fichier
+  « indisponible » (§ 2.3.1.3), tout est permis ; 5xx, 429 ou pas de réponse = fichier « injoignable » (§ 2.3.1.4), rien
+  n'est permis pour la passe. Règle choisie : on ne la contourne pas, on corrige la cause (l'empreinte ci-dessus) ; un
+  5xx n'est jamais gardé en cache, la passe suivante relit.
 - **Sortie** : `robots.proxy` (ou `--proxy-robots`, qui l'emporte) ; un proxy SOCKS5 n'est pas accepté. Sans proxy,
   la lecture sort directement, par la même adresse IP que la récolte : la passe l'écrit une fois dans son journal (« même
   adresse IP que la récolte »). Un proxy qui est celui d'une identité (`proxy.json`, réserve du renouvellement) ou

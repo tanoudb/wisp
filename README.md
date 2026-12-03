@@ -11,6 +11,8 @@ Ce que Wisp fait aujourd'hui :
 - une commande, `wisp`, pour lancer, reprendre, décrire, essayer et noter une récolte ;
 - un détecteur de blocage (refus, défi, page vide) qui alimente le moteur `auto` ;
 - un rythme réglable par recette, et un débit qui ralentit quand le site répond 429 ou 503 ;
+- une lecture en parallèle sur demande (`concurrence: N`, moteur `http`), bornée par le rythme et ramenée à une page à la fois au premier 429 ou 503 ;
+- une lecture humaine des pages par défaut, que la recette peut réduire (`flanerie: reduite`) sur un site sans protection ;
 - des identités persistantes (un profil Chrome par visiteur, avec son proxy) qui peuvent se partager une récolte ;
 - des garde-fous : `robots.txt` respecté, aucune redirection suivie vers un autre hôte, arrêt au premier signe d'alerte,
   arrêt de l'hôte sur un refus explicite d'accès (401, 451, bannissement) ;
@@ -71,7 +73,7 @@ wisp recolte reprendre <nom>           continuer la dernière passe (coupée, ar
 wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
 wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
-wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d'un site avant de le récolter
+wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR] [--champs a,b]] le profil d'un site avant de le récolter
 wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL écrit un brouillon de recette (un appel par site)
 wisp memoire voir|qualite|geler|oublier|exporter|juger            la mémoire des sites (docs/memoire.md), sans réseau
 ```
@@ -99,14 +101,20 @@ page de liste (et une fiche), envoie un **échantillon compact** à un modèle s
 `http://127.0.0.1:1234/v1` par défaut ; tout autre hôte est refusé) et écrit un **brouillon** de recette. **Un appel par
 site, zéro par page** : le modèle ne propose que des sélecteurs, des formats et des motifs ; Wisp pose les hôtes (celui de
 l'adresse sans `www.`, et ses sous-domaines : `[exemple.fr, "*.exemple.fr"]`), le départ, le rythme, le moteur et une `autorisation` « À REMPLIR », contrôle chaque champ sur l'échantillon (champ vide retiré avec
-alerte, une seule relance) et récolte ensuite sans modèle. Le brouillon se **relit** avant de récolter ; il est écrit par
+alerte, une seule relance) et récolte ensuite sans modèle. Trois réparations sont faites par Wisp, jamais par le modèle,
+et dites dans les alertes : un conteneur répété en tête d'un champ de bloc (`section article h2` pour un bloc
+`article`) est retiré tant qu'il enveloppe bien le bloc ; un identifiant dynamique (`#live-9f8a3c1d`, `#cart-40213`)
+n'est jamais gardé dans `requis` ; un `motif_adresse` refusé par le contrôle anti-ReDoS est remplacé par le chemin de la
+page d'échantillon. Le brouillon se **relit** avant de récolter ; il est écrit par
 défaut dans `outputs/recettes-proposees/<nom>.yaml`. `python -m wisp.sans_recette <url> --llm` y mène quand l'extraction
 sans recette est peu sûre ; sans `--llm`, rien n'est jamais envoyé à un modèle. Mesures : `docs/essais/recette-llm-2026-12-02.md`.
 
 ## Profiler un site avant d'écrire la recette
 
 `wisp profiler <url>` dit à quoi on a affaire, en lecture seule et **en trois requêtes au plus** : `robots.txt`, la page
-(moteur HTTP, redirections non suivies), puis le premier sitemap annoncé s'il y en a un (le premier fichier seulement :
+(moteur HTTP ; un 301 ou 308 qui reste sur le même hôte est suivi, trois sauts au plus, chacun sous `robots.txt` ;
+jamais une redirection vers un autre hôte, ni un 302), puis le premier sitemap annoncé s'il y en a un, **sauf après un
+refus ou une page de défi** (le premier fichier seulement :
 combien de `<loc>`, et la part qui porte un `lastmod` ; un index : le nombre de fichiers qu'il annonce, plus la lecture
 de son premier enfant pour cette part, soit **quatre requêtes** dans ce seul cas). Il rend :
 
@@ -115,7 +123,9 @@ de son premier enfant pour cette part, soit **quatre requêtes** dans ce seul ca
   détecteur de blocage (`ok`, `bloque`, `defi`, `limite`, `vide`) et son motif ;
 - le JSON embarqué : chaque bloc trouvé (`ld+json` avec ses `@type`, `next_data`, `etat:NOM`, `variable:NOM`), sa taille
   et ses premières clés, et les blocs écartés avec leur motif ;
-- les signes d'une page écrite par JavaScript (texte presque absent, `#root` ou `#app` vide, nombre de scripts) ;
+- les signes d'une page écrite par JavaScript (texte presque absent, `#root` ou `#app` vide, nombre de scripts, ou une
+  coquille : moins de 1 000 caractères de texte, au moins 5 scripts, texte sous un vingtième de la page) ; une page
+  probablement écrite par JavaScript, sans bloc JSON, recommande `navigateur` ;
 - une **recommandation** et sa raison : `api` (la page lit ses données par un appel JSON : l'adresse est donnée, voir
   plus bas), `http` (contenu lisible en HTTP), `json` (données dans un bloc : le bloc est nommé, prêt à copier dans la
   recette), `navigateur` (page vide sans bloc JSON, ou page de défi), `arret` (refus, limite de débit, redirection,
@@ -143,12 +153,18 @@ wisp profiler https://www.scrapethissite.com/pages/ajax-javascript/ --navigateur
 
 Avec `--navigateur`, le profil liste les réponses JSON que la page a reçues au chargement : adresse, méthode, statut,
 `Content-Type`, taille, premières clés, et le nombre d'éléments de la liste principale avec son chemin (`[*]`,
-`results[*]`). Seules les réponses **du même hôte que la page** sont listées ; celles d'un autre hôte sont comptées, jamais
+`results[*]`). Sont listées les réponses **du même hôte que la page** et celles d'un **sous-domaine du site** que les hôtes
+du profil déclarent (`api.<domaine>`, `efts.<domaine>` : repérées « sous-domaine du site », avec le joker `*.domaine` à
+écrire dans `hotes:` de la recette : jamais suivies sans cette déclaration) ; celles de tout autre hôte sont comptées, jamais
 listées ni lues. Si la page n'en fait aucune au chargement, le profil le dit. `--cliquer <sélecteur>` ajoute **un seul clic**
 sur un élément de la page elle-même (lien, bouton), puis relève les réponses JSON qui suivent. Il n'a jamais lieu sur une
 page qui est un défi, un refus ou une limite ; l'élément doit exister, être visible et ne pas être un cadre
 (`iframe`) : un cadre d'un autre site n'est jamais cliqué. Quand une réponse porte des données (succès, au moins
-100 octets, une liste non vide), la recommandation devient `api`, avec l'adresse et le chemin des éléments.
+100 octets, une liste non vide), la recommandation devient `api`, avec l'adresse et le chemin des éléments. Quand la
+page en fait plusieurs, c'est la plus **pertinente** qui est proposée, pas la plus volumineuse : d'abord celle qui porte le
+plus des champs attendus (`--champs prix,surface,ville`, une clé qui les contient compte), puis celle dont les éléments
+ont le plus de champs, puis le plus d'éléments (des punaises de carte, cent éléments de trois champs, cèdent devant vingt
+annonces complètes).
 
 ### Partir du sitemap d'un site
 
@@ -253,7 +269,9 @@ jamais.
 `--identites a,b,c` (moteur `navigateur`) fait partager une récolte à plusieurs identités : une file commune, une page à
 une seule identité à la fois, chaque identité dans son processus à son rythme (`--pages-visite`, `--ecart`, `--plage`
 pour le fixer). Une identité tombée s'arrête net et sa page retourne en file ; deux identités ne peuvent partager ni
-profil, ni graine, ni proxy.
+profil, ni graine, ni proxy. Une identité qui n'a rien à prendre (les autres tiennent les dernières pages) n'attend plus
+une durée fixe : elle regarde l'état partagé toutes les 0,5 s et repart dès qu'une page revient en file ou que plus
+personne n'en tient une ; 30 s au plus (le plafond).
 
 **Usure et renouvellement.** Chaque identité garde ses compteurs (défis, alertes, refus de ressource, pages lues) dans son
 `identite.json` ; leur somme pondérée avec son âge est son **score d'usure** (`src/wisp/usure.py`). Au seuil
@@ -307,7 +325,8 @@ exports sont réécrits en entier à chaque arrêt.
   fichier : le lire avec Chrome, ses cookies et la sortie réseau d'une identité aurait dit « robot » et permis au site
   de lier la lecture à l'identité. Un lecteur unique (`src/wisp/robots_lecteur.py`) le lit pour toute la récolte, le
   sitemap annoncé (même avec `--ignorer-robots`), `wisp profiler`, `wisp recette proposer`, `wisp recolte essayer` et
-  le repli `sans_recette` : un client HTTP simple, **sans cookie ni en-tête d'identité** (`User-Agent` de `httpx`, jamais le nom du produit ; réglable :
+  le repli `sans_recette` : le client HTTP de Wisp (empreinte Chrome, jamais une empreinte Python), **sans cookie ni profil d'identité** (`User-Agent` de
+  Chrome, jamais le nom du produit ; réglable :
   `robots: {user_agent: …}` ou `--user-agent-robots`), avant
   qu'une identité ou un navigateur ne s'ouvre. Il sort par le **proxy « robots »** s'il est réglé
   (`robots: {proxy: http://hote:port}` dans la recette, ou `--proxy-robots` ; jamais le proxy d'une identité, refusé

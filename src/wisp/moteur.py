@@ -21,13 +21,14 @@ import random
 import re
 import subprocess
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from . import extraction, identite
 from .analyseur import Analyseur
-from .api_json import Releve, ReponseJson, decrire
+from .api_json import Releve, ReponseJson, decrire, meme_site
 from .base import (
     Driver,
     FonctionIndisponible,
@@ -35,6 +36,7 @@ from .base import (
     ResultatNavigation,
     proxy_verrou,
 )
+from .blocage import juger
 from .comportement import humain, tempo
 from .comportement.clavier import SimulateurClavier
 from .comportement.defilement import SimulateurDefilement
@@ -78,6 +80,8 @@ ATTENTE_CORPS_MS = 2_000
 PAS_CORPS_MS = 100
 RELEVE_MAX = 200  # réponses d'appels de données gardées pour le relevé JSON d'une page (une page hostile en fait mille)
 ATTENTE_RESEAU_MS = 5_000  # après un clic du profil : attente au plus que le réseau se calme
+ATTENTE_DEFI_SEUL_S = 10.0  # au plus : un défi de CDN qui se franchit seul recharge la page en quelques secondes
+PAS_DEFI_SEUL_MS = 250
 CALME_RESEAU_MS = 600  # silence qui vaut « le réseau est calme » (aucune requête neuve)
 
 
@@ -263,6 +267,7 @@ class DriverWisp(Driver):
         self._n_ressources_refusees = 0
         # Réponses d'appels de données (`fetch`, XHR) reçues par la page, gardées jusqu'à `releve_json`, qui lit le
         # corps de celles du même hôte qui sont du JSON ; et l'`id` des requêtes qui ont fini.
+        self._reponse: Any = None  # la dernière réponse de navigation du cadre principal (`_noter_navigation`)
         self._reponses_donnees: list[Any] = []
         self._donnees_finies: set[int] = set()
         self._autres_donnees = 0  # réponses JSON d'appels de données d'un autre hôte, comptées sans être gardées
@@ -741,7 +746,7 @@ class DriverWisp(Driver):
 
     def _noter_reponse(self, reponse) -> None:
         if reponse.request.resource_type in ("fetch", "xhr"):
-            if not self._meme_hote(reponse.url):
+            if not self._meme_hote(reponse.url) and not self._sous_domaine_declare(reponse.url):
                 # un autre hôte (mesure, publicité) : seulement compté, il ne prend aucune des places de la liste
                 if "json" in str(reponse.headers.get("content-type", "")).lower():
                     self._autres_donnees += 1
@@ -782,6 +787,19 @@ class DriverWisp(Driver):
         except Exception:  # noqa: BLE001 — page fermée
             return False
         return bool(hote_page) and (urlsplit(url).hostname or "").lower() == hote_page
+
+    def _sous_domaine_declare(self, url: str) -> bool:
+        """`url` est-elle sur un sous-domaine du site de la page (`api.<hôte>`) que la recette déclare
+        (`hotes_navigation` : l'hôte ou un joker `*.hôte`) ? Sans déclaration, jamais : le sous-domaine n'est alors
+        que compté."""
+        if not self.hotes_navigation:
+            return False
+        try:
+            hote_page = (urlsplit(self._page.url).hostname or "").lower()
+        except Exception:  # noqa: BLE001 — page fermée
+            return False
+        hote = (urlsplit(url).hostname or "").lower()
+        return meme_site(hote_page, hote) and correspond(hote, self.hotes_navigation)
 
     def refus_ressources(self) -> list[RefusRessource]:
         """Les 403 reçus pour des ressources de la page (photo, appel de données du même hôte) depuis le dernier appel :
@@ -825,9 +843,15 @@ class DriverWisp(Driver):
             genre = entetes.get("content-type", "")
             if "json" not in genre.lower():
                 continue
+            sous_domaine = False
             if (urlsplit(r.url).hostname or "").lower() != hote.lower():
-                autres += 1
-                continue
+                sous_domaine = self.hotes_navigation is not None and (
+                    meme_site(hote, urlsplit(r.url).hostname or "")
+                    and correspond(urlsplit(r.url).hostname or "", self.hotes_navigation)
+                )
+                if not sous_domaine:
+                    autres += 1
+                    continue
             taille = int(entetes["content-length"]) if entetes.get("content-length", "").isdigit() else None
             corps = None
             if id(r.request) in finies and (taille is None or taille <= REPONSE_MAX):
@@ -836,7 +860,10 @@ class DriverWisp(Driver):
                 except Exception:  # noqa: BLE001 — corps oublié par le navigateur, redirection : décrite sans corps
                     corps = None
             decrites.append(
-                decrire(r.url, r.request.method, r.status, genre, corps, octets=taille if corps is None else None)
+                replace(
+                    decrire(r.url, r.request.method, r.status, genre, corps, octets=taille if corps is None else None),
+                    sous_domaine=sous_domaine,
+                )
             )
         return Releve(tuple(decrites), autres)
 
@@ -982,7 +1009,26 @@ class DriverWisp(Driver):
             if self._config.interaction_post_page and len(self.mesures.details["defis_resolus"]) > deja:
                 self._interaction_selon_lecture()
 
+        status = self._statut_apres_defi(reponse, status)
         return ResultatNavigation(status, self._page.url, duree)
+
+    def _statut_apres_defi(self, premiere, statut: int | None) -> int | None:
+        """Le statut de la page telle qu'elle est maintenant : un défi qui se franchit seul (le navigateur recharge la
+        même adresse) rend d'abord son 403, puis un 200 ; garder le premier ferait arrêter la passe sur un défi déjà
+        franchi. Sur un 403 ou 503 jugé `défi`, on attend (au plus `ATTENTE_DEFI_SEUL_S`, sans aucun geste) la page qui
+        le remplace ; un refus franc, lui, ne fait rien attendre."""
+        if statut in (403, 503) and self._reponse is premiere:
+            entetes = {k.lower(): v for k, v in (premiere.headers or {}).items()} if premiere is not None else {}
+            try:
+                defi = juger(statut, entetes, self._page.content()).etat == "defi"
+            except Exception:  # noqa: BLE001 — la page peut être en train de changer : on garde le statut reçu
+                defi = False
+            fin = time.monotonic() + ATTENTE_DEFI_SEUL_S
+            while defi and self._reponse is premiere and time.monotonic() < fin:
+                self._page.wait_for_timeout(PAS_DEFI_SEUL_MS)
+        if self._reponse is not None and self._reponse is not premiere:
+            return self._reponse.status
+        return statut
 
     def _interaction_selon_lecture(self) -> None:
         """Page parcourue vite (`lecture_legere`) : l'interaction légère, mesurée à 2,8 s au lieu de 7,2 s ; sinon

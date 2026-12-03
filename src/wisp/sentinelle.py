@@ -41,12 +41,18 @@ NON_CONFORMES_MAX = 3
 _ARENA = re.compile(r"<body\b[^>]{0,1000}\sdata-arena\s*=\s*(?![\"']?blocage[\"'\s>])", re.IGNORECASE)
 _FORMULAIRE_DEFI = re.compile(r"<form\b[^>]{0,1000}\bid\s*=\s*[\"']challenge-form[\"']", re.IGNORECASE)
 _CADRE_CLOUDFLARE = re.compile(
-    r"<(?:iframe|script)\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*challenges\.cloudflare\.com", re.IGNORECASE
+    r"<(?:iframe|script)\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*challenges\.cloudflare\.com/(?!turnstile)", re.IGNORECASE
 )
 # (nature, motif) : un cadre ou un script qui charge le service, ou la classe que son widget pose. Un simple texte qui
 # nomme le service, ou la balise de mesure `/cdn-cgi/challenge-platform/…` des pages ordinaires de Cloudflare, ne
 # comptent pas.
 _CAPTCHAS = (
+    (
+        "turnstile",
+        re.compile(
+            r"<script\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*challenges\.cloudflare\.com/turnstile", re.IGNORECASE
+        ),
+    ),
     ("turnstile", re.compile(r"class\s*=\s*[\"'][^\"']*\bcf-turnstile\b", re.IGNORECASE)),
     (
         "recaptcha",

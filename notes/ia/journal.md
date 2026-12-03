@@ -550,3 +550,30 @@ de 0/5 à 5/5, niveau 05 de 0/5 à 4/5 (campagne 158). Le second correctif est g
 3. **Incohérence de `profil.py` sur `archive.org`** : `signes_js` conclut `écrite par JavaScript probable (194 caractères)`, mais la recommandation finale dit quand même `HTTP — contenu lisible en HTTP`.
 4. **APIs en `POST` JSON non couvertes** : `ted.europa.eu` et `sec.gov` utilisent des requêtes `POST` JSON (ou Akamai sensor `POST 201` sur `sec.gov`) ; les types `reponse: json` de Wisp ne gèrent aujourd'hui que `GET`.
 5. **`/robots.txt` bloqué en `403` sur `wikidata.org` et `sec.gov`** à cause du `User-Agent: python-httpx/...` de `robots_lecteur.py` (ces deux institutions refusent explicitement les User-Agents génériques de bibliothèques Python).
+
+
+## 2026-12-03 (soir) — Les 12 défauts de l'étude réelle corrigés (Claudette, branche `defauts-etude-reelle`)
+
+**Fait.** Les 12 défauts de `docs/essais/etude-reelle-2026-12-03.md` : chacun reproduit sur le faux site local (`tests/`), test écrit d'abord et vu échouer, puis le plus petit correctif valable pour tout site. Aucun site réel rejoué, aucun nom de site réel dans le code. Un commit par défaut :
+- **1** `7df06d9` navigateur : après un défi qui se franchit seul, le statut rendu est celui de la page finale (le 403 de départ n'arrête plus la passe). `moteur.py`, `tests/test_blocage_etude_reelle.py`.
+- **2, 3** `a0ce751` détecteur : 429 + `x-kpsdk-ct` = défi qui fait monter ; script AWS WAF et Turnstile passif sur une page pleine ne sont plus des défis. `blocage.py`, `sentinelle.py`.
+- **4** `ab66074`, `c65bdf2` `robots.txt` lu avec le client HTTP de Wisp (empreinte Chrome). `robots_lecteur.py`, `robots.py`, `tests/test_robots_empreinte.py`.
+- **5** `a4fae10` profil : coquille de SPA → navigateur ; 301/308 internes suivis (même hôte, ≤ 3, sous robots.txt) ; plus de sitemap après un refus ou un défi. `profil.py`.
+- **6** `24dcf78` profil : API d'un sous-domaine déclaré relevées et classées par pertinence (champs attendus `--champs`, richesse), jamais suivies sans déclaration. `profil.py`, `api_json.py`, `cli.py`.
+- **7** `bc97f6d` recette : `post: {corps}` sur un type `reponse: json` ; moteurs `http` et `auto`. `recettes.py`, `parcours.py`, `rapide.py`, `escalade.py`.
+- **8** `466e053` `sans_recette` : `--hote`, aide sans requête, confiance faible sans prix ni lien. `sans_recette.py`.
+- **9** `a2bd340`, `d294ce2` motif : espace retirée avant conversion numérique ; `recette_llm` : préfixe de conteneur redondant, identifiant dynamique dans `requis`, motif refusé par l'anti-ReDoS. `recettes.py`, `recette_llm.py`.
+- **10** `cd4563e` recette `concurrence: N` (1 à 8, défaut 1, moteur `http` seulement) : N lectures en parallèle dans des fils, départ de chacune réglé par la cadence de la recette, retour à 1 au premier 429/503. `parcours.py` (`_prendre`, `_remplir_lot`, `_rendre_le_lot`), `rapide.py`, `recettes.py`, `tests/test_concurrence_http.py`.
+- **11** `5bffc85` recette `flanerie: reduite` (défaut `humaine`) : pages de 0,5 à 3 s, interaction légère ; jamais automatique. `lecture.py` (`LECTURE_REDUITE`), `parcours.py`, `recettes.py`.
+- **12** `e6de3c3` identités partagées : l'attente de la file se réveille sur un événement de l'état partagé (page revenue, plus rien en cours), 30 s en plafond. `gestionnaire.py`, `cli.py`.
+
+**Décisions.**
+- (4) Règle `robots.txt` inchangée (RFC 9309 §2.3.1.3 : 4xx = tout permis ; §2.3.1.4 : 5xx, 429 ou aucune réponse = rien de permis, jamais mis en cache) ; la cause réelle était l'empreinte Python, corrigée à la source.
+- (5) Seuls 301 et 308 du même hôte sont suivis par le profil ; 302/303/307 restent signalés.
+- (6) Les API de sous-domaine ne sont listées que si les hôtes de la recette du profil les déclarent.
+- (7) Corps POST fixe par type de page, une requête par adresse de départ, pas de redirection suivie, pas de pagination par le corps (limite documentée).
+- (10) La concurrence ne touche pas au rythme : avec `prudent` elle ne sert à rien, c'est voulu. Pas de concurrence avec la lecture humaine, une porte d'entrée, le moteur `auto` ou le navigateur.
+
+**Vérifié.** Suite complète : 1772 réussis, 1 échec (`test_memoire_ecrivain::test_verrou_tenu_par_un_autre_processus_aucun_blocage`, seuil de 1 ms dépassé de 0,01 ms pendant la suite entière ; passe quand le fichier est lancé seul ; l'écriture mémoire n'est pas touchée par ce travail). `ruff check` et `ruff format --check` propres ; la recherche de noms interdits est vide.
+
+**Reste.** Rien rejoué sur un site réel. L'empreinte TLS du lecteur `robots.txt` n'est pas vérifiable en local (seul l'User-Agent l'est). Observé hors défauts : le résumé du mode 4 affiche `durée 0.0 s`.

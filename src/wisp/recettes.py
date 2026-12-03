@@ -55,6 +55,7 @@ LIENS_JSON_MAX = 10_000  # liens retenus par page dans une réponse JSON (les su
 _RE_IMBRIQUE = re.compile(r"[+*]\??\)\s*(?:[+*]|\{)")
 
 
+CONCURRENCE_MAX = 8  # pages lues en parallèle au plus (`concurrence`)
 CLES_RYTHME = frozenset({"delai_s", "pages_par_heure_max", "pause_longue"})  # le détail d'un `rythme` (rythme.py)
 
 
@@ -369,9 +370,27 @@ class RegleSuivre(_Modele):
         return self
 
 
+CORPS_POST_MAX = 20_000  # caractères du corps d'un POST JSON écrit dans une recette
+
+
+class PostJson(_Modele):
+    """L'API de ce type de page se lit en POST JSON : `corps` est le corps de la requête, écrit dans la recette (jamais
+    deviné), envoyé tel quel avec `Content-Type: application/json`. Une seule requête par adresse de départ."""
+
+    corps: dict[str, Any] | list[Any]
+
+    @field_validator("corps")
+    @classmethod
+    def corps_borne(cls, valeur: dict[str, Any] | list[Any]) -> dict[str, Any] | list[Any]:
+        if len(json.dumps(valeur, ensure_ascii=False)) > CORPS_POST_MAX:
+            raise ValueError(f"post.corps : {CORPS_POST_MAX} caractères au plus")
+        return valeur
+
+
 class TypePage(_Modele):
     url: str
     reponse: Literal["html", "json"] = "html"  # `json` : le corps de la réponse est du JSON (une API), pas une page
+    post: PostJson | None = None  # une API en POST JSON : le corps de la requête, écrit ici
     requis: str | None = None
     attendre: str | None = None
     revisiter: str | None = None
@@ -449,7 +468,7 @@ class Depart(_Modele):
 
 class Robots(_Modele):
     """`agent` : le nom sous lequel les règles de robots.txt sont lues (jamais envoyé au site). `user_agent` : l'en-tête
-    `User-Agent` de la lecture ; sans lui, celui de `httpx` (`python-httpx/<version>`), sans rien de propre à Wisp.
+    `User-Agent` de la lecture ; sans lui, celui de Chrome (le client HTTP de Wisp), sans rien de propre à Wisp.
     `cache_h` : combien d'heures un robots.txt lu
     est gardé sur disque (de 1 à 168). `proxy` : la sortie réseau de la lecture de robots.txt (`http://hote:port`,
     jamais un proxy d'identité) ; sans lui, la lecture sort directement (même adresse IP que la récolte)."""
@@ -581,6 +600,12 @@ class Recette(_Modele):
     variables: dict[str, str] = {}
     parametres_ignores: list[str] = []
     rythme: str | dict[str, Any] | None = None  # `libre`, `prudent` ou le détail : lu par le parcours (étape 2)
+    # `humaine` (défaut) : pages lues à la façon d'un visiteur (`lecture.py`). `reduite` : durées de page courtes, à
+    # choisir quand le profil du site ne montre aucune protection ; jamais décidé par Wisp.
+    flanerie: Literal["humaine", "reduite"] = "humaine"
+    # Pages lues en parallèle (moteur `http` seulement) : 1 = une par une, comme toujours. Le `rythme` règle toujours le
+    # départ de chaque requête ; un 429 ou 503 ramène à 1 pour le reste de la passe.
+    concurrence: int = 1
     robots: Robots = Robots()
     porte_entree: PorteEntree | None = None
     bornes: Bornes = Bornes()
@@ -636,6 +661,13 @@ class Recette(_Modele):
                 raise ValueError(f"nom de variable « {nom} » : lettres, chiffres et _")
         return valeur
 
+    @field_validator("concurrence")
+    @classmethod
+    def concurrence_bornee(cls, valeur: int) -> int:
+        if not 1 <= valeur <= CONCURRENCE_MAX:
+            raise ValueError(f"concurrence : de 1 à {CONCURRENCE_MAX} pages à la fois")
+        return valeur
+
     @field_validator("rythme")
     @classmethod
     def rythme_lisible(cls, valeur: Any) -> Any:
@@ -677,6 +709,8 @@ def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
     la clé qui la porte."""
     fautes: list[_Faute] = []
     json_ = page.reponse == "json"
+    if page.post is not None and not json_:
+        fautes.append(_Faute(("pages", nom, "post"), "post n'a de sens qu'avec reponse: json (une API)"))
     if json_:
         for cle in ("requis", "attendre"):
             if getattr(page, cle) is not None:
@@ -756,11 +790,26 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
             )
         if depart.type not in recette.pages:
             fautes.append(_Faute(("depart", i, "type"), f"type de page « {depart.type} » absent de pages"))
+    if recette.concurrence > 1 and recette.moteur != "http":
+        fautes.append(
+            _Faute(
+                ("concurrence",),
+                "concurrence : plusieurs pages à la fois demande le moteur http (un navigateur ou l'escalade `auto` "
+                "garde un état d'une page à l'autre)",
+            )
+        )
     for type_page in recette.bornes.par_type:
         if type_page not in recette.pages:
             fautes.append(_Faute(("bornes", "par_type", type_page), "type de page absent de pages"))
     for nom, page in recette.pages.items():
         fautes += _controles_reponse(nom, page)
+        if page.post is not None and recette.moteur == "navigateur":
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "post"),
+                    "post demande le moteur http ou auto : un navigateur ne rappelle pas une API",
+                )
+            )
         for i, regle in enumerate(page.suivre):
             if regle.vers not in recette.pages:
                 fautes.append(
@@ -1306,7 +1355,7 @@ class _Lecteur:
             trouve = re.search(champ.motif, self.borner(valeur, f"champ « {nom} »"))
             if not trouve:
                 self.alerter(f"champ « {nom} » : le motif ne correspond pas à « {valeur[:60]} »")
-            valeur = (trouve.group(1) or "") if trouve else ""
+            valeur = ((trouve.group(1) or "") if trouve else "").strip()  # le motif peut laisser une espace en bout
             if not valeur:
                 return None
         rendue: Any = valeur
