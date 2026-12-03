@@ -28,7 +28,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from .blocage import Verdict, juger
 from .entetes_locaux import entetes_du_chrome_local
@@ -67,6 +67,7 @@ class MoteurAuto:
         porte_declaree: bool = False,
         attend_l_humain: bool = False,
         identite: str | None = None,
+        parametres_ignores: Sequence[str] = (),
     ) -> None:
         if not crans:
             raise ValueError("au moins un cran")
@@ -76,6 +77,8 @@ class MoteurAuto:
         self._json_de = json_de or (lambda adresse: None)  # le bloc JSON attendu d'une adresse (type lu en JSON)
         self._porte_declaree = porte_declaree
         self._attend_l_humain = attend_l_humain
+        # Le jeton de session que porte l'adresse : le navigateur de la montée ne le reprend pas (`sans_parametres`).
+        self._parametres_ignores = tuple(parametres_ignores)
         self._identite_demandee = identite  # gardée au compte rendu : une reprise doit être le même visiteur
         self._ouverts: dict[str, Moteur] = {}
         self._niveau = 0
@@ -136,10 +139,11 @@ class MoteurAuto:
                     adresse, self._noms[self._niveau], politique=politique, possibles=self._noms[depuis:]
                 )
             try:
+                a_lire = sans_parametres(adresse, self._parametres_ignores) if self._niveau >= 1 else adresse
                 if conditionnel and getattr(cran, "accepte_conditionnel", False):
-                    reponse = cran.lire(adresse, conditionnel)
+                    reponse = cran.lire(a_lire, conditionnel)
                 else:
-                    reponse = cran.lire(adresse)
+                    reponse = cran.lire(a_lire)
             except (DestinationRefusee, IdentiteRefusee, RefusParcours):
                 raise  # aucune requête n'est partie : rien à noter
             except Exception:
@@ -332,6 +336,19 @@ class MoteurAuto:
         }
 
 
+def sans_parametres(adresse: str, noms: Sequence[str]) -> str:
+    """L'adresse sans les paramètres `noms` (les autres, le chemin et l'ancre restent).
+
+    Pourquoi : un site peut lier le jeton de session porté par l'adresse à la connexion du premier client qui l'a
+    présenté (le cran HTTP) et rejeter le défi résolu avec ce même jeton par le Chrome de la montée. Les paramètres que
+    la recette déclare ignorés (`parametres_ignores`) n'identifient pas la page : le navigateur repart sans eux."""
+    if not noms:
+        return adresse
+    morceaux = urlsplit(adresse)
+    gardes = [p for p in morceaux.query.split("&") if p and p.split("=", 1)[0] not in set(noms)]
+    return urlunsplit(morceaux._replace(query="&".join(gardes)))
+
+
 def moteur_auto_de(
     recette: Recette, reglages: Reglages, identite: str | None = None, *, defis: ReglageDefis | None = None
 ) -> MoteurAuto:
@@ -380,4 +397,5 @@ def moteur_auto_de(
         porte_declaree=recette.porte_entree is not None,
         attend_l_humain=defis.attend_l_humain,
         identite=identite,
+        parametres_ignores=recette.parametres_ignores,
     )

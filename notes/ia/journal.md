@@ -408,3 +408,15 @@ type: note
 **Vérifié.** `uv run pytest -q` : 1656 passés ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
 
 **Non vérifié.** Le banc devant la vraie protection (à faire par la coordination, niveaux 04 à 06). La lecture de la langue macOS (`defaults read -g AppleLanguages`) n'a pas été exécutée ici (commande non permise) : seule son analyse est testée. L'en-tête `Sec-CH-UA` (marque « Not-A.Brand ») est une approximation. Si la protection exige aussi la même empreinte TLS (curl_cffi imite Chrome 152, pas 158), la correction ne suffira pas.
+
+## 2026-12-03 — Moteur `auto`, deuxième passe : la montée repart sans le jeton de session (Claudette, branche `auto-session`)
+
+**Mesure (campagne 158, base du labo en lecture seule).** Le premier correctif a tenu : le détecteur de cohérence ne parle plus (UA 158, macOS, `fr-FR` identiques entre le cran HTTP et Chrome). Signaux restants : (1) niveau 05, le seul détecteur qui classe « automatisé » est `correlation-session` (« N sessions neuves de même empreinte dans les 24 dernières heures », N = 6 à 10 sur les 5 passages, seuil 10 atteint au 5e) : ce compte monte à chaque passage, c'est un effet du banc (même machine, même Chrome, profil neuf), pas de Wisp ; l'échec du passage 3 vient de `scroll` (CV 0,01) et `fingerprinting: bloqué`. (2) niveau 06scorr, la recette porte `lier_tls: true` dans `protection_config` : le défi émis au cran HTTP (empreinte TLS `5dd6c89f…`) est lié au jeton `?sl=` de l'adresse de départ ; Chrome (empreinte `a19d699a…`, même JA4, seul l'ordre des extensions diffère) rejoue le même jeton, le défi est `rejete-empreinte` / `empreinte_suspecte`, 5 passages sur 5. Le Chrome du moteur `navigateur` seul n'a pas de premier client : 5/5. Une imitation curl_cffi plus proche ne peut pas corriger : Chrome mélange l'ordre des extensions à chaque connexion.
+
+**Fait.** `escalade.py` : `MoteurAuto(parametres_ignores=…)` (fourni par `recette.parametres_ignores`), `sans_parametres(adresse, noms)` ; dès qu'un cran au-dessus du cran HTTP lit, l'adresse est lue sans ces paramètres (le cran HTTP garde l'adresse de la recette, la mémoire et le compte rendu gardent l'adresse d'origine). Moteurs `http` et `navigateur` choisis à la main inchangés. Test : `tests/test_auto_montee_sans_jeton.py` (5 tests, échouait avant). README : une phrase.
+
+**Choix.** Retirer le jeton plutôt qu'imiter la TLS : plus simple, et la seule correction qui vaut contre une liaison à la connexion. Valable pour tout site dont la recette déclare ses paramètres de session dans `parametres_ignores`.
+
+**Vérifié.** `uv run pytest -q` : 1661 passés ; ruff propre.
+
+**Non vérifié.** Le banc devant la vraie protection (06scorr) : on ignore si le labo attribue au passage un Chrome qui arrive sans `?sl=` (nouvelle session) ; la corrélation d'empreinte du niveau 05 n'est pas corrigeable côté Wisp.
