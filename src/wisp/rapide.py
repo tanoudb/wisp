@@ -104,17 +104,19 @@ class MoteurRapide:
         impersonate: str = IMPERSONATE_DEFAUT,
         timeout: float = 30.0,
         verifier_tls: bool = True,
+        entetes: Mapping[str, str] | None = None,
     ) -> None:
         self.hotes_autorises = tuple(hotes_autorises)
         self.hotes_recette = tuple(hotes_recette)
         self._impersonate, self._timeout, self._verifier_tls = impersonate, timeout, verifier_tls
+        self._entetes = dict(entetes or {})  # l'identité à présenter à la place de celle du client (moteur `auto`)
         self._session: Any = None
         self.identite = None
 
     def ouvrir(self) -> None:
         from curl_cffi import requests
 
-        self._session = requests.Session(impersonate=self._impersonate)
+        self._session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
 
     def fermer(self) -> None:
         if self._session is not None:
