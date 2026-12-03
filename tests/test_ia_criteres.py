@@ -26,6 +26,7 @@ BONNES = {
     "c6_decisions_sans_ligne": 0, "c7_p99_ms": 0.7, "c9_reproductible": True,
     "j": 0.99, "j_hasard": 0.98, "j_regles_fixes": 0.97,
     "c2_taux": 1.0, "c2_taux_regles_fixes": 0.99, "c2_ic_requetes_haut": -0.05,
+    "c2_diff_mediane_requetes": -1.0,
 }  # fmt: skip
 
 
@@ -73,6 +74,17 @@ def test_un_candidat_moins_bon_que_l_actif_ne_s_active_pas() -> None:
     v = juger_candidat(BONNES, active=active)
     assert not v.passe and v.comparaison_active["c3_part"] == {"candidat": 0.95, "active": 0.99}
     assert juger_candidat({**BONNES, "c3_part": 0.99}, active=active).passe  # « égale ou bat »
+
+
+def test_la_comparaison_a_l_actif_porte_aussi_sur_c2() -> None:
+    """Revue 2, constat 1 : un candidat moins bon que l'actif sur C2 (taux, requêtes par page) ne passe pas."""
+    active = {**BONNES, "c2_taux": 1.0, "c2_diff_mediane_requetes": -2.0}
+    candidat = {**BONNES, "c2_taux": 1.0, "c2_diff_mediane_requetes": -1.0}
+    v = juger_candidat(candidat, active=active)
+    assert not v.passe and any("c2_diff_mediane_requetes" in r for r in v.raisons)
+    v = juger_candidat({**candidat, "c2_taux": 0.995, "c2_diff_mediane_requetes": -2.0}, active=active)
+    assert not v.passe and any("c2_taux" in r for r in v.raisons)
+    assert juger_candidat({**candidat, "c2_diff_mediane_requetes": -2.0}, active=active).passe
 
 
 def test_le_juge_refuse_un_candidat_qui_franchit_une_garde() -> None:
@@ -161,6 +173,19 @@ def test_activer_refuse_un_rapport_perime(monde) -> None:
         {**rapport, "verdict": "passe", "empreinte_poids": "sha256:autre"},
     )
     with pytest.raises(commandes.ModeleRefuse, match="d'autres poids"):
+        commandes.activer(NOM_MODELE, m["version"])
+
+
+def test_activer_refuse_un_ancien_rapport_passe_sans_c2(monde) -> None:
+    """Revue 2, constat 1 : un rapport « passe » écrit avant C2 (mesures C2 absentes) n'active rien, même sans
+    version active : le verdict est recalculé depuis les mesures."""
+    m = commandes.entrainer("train")
+    rapport = commandes.evaluer(NOM_MODELE, m["version"], "eval", graines=range(1, 2))
+    mesures = {k: v for k, v in rapport["mesures"].items() if not k.startswith("c2_")}
+    registre.ecrire_rapport(
+        racine_modeles(), "modele", NOM_MODELE, m["version"], {**rapport, "verdict": "passe", "mesures": mesures}
+    )
+    with pytest.raises(commandes.ModeleRefuse, match="C2"):
         commandes.activer(NOM_MODELE, m["version"])
 
 
