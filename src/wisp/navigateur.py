@@ -102,6 +102,10 @@ class MoteurNavigateur(MoteurDriver):
         """Une personne peut-elle voir la page et agir dessus ? Vrai si le navigateur a une fenêtre (pas `headless`)."""
         return not self.driver.options.get("headless", True)
 
+    def indisponible(self) -> str | None:
+        """Pourquoi ce cran ne s'ouvrirait pas (None : il s'ouvre) ; sans effet : la décision l'exclut avant le tirage."""
+        return DriverWisp.manque() or None
+
     def ouvrir(self) -> None:
         manque = DriverWisp.manque()
         if manque:
