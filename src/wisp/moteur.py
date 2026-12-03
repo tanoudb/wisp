@@ -675,6 +675,12 @@ class DriverWisp(Driver):
             pixels_par_tick=cfg_d.pixels_par_tick,
         )
 
+    def ajouter_cookies(self, cookies: list[dict[str, Any]]) -> None:
+        """Verse des cookies dans le contexte de la session (le moteur `auto` : ceux que le cran HTTP a reçus, pour que
+        le navigateur soit le même visiteur). À appeler après `start_session`, avant la première page."""
+        if cookies and self._contexte is not None:
+            self._contexte.add_cookies(cookies)
+
     def close_session(self) -> None:
         if self._contexte is None:
             return

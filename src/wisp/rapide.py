@@ -123,6 +123,27 @@ class MoteurRapide:
             self._session.close()
             self._session = None
 
+    def cookies(self) -> list[dict[str, Any]]:
+        """Les cookies que le site a posés à cette session, au format d'un contexte de navigateur : le moteur `auto`
+        les passe au Chrome de la montée (même visiteur). Le jeu est celui de la session, donc par hôte."""
+        if self._session is None:
+            return []
+        rendus: list[dict[str, Any]] = []
+        for cookie in self._session.cookies.jar:
+            if not cookie.value or not cookie.domain:
+                continue
+            rendu: dict[str, Any] = {
+                "name": cookie.name,
+                "value": cookie.value,
+                "domain": cookie.domain,
+                "path": cookie.path or "/",
+                "secure": bool(cookie.secure),
+            }
+            if cookie.expires:
+                rendu["expires"] = float(cookie.expires)
+            rendus.append(rendu)
+        return rendus
+
     def lire(self, adresse: str, conditionnel: Mapping[str, str] | None = None) -> Reponse:
         """`conditionnel` : les en-têtes `If-None-Match` / `If-Modified-Since` d'une page déjà lue ; le serveur peut
         répondre 304 (sans corps, `html` vide) : la page n'a pas changé."""
