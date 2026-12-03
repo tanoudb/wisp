@@ -68,6 +68,8 @@ class MoteurAuto:
         attendu_de: Callable[[str], list[str] | None] | None = None,
         json_de: Callable[[str], Callable[[str], bool] | None] | None = None,
         blocs_de: Callable[[str], tuple[str, str] | None] | None = None,
+        type_de: Callable[[str], str | None] | None = None,
+        niveau_par_type: bool = True,
         porte_declaree: bool = False,
         attend_l_humain: bool = False,
         identite: str | None = None,
@@ -91,7 +93,15 @@ class MoteurAuto:
         self._parametres_ignores = tuple(parametres_ignores)
         self._identite_demandee = identite  # gardée au compte rendu : une reprise doit être le même visiteur
         self._ouverts: dict[str, Moteur] = {}
+        # `_niveau` : le cran de la lecture en cours (ou de la dernière). Le plancher vaut pour tous les types ; un type
+        # peut avoir son propre niveau au-dessus du cran léger (voir `_fixer_niveau`).
         self._niveau = 0
+        self._plancher = 0
+        self._niveaux: dict[str, int] = {}
+        self._par_type = niveau_par_type
+        self._type_de = type_de or (lambda adresse: None)
+        self._type_courant: str | None = None
+        self._protection_vue = False  # défi, refus, limite ou fournisseur vu sur l'hôte : le verrou global s'applique
         self._legere: bool | None = None
         self._montees: list[dict[str, Any]] = []
         self._a_noter: list[dict[str, Any]] = []
@@ -171,6 +181,11 @@ class MoteurAuto:
         # Journal de décision : la première tentative d'une lecture dont les règles de mémoire ont choisi le cran de
         # départ relève de `regles-memoire` ; les crans possibles sont ceux du niveau d'où elles sont parties (jamais
         # de descente). Toute montée qui suit relève des règles fixes, depuis le niveau atteint.
+        try:
+            self._type_courant = self._type_de(adresse)
+        except Exception:  # noqa: BLE001 — type inconnu : le niveau vaut pour toute la passe, comme avant
+            self._type_courant = None
+        self._niveau = self._niveau_pour(self._type_courant)
         decision, niveau_du_choix = (None, None)
         if self._decideur is not None or self._exploration is not None:
             decision, niveau_du_choix = self._decision_de_depart(adresse, hote)
@@ -229,10 +244,12 @@ class MoteurAuto:
             trop_longue = self.derniere_penalite is not None and self.derniere_penalite.trop_longue
             # Un refus explicite d'accès (`gardes`) n'est jamais contourné : le parcours arrête l'hôte.
             refus = refus_explicite(reponse.statut, reponse.entetes, reponse.html)
+            if refus is not None or verdict.fournisseur or verdict.etat not in ("ok", "vide"):
+                self._voir_une_protection()  # avant la montée éventuelle : elle se fait alors pour tous les types
             if refus is not None and self._exploration is not None:
                 self._exploration.hote_arrete(hote)  # avant toute autre décision : plus aucune exploration ici
             if refus is None and self._doit_monter(verdict) and not trop_longue:  # attente > max : pas de montée
-                self._monter(adresse, reponse, verdict)
+                self._monter(adresse, reponse, verdict, par_type=verdict.etat == "vide" and not verdict.fournisseur)
                 politique, niveau_du_choix, decision = "regles-fixes", None, None
                 continue
             self.dernier_verdict, self.derniere_reponse = verdict, reponse
@@ -433,7 +450,7 @@ class MoteurAuto:
             self._ouvrir_a_la_place(quitte, voulu)
         except Exception:  # noqa: BLE001 — identité refusée, navigateur absent : la montée normale le dira
             return None  # le cran quitté se rouvre à la lecture (`_actif`)
-        self._niveau = self._noms.index(voulu)
+        self._fixer_niveau(self._noms.index(voulu), depuis=niveau_quitte, par_type=True)
         self._departs.append({"adresse": adresse, "de": quitte, "vers": voulu})
         return niveau_quitte
 
@@ -445,13 +462,15 @@ class MoteurAuto:
         if ancien is not None:
             ancien.fermer()
 
-    def _ouvrir_a_la_place(self, quitte: str, voulu: str) -> None:
+    def _ouvrir_a_la_place(self, quitte: str, voulu: str, *, garder_le_leger: bool = False) -> None:
         """Ferme le cran `quitte` puis ouvre `voulu`. Les cookies que le cran HTTP a reçus passent au cran
         `navigateur` (même visiteur : sans eux, le site voit un second visiteur qui ignore ses cookies) ; ils sont lus
-        AVANT la fermeture. Le cran à identité garde son propre profil : on n'y verse rien."""
+        AVANT la fermeture. Le cran à identité garde son propre profil : on n'y verse rien. `garder_le_leger` : le cran
+        HTTP reste ouvert (un type de page y reste lu : niveau par type)."""
         lire_cookies = getattr(self._ouverts.get(quitte), "cookies", None)
         cookies = list(lire_cookies()) if lire_cookies is not None else []
-        self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
+        if not garder_le_leger:
+            self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
         nouveau = self._ouvert(voulu)
         recevoir = getattr(nouveau, "recevoir_cookies", None)
         if cookies and voulu == CRAN_NAVIGATEUR and recevoir is not None:
@@ -517,11 +536,45 @@ class MoteurAuto:
         laisse = self._porte_declaree or self._attend_l_humain
         return not (laisse and verdict.etat == "defi" and self._niveau >= 1)
 
-    def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict) -> None:
+    def _niveau_pour(self, type_page: str | None) -> int:
+        """Le cran où commence la lecture d'une page de ce type : le plancher de la passe, ou plus haut si ce type a
+        monté seul (jamais plus bas que ce que la passe a atteint pour tous)."""
+        return max(self._plancher, self._niveaux.get(type_page, 0)) if type_page is not None else self._plancher
+
+    def _par_type_permis(self, depuis: int, vers: int, par_type: bool) -> bool:
+        """Un niveau propre au type n'existe qu'entre le cran léger et le premier cran navigateur, pour un contenu
+        vide, tant qu'aucune protection n'a été vue : les autres montées (défi, refus, identité) verrouillent la passe,
+        car mélanger HTTP et Chrome sur un hôte protégé fait reconnaître le visiteur."""
+        return (
+            self._par_type
+            and par_type
+            and self._type_courant is not None
+            and not self._protection_vue
+            and (depuis, vers) == (0, 1)
+        )
+
+    def _fixer_niveau(self, vers: int, *, depuis: int, par_type: bool) -> None:
+        """Retient le niveau `vers` pour la lecture en cours : pour le seul type de la page (`_par_type_permis`), sinon
+        pour toute la passe, types déjà montés compris (le verrou d'avant)."""
+        self._niveau = vers
+        if self._par_type_permis(depuis, vers, par_type):
+            self._niveaux[str(self._type_courant)] = vers
+        else:
+            self._plancher = max([self._plancher, vers, *self._niveaux.values()])
+
+    def _voir_une_protection(self) -> None:
+        """Un défi, un refus, une limite ou un fournisseur : le niveau par type s'arrête, tous les types montent au plus
+        haut niveau déjà atteint (le comportement d'avant)."""
+        self._protection_vue = True
+        self._plancher = max([self._plancher, *self._niveaux.values()])
+
+    def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict, *, par_type: bool = False) -> None:
         quitte = self._noms[self._niveau]
+        depuis = self._niveau
+        garder = self._par_type_permis(depuis, depuis + 1, par_type)
         # Un refus (identité, navigateur absent) laisse le niveau en place.
-        self._ouvrir_a_la_place(quitte, self._noms[self._niveau + 1])
-        self._niveau += 1
+        self._ouvrir_a_la_place(quitte, self._noms[self._niveau + 1], garder_le_leger=garder)
+        self._fixer_niveau(depuis + 1, depuis=depuis, par_type=par_type)
         montee = {
             "adresse": adresse,
             "de": quitte,
@@ -543,7 +596,7 @@ class MoteurAuto:
         verdict = self.dernier_verdict
         return {
             "crans": list(self._noms),
-            "niveau_atteint": self._noms[self._niveau],
+            "niveau_atteint": self._noms[max([self._niveau, self._plancher, *self._niveaux.values()])],
             "montees": list(self._montees),
             # Deux comptes par cran, sur ce lancement : `pages_par_niveau` = les pages que le cran a rendues (une
             # page qui fait monter est comptée au cran qui l'a finalement rendue) ; `lectures_par_niveau` = chaque
@@ -599,6 +652,12 @@ def moteur_auto_de(
         except RefusParcours:
             return None
 
+    def type_page(adresse: str) -> str | None:
+        try:
+            return type_de_page(recette, adresse)
+        except RefusParcours:
+            return None
+
     def blocs(adresse: str) -> tuple[str, str] | None:
         try:
             nom = type_de_page(recette, adresse)
@@ -635,6 +694,8 @@ def moteur_auto_de(
         attendu_de=attendu,
         json_de=json_attendu,
         blocs_de=blocs,
+        type_de=type_page,
+        niveau_par_type=recette.niveau_par_type,
         porte_declaree=recette.porte_entree is not None,
         attend_l_humain=defis.attend_l_humain,
         identite=identite,

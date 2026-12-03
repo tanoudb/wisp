@@ -606,6 +606,9 @@ class Recette(_Modele):
     # Pages lues en parallèle (moteur `http` seulement) : 1 = une par une, comme toujours. Le `rythme` règle toujours le
     # départ de chaque requête ; un 429 ou 503 ramène à 1 pour le reste de la passe.
     concurrence: int = 1
+    # Moteur `auto` : une montée due à un contenu vide, sans protection vue, ne vaut que pour le type de page concerné
+    # (`escalade.py`). `false` : le cran atteint vaut pour toute la passe, comme avant.
+    niveau_par_type: bool = True
     robots: Robots = Robots()
     porte_entree: PorteEntree | None = None
     bornes: Bornes = Bornes()
