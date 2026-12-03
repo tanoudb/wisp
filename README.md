@@ -16,7 +16,9 @@ Ce que Wisp fait aujourd'hui :
   arrêt de l'hôte sur un refus explicite d'accès (401, 451, bannissement) ;
 - une **mémoire des sites** : chaque tentative de lecture est notée (nombres, codes et empreintes seulement, jamais le
   contenu), contrôlable, figeable et exportable ; deux règles simples la lisent sur demande (`--cerveau`). Voir
-  [`docs/memoire.md`](docs/memoire.md).
+  [`docs/memoire.md`](docs/memoire.md) ;
+- une **décision apprise** (cran de départ, rythme, retrait d'identité), inactive tant qu'on ne l'active pas, avec repli
+  sur les règles fixes : `wisp modele entrainer|evaluer|activer|lister|revenir`. Voir [`docs/decision.md`](docs/decision.md).
 
 Ce que Wisp ne fait pas : il n'a aucun solveur de CAPTCHA tiers et ne fabrique aucun jeton de validation ; il n'a jamais
 été essayé sur un site tiers dans ce dépôt (les tests visent un faux site local). Voir « Ce qui n'est pas vérifié ».
@@ -74,6 +76,7 @@ wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vé
 wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d'un site avant de le récolter
 wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL écrit un brouillon de recette (un appel par site)
 wisp memoire voir|qualite|geler|oublier|exporter|juger            la mémoire des sites (docs/memoire.md), sans réseau
+wisp modele entrainer|evaluer|activer|lister|revenir             la décision apprise (docs/decision.md), sans réseau
 ```
 
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :

@@ -156,6 +156,12 @@ bloc structurel absent marqué. Un encodage est dérivé et recalculable, jamais
 les manifestes des composants (`outputs/modeles/<type>/<nom>/<version>/`), une seule version active, retour à la
 précédente. Aucun encodeur neuronal n'existe ; aucun n'a été entraîné ni mesuré.
 
+## Au-delà de la partie 1
+
+Le journal de décision sert de jeu d'entraînement à un modèle de décision appris, décrit dans [`docs/decision.md`](decision.md)
+(partie 2) : il écrit en plus la propension exacte, la distribution et l'identité de chaque décision, et les instantanés
+gardent `decisions.jsonl`. Ce modèle est inactif par défaut ; `--cerveau` (règles de mémoire) et `--sans-modele` restent valables.
+
 ## Ce qui a été mesuré
 
 Sur le faux site local à règles cachées, 5 répétitions, graine 1 (détail et conditions :

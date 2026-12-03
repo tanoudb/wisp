@@ -438,3 +438,36 @@ type: note
 **Choix.** Bandit à tête multinomiale sur les issues par cran ; exploration ε à propension exacte ; NumPy seulement à l'entraînement (extra `ia`), décision en Python pur ; points `rythme` et `retrait` journalisés dans une table `decisions` (les épisodes ne changent pas, `VERSION_SCHEMA` reste 1) ; le simulateur sans réseau fournit le volume, le faux site et Chrome la preuve ; Colab inutile pour le bandit.
 
 **Reste.** Toute l'exécution. Risque à lever en premier (tâche 6) : résolution de `*.localhost` par le client HTTP, repli écrit. Aucun test lancé (consigne de la mission).
+
+## 2026-12-03 — Partie 2 de l'IA : la décision apprise, exécution des 15 tâches (Claudette, branche `partie2`)
+
+**Fait.** Plan corrigé d'après la relecture indépendante (12 constats retenus, 0 écarté, tableau en annexe), puis les 15 tâches,
+un commit chacune, test d'abord : contexte versionné, journal de décision avec propension exacte, bandit (tête logistique par cran,
+têtes linéaires rythme et retrait, Thompson, poids en JSON, décision en Python pur), registre de modèles et chargeur protégé
+(repli sur les règles fixes), commandes `wisp modele`, évaluation hors ligne et estimateurs hors politique, ablations et rejeu,
+juge de candidat (activation refusée sans verdict « passe » lié aux poids), mesure hors ligne (lots validation puis final, lu une
+seule fois), mesure avec le vrai moteur et un vrai Chrome, rapport chiffré, guide.
+
+**Fichiers.** `src/wisp/ia/` (contexte, jeux, bandit, chargeur, commandes, criteres, evaluation, hors_politique, ablations, collecte),
+`src/wisp/encodeurs/registre.py`, `src/wisp/cli.py`, `src/wisp/escalade.py`, `src/wisp/parcours.py`, `src/wisp/base.py` ;
+`scripts/mesure_decision_hors_ligne.py`, `mesure_decision.py`, `mesure_decision_synthese.py` ; `docs/decision.md`,
+`docs/essais/decision-partie2-2026-12-03.md`, `docs/ia/objectifs-et-metriques-v2.md` ; `AGENTS.md`, `README.md`, `docs/memoire.md`.
+
+**Résultats (lot final, hôtes 75 à 104, graines 101 à 105).** C1 à C9 tous tenus : C1 +32,4 % de perte log en moins ; C2 simulateur
+100 % contre 99,55 % de pages récoltées et moins de requêtes par page, Chrome réel taux égal et 1,167 contre 1,600 requêtes par page
+(5 unités) ; C3 96,9 % ; C4 J 0,98836 contre 0,98832 (hasard) et 0,98229 (règles fixes) : **marge très faible** ; C5 0 garde franchie ;
+C6 journal complet ; C7 p99 1,7 ms ; C8 1843 tests verts ; C9 poids identiques.
+
+**Décisions.** Exploitation déterministe sans permission d'explorer, exploration seulement sur hôtes autorisés ; seuils figés avant
+mesure et jamais changés ; lot final lu une seule fois ; aucun site réel, pas de Colab (décisions de la coordination).
+
+**Pièges trouvés.** Chrome ne contournait pas le verrou réseau pour `x.localhost` avec `*.localhost` (règle `localhost` ajoutée,
+`base.liste_directe`) ; un 403 ou 429 voulu du faux site met l'identité en alerte ou la bannit (remise en service entre les passes,
+dans le script de mesure seulement) ; le Newton diagonal divergeait (variables colinéaires) : borne de Böhning.
+
+**Non vérifié.** Aucun site réel ; points `rythme` et `retrait` appris sur le seul banc ; fournisseur relié à la famille par
+construction ; Chrome sur 5 unités sans intervalle ; durées et mémoire de la machine non isolée.
+
+**Reste.** Les deux questions ouvertes (sites réels, Colab) ; une version 3 des objectifs avec la calibration des coûts mesurée
+sur Chrome (secondes réelles par cran, section Chrome du rapport) ; `ruff format --check` signale `README.md` (bloc de code
+déjà présent avant ce travail), non touché.
