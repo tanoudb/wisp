@@ -19,6 +19,26 @@ Objectifs et seuils (écrits avant toute mesure, jamais modifiés après) : `doc
 - Le calcul de la décision est en Python pur (99ᵉ centile d'environ 1 ms, seuil 5 ms) ; NumPy ne sert qu'à l'entraînement
   (extra `ia`). Un modèle trop lent est coupé pour la passe (budget de 5 ms, trois dépassements de suite).
 
+## Les générations, une par réglage
+
+`uv run wisp recolte lancer <recette> --generation <nom>` règle d'un coup moteur, mémoire, règles de mémoire, modèle et
+exploration. Rien n'est ignoré : donner `--generation` **et** l'une de ces options est un refus (code 2). La colonne
+« options » est l'équivalent à écrire à la main ; `wisp.generations.GENERATIONS` est la source, un test vérifie ce tableau.
+
+| Réglage | Options équivalentes | Ce que c'est |
+|---|---|---|
+| `--generation http` | `--moteur http --sans-memoire --sans-modele` | Wisp HTTP |
+| `--generation navigateur` | `--moteur navigateur --sans-memoire --sans-modele` | Wisp navigateur |
+| `--generation auto-regles` | `--moteur auto --sans-memoire --sans-modele` | Auto, règles fixes |
+| `--generation auto-memoire` | `--moteur auto --cerveau --sans-modele` | Auto, règles de mémoire |
+| `--generation auto-bandit` | `--moteur auto --cerveau` | Auto, règles de mémoire + modèle actif (refusé sans modèle actif) |
+| `--generation hasard` | `--moteur auto --sans-cerveau --sans-modele --exploration 1` | tirage uniforme sur les crans permis |
+
+L'**oracle** n'est pas un réglage : il connaît la vérité du simulateur, il n'existe que dans `wisp.ia`. Le **hasard** est
+l'exploration à 1 (propension 1/n, journalisée) : refusé hors hôtes d'expérience comme toute exploration, et `--exploration 1`
+seul reste refusé (borne 0,3) ; seul `--generation hasard` ouvre cette valeur. Les points cran et rythme sont tirés
+au hasard ; le retrait n'existe qu'en récolte partagée, où l'exploration est refusée.
+
 ## L'exploration
 
 Sur demande (`--exploration 0,15` sur `wisp recolte lancer`) et **seulement sur les hôtes autorisés** (jamais sur un hôte public),
