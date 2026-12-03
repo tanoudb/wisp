@@ -27,11 +27,16 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   ne se lit qu'**une fois**) ; `uv run python scripts/mesure_decision.py --repetitions 5 --graine 1 --par-lancement 3`
   puis `--dossier <dossier affiché>` (vrai Chrome, environ 10 min au total, chaque lancement sous 9 min) ;
   `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json`.
-  La suite complète fait environ 8 min 30 (1906 tests au 03/12/2026 : `uv run python -m pytest -q`).
+  La suite complète fait environ 8 min 30 (1917 tests au 03/12/2026 : `uv run python -m pytest -q`).
 - Consolidation C2 (protocole `docs/ia/objectifs-et-metriques-v3.md`) : `scripts/calibrer_simulateur.py` (table de coûts,
   sources en arguments) ; `scripts/mesure_decision_calibre.py geler`, puis `cellule A|B|C|D`, puis `rapport` (chaque appel
   sous 10 min). Le gel se commite **avant** les cellules : les hôtes de test en sont tirés. Chrome sur hôtes du gel :
   `scripts/mesure_decision.py --hotes-apres-gel docs/essais/gel-calibre-<date>.json --document <autre fichier>`.
+- Consolidation C3 (protocole `docs/ia/objectifs-et-metriques-v4.md`, graines 601 à 608, hôtes de test au-delà de 300) :
+  `uv run python scripts/intelligence_decision.py geler` (écrit `docs/essais/gel-c3-<date>.json`, à commiter **avant** le reste), puis
+  `principal|departs|courbes|adaptation|fuites --graine a-b` (un JSON par graine dans `outputs/essais/`, chaque appel sous 10 min ;
+  `principal` ≈ 80 s, `fuites` ≈ 130 s, `adaptation` ≈ 80 s par graine), puis `uv run python scripts/intelligence_decision_rapport.py`
+  (écrit `docs/essais/intelligence-decision-<date>.md`, jamais retouché à la main). Outils : `scripts/_c3_commun.py`.
 
 ## Carte du code : décision apprise (partie 2)
 - `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation
@@ -47,6 +52,10 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   l'empreinte du modèle gelé, fournisseur indépendant de la famille), test d'indépendance `ia/independance.py` (χ², seuil 13,277).
 - Mesures : `scripts/mesure_decision_hors_ligne.py`, `scripts/mesure_decision.py`, `scripts/mesure_decision_synthese.py`
   (sections de `docs/essais/decision-partie2-<date>.md`, jamais retouchées à la main).
+- Mesures C3 (`scripts/_c3_commun.py` : entraînements déterministes empreintés par le gel, hybrides par point `Mixte`, valeur
+  d'un départ et regret analytiques, `blocs_de` par hôte, bootstrap par hôtes). Ce que la mesure a trouvé et qui sert à la suite :
+  96 % des pages n'ont qu'un cran de départ permis (le niveau ne redescend jamais dans une passe) ; la tête de cran compte
+  l'échec de la première tentative pour 1, `J` le rend par la montée ; le groupe `page` est constant à 0 dans le simulateur.
 
 ## Carte du code : mémoire des sites (partie 1)
 - `src/wisp/memoire/` : `schema` (épisode et observation versionnés), `projection` (liste blanche, empreintes salées),

@@ -1208,6 +1208,8 @@ def main() -> int:
         "Protocole écrit d'avance : `docs/ia/objectifs-et-metriques-v4.md` (commit antérieur à la mesure). Aucun modèle n'a été changé : c'est une mesure.", "",
         f"Commit de la mesure `{commit}` ; gel `gel-c3-{gel['date']}.json` (empreinte commune `{gel['empreinte_commune'][:23]}…`, commité avant). Simulateur calibré, hôtes à fournisseur indépendant de la famille. "
         "Graines 601 à 608 ; hôtes de test 305 à 364 (60), 400 à 459, 500 à 649, tous tirés depuis l'empreinte du gel ; évaluation jours 3 à 5, 40 pages par passe, mémoire initiale vide ; intervalles à 95 % par bootstrap par hôtes (2 000 tirages, graine 20261203).", "",
+        "**Ajouts faits après la première lecture des résultats** (aucun résultat déjà lu n'a été modifié : mêmes graines, mêmes poids du gel) : la mesure `departs` (§ 1.4b), les compteurs par classe d'enjeu de la question 5 (§ 5.3b, la mesure du protocole se révélant aveugle), "
+        "les colonnes limites et bannissements des hybrides (§ 1.7) et les effectifs par cran des courbes (§ 4).", "",
     ]  # fmt: skip
     corps: list[str] = []
     kd = q1(P, corps)
