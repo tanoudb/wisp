@@ -37,6 +37,12 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `principal|departs|courbes|adaptation|fuites --graine a-b` (un JSON par graine dans `outputs/essais/`, chaque appel sous 10 min ;
   `principal` ≈ 80 s, `fuites` ≈ 130 s, `adaptation` ≈ 80 s par graine), puis `uv run python scripts/intelligence_decision_rapport.py`
   (écrit `docs/essais/intelligence-decision-<date>.md`, jamais retouché à la main). Outils : `scripts/_c3_commun.py`.
+- Consolidation C5 (protocole `docs/ia/objectifs-et-metriques-v5.md`, graines 701 à 708, hôtes de test 1000 à 1059) : générations
+  de Wisp, un réglage chacune : `wisp recolte lancer --generation http|navigateur|auto-regles|auto-memoire|auto-bandit|hasard`
+  (`src/wisp/generations.py`, table dans `docs/decision.md` : un test les garde d'accord). `uv run python scripts/generations_banc.py
+  geler` (à commiter avant la suite), puis `mesurer --graine 701-706` et `707-708` (≈ 100 s par graine), puis
+  `scripts/generations_rapport.py` (écrit `docs/essais/generations-<date>.md`). Réglages de mesure de la collecte : `montee`,
+  `redescente`, `oracle` (`ia/collecte.jouer_passe`). La suite complète fait 1936 tests au 03/12/2026 (environ 9 min).
 
 ## Carte du code : décision apprise (partie 2)
 - `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation

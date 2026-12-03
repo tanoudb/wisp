@@ -101,6 +101,17 @@ def politiques(m: dict[str, BanditReference], g: int, monde: str) -> dict[str, t
         "hasard": (Hasard(g), {}),
         "oracle": (None, {"oracle": faire_oracle()}),
     }
+    # Diagnostics ajoutés après la première lecture (hors protocole) : où le bandit gagne-t-il, sur le cran ou ailleurs ?
+    complet = m["complet"]
+    p["diag-bandit-cran-seul"] = (c.Mixte("cran_bandit_seul", cran=complet), {})
+    p["diag-memoire-cran-bandit-reste"] = (
+        c.Mixte("cran_memoire_reste_bandit", cran=RegleMemoire(), rythme=complet, retrait=complet),
+        {},
+    )
+    p["diag-oracle-cran-bandit-reste"] = (
+        c.Mixte("oracle_cran_reste_bandit", rythme=complet, retrait=complet),
+        {"oracle": faire_oracle()},
+    )
     for f in FAMILLES:
         p[f"bandit-absente-{f}"] = (m[f"absente_{f}"], {})
         p[f"bandit-controle-{f}"] = (m[f"controle_{f}"], {})
