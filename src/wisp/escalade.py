@@ -279,14 +279,14 @@ class MoteurAuto:
         return tuple(ouvrables)
 
     def _decision_de_depart(self, adresse: str, hote: str) -> tuple[Decision | None, int | None]:
-        """Voir `_une_decision_de_depart` ; un cran voulu qui ne s'ouvre pas est exclu et la décision refaite sur
-        les crans restants (au plus un tour par cran)."""
-        for _ in self._noms:
-            decision, niveau, refuse = self._une_decision_de_depart(adresse, hote)
-            if refuse is None:
-                return decision, niveau
+        """Voir `_une_decision_de_depart`. Un cran voulu qui ne s'ouvre pas (panne que la sonde n'a pas vue) est exclu
+        des tirages suivants, dont la propension est alors exacte ; **ce** tirage n'est pas refait : la distribution
+        effective d'un second tirage n'est pas celle du modèle. La page revient aux règles fixes (propension 1)."""
+        decision, niveau, refuse = self._une_decision_de_depart(adresse, hote)
+        if refuse is not None:
             self._indisponibles.add(refuse)
-        return None, None
+            return None, None
+        return decision, niveau
 
     def _une_decision_de_depart(self, adresse: str, hote: str) -> tuple[Decision | None, int | None, str | None]:
         niveau = self._niveau
