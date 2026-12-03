@@ -125,6 +125,14 @@ champs:
   lien: {adresse_page: true}
 ```
 
+**Blocs répétés et moteur `auto`.** Pour un type de page dont toutes les règles d'enregistrements se lisent dans des
+blocs (`similaires` ou `lignes`), `auto` regarde aussi les blocs : une page jugée `ok` (le `requis` est là) qui n'en
+porte aucun est un `vide` (« blocs attendus absents »), et le cran monte. C'est le cas d'une page dont le conteneur est
+dans le HTML mais dont les cartes sont écrites par JavaScript : sans ce contrôle, elle serait lue à 0 enregistrement,
+sans alerte. Une liste vide pour de bon (dernière page, recherche sans résultat) ne fait monter qu'**une fois** par type :
+dès qu'un bloc a été vu pour ce type dans la passe, ou qu'un cran de plus n'en montre pas non plus, le contrôle se tait.
+Rien à régler ; les types lus en JSON ou à une règle sans bloc ne sont pas concernés.
+
 ## Enregistrements lus en JSON
 
 Une page livre souvent ses données dans un bloc JSON de son HTML. Les lire évite de rendre la page dans un

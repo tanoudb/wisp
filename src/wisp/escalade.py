@@ -30,7 +30,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .blocage import Verdict, juger
+from .blocage import Verdict, blocs_absents, juger
 from .entetes_locaux import entetes_du_chrome_local
 from .gardes import cran_permis, refus_explicite
 from .ia.contexte import champs_faits
@@ -67,6 +67,7 @@ class MoteurAuto:
         *,
         attendu_de: Callable[[str], list[str] | None] | None = None,
         json_de: Callable[[str], Callable[[str], bool] | None] | None = None,
+        blocs_de: Callable[[str], tuple[str, str] | None] | None = None,
         porte_declaree: bool = False,
         attend_l_humain: bool = False,
         identite: str | None = None,
@@ -78,6 +79,12 @@ class MoteurAuto:
         self._noms = [nom for nom, _ in self._usines]
         self._attendu_de = attendu_de or (lambda adresse: None)
         self._json_de = json_de or (lambda adresse: None)  # le bloc JSON attendu d'une adresse (type lu en JSON)
+        # Les blocs répétés d'une adresse : (type de page, sélecteur) quand toutes les règles d'enregistrements du type
+        # se lisent dans des blocs (`similaires`, `lignes`), sinon None. Voir `_verdict_avec_blocs`.
+        self._blocs_de = blocs_de or (lambda adresse: None)
+        self._types_avec_blocs: set[str] = set()  # types qui ont déjà montré leurs blocs dans la passe
+        self._types_montes_pour_blocs: set[str] = set()  # types dont une page a fait monter faute de blocs
+        self._types_vides_confirmes: set[str] = set()  # types sans bloc même au cran d'après : vides pour de bon
         self._porte_declaree = porte_declaree
         self._attend_l_humain = attend_l_humain
         # Le jeton de session que porte l'adresse : le navigateur de la montée ne le reprend pas (`sans_parametres`).
@@ -212,6 +219,7 @@ class MoteurAuto:
                 raise
             self._lectures[self._noms[self._niveau]] += 1
             verdict = juger(reponse.statut, reponse.entetes, reponse.html, attendu=attendu, contenu_json=json_attendu)
+            verdict = self._verdict_avec_blocs(adresse, reponse, verdict)
             if memoire is not None:
                 memoire.apres(avant, verdict, reponse)
             if self._debit is not None:
@@ -475,6 +483,32 @@ class MoteurAuto:
                 regler(self._legere)
         return self._ouverts[nom]
 
+    def _verdict_avec_blocs(self, adresse: str, reponse: Reponse, verdict: Verdict) -> Verdict:
+        """Une page `ok` dont aucun bloc d'enregistrement n'est là est un `vide` (conteneur statique, blocs écrits par
+        JavaScript) : le cran monte. Garde-fous : seulement si ce type n'a jamais montré de bloc dans la passe (la
+        dernière page d'une liste, une recherche sans résultat sont vides pour de bon) ; une seule montée par type :
+        sans bloc non plus au cran d'après, le type est tenu pour vide et ne fait plus monter ; jamais au dernier
+        cran."""
+        if verdict.etat != "ok":
+            return verdict
+        try:
+            blocs = self._blocs_de(adresse)
+        except Exception:  # noqa: BLE001 — pas de blocs connus : le verdict reste celui du détecteur
+            return verdict
+        if blocs is None or blocs[0] in self._types_avec_blocs or blocs[0] in self._types_vides_confirmes:
+            return verdict
+        type_page, selecteur = blocs
+        apres = verdict_des_blocs(verdict, reponse.statut, reponse.html, selecteur)
+        if apres is verdict:
+            if reponse.statut is not None and 200 <= reponse.statut < 300:
+                self._types_avec_blocs.add(type_page)
+            return verdict
+        if self.au_dernier_cran or type_page in self._types_montes_pour_blocs:
+            self._types_vides_confirmes.add(type_page)
+            return verdict
+        self._types_montes_pour_blocs.add(type_page)
+        return apres
+
     def _doit_monter(self, verdict: Verdict) -> bool:
         if not verdict.escalade or self.au_dernier_cran:
             return False
@@ -523,6 +557,14 @@ class MoteurAuto:
         }
 
 
+def verdict_des_blocs(verdict: Verdict, statut: int | None, html: str | None, selecteur: str | None) -> Verdict:
+    """Le verdict d'une page `ok` sans le moindre bloc attendu : `vide` (la page fait monter). Tout autre cas : le
+    verdict reçu, le même objet."""
+    if verdict.etat == "ok" and blocs_absents(statut, html, selecteur):
+        return Verdict("vide", f"blocs attendus absents : {selecteur}")
+    return verdict
+
+
 def sans_parametres(adresse: str, noms: Sequence[str]) -> str:
     """L'adresse sans les paramètres `noms` (les autres, le chemin et l'ancre restent).
 
@@ -557,6 +599,17 @@ def moteur_auto_de(
         except RefusParcours:
             return None
 
+    def blocs(adresse: str) -> tuple[str, str] | None:
+        try:
+            nom = type_de_page(recette, adresse)
+        except RefusParcours:
+            return None
+        page = recette.pages[nom]
+        regles = page.enregistrements
+        if page.reponse != "html" or not regles or any(not (r.similaires or r.lignes) for r in regles):
+            return None
+        return nom, ", ".join(str(r.similaires or r.lignes) for r in regles)
+
     def rapide() -> MoteurRapide:
         # Le même visiteur que le Chrome de la montée : même identité HTTP (lue sans lancer Chrome).
         return MoteurRapide(
@@ -581,6 +634,7 @@ def moteur_auto_de(
         crans,
         attendu_de=attendu,
         json_de=json_attendu,
+        blocs_de=blocs,
         porte_declaree=recette.porte_entree is not None,
         attend_l_humain=defis.attend_l_humain,
         identite=identite,

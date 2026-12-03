@@ -324,6 +324,15 @@ def contenu_attendu_present(
     )
 
 
+def blocs_absents(statut: int | None, html: str | None, selecteur: str | None) -> bool:
+    """Vrai si la page de succès (2xx) n'a aucun bloc répété de ce sélecteur (`similaires` ou `lignes` d'une règle
+    d'enregistrements). Faux dès qu'un bloc est là, ou que le sélecteur est inutilisable : dans le doute, on ne dit
+    rien."""
+    if not selecteur or statut is None or not 200 <= statut < 300 or not html:
+        return False
+    return _contenu_attendu(html[:TAILLE_SELECTEURS_MAX], [selecteur]) is False
+
+
 # Signatures portées par une balise (formulaire, titre, conteneur) : cherchées à partir d'un littéral rare, puis la
 # balise qui le précède est vérifiée sur un texte court. Une expression « `<form` puis n'importe quoi jusqu'à `>` »
 # lancée sur une page de millions de `<form ` sans `>` serait lente ; ici chaque littéral est cherché une fois, et au
