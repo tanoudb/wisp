@@ -72,3 +72,20 @@ def test_evaluer_et_activer_codes_de_sortie(instantane, capsys) -> None:
         cli.main(["modele", "evaluer", "decision-bandit", v["version"], "--instantane-eval", "essai", "--graines", "x"])
         == 2
     )
+
+
+def test_les_resultats_des_decisions_sont_rattaches_avant_l_entrainement(tmp_path, monkeypatch) -> None:
+    """Constat 8 : une décision réelle de rythme ou de retrait est journalisée sans résultat ; l'entraînement le
+    rattache depuis les épisodes qui suivent (les trajectoires trop courtes restent censurées)."""
+    import dataclasses
+
+    pytest.importorskip("numpy")
+    collecte = collecter(generer_hotes(1, 10), range(3), pages=30, epsilon=0.2, graine=1)
+    vierges = [dataclasses.replace(d, resultat=None) for d in collecte.decisions]
+    assert any(d.resultat is not None for d in collecte.decisions)
+    ecrire(dataclasses.replace(collecte, decisions=vierges), tmp_path, "essai")
+    racine = tmp_path / "memoire"
+    _, decisions = commandes._jeu_d_entrainement("essai", None, racine)
+    rattachees = [d for d in decisions if d.resultat is not None]
+    attendues = [d for d in collecte.decisions if d.resultat is not None]
+    assert len(rattachees) == len(attendues) > 0

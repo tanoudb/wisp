@@ -190,3 +190,17 @@ def test_decision_sous_5_ms(modele) -> None:
     p99 = durees[int(0.99 * len(durees))] * 1000
     print(f"décision : p99 = {p99:.3f} ms")
     assert p99 < 5.0
+
+
+def test_un_point_a_une_seule_action_apprise_ne_decide_pas() -> None:
+    """Un retrait appris seulement sur `retirer` (les `garder` réels sont censurés) répondrait toujours « retirer » :
+    sans toutes les actions apprises, le point rend None (règles fixes)."""
+    pytest.importorskip("numpy")
+    from wisp.ia.decision import ACTIONS_RETRAIT
+    from wisp.ia.jeux import EchantillonDecision
+
+    ctx = CTX.vectoriser(_contexte("aucun"))
+    retirer = [EchantillonDecision("retrait", "retirer", ctx, -1.0, "h", 0) for _ in range(60)]
+    m = BanditReference(CTX, graine=1)
+    m.entrainer(_jeu(300), retrait=retirer)
+    assert m.decider("retrait", _contexte("aucun"), ACTIONS_RETRAIT) is None

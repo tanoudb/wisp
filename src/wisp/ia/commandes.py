@@ -28,7 +28,7 @@ from .contexte import VERSION_CONTEXTE, ContexteV1
 from .criteres import juger_candidat
 from .evaluation import FrequenceGlobaleCran, FrequenceHoteEnLigne, comparer
 from .exploration import Exploration
-from .jeux import echantillons_cran, echantillons_decisions, jour_de
+from .jeux import completer_resultats, echantillons_cran, echantillons_decisions, jour_de
 
 NOM_HOTE_BANC = re.compile(r"hote-(\d{3})\.localhost")
 GRAINE_BOOTSTRAP = 20261203
@@ -48,7 +48,9 @@ def _charger_instantane(nom: str, racine_memoire: Path | None) -> tuple[list, li
         raise ModeleRefuse(str(erreur)) from None
     if any(e.mission.startswith("sensible") for e in episodes):
         raise ModeleRefuse(f"instantané « {nom} » : une mission sensible n'entre dans aucun jeu d'entraînement")
-    return episodes, decisions
+    # Les décisions réelles sont journalisées sans résultat : on le rattache depuis les épisodes qui suivent (les
+    # trajectoires trop courtes restent censurées, donc exclues de l'entraînement).
+    return episodes, completer_resultats(decisions, episodes)
 
 
 def _jeu_d_entrainement(instantane: str, jour_de_coupure: int | None, racine_memoire: Path | None) -> tuple[list, list]:
