@@ -471,3 +471,22 @@ construction ; Chrome sur 5 unités sans intervalle ; durées et mémoire de la 
 **Reste.** Les deux questions ouvertes (sites réels, Colab) ; une version 3 des objectifs avec la calibration des coûts mesurée
 sur Chrome (secondes réelles par cran, section Chrome du rapport) ; `ruff format --check` signale `README.md` (bloc de code
 déjà présent avant ce travail), non touché.
+
+## 2026-12-03 — Partie 2 : traitement de la revue de code indépendante (Claudette, branche `partie2`)
+
+**Fait.** Relecture « non fusionnable » (12 constats : 2 bloquants, 9 importants, 1 mineur) : les 12 sont justes et corrigés, test d'abord,
+un commit par groupe. Bloquants : C2 exigé par le juge d'activation ; verdict lié à la version active comparée (mesurée à neuf, mêmes
+conditions), refusé si elle a changé. Autres : propensions exactes quand un cran ne s'ouvre pas, fuite du futur entre passes concurrentes,
+`--sans-modele` / `--exploration` gardés, repris et transmis en récolte partagée, retrait appris branché entre deux visites (`ia/retrait.py`),
+contexte du rythme enrichi, résultats rattachés avant l'entraînement, blocs de bootstrap par hôte, repli du doublement robuste sans fuite,
+lignée des modèles (oubli → « à réentraîner »), intervalle de C4.
+
+**Mesure refaite sur un lot neuf** (hôtes 105-134, graines 201-205 ; Chrome hôtes 210-214, graines 6-10) : C1 à C9 tenus (C1 +36,2 %, C3 97,3 %,
+C4 écart au hasard +0,000059 IC95 [+0,000023 ; +0,000095] hors de 0, C7 p99 1,03 ms). Suite : 1876 tests verts. Rapport : sections `*_final2`, `chrome_apres`,
+`limites_apres`, `revue` (avant/après + annexe constat → décision → commit) de `docs/essais/decision-partie2-2026-12-03.md`.
+
+**Décisions.** Seuils inchangés ; lot « avant » conservé tel quel ; un point `rythme`/`retrait` dont une seule action est apprise rend la main aux règles.
+
+**Non vérifié / reste.** Le retrait appris n'est entraîné que par le simulateur (les `garder` réels restent censurés : la passe de l'identité n'est pas
+celle d'une visite) ; le branchement du retrait n'est testé que par faux crans ; Chrome sur 5 unités sans intervalle ; récolte partagée avec vrais navigateurs non rejouée ;
+aucun site réel.

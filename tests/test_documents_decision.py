@@ -27,7 +27,8 @@ def test_le_rapport_a_une_ligne_par_critere_c1_a_c9() -> None:
     texte = RAPPORT.read_text(encoding="utf-8")
     for code in (f"C{i}" for i in range(1, 10)):
         lignes = [x for x in texte.splitlines() if re.match(rf"\| {code} \| (tenu|non tenu) \|", x)]
-        assert len(lignes) == 1, f"{code} : {len(lignes)} ligne(s) dans le tableau de synthèse"
+        # un tableau de synthèse avant la revue de code, un après (lot neuf)
+        assert len(lignes) == 2, f"{code} : {len(lignes)} ligne(s) dans les tableaux de synthèse"
 
 
 def test_le_rapport_dit_en_clair_si_la_partie_est_terminee() -> None:
