@@ -155,5 +155,5 @@ def test_un_429_ramene_a_une_requete_a_la_fois(tmp_path):
     adresses_lues = [a for a, _ in moteur.appels]
     assert max(n for _, n in moteur.appels) >= 2  # le premier lot était bien parallèle
     reprise = max(i for i, a in enumerate(adresses_lues) if a == moteur.limite_sur)  # la relecture après le 429
-    apres = moteur.appels[reprise:]
+    apres = moteur.appels[reprise + 1 :]  # la relecture elle-même peut croiser les lectures du premier lot
     assert len(apres) >= 5 and all(n == 1 for _, n in apres)
