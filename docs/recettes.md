@@ -40,6 +40,7 @@ pages:
 | `variables` | Variables nommées, avec leur valeur par défaut, utilisables dans `garder_si` (voir plus bas). | aucune |
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
+| `flanerie` | `humaine` ou `reduite` : durée de lecture des pages (voir « Flânerie » plus bas). | `humaine` |
 | `robots` | `{agent: nom, cache_h: N, proxy: http://hote:port}` : `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
 | `bornes` | `{pages_max: N, par_type: {fiche: N}}` : plafonds de pages. | aucune |
@@ -347,6 +348,21 @@ rythme:
 
 `robots.txt` peut imposer son propre `Crawl-delay` ; le plus long des deux gagne. Quand le site répond 429 ou 503 avec
 `Retry-After`, Wisp obéit à la valeur (au plus 600 s) et reprend, deux fois au plus.
+
+### Flânerie (`flanerie`)
+
+Dans une récolte lancée par `wisp recolte`, chaque page est lue à la façon d'un visiteur : 1,5 à 30 s par page (médiane
+4,5 s, environ 7 s en moyenne avec les gestes), et des retours à la liste. C'est le réglage par défaut
+(`flanerie: humaine`) et il ne change pas si la recette n'en dit rien.
+
+Sur un site que `wisp profiler` montre sans protection, ce temps est inutile. `flanerie: reduite` le ramène à 0,5 à 3 s
+par page (médiane 1 s), toujours avec l'interaction légère ; les retours à la liste et le rythme (`rythme`, `robots.txt`,
+429/503) restent tels quels. Wisp ne la choisit jamais seul : c'est une ligne que la recette écrit, après lecture du
+profil.
+
+```yaml
+flanerie: reduite
+```
 
 ## Porte d'entrée
 

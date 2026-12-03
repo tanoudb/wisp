@@ -48,6 +48,11 @@ class LectureHumaine:
     p_revoir: float = 0.08  # après une fiche : une fiche déjà lue est revue
 
 
+# Choisie par le client avec `flanerie: reduite` dans la recette, quand le profil du site ne montre aucune protection :
+# pages de 0,5 à 3 s (médiane 1 s), toujours l'interaction légère. Jamais appliquée sans que la recette la demande.
+LECTURE_REDUITE = LectureHumaine(duree_s=(0.5, 1.0, 3.0), seuil_leger_s=math.inf)
+
+
 def duree_a_quantile(bornes: tuple[float, float, float], q: float) -> float:
     """Durée log-normale (minimum, médiane, maximum) au quantile `q` (0 < q < 1), bornée. Même loi que
     `rythme.tirer_lognormal` (sigma = ln(maximum / médiane) / 2), lue à un quantile choisi au lieu d'un tirage."""

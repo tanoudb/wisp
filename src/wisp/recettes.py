@@ -599,6 +599,9 @@ class Recette(_Modele):
     variables: dict[str, str] = {}
     parametres_ignores: list[str] = []
     rythme: str | dict[str, Any] | None = None  # `libre`, `prudent` ou le détail : lu par le parcours (étape 2)
+    # `humaine` (défaut) : pages lues à la façon d'un visiteur (`lecture.py`). `reduite` : durées de page courtes, à
+    # choisir quand le profil du site ne montre aucune protection ; jamais décidé par Wisp.
+    flanerie: Literal["humaine", "reduite"] = "humaine"
     robots: Robots = Robots()
     porte_entree: PorteEntree | None = None
     bornes: Bornes = Bornes()
