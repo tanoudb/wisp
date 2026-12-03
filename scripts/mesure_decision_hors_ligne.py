@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _sections_decision import ecrire_section  # noqa: E402
 from mesure_decision_rapport import construire  # noqa: E402
 
-from wisp.ia.ablations import VARIANTES, RegleFixe, entrainer_variante, fenetre_c3, rejouer  # noqa: E402
+from wisp.ia.ablations import VARIANTES, Compteur, RegleFixe, entrainer_variante, fenetre_c3, rejouer  # noqa: E402
 from wisp.ia.banc import generer_hotes  # noqa: E402
 from wisp.ia.bandit import BanditReference  # noqa: E402
 from wisp.ia.collecte import collecter  # noqa: E402
@@ -54,21 +54,6 @@ LOTS = {
 JOURS_ENTRAINEMENT, JOURS_EVALUATION = range(0, 3), range(3, 6)
 GRAINE_BOOTSTRAP = 20261203
 TIRAGES = 2000
-
-
-class Compteur:
-    """Enveloppe un décideur et compte les décisions rendues par point : c'est le total que le journal doit égaler."""
-
-    def __init__(self, decideur) -> None:
-        self._d = decideur
-        self.rendues: dict[str, int] = defaultdict(int)
-        self.nom, self.version = decideur.nom, decideur.version
-
-    def decider(self, point, contexte, possibles, faits=None, *, exploration_permise=False):
-        d = self._d.decider(point, contexte, possibles, faits, exploration_permise=exploration_permise)
-        if d is not None:
-            self.rendues[point] += 1
-        return d
 
 
 def _par_hote_requetes(resultat) -> dict[str, list[float]]:

@@ -37,6 +37,26 @@ VARIANTES = (
 FENETRE_C3 = (21, 60)  # décisions de rang 21 à 60 de l'hôte dans la période d'évaluation (fixé d'avance)
 
 
+class Compteur:
+    """Enveloppe un décideur et compte les décisions rendues par point : le total que le journal doit égaler (C6)."""
+
+    def __init__(self, decideur) -> None:
+        self._d = decideur
+        self.rendues: dict[str, int] = defaultdict(int)
+        self.nom, self.version = decideur.nom, decideur.version
+
+    def decider(self, point, contexte, possibles, faits=None, *, exploration_permise=False):
+        d = self._d.decider(point, contexte, possibles, faits, exploration_permise=exploration_permise)
+        if d is not None:
+            self.rendues[point] += 1
+        return d
+
+    def observer(self, hote: str, action: str, recompense: float) -> None:
+        observer = getattr(self._d, "observer", None)
+        if observer is not None:
+            observer(hote, action, recompense)
+
+
 class Hasard:
     """Uniforme sur les actions permises, propension 1/n : la borne basse de toute comparaison."""
 

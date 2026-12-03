@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from wisp import cli
+from wisp.ia import commandes
 from wisp.ia.banc import generer_hotes
 from wisp.ia.collecte import collecter
 
@@ -55,3 +56,19 @@ def test_entrainer_n_ouvre_aucune_connexion(instantane, monkeypatch) -> None:
 
     monkeypatch.setattr(socket.socket, "connect", interdit)
     assert cli.main(["modele", "entrainer", "--instantane", "essai"]) == 0
+
+
+def test_evaluer_et_activer_codes_de_sortie(instantane, capsys) -> None:
+    assert cli.main(["modele", "evaluer", "decision-bandit", "v-inconnue", "--instantane-eval", "essai"]) == 2
+    assert "jamais enregistré" in capsys.readouterr().err
+    assert cli.main(["modele", "activer", "decision-bandit", "v-inconnue"]) == 2
+    assert cli.main(["modele", "entrainer", "--instantane", "essai"]) == 0
+    (v,) = commandes.lister()
+    assert cli.main(["modele", "activer", "decision-bandit", v["version"]]) == 2  # pas de rapport
+    assert "aucun rapport" in capsys.readouterr().err
+    assert cli.main(["modele", "evaluer", "decision-bandit", v["version"], "--instantane-eval", "essai"]) == 2
+    assert "vus à l'entraînement" in capsys.readouterr().err  # le même instantané : refusé
+    assert (
+        cli.main(["modele", "evaluer", "decision-bandit", v["version"], "--instantane-eval", "essai", "--graines", "x"])
+        == 2
+    )
