@@ -508,3 +508,22 @@ consommerait une identité) ; limite écrite dans le rapport et le guide.
 
 **Non vérifié / reste.** Comportement des corrections en production (couvert par des tests, pas par le banc) ; le rythme réel n'est pas appris tant que le délai ajouté
 n'est pas journalisé ; retrait appris par le seul simulateur ; Chrome sur 5 unités sans intervalle ; aucun site réel.
+
+## 2026-12-03 — Partie 2 : troisième relecture du code (Claudette, branche `partie2`)
+
+**Fait.** Relecture de `720ac43` : 3 sujets ouverts, test d'abord. (1) `activer` recalcule le verdict avec les mesures de l'actif tirées de `comparaison_active`
+du rapport : un rapport sans comparaison, sans C2 ou avec un C2 moins bon que l'actif est refusé ; (3) l'action journalisée est « tenter tel cran » : un tirage dont le
+cran ne s'ouvre pas garde son action, sa propension, sa distribution et sa politique, la page est lue par le cran atteint (`observation_avant.cran`), les faits suivent le cran
+qui a lu ; (perte) le journal reçoit les possibilités effectives du tirage (avant : 3 pages, 3 épisodes perdus). Preuve d'absence de biais : IPW à valeur vraie connue,
+avec 0 %, 30 % et 100 % de pannes d'ouverture (échoue avec l'ancien comportement). La réfutation de la 2ᵉ relecture (« tirages à 0,9 corrects ») est retirée.
+Fichiers : `ia/commandes.py`, `escalade.py`, `memoire/producteur.py`, `memoire/faits.py`, `docs/decision.md`, `docs/memoire.md`, tests (`test_ia_criteres`, `test_decision_branchement`,
+`outils_memoire`, `test_documents_decision`), scripts de mesure (lot `final4`).
+
+**Mesure sur un lot neuf** (hôtes 165-194, graines 401-405 ; Chrome hôtes 230-234, graines 16-20) : C1 à C9 tenus (C1 +38,1 %, C3 97,0 %, C4 écart au hasard +0,000095
+IC95 [+0,000067 ; +0,000125] hors de 0, C7 p99 0,84 ms, Chrome 1,500 contre 2,333 requêtes par page). Suite : 1890 tests verts. Rapport : sections `hors_ligne_final4`, `chrome_apres3`,
+`limites_apres3` et « Troisième relecture » (avant/après + annexe constat → décision → commit).
+
+**Décisions.** Seuils inchangés. `Episode.action` = cran tenté (le cran qui lit est dans `observation_avant.cran`) ; la fabrique de tests `episode()` aligne les deux.
+
+**Non vérifié / reste.** Cran en panne d'ouverture : testé avec de faux crans seulement (aucune panne sur le banc Chrome) ; jugement d'activation par tests, pas par le banc ; rythme réel
+toujours non appris ; Chrome sur 5 unités sans intervalle ; aucun site réel. Données d'épisodes réels déjà écrites avant ce commit : aucune différence (action = cran lu hors repli).

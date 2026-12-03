@@ -25,10 +25,13 @@ def test_le_rapport_cite_commit_graine_et_empreinte() -> None:
 
 def test_le_rapport_a_une_ligne_par_critere_c1_a_c9() -> None:
     texte = RAPPORT.read_text(encoding="utf-8")
+    # une synthèse par lot (avant, puis après chaque revue) ; les tableaux avant/après des revues ne comptent pas ici
+    sections = [s for s in re.split(r"^## ", texte, flags=re.MULTILINE) if s.startswith("Synthèse : critères")]
+    assert len(sections) >= 2
     for code in (f"C{i}" for i in range(1, 10)):
-        lignes = [x for x in texte.splitlines() if re.match(rf"\| {code} \| (tenu|non tenu) \|", x)]
-        # un tableau de synthèse avant la revue de code, un après (lot neuf)
-        assert len(lignes) == 2, f"{code} : {len(lignes)} ligne(s) dans les tableaux de synthèse"
+        for s in sections:
+            lignes = [x for x in s.splitlines() if re.match(rf"\| {code} \| (tenu|non tenu) \|", x)]
+            assert len(lignes) == 1, f"{code} : {len(lignes)} ligne(s) dans une synthèse"
 
 
 def test_le_rapport_dit_en_clair_si_la_partie_est_terminee() -> None:

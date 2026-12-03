@@ -61,9 +61,13 @@ uv run wisp modele revenir                                          # reprend la
   modèle ne reprend jamais avec le modèle actif ; une exploration reprise reste limitée aux hôtes d'expérience) et la récolte
   partagée (`--identites`) transmet `--sans-modele` à chaque visite.
 - Un cran que la sonde dit fermé (navigateur absent) est **exclu avant le tirage** : la propension journalisée est celle de la
-  politique réellement appliquée. Une panne que seule l'ouverture révèle (identité refusée) ne refait pas le tirage : la page
-  revient aux règles fixes (propension 1) et le cran est exclu ensuite ; les tirages d'avant la première panne gardent leur
-  propension déclarée (ouvrir un cran pour le tester consommerait une identité).
+  politique réellement appliquée ; `actions_possibles` du journal est cette liste effective, pas la liste complète des crans.
+  **L'action journalisée est « tenter tel cran ».** Une panne que seule l'ouverture révèle (identité refusée) ne refait pas
+  le tirage et ne l'efface pas : la page est lue par le cran atteint, et l'épisode garde l'action tirée, sa propension, sa
+  distribution et sa politique (l'échec d'ouverture fait partie de l'issue de cette action) ; le cran qui a lu est dans
+  l'observation d'avant action (`cran`) et c'est lui que les faits retiennent. Le cran est exclu des tirages suivants. Les
+  estimateurs hors politique n'ont donc aucun cas particulier et restent sans biais (test à valeur vraie connue, avec et
+  sans pannes d'ouverture).
 - Le rythme **réel** n'est pas appris : son résultat reste censuré tant que le délai ajouté n'est pas journalisé (seul le
   simulateur, de délai fixé, le calcule). Le rattachement des résultats ne regarde que les épisodes d'avant la coupure.
 - Une identité sensible n'écrit rien dans la mémoire partagée ; l'identifiant de passe du retrait est opaque.

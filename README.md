@@ -270,6 +270,7 @@ Le **proxy d'une identité** se déclare dans son dossier, jamais en option de c
 
 ```python
 from wisp.identite import declarer_proxy
+
 declarer_proxy("ident-a", "http://proxy.exemple:3128", "utilisateur", "mot-de-passe")  # ou socks5://…
 ```
 

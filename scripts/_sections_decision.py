@@ -12,7 +12,8 @@ from pathlib import Path
 ORDRE = (
     "hors_ligne_validation", "hors_ligne_final", "chrome", "limites",  # avant la revue de code
     "hors_ligne_final2", "chrome_apres", "limites_apres",  # après la première revue de code (lot neuf)
-    "hors_ligne_final3", "chrome_apres2", "limites_apres2", "revue",  # après la seconde revue (lot neuf)
+    "hors_ligne_final3", "chrome_apres2", "limites_apres2",  # après la seconde revue (lot neuf)
+    "hors_ligne_final4", "chrome_apres3", "limites_apres3", "revue",  # après la troisième revue (lot neuf)
 )  # fmt: skip
 ENTETE = """# Essai de référence : décision apprise, partie 2 ({date})
 
