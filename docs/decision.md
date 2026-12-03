@@ -41,16 +41,30 @@ uv run wisp modele revenir                                          # reprend la
 - `entrainer` écrit un **candidat** (`outputs/modeles/modele/<nom>/<version>/`, dossier changé par `WISP_MODELES`) : poids en
   JSON (jamais de pickle), empreinte SHA-256 qui inclut la graine, manifeste avec l'empreinte de l'instantané. Même instantané et
   même graine donnent les mêmes poids (C9).
-- `evaluer` rejoue le candidat sur un instantané d'**autres hôtes** (refusé si un hôte a servi à l'entraînement), calcule C1, C3,
-  C4, C5, C6, C7 et C9, écrit `rapport.json` et affiche le verdict (`passe` ou `echoue`). Le C2 et le C8 se lisent dans les
-  mesures (`scripts/`) et la suite de tests.
-- `activer` **refuse** un candidat sans rapport `passe` pour les **mêmes poids**, avec une évaluation disjointe de l'entraînement,
-  ou moins bon que la version active (« égale ou bat »). `revenir` rétablit la version précédente ; une version retirée ne
-  sert plus.
+- `evaluer` rejoue le candidat sur un instantané d'**autres hôtes** (refusé si un hôte a servi à l'entraînement), calcule C1, C2,
+  C3, C4, C5, C6, C7 et C9, écrit `rapport.json` et affiche le verdict (`passe` ou `echoue`). C2 : taux de pages récoltées
+  au moins égal à celui des règles fixes **et** différence des médianes de requêtes par page dont l'IC95 (blocs = hôtes) est
+  entièrement négatif. Le C8 se lit dans la suite de tests. Si une version est déjà active, elle est **mesurée à neuf** dans
+  les mêmes conditions (mêmes hôtes, jours, graines) et le rapport garde laquelle (`comparee_a`).
+- `activer` **refuse** un candidat sans rapport `passe` pour les **mêmes poids**, avec une évaluation disjointe de
+  l'entraînement, moins bon que la version active (« égale ou bat » sur C1 et C3), dont le rapport a été fait **contre une
+  autre version active** que l'actuelle (verdict périmé : à réévaluer), ou **entraîné sur des données oubliées** depuis
+  (`memoire oublier` marque la lignée `a_reentrainer`; le chargeur écarte aussi un tel modèle). `revenir` rétablit la
+  version précédente ; une version retirée ne sert plus.
 - `lister` montre chaque version (actif, candidat, retiré) et son verdict. Codes de sortie : 0, ou 2 si l'action est refusée.
 - Au lancement (`recolte lancer`, `reprendre`), le moteur charge le modèle actif : `--sans-modele` force les règles fixes.
   Chaque décision du modèle écrit une ligne du journal (point, action, actions possibles, propension, distribution, version
   de la politique, identité, passe), jamais de contenu de page.
+- `--sans-modele` et `--exploration` sont **gardés dans l'état de la passe** : `reprendre` les rétablit (une passe lancée sans
+  modèle ne reprend jamais avec le modèle actif ; une exploration reprise reste limitée aux hôtes d'expérience) et la récolte
+  partagée (`--identites`) transmet `--sans-modele` à chaque visite.
+- Un cran qui ne s'ouvre pas (navigateur absent, identité refusée) est **exclu avant le tirage** : la propension journalisée
+  est celle de la politique réellement appliquée.
+- Le retrait appris s'applique **entre deux visites** d'une identité (récolte partagée) : contexte = pages lues de l'identité,
+  garde `retrait_final` (le modèle ne fait qu'avancer le retrait), décision journalisée ; jamais en mission sensible. À
+  l'entraînement, les résultats des décisions réelles se rattachent aux épisodes qui suivent ; les `garder` réels restent
+  censurés tant qu'aucune visite suivante n'est rattachée (un retrait appris sur la seule modalité `retirer` ne décide pas :
+  il rend la main aux règles).
 
 ## Les mesures et comment les rejouer
 
@@ -58,6 +72,7 @@ uv run wisp modele revenir                                          # reprend la
 |---|---|---|
 | Mesure hors ligne, lot de validation (réglages) | `uv run python scripts/mesure_decision_hors_ligne.py --lot validation` | environ 1 min |
 | Mesure hors ligne, lot final (**une seule lecture**) | `uv run python scripts/mesure_decision_hors_ligne.py --lot final` | environ 1 min |
+| Mesure hors ligne, lot final neuf après la revue de code (hôtes 105 à 134, graines 201 à 205, **une seule lecture**) | `uv run python scripts/mesure_decision_hors_ligne.py --lot final2` | quelques minutes |
 | Vrai moteur, vrai Chrome, faux site à hôtes simulés | `uv run python scripts/mesure_decision.py --repetitions 5 --graine 1 --par-lancement 3`, puis `--dossier <dossier affiché>` jusqu'à la fin | environ 10 min |
 | Synthèse (critères, estimateurs, couverture, limites) | `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json` | environ 1 min |
 
