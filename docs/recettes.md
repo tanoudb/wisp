@@ -381,8 +381,13 @@ Ce que la concurrence ne change pas :
 - le `rythme` fixe toujours le départ de chaque requête (délai, plafond par heure, `Crawl-delay`) : avec `prudent`, les
   requêtes partent à 3 à 30 s d'écart, la concurrence n'y gagne rien ; elle sert avec `libre` ou un délai court ;
 - `robots.txt`, le périmètre des hôtes et les redirections se contrôlent page par page, comme sans concurrence ;
-- un 429 ou un 503 ramène à une page à la fois pour le reste de la passe, et l'attente demandée par le site s'applique
-  avant la requête suivante ;
+- un 429 ou un 503 divise par deux le nombre de pages lues ensemble (8 devient 4) et l'attente demandée par le site
+  s'applique avant la requête suivante ; les refus d'une même rafale comptent pour un seul. Ce **plafond appris** est
+  ensuite **gelé** : Wisp ne le remonte jamais de lui-même (aucune sonde sans fin, chaque essai de dépassement coûterait
+  un refus et l'attente de l'hôte entier). La mémoire des sites le retient par hôte, recette et partition (réel ou
+  banc), 30 jours : la passe suivante part de ce niveau, sans un seul refus, et **jamais au-dessus du `N` de la
+  recette**. Une recette changée, une mémoire coupée (`--sans-memoire`) ou périmée : retour au `N`. Un refus qui n'est
+  pas une limite de débit (verdict `bloque`) ramène, lui, à une page à la fois ;
 - une limite de pages (`--pages-max`, `bornes.pages_max`) n'est jamais dépassée ; les pages prises en avance et non lues
   reviennent en file, la reprise les retrouve.
 
