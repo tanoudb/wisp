@@ -2058,8 +2058,11 @@ class Parcours:
         self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
         conditionnel, anciens = self._conditionnel_de(page, changement)
+        corps_post = self._corps_post_de(page.type)
+        if corps_post is not None:
+            conditionnel = anciens = None  # un POST n'est jamais conditionnel
         try:
-            reponse = self._lire(page.adresse, conditionnel=conditionnel)
+            reponse = self._lire(page.adresse, conditionnel=conditionnel, corps_post=corps_post)
         except DestinationRefusee as erreur:
             etat.rendre(page)
             return Alerte("hors_site", f"hors périmètre : {erreur}", page.adresse), 0
@@ -2666,13 +2669,31 @@ class Parcours:
         self._etat.noter_hors_site_hotes(self._passe, par_hote)
         return self._sentinelle.noter(page.type, "ok", page.adresse)
 
-    def _lire(self, adresse: str, borne: int | None = None, conditionnel: Mapping[str, str] | None = None) -> Reponse:
+    def _corps_post_de(self, type_page: str) -> Any | None:
+        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, ou None (lecture en GET, comme
+        toujours : jamais un POST deviné). Un moteur qui ne sait pas rappeler une API est refusé."""
+        post = self.recette.pages[type_page].post
+        if post is None:
+            return None
+        if not getattr(self.moteur, "accepte_post", False):
+            raise RefusParcours("post (API en POST JSON) demande le moteur http ou auto")
+        return post.corps
+
+    def _lire(
+        self,
+        adresse: str,
+        borne: int | None = None,
+        conditionnel: Mapping[str, str] | None = None,
+        corps_post: Any | None = None,
+    ) -> Reponse:
         """Lit une page. Les redirections sont suivies une à une, chacune contrôlée AVANT d'être demandée. `borne` :
         lire le corps en octets bruts, jamais au-delà (fichier de sitemap : `Moteur.lire_borne`). `conditionnel` : les
         en-têtes `If-None-Match` / `If-Modified-Since` (le serveur peut répondre 304)."""
         courante = adresse
         for saut in range(REDIRECTIONS_MAX + 1):
-            reponse = self._lire_une(courante, borne, conditionnel)
+            reponse = self._lire_une(courante, borne, conditionnel, corps_post)
+            if corps_post is not None and reponse.statut in REDIRECTIONS:
+                return reponse  # une redirection d'un POST n'est pas suivie : la page est notée telle qu'elle est
             if reponse.statut not in REDIRECTIONS or not reponse.location:
                 # Un navigateur suit lui-même les redirections : son adresse finale est la vraie. Si elle sort des hôtes
                 # de la recette, c'est une redirection vers un autre hôte, même avec un statut 200.
@@ -2723,7 +2744,11 @@ class Parcours:
         )
 
     def _lire_une(
-        self, adresse: str, borne: int | None = None, conditionnel: Mapping[str, str] | None = None
+        self,
+        adresse: str,
+        borne: int | None = None,
+        conditionnel: Mapping[str, str] | None = None,
+        corps_post: Any | None = None,
     ) -> Reponse:
         """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504, et 2 sur un 429
         ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
@@ -2736,7 +2761,9 @@ class Parcours:
         while True:
             avant = memoire.avant(adresse, self._cran_memoire) if memoire is not None else None
             try:
-                if borne is not None:
+                if corps_post is not None:
+                    reponse = self.moteur.lire(adresse, corps_post=corps_post)
+                elif borne is not None:
                     reponse = self.moteur.lire_borne(adresse, borne)
                 elif conditionnel:
                     reponse = self.moteur.lire(adresse, conditionnel)

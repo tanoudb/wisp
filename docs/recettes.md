@@ -224,6 +224,24 @@ pages:
   HTML. Une valeur absente, `null` ou vide est la fin de la liste ; une valeur qui n'est pas un texte donne une alerte.
   `garder_si` ne se combine pas avec `json`. Une règle `suivre` a `liens` (page HTML) **ou** `json`, jamais les deux.
 - Le moteur `http` suffit (les moteurs `navigateur` et `auto` ne conviennent qu'aux pages ; voir le README).
+- **API en POST JSON** : `post: {corps: {…}}` sur un type `reponse: json` envoie une requête POST avec `Content-Type:
+  application/json` et ce corps, **écrit dans la recette** (jamais deviné : sans `post`, la lecture reste un GET). Pour
+  une recherche GraphQL ou Elasticsearch :
+
+  ```yaml
+  pages:
+    recherche:
+      url: '^/api/recherche$'
+      reponse: json
+      post: {corps: {query: "appartement", taille: 50}}
+      enregistrements:
+        - {collection: annonces, cle: id, json: {bloc: reponse, elements: "hits[*]"}, champs: {id: {json: id}}}
+  ```
+
+  Limites : une requête par adresse de départ (la pagination par le corps se fait avec un type par page, ou une
+  recette par corps) ; moteur `http` ou `auto` (jamais `navigateur`, refusé à la lecture de la recette) ; avec `auto`,
+  le POST reste au cran HTTP et ne monte pas (un navigateur ne rejoue pas un POST) ; une redirection d'un POST n'est
+  pas suivie ; corps de 20 000 caractères au plus ; `robots.txt`, périmètre et rythme s'appliquent comme à toute page.
 
 Exemple réel : [`exemples/oscars-scrapethissite.yaml`](../exemples/oscars-scrapethissite.yaml) (six adresses de départ,
 une par année, pas de pagination).

@@ -137,6 +137,7 @@ class SiteFactice:
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
         self.requetes: list[str] = []
         self.entetes_vus: list[dict[str, str]] = []  # les en-têtes (noms en minuscules) de chaque page demandée
+        self.posts: list[tuple[str, bytes, str]] = []  # (chemin, corps, Content-Type) de chaque POST reçu
         self.api_externe: str | None = None  # l'adresse d'un autre hôte que `/spa/chargement` appelle aussi
         # Sitemaps (`/sm/…`) : la date de modification de chaque fiche (None : sans `lastmod`), qu'un test change entre
         # deux passes ; les chemins que `/robots.txt` annonce par des lignes `Sitemap:`.
@@ -797,6 +798,23 @@ pages:
                 return 304, "text/html; charset=utf-8", b"", validateurs
         return 200, "text/html; charset=utf-8", page, validateurs
 
+    def _repondre_post(self, chemin_complet: str, corps: bytes, entetes: Any) -> tuple[int, str, str]:
+        """`/api/recherche` : une recherche en POST JSON (le corps dit `query` et `taille`), comme une API de recherche
+        qui n'existe qu'en POST ; en GET (ou sans `query`), un refus. Chaque POST reçu est gardé dans `posts`."""
+        chemin = urlsplit(chemin_complet).path
+        with self._verrou:
+            self.requetes.append(chemin)
+            self.posts.append((chemin, corps, (entetes.get("Content-Type") or "") if entetes is not None else ""))
+        if chemin != "/api/recherche":
+            return 404, "application/json", "{}"
+        try:
+            demande = json.loads(corps)
+            requete = demande["query"]
+        except (ValueError, KeyError, TypeError):
+            return 400, "application/json", '{"erreur": "corps JSON avec query attendu"}'
+        trouves = [c for c in self.citations_api() if requete in c["texte"] or requete == "*"]
+        return 200, "application/json", json.dumps({"hits": trouves[: int(demande.get("taille", 10))]})
+
     def demarrer(self) -> SiteFactice:
         site = self
 
@@ -809,6 +827,17 @@ pages:
                     self.send_header(nom, valeur)
                 self.send_header("Content-Type", genre)
                 self.send_header("Access-Control-Allow-Origin", "*")  # un appel d'un autre hôte (`api_externe`)
+                self.send_header("Content-Length", str(len(donnees)))
+                self.end_headers()
+                self.wfile.write(donnees)
+
+            def do_POST(self) -> None:  # noqa: N802 — nom imposé par http.server
+                longueur = int(self.headers.get("Content-Length") or 0)
+                corps_recu = self.rfile.read(longueur)
+                statut, genre, corps = site._repondre_post(self.path, corps_recu, self.headers)
+                donnees = corps.encode("utf-8")
+                self.send_response(statut)
+                self.send_header("Content-Type", genre)
                 self.send_header("Content-Length", str(len(donnees)))
                 self.end_headers()
                 self.wfile.write(donnees)
