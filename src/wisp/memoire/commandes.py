@@ -10,12 +10,13 @@ Lecture : la mémoire partagée est ouverte en lecture seule (rien n'est créé 
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -25,13 +26,20 @@ from ..ia.juge import evaluer
 from ..ia.temoins import FrequenceGlobale, FrequenceHote
 from . import NOM_PARTAGEE, base, racine
 from .faits import faits
-from .instantanes import InstantaneRefuse, episode_en_dict, lire_episodes, lire_manifeste
+from .instantanes import (
+    InstantaneRefuse,
+    episode_de_dict,
+    episode_en_dict,
+    lire_decisions,
+    lire_episodes,
+    lire_manifeste,
+)
 from .instantanes import geler as geler_instantane
 from .instantanes import oublier as oublier_instantanes
 from .qualite import Filtres, _incompletes, _trajectoires, rapport
-from .schema import Episode
+from .schema import SOURCES, Episode, valider
 
-FORMATS = ("episodes", "sequences")
+FORMATS = ("episodes", "sequences", "decisions")
 IDENTIFIANT_SENSIBLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
@@ -214,12 +222,67 @@ def exporter(instantane: str | None = None, format: str = "episodes", sensible: 
         con = _lire()
         liste = _sans_passes_sensibles(con)
     try:
+        if format == "decisions":
+            if instantane is None:
+                raise MemoireRefusee("--format decisions : avec --instantane (les décisions sortent d'un instantané)")
+            return [asdict(d) for d in sorted(lire_decisions(instantane), key=lambda d: (d.horodatage, d.id))]
         if format == "episodes":
             return [episode_en_dict(e) for e in sorted(liste, key=lambda e: (e.horodatage, e.id))]
         return list(_sequences(con, liste))
     finally:
         if con is not None:
             con.close()
+
+
+# ── importer (l'interface du laboratoire : du JSON Lines, rien d'autre) ──────────────────────────────
+@dataclass
+class BilanImport:
+    lus: int = 0
+    ecrits: int = 0
+    doublons: int = 0
+    refuses: list[str] = field(default_factory=list)
+
+
+def importer(chemin: Path, *, source: str = "labo") -> BilanImport:
+    """Importe un fichier JSON Lines d'épisodes (même format que `wisp memoire exporter`) dans la partition `banc`.
+
+    Refuse la source `reel` (ligne ou option), tout épisode d'une mission sensible et tout épisode invalide ; ignore
+    les doublons. N'ouvre aucune connexion réseau : le laboratoire écrit un fichier, Wisp le lit."""
+    if source not in SOURCES or source == "reel":
+        raise MemoireRefusee("--source : labo, synthetique ou rejeu (jamais reel : le réel ne s'importe pas)")
+    if not Path(chemin).is_file():
+        raise MemoireRefusee(f"fichier introuvable : {chemin}")
+    bilan = BilanImport()
+    acceptes: list[Episode] = []
+    for numero, ligne in enumerate(Path(chemin).read_text(encoding="utf-8").splitlines(), start=1):
+        if not ligne.strip():
+            continue
+        bilan.lus += 1
+        try:
+            brut = json.loads(ligne)
+            if brut.get("source") == "reel":
+                bilan.refuses.append(f"ligne {numero} : épisode réel refusé")
+                continue
+            if str(brut.get("mission", "")).startswith("sensible"):
+                bilan.refuses.append(f"ligne {numero} : épisode d'une mission sensible refusé")
+                continue
+            episode = episode_de_dict({**brut, "source": source})
+        except (ValueError, KeyError, TypeError) as erreur:
+            bilan.refuses.append(f"ligne {numero} : illisible ({type(erreur).__name__})")
+            continue
+        defauts = valider(episode)
+        if defauts:
+            bilan.refuses.append(f"ligne {numero} : {defauts[0]}")
+            continue
+        acceptes.append(episode)
+    if acceptes:
+        con = base.ouvrir(_partagee())
+        try:
+            bilan.ecrits = base.inserer(con, acceptes)
+        finally:
+            con.close()
+    bilan.doublons = len(acceptes) - bilan.ecrits
+    return bilan
 
 
 # ── juger ────────────────────────────────────────────────────────────
@@ -269,6 +332,8 @@ def juger(entrainement: str, evaluation: str) -> dict[str, Any]:
 
 __all__ = [
     "FORMATS",
+    "BilanImport",
+    "importer",
     "InstantaneRefuse",
     "MemoireRefusee",
     "exporter",

@@ -1,5 +1,6 @@
 """La commande `wisp` : `wisp recolte lancer | reprendre | etat | essayer | noter`, `wisp profiler <url>`, et
-`wisp memoire voir | qualite | geler | oublier | exporter | juger` (la mémoire des sites, `memoire/commandes.py`).
+`wisp memoire voir | qualite | geler | oublier | exporter | importer | juger` (la mémoire des sites,
+`memoire/commandes.py`).
 
 Un branchement fin sur `parcours.py` (le travail) : lecture de la recette, choix du moteur, affichage, codes de sortie.
 
@@ -307,6 +308,7 @@ def _action_de_memoire(args: argparse.Namespace) -> int:
             "geler": _memoire_geler,
             "oublier": _memoire_oublier,
             "exporter": _memoire_exporter,
+            "importer": _memoire_importer,
             "juger": _memoire_juger,
         }[args.action](args)
     except (commandes_memoire.MemoireRefusee, commandes_memoire.InstantaneRefuse) as erreur:
@@ -390,6 +392,15 @@ def _memoire_exporter(args: argparse.Namespace) -> int:
     temporaire.write_text(texte, encoding="ascii")
     temporaire.replace(sortie)
     print(_lignes_nettoyees(f"{len(objets)} ligne(s) écrite(s) dans {sortie}"))
+    return OK
+
+
+def _memoire_importer(args: argparse.Namespace) -> int:
+    bilan = commandes_memoire.importer(Path(args.fichier), source=args.source)
+    print(_lignes_nettoyees(f"{bilan.lus} ligne(s) lue(s) : {bilan.ecrits} écrite(s), {bilan.doublons} doublon(s), "
+                            f"{len(bilan.refuses)} refusée(s)."))  # fmt: skip
+    for refus in bilan.refuses[:20]:
+        print(_lignes_nettoyees(f"  {refus}"))
     return OK
 
 
@@ -1807,6 +1818,15 @@ def _ajouter_groupe_memoire(groupes: Any) -> None:
     exporter.add_argument("--format", choices=commandes_memoire.FORMATS, default="episodes")
     exporter.add_argument("--sortie", metavar="FICHIER.jsonl", help="écrire dans ce fichier (défaut : la sortie)")
     exporter.add_argument("--sensible", metavar="IDENTIFIANT", help="la mémoire privée de cette mission sensible")
+    importer = actions.add_parser(
+        "importer",
+        formatter_class=_formatter,
+        help="importer des épisodes d'un laboratoire (JSON Lines) dans la partition banc",
+        description="Importe un fichier JSON Lines au format de `wisp memoire exporter`. Refuse le réel, les missions "
+        "sensibles et les épisodes invalides ; ignore les doublons ; n'ouvre aucune connexion.",
+    )
+    importer.add_argument("fichier", metavar="FICHIER.jsonl")
+    importer.add_argument("--source", choices=("labo", "synthetique", "rejeu"), default="labo")
     juger = actions.add_parser(
         "juger",
         formatter_class=_formatter,

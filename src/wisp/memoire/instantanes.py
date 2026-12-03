@@ -29,7 +29,7 @@ from ..hotes import normaliser
 from . import base
 from . import racine as racine_memoire
 from .qualite import Filtres, ids_incomplets, rapport
-from .schema import VERSION_SCHEMA, Episode, Observation
+from .schema import VERSION_SCHEMA, Episode, LigneDecision, Observation
 
 NOM_VALIDE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
 TYPES_COMPOSANT = ("encodeur", "modele")
@@ -51,6 +51,9 @@ class Manifeste:
     rapport_qualite: dict[str, Any]
     incompletes_exclues: int
     historique: list[dict[str, Any]] = field(default_factory=list)
+    # Partie 2 : les décisions journalisées (`decisions.jsonl`), avec leur empreinte propre (vide : aucune décision).
+    empreinte_decisions: str = ""
+    effectif_decisions: int = 0
 
     def en_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -97,6 +100,42 @@ def _ecrire(dossier: Path, episodes: list[Episode]) -> tuple[str, dict[str, Any]
     effectifs["par_source"] = dict(sorted(effectifs["par_source"].items()))
     effectifs["par_hote"] = dict(sorted(effectifs["par_hote"].items()))
     return "sha256:" + hashlib.sha256(texte).hexdigest(), effectifs
+
+
+def _ligne_decision(d: LigneDecision) -> str:
+    return json.dumps(asdict(d), sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+
+
+def _ecrire_decisions(dossier: Path, decisions: list[LigneDecision]) -> str:
+    """Écrit `decisions.jsonl` (trié par id) ; rend son empreinte (vide s'il n'y a aucune décision : pas de fichier)."""
+    fichier = dossier / "decisions.jsonl"
+    if not decisions:
+        if fichier.exists():
+            fichier.unlink()
+        return ""
+    texte = "".join(_ligne_decision(d) + "\n" for d in sorted(decisions, key=lambda d: d.id)).encode("ascii")
+    temporaire = dossier / "decisions.jsonl.tmp"
+    temporaire.write_bytes(texte)
+    temporaire.replace(fichier)
+    return "sha256:" + hashlib.sha256(texte).hexdigest()
+
+
+def lire_decisions(nom: str, racine: Path | None = None) -> list[LigneDecision]:
+    """Les décisions d'un instantané (empreinte commune contrôlée), ou une liste vide s'il n'y en a pas."""
+    dossier = _dossier(racine) / nom
+    manifeste = lire_manifeste(nom, racine)
+    fichier = dossier / "decisions.jsonl"
+    if not manifeste.empreinte_decisions:
+        return []
+    octets = fichier.read_bytes()
+    if "sha256:" + hashlib.sha256(octets).hexdigest() != manifeste.empreinte_decisions:
+        raise InstantaneRefuse(f"instantané « {nom} » : les décisions ne correspondent plus à leur empreinte")
+    lues = []
+    for ligne in octets.decode("ascii").splitlines():
+        if ligne.strip():
+            d = json.loads(ligne)
+            lues.append(LigneDecision(**{**d, "actions_possibles": tuple(d["actions_possibles"])}))
+    return lues
 
 
 def _ecrire_manifeste(dossier: Path, manifeste: Manifeste) -> None:
@@ -151,8 +190,10 @@ def geler(
         exclus = sum(1 for e in choisis if e.id in incomplets)
         choisis = [e for e in choisis if e.id not in incomplets]
     qualite = rapport(con, filtres)
+    decisions = [d for d in base.lire_decisions(con, clause, parametres) if d.passe not in sensibles]
     dossier.mkdir(parents=True)
     empreinte, effectifs = _ecrire(dossier, choisis)
+    empreinte_decisions = _ecrire_decisions(dossier, decisions)
     manifeste = Manifeste(
         nom=nom,
         version=1,
@@ -171,6 +212,8 @@ def geler(
             "derive_signalee": qualite.derive.get("signales", []),
         },
         incompletes_exclues=exclus,
+        empreinte_decisions=empreinte_decisions,
+        effectif_decisions=len(decisions),
     )
     _ecrire_manifeste(dossier, manifeste)
     with con:
@@ -207,6 +250,8 @@ def oublier(
         retires = 0
         for table in base.TABLES_EPISODES:
             retires += con.execute(f"DELETE FROM {table} WHERE {portee} = ?", (valeur,)).rowcount
+        for table in base.TABLES_DECISIONS:
+            con.execute(f"DELETE FROM {table} WHERE {portee} = ?", (valeur,))
         con.execute(
             "INSERT INTO suppressions (portee, valeur, date, nombre) VALUES (?, ?, ?, ?)",
             (portee, valeur, maintenant, retires),
@@ -221,15 +266,20 @@ def oublier(
         ancien = lire_manifeste(nom, racine)
         episodes = lire_episodes(nom, racine)
         gardes = [e for e in episodes if not vise(e)]
-        if len(gardes) == len(episodes):
+        decisions = lire_decisions(nom, racine)
+        decisions_gardees = [d for d in decisions if not vise(d)]
+        if len(gardes) == len(episodes) and len(decisions_gardees) == len(decisions):
             continue
         empreinte, effectifs = _ecrire(dossier, gardes)
+        empreinte_decisions = _ecrire_decisions(dossier, decisions_gardees)
         nouveau = Manifeste(
             **{
                 **ancien.en_dict(),
                 "version": ancien.version + 1,
                 "empreinte": empreinte,
                 "effectifs": effectifs,
+                "empreinte_decisions": empreinte_decisions,
+                "effectif_decisions": len(decisions_gardees),
                 "historique": [
                     *ancien.historique,
                     {
@@ -237,6 +287,7 @@ def oublier(
                         "portee": portee,
                         "valeur": valeur,
                         "retires": len(episodes) - len(gardes),
+                        "decisions_retirees": len(decisions) - len(decisions_gardees),
                         "ancienne_version": ancien.version,
                         "ancienne_empreinte": ancien.empreinte,
                     },
