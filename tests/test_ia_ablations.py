@@ -154,3 +154,36 @@ def test_le_lot_final_ne_se_lit_qu_une_fois(tmp_path, capsys) -> None:
     assert main(argv) == 0
     assert main(argv) == 2  # déjà lu
     assert "ne se lit qu'une fois" in capsys.readouterr().out
+
+
+def test_le_lot_final2_est_neuf_et_ne_se_lit_qu_une_fois(tmp_path, capsys) -> None:
+    import sys
+    from pathlib import Path
+
+    main = _main_du_script()
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from mesure_decision_hors_ligne import LOTS
+
+    deja_lus = [*range(60, 75), *range(75, 105)]
+    neuf = range(LOTS["final2"]["premier"], LOTS["final2"]["premier"] + LOTS["final2"]["nombre"])
+    assert not set(neuf) & set(deja_lus)
+    assert not set(LOTS["final2"]["graines"]) & {*range(1, 6), *range(101, 106)}
+    argv = ["--lot", "final2", "--graines", "201-201", "--hotes-evaluation", "4", "--sortie", str(tmp_path),
+            "--rapport", str(tmp_path / "rapport.md")]  # fmt: skip
+    assert main(argv) == 0
+    assert main(argv) == 2
+    assert "ne se lit qu'une fois" in capsys.readouterr().out
+
+
+def test_les_blocs_du_bootstrap_sont_des_hotes_pas_des_hote_graine() -> None:
+    """Constat 9 : 30 hôtes lus avec 5 graines font 30 blocs, pas 150 ; les valeurs d'un hôte sont réunies."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from mesure_decision_rapport import par_hote
+
+    blocs = {f"hote-{i:03d}.localhost@{g}": [float(i + g)] for i in range(30) for g in range(101, 106)}
+    regroupes = par_hote(blocs, lambda a, b: [*a, *b])
+    assert len(blocs) == 150 and len(regroupes) == 30
+    assert sorted(regroupes["hote-007.localhost"]) == [108.0, 109.0, 110.0, 111.0, 112.0]

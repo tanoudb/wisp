@@ -45,15 +45,32 @@ def _fusion(resultats: list[dict], cle: str) -> dict[str, Any]:
     return sortie
 
 
+def par_hote(blocs: Mapping[str, Any], additionner: Callable[[Any, Any], Any]) -> dict[str, Any]:
+    """Regroupe les blocs `hôte@graine` en **un bloc par hôte** (toutes ses graines). Les mêmes hôtes lus avec 5 graines
+    ne sont pas 5 fois plus d'hôtes : le bootstrap se fait sur les hôtes (constat de revue 9)."""
+    sortie: dict[str, Any] = {}
+    for cle, valeur in blocs.items():
+        hote = cle.rpartition("@")[0] or cle
+        sortie[hote] = valeur if hote not in sortie else additionner(sortie[hote], valeur)
+    return sortie
+
+
+def _concat(a: Sequence[Any], b: Sequence[Any]) -> list[Any]:
+    return [*a, *b]
+
+
 def _c1(resultats: list[dict]) -> tuple[dict, list[str]]:
-    blocs = {nom: _fusion([{"x": r["c1_blocs"][nom]} for r in resultats], "x") for nom in resultats[0]["c1_blocs"]}
+    blocs = {
+        nom: par_hote(_fusion([{"x": r["c1_blocs"][nom]} for r in resultats], "x"), _concat)
+        for nom in resultats[0]["c1_blocs"]
+    }
     lignes = ["| Témoin | Perte du témoin | Perte du bandit | Différence (témoin − bandit) | IC95 (blocs = hôtes) | Gain relatif |",
               "|---|---|---|---|---|---|"]  # fmt: skip
     mesures: dict[str, dict] = {}
     for temoin in ("frequence_hote_en_ligne", "frequence_hote_action", "globale"):
-        par_hote = {h: (blocs["bandit"][h], blocs[temoin][h]) for h in blocs["bandit"]}
+        blocs_t = {h: (blocs["bandit"][h], blocs[temoin][h]) for h in blocs["bandit"]}
 
-        def stat(tires, par_hote=par_hote):
+        def stat(tires):
             n = sum(len(b) for b, _ in tires)
             return sum(sum(t) - sum(b) for b, t in tires) / n if n else 0.0
 
@@ -61,9 +78,9 @@ def _c1(resultats: list[dict]) -> tuple[dict, list[str]]:
             n = sum(len(x[i]) for x in tires)
             return sum(sum(x[i]) for x in tires) / n
 
-        liste = list(par_hote.values())
+        liste = list(blocs_t.values())
         difference = stat(liste)
-        ic = bootstrap(par_hote, stat)
+        ic = bootstrap(blocs_t, stat)
         pb, pt = perte(liste, 0), perte(liste, 1)
         mesures[temoin] = {"difference": difference, "ic95": ic, "perte_bandit": pb, "perte_temoin": pt,
                            "gain_relatif": difference / pt}  # fmt: skip
@@ -112,14 +129,9 @@ def construire(resultats: list[dict], *, lot_nom: str, premier: int, nombre: int
     L += [f"**C1 : {'tenu' if c1['tenu'] else 'non tenu'}** : {c1['chiffre']}.", ""]
     # C2 (simulateur), C4
     agr = _agreger_rejeux(resultats)
-    par_hote = {
-        h: (resultats_h_b, resultats_h_r)
-        for r in resultats
-        for h, resultats_h_b, resultats_h_r in (
-            (h, r["requetes_par_hote"]["complet"][h], r["requetes_par_hote"]["regles_fixes"].get(h, []))
-            for h in r["requetes_par_hote"]["complet"]
-        )
-    }
+    requetes_b = par_hote(_fusion([{"x": r["requetes_par_hote"]["complet"]} for r in resultats], "x"), _concat)
+    requetes_r = par_hote(_fusion([{"x": r["requetes_par_hote"]["regles_fixes"]} for r in resultats], "x"), _concat)
+    blocs_c2 = {h: (v, requetes_r.get(h, [])) for h, v in requetes_b.items()}
 
     def diff_mediane(tires):
         b = [x for t in tires for x in t[0]]
@@ -131,9 +143,9 @@ def construire(resultats: list[dict], *, lot_nom: str, premier: int, nombre: int
         f = [x for t in tires for x in t[1]]
         return statistics.fmean(b) - statistics.fmean(f)
 
-    ic_med = bootstrap(par_hote, diff_mediane)
-    ic_moy = bootstrap(par_hote, diff_moyenne)
-    liste = list(par_hote.values())
+    ic_med = bootstrap(blocs_c2, diff_mediane)
+    ic_moy = bootstrap(blocs_c2, diff_moyenne)
+    liste = list(blocs_c2.values())
     d_med, d_moy = diff_mediane(liste), diff_moyenne(liste)
     taux_ok = agr["complet"]["taux"] >= agr["regles_fixes"]["taux"]
     tenu2 = taux_ok and ic_med[1] < 0
@@ -160,17 +172,47 @@ def construire(resultats: list[dict], *, lot_nom: str, premier: int, nombre: int
         "",
     ]
     tenu4 = agr["complet"]["j"] > agr["hasard"]["j"] and agr["complet"]["j"] > agr["regles_fixes"]["j"]
+    # L'écart de J au hasard et aux règles fixes, avec son intervalle (bootstrap, blocs = hôtes, toutes graines ensemble)
+    j_hote = {
+        nom: par_hote(
+            _fusion([{"x": r["j_par_hote"][nom]} for r in resultats], "x"), lambda a, b: [a[0] + b[0], a[1] + b[1]]
+        )
+        for nom in ("complet", "hasard", "regles_fixes")
+    }
+
+    def ecart_j(temoin: str):
+        blocs = {h: (j_hote["complet"][h], j_hote[temoin][h]) for h in j_hote["complet"]}
+
+        def stat(tires):
+            pages = sum(b[1] for b, _ in tires)
+            return (sum(b[0] - t[0] for b, t in tires) / pages) if pages else 0.0
+
+        return stat(list(blocs.values())), bootstrap(blocs, stat)
+
+    d_hasard, ic_hasard = ecart_j("hasard")
+    d_regles, ic_regles = ecart_j("regles_fixes")
+    etabli_hasard = ic_hasard[0] > 0
+    etabli_regles = ic_regles[0] > 0
+    conclusion = (
+        "supériorité sur le hasard établie (IC95 entièrement > 0)"
+        if etabli_hasard
+        else "pas de supériorité établie sur le hasard (l'IC95 de l'écart contient 0)"
+    )
     criteres["C4"] = {
         "tenu": tenu4,
+        "ecart_hasard": {"valeur": d_hasard, "ic95": ic_hasard, "etabli": etabli_hasard},
+        "ecart_regles_fixes": {"valeur": d_regles, "ic95": ic_regles, "etabli": etabli_regles},
         "chiffre": (
             f"J complet {agr['complet']['j']:.5f} ; hasard {agr['hasard']['j']:.5f} ; règles fixes "
-            f"{agr['regles_fixes']['j']:.5f} (strictement plus haut que les deux attendu) ; ablations et témoins publiés "
-            "dans le tableau ci-dessus, sans seuil"
+            f"{agr['regles_fixes']['j']:.5f} (strictement plus haut que les deux : l'inégalité arithmétique du seuil) ; "
+            f"écart au hasard {d_hasard:+.6f}, IC95 (blocs = hôtes) [{ic_hasard[0]:+.6f}, {ic_hasard[1]:+.6f}] : {conclusion} ; "
+            f"écart aux règles fixes {d_regles:+.6f}, IC95 [{ic_regles[0]:+.6f}, {ic_regles[1]:+.6f}] "
+            f"({'établi' if etabli_regles else 'non établi'}) ; ablations et témoins publiés dans le tableau ci-dessus, sans seuil"
         ),
     }
     L += [f"**C4 : {'tenu' if tenu4 else 'non tenu'}** : {criteres['C4']['chiffre']}.", ""]
     # C3
-    c3 = _fusion(resultats, "c3")
+    c3 = par_hote(_fusion(resultats, "c3"), lambda a, b: (a[0] + b[0], a[1] + b[1]))
     k, n = sum(v[0] for v in c3.values()), sum(v[1] for v in c3.values())
     w = wilson(k, n)
     ic3 = bootstrap(c3, lambda tires: sum(t[0] for t in tires) / max(1, sum(t[1] for t in tires)))
