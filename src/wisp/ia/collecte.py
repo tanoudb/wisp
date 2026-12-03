@@ -25,7 +25,7 @@ from ..gardes import cran_permis, multiplicateur_permis
 from ..memoire.faits import EXPIRATION_J, Faits, _deduire
 from ..memoire.producteur import commit_de_wisp
 from ..memoire.schema import CRANS, VERSION_OBSERVATION, VERSION_SCHEMA, Episode, LigneDecision, Observation
-from .banc import DELAI_DE_BASE_S, TYPES_PAGE, HoteSimule, Simulateur
+from .banc import DELAI_DE_BASE_S, TYPES_PAGE, HoteSimule, Simulateur, recompense_cran
 from .contexte import champs_faits
 from .decision import ACTIONS_RETRAIT, ACTIONS_RYTHME, Decision, decision_deterministe
 from .exploration import Exploration
@@ -114,6 +114,7 @@ def jouer_passe(
     mult = 1.0
     sequences: dict[str, int] = {}
     fournisseur_vu = "aucun"
+    observer = getattr(decideur, "observer", None)
 
     def uid() -> str:
         return str(uuid.UUID(int=rng.getrandbits(128), version=4))
@@ -134,9 +135,11 @@ def jouer_passe(
             "api_vue": 0,
         }
 
-    def contexte_de(type_page: str) -> dict[str, float | str]:
+    def contexte_de(type_page: str, faits_type: Faits | None) -> dict[str, float | str]:
+        """Le contexte d'une décision : l'état de l'hôte **et les faits** (le même vocabulaire à l'entraînement et à la
+        décision : `ia.contexte`)."""
         bloc = explicite("rapide", type_page, 1)
-        return {k: v for k, v in bloc.items() if k not in ("cran", "type_page")}
+        return {**{k: v for k, v in bloc.items() if k not in ("cran", "type_page")}, **champs_faits(faits_type)}
 
     def ligne(d: Decision, id_episode: str = "") -> LigneDecision:
         return LigneDecision(
@@ -155,7 +158,7 @@ def jouer_passe(
         permise_base = exploration is not None and exploration.permise(hote.nom)
         # ── le point `retrait`, entre deux visites ───────────────────────────────────────────────
         if rang > 1 and (rang - 1) % PAGES_PAR_VISITE == 0:
-            ctx = {**contexte_de(type_page), "pages_identite": pages_identite}
+            ctx = {**contexte_de(type_page, faits_type), "pages_identite": pages_identite}
             possibles_r = ACTIONS_RETRAIT
             regle = "retirer" if pages_identite >= USURE_PAGES else "garder"
             d = _proposer(decideur, "retrait", ctx, possibles_r, faits_type, permise_base)
@@ -179,8 +182,8 @@ def jouer_passe(
         # ── le cran de départ ────────────────────────────────────────────────────────────────────
         possibles = tuple(CRANS[niveau:])
         permise = exploration is not None and exploration.permise(hote.nom)
-        ctx = contexte_de(type_page)
-        d = _proposer(decideur, "cran", {**ctx, **champs_faits(faits_type)}, possibles, faits_type, permise)
+        ctx = contexte_de(type_page, faits_type)
+        d = _proposer(decideur, "cran", ctx, possibles, faits_type, permise)
         if permise:
             if d is None:
                 d = decision_deterministe(
@@ -206,6 +209,8 @@ def jouer_passe(
             cran = CRANS[niveau]
             obs_avant = Observation(VERSION_OBSERVATION, explicite(cran, type_page, tentative), None)
             resultat = sim.tenter(hote.nom, type_page, cran, jour, identite, t)
+            if observer is not None:  # un témoin qui apprend l'hôte en ligne (`ablations`)
+                observer(hote.nom, cran, recompense_cran(resultat.issue, resultat.cout_requetes, resultat.cout_ms))
             if sortie.arret is not None:
                 sortie.requetes_apres_refus += 1
             fournisseur_vu = sim.fournisseur_observe(hote.nom)
@@ -284,9 +289,9 @@ def jouer_passe(
         sortie.recoltees += int(recoltee)
         # ── le point `rythme`, avant la page suivante ───────────────────────────────────────────
         if sortie.arret is None:
-            ctx = contexte_de(type_page)
+            ctx = contexte_de(type_page, faits_type)
             permise = exploration is not None and exploration.permise(hote.nom)
-            d = _proposer(decideur, "rythme", {**ctx, **champs_faits(faits_type)}, ACTIONS_RYTHME, faits_type, permise)
+            d = _proposer(decideur, "rythme", ctx, ACTIONS_RYTHME, faits_type, permise)
             if permise:
                 if d is None:
                     d = decision_deterministe(
