@@ -154,6 +154,8 @@ class SiteFactice:
         self.conditionnelles: list[str] = []  # chemins demandés avec un en-tête conditionnel
         self.reponses_304: list[str] = []
         self._fiches = 0
+        self._en_vol = 0  # fiches en cours de service en ce moment
+        self.max_simultanees = 0  # le plus de fiches servies en même temps (la concurrence que le site a vue)
         self._verrou = threading.Lock()
         self._serveur: ThreadingHTTPServer | None = None
         self.port = 0
@@ -777,8 +779,14 @@ pages:
             with self._verrou:
                 self._fiches += 1
                 rang_demande = self._fiches
-            if self.delai_fiche:
-                time.sleep(self.delai_fiche)
+                self._en_vol += 1
+                self.max_simultanees = max(self.max_simultanees, self._en_vol)
+            try:
+                if self.delai_fiche:
+                    time.sleep(self.delai_fiche)
+            finally:
+                with self._verrou:
+                    self._en_vol -= 1
             if self.defi_apres is not None and rang_demande >= self.defi_apres:
                 return 200, "text/html; charset=utf-8", DEFI
             page = self.page_fiche(int(trouve.group(1)))

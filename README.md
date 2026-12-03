@@ -11,6 +11,7 @@ Ce que Wisp fait aujourd'hui :
 - une commande, `wisp`, pour lancer, reprendre, décrire, essayer et noter une récolte ;
 - un détecteur de blocage (refus, défi, page vide) qui alimente le moteur `auto` ;
 - un rythme réglable par recette, et un débit qui ralentit quand le site répond 429 ou 503 ;
+- une lecture en parallèle sur demande (`concurrence: N`, moteur `http`), bornée par le rythme et ramenée à une page à la fois au premier 429 ou 503 ;
 - une lecture humaine des pages par défaut, que la recette peut réduire (`flanerie: reduite`) sur un site sans protection ;
 - des identités persistantes (un profil Chrome par visiteur, avec son proxy) qui peuvent se partager une récolte ;
 - des garde-fous : `robots.txt` respecté, aucune redirection suivie vers un autre hôte, arrêt au premier signe d'alerte,

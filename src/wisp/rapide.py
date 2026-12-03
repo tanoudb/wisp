@@ -96,6 +96,7 @@ class MoteurRapide:
     reessaie_les_limites = False
     accepte_conditionnel = True  # `lire(adresse, conditionnel)` : le parcours peut demander « inchangée ? » (304)
     accepte_post = True  # `lire(adresse, corps_post=…)` : une API en POST JSON déclarée par la recette
+    lecture_parallele = True  # `lire` peut être appelé par plusieurs fils à la fois (`concurrence` de la recette)
 
     def __init__(
         self,

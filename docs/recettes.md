@@ -40,6 +40,7 @@ pages:
 | `variables` | Variables nommées, avec leur valeur par défaut, utilisables dans `garder_si` (voir plus bas). | aucune |
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
+| `concurrence` | De 1 à 8 : pages lues en parallèle (moteur `http` seulement ; voir « Pages lues en parallèle » plus bas). | `1` |
 | `flanerie` | `humaine` ou `reduite` : durée de lecture des pages (voir « Flânerie » plus bas). | `humaine` |
 | `robots` | `{agent: nom, cache_h: N, proxy: http://hote:port}` : `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
@@ -348,6 +349,31 @@ rythme:
 
 `robots.txt` peut imposer son propre `Crawl-delay` ; le plus long des deux gagne. Quand le site répond 429 ou 503 avec
 `Retry-After`, Wisp obéit à la valeur (au plus 600 s) et reprend, deux fois au plus.
+
+### Pages lues en parallèle (`concurrence`)
+
+Par défaut, une page à la fois (`concurrence: 1`) : rien ne change si la recette n'en dit rien. `concurrence: N` (de 1 à
+8) lit jusqu'à N pages en même temps, ce qui recouvre le temps de réponse du site. Réservé au moteur `http` (un navigateur
+ou l'escalade `auto` garde un état d'une page à l'autre : refus avec un message clair).
+
+Ce que la concurrence ne change pas :
+
+- le `rythme` fixe toujours le départ de chaque requête (délai, plafond par heure, `Crawl-delay`) : avec `prudent`, les
+  requêtes partent à 3 à 30 s d'écart, la concurrence n'y gagne rien ; elle sert avec `libre` ou un délai court ;
+- `robots.txt`, le périmètre des hôtes et les redirections se contrôlent page par page, comme sans concurrence ;
+- un 429 ou un 503 ramène à une page à la fois pour le reste de la passe, et l'attente demandée par le site s'applique
+  avant la requête suivante ;
+- une limite de pages (`--pages-max`, `bornes.pages_max`) n'est jamais dépassée ; les pages prises en avance et non lues
+  reviennent en file, la reprise les retrouve.
+
+Les pages de départ, les liens suivis et les enregistrements sont les mêmes qu'en séquence ; seul l'ordre d'écriture
+dans les fichiers de sortie peut différer. Le site voit N connexions à la fois : à choisir selon ce que l'autorisation
+du client permet.
+
+```yaml
+rythme: libre
+concurrence: 4
+```
 
 ### Flânerie (`flanerie`)
 
