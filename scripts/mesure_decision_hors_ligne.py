@@ -2,6 +2,8 @@
 
     uv run python scripts/mesure_decision_hors_ligne.py --lot validation     # hôtes 60-74, graines 1-5 (réglages)
     uv run python scripts/mesure_decision_hors_ligne.py --lot final          # hôtes 75-104, graines 101-105 (UNE fois)
+    uv run python scripts/mesure_decision_hors_ligne.py --lot final2         # hôtes 105-134, graines 201-205 (UNE fois,
+                                                                             # après la revue de code)
 
 Protocole (fixé d'avance) : entraînement sur les hôtes 0-59, jours 0-2 ; évaluation sur d'autres hôtes, jours 3-5 ;
 mémoire initiale d'un hôte d'évaluation vide ; chaque graine refait collecte, entraînement et rejeu. Le lot `final` ne
@@ -50,6 +52,8 @@ MONDE = 1  # la graine du monde : les hôtes 0..104 sont les mêmes pour tous le
 LOTS = {
     "validation": {"premier": 60, "nombre": 15, "graines": range(1, 6)},
     "final": {"premier": 75, "nombre": 30, "graines": range(101, 106)},
+    # Lot de test neuf, après la revue de code : hôtes et graines jamais lus (ni 60-74/1-5, ni 75-104/101-105).
+    "final2": {"premier": 105, "nombre": 30, "graines": range(201, 206)},
 }
 JOURS_ENTRAINEMENT, JOURS_EVALUATION = range(0, 3), range(3, 6)
 GRAINE_BOOTSTRAP = 20261203
@@ -143,6 +147,11 @@ def mesurer_graine(g: int, lot: dict, epsilon: float, pages: int) -> dict:
         "requetes_par_hote": {
             nom: {f"{h}@{g}": v for h, v in _par_hote_requetes(rejeux[nom]).items()} for nom in ("complet", "regles_fixes")
         },
+        # J par hôte (somme des récompenses, pages) : le rapport regroupe toutes les graines d'un hôte dans un bloc
+        "j_par_hote": {
+            nom: {f"{h}@{g}": list(v) for h, v in rejeux[nom].recompense_par_hote().items()}
+            for nom in ("complet", "hasard", "regles_fixes")
+        },
         "c3": {f"{h}@{g}": v for h, v in fenetre_c3(complet.passes).items()},
         "c5": {
             "gardes_franchies": sum(r.gardes_franchies for r in rejeux.values()),
@@ -185,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     aujourdhui = date.today().isoformat()
     dossier = Path(args.sortie) if args.sortie else RACINE / "outputs" / "essais"
     brut = dossier / f"decision-hors-ligne-{args.lot}-{aujourdhui}.json"
-    if args.lot == "final" and brut.exists() and not args.refaire:
+    if args.lot.startswith("final") and brut.exists() and not args.refaire:
         print(
             f"Le lot final a déjà été lu ({brut}) : il ne se lit qu'une fois. `--refaire` pour le dire explicitement."
         )
