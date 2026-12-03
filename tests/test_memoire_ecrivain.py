@@ -94,7 +94,11 @@ def test_verrou_tenu_par_un_autre_processus_aucun_blocage(tmp_path):
             fin = time.perf_counter()
             durees_noter.append(fin - debut_noter)
             durees_page.append(fin - debut)
-        assert max(durees_noter) < 0.001
+        # Un appel qui attendrait le verrou durerait des secondes (il est tenu 2 s) : le plus long sous 100 ms prouve
+        # qu'aucun n'a attendu, sans qu'un à-coup d'ordonnancement sous charge (quelques ms) fasse échouer le test.
+        # Le temps habituel (médiane) reste sous 1 ms : la tentative n'écrit pas, elle se met en file.
+        assert max(durees_noter) < 0.1
+        assert statistics.median(durees_noter) < 0.001
         temoin = []
         for _ in range(100):
             debut = time.perf_counter()
