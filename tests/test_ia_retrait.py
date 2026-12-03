@@ -75,6 +75,55 @@ def test_le_retrait_appris_est_branche_et_journalise(tmp_path, monkeypatch) -> N
     assert ligne.identite and ligne.identite != "ident-a"  # l'identité est hachée
 
 
+def _tout_le_contenu(chemin) -> str:
+    """Tout ce que contient la base de la mémoire partagée, en texte (tables, colonnes, valeurs)."""
+    import sqlite3
+
+    con = sqlite3.connect(chemin)
+    try:
+        return "\n".join(
+            repr(ligne) for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            for ligne in con.execute(f'SELECT * FROM "{t}"')
+        )  # fmt: skip
+    finally:
+        con.close()
+
+
+def test_le_nom_de_l_identite_n_entre_jamais_en_clair_dans_la_memoire_partagee(tmp_path, monkeypatch) -> None:
+    """Revue 2 : l'identifiant de passe est opaque (pas `retrait-<nom>-…`), le champ d'identité est haché."""
+    from wisp import cli
+    from wisp.parcours import Options
+
+    monkeypatch.setenv("WISP_MEMOIRE", str(tmp_path / "memoire"))
+    monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
+    monkeypatch.setattr("wisp.ia.chargeur.charger_decideur", lambda alerte=None: Faux("retirer"))
+    decideur, fermer = cli._retrait_appris(Options(source="synthetique"), _recette(), "texte", "ident-secrete", print)
+    assert decideur({"usure": {"pages": 9}}) is True
+    fermer()
+    assert "ident-secrete" not in _tout_le_contenu(tmp_path / "memoire" / "sites.sqlite3")
+
+
+def test_une_identite_sensible_n_ecrit_rien_dans_la_memoire_partagee(tmp_path, monkeypatch) -> None:
+    """Revue 2 : le caractère sensible est contrôlé AVANT toute écriture (ni passe, ni décision)."""
+    import json
+
+    from wisp import cli
+    from wisp.parcours import Options
+
+    monkeypatch.setenv("WISP_MEMOIRE", str(tmp_path / "memoire"))
+    monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
+    dossier = tmp_path / "identites" / "ident-secrete"
+    dossier.mkdir(parents=True)
+    (dossier / "identite.json").write_text(json.dumps({"sensible": True}), encoding="utf-8")
+    monkeypatch.setattr("wisp.ia.chargeur.charger_decideur", lambda alerte=None: Faux("retirer"))
+    decideur, fermer = cli._retrait_appris(Options(source="synthetique"), _recette(), "texte", "ident-secrete", print)
+    assert decideur({"usure": {"pages": 9}}) is True  # la décision elle-même reste prise
+    fermer()
+    base_sqlite = tmp_path / "memoire" / "sites.sqlite3"
+    contenu = _tout_le_contenu(base_sqlite) if base_sqlite.exists() else ""
+    assert "ident-secrete" not in contenu and "retrait" not in contenu
+
+
 def test_le_retrait_appris_est_absent_sans_modele_en_sensible_ou_sans_version_active(tmp_path, monkeypatch) -> None:
     from wisp import cli
     from wisp.parcours import Options
