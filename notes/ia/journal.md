@@ -430,3 +430,11 @@ type: note
 **Vérifié.** `uv run pytest -q` : 1661 passés ; ruff propre.
 
 **Non vérifié.** Le banc devant la vraie protection (06scorr) : on ignore si le labo attribue au passage un Chrome qui arrive sans `?sl=` (nouvelle session) ; la corrélation d'empreinte du niveau 05 n'est pas corrigeable côté Wisp.
+
+## 2026-12-03 — Plan de la partie 2 de l'IA (modèle de décision), sans code (Claudette, branche `partie2`)
+
+**Fait.** `docs/superpowers/plans/2026-12-03-decision-partie-2.md` : 15 tâches (objectifs v2 écrits avant mesure, règles cachées et simulateur, journal de décision et interface `Decideur`, exploration bornée, branchement des trois points derrière les gardes, faux site à hôtes simulés, collecte, jeux séparés par hôte et période, bandit, registre des candidats, évaluation hors politique, ablations, juge et activation, mesure réelle, rapport).
+
+**Choix.** Bandit à tête multinomiale sur les issues par cran ; exploration ε à propension exacte ; NumPy seulement à l'entraînement (extra `ia`), décision en Python pur ; points `rythme` et `retrait` journalisés dans une table `decisions` (les épisodes ne changent pas, `VERSION_SCHEMA` reste 1) ; le simulateur sans réseau fournit le volume, le faux site et Chrome la preuve ; Colab inutile pour le bandit.
+
+**Reste.** Toute l'exécution. Risque à lever en premier (tâche 6) : résolution de `*.localhost` par le client HTTP, repli écrit. Aucun test lancé (consigne de la mission).
