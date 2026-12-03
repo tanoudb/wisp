@@ -28,6 +28,7 @@ import random
 import re
 import shlex
 import sys
+import uuid
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -893,9 +894,62 @@ def _travailleur_identite(
         )
         return parcours.visiter_partage(nom, pages)
 
-    return gestionnaire.vie_d_une_identite(
-        nom, graine, visiter, rythme, attente_file_s=attente_file_s, ecran=ecran, seuil_usure=seuil_usure
-    )
+    retrait, fermer_journal = _retrait_appris(options, recette, texte, nom, ecran)
+    try:
+        return gestionnaire.vie_d_une_identite(
+            nom, graine, visiter, rythme, attente_file_s=attente_file_s, ecran=ecran, seuil_usure=seuil_usure,
+            decideur_retrait=retrait,
+        )  # fmt: skip
+    finally:
+        fermer_journal()
+
+
+def _retrait_appris(
+    options: Options, recette: Recette, texte: str, nom: str, ecran: Callable[[str], None]
+) -> tuple[Callable[[dict[str, Any]], bool | None] | None, Callable[[], None]]:
+    """Le point `retrait` appris, entre deux visites d'une identité : `(décideur, fermer le journal)`, ou
+    `(None, rien)` : `--sans-modele`, mission sensible (rien n'y entre dans un jeu d'entraînement), aucun modèle actif ou
+    illisible. La décision est journalisée dans la mémoire (hôte : le premier de la recette ; identité hachée), sauf
+    pour une identité marquée sensible ; les résultats se rattachent à l'entraînement. La garde est `retrait_final`."""
+    rien: tuple[None, Callable[[], None]] = (None, lambda: None)
+    if options.sans_modele or options.sensible is not None:
+        return rien
+    try:
+        from .ia.chargeur import charger_decideur
+        from .ia.retrait import decideur_de_retrait
+
+        modele = charger_decideur(alerte=ecran)
+        if modele is None:
+            return rien
+        journal: dict[str, Any] = {}
+
+        def noter(d: Any) -> None:
+            if not options.memoire:
+                return
+            if "producteur" not in journal:
+                from .memoire.ecrivain import Ecrivain
+                from .memoire.producteur import Producteur, commit_de_wisp
+                from .parcours import _empreinte
+
+                passe = f"retrait-{nom}-{uuid.uuid4()}"
+                ecrivain = Ecrivain(memoire_des_sites.chemins(None).partagee)
+                ecrivain.debut_passe(passe, recette.nom, sensible=False)
+                taire = bool((lire_etat(nom) or {}).get("sensible"))
+                journal["producteur"] = Producteur(
+                    ecrivain, recette.nom, passe, options.source, commit_de_wisp(), _empreinte(texte),
+                    identite=nom, taire_identite=taire,
+                )  # fmt: skip
+            journal["producteur"].decision(d, sorted(recette.hotes)[0], identite=nom)
+
+        def fermer() -> None:
+            producteur = journal.pop("producteur", None)
+            if producteur is not None and producteur.ecrivain is not None:
+                producteur.ecrivain.fin_passe(producteur.passe)
+                producteur.ecrivain.fermer()
+
+        return decideur_de_retrait(modele, noter), fermer
+    except Exception:  # noqa: BLE001 — un modèle ou un journal qui plante : la règle d'usure seule
+        return rien
 
 
 def _passe_de(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
