@@ -278,6 +278,8 @@ def ecrire_document(table: dict, controle: dict, chemin: Path, aujourdhui: str) 
         "toujours bien en dessous de la valeur d'une page récoltée (1,0). Les processeur et mémoire ne sont pas dans la récompense : publiés pour la suite.", "",
         "Limites : (1) le banc est local, le cran navigateur n'a donc **aucune mesure réelle** (l'essai réel ne contient que des lectures rapides) ; les secondes du navigateur ne contiennent pas de latence réseau. "
         "(2) La durée d'un passage du banc va du lancement à la fin (démarrage du navigateur compris, environ 10 s sur 165 s selon le rapport du lancement 45). "
+        "(2 bis) Le coût d'une tentative du navigateur comprend le geste humain après la page (`interaction_post_page`, 2,8 à 7,2 s selon `moteur.py`), actif par défaut et dans le banc ; "
+        "la mesure Chrome du faux site le désactive (rapport `decision-partie2-calibre-chrome-*.md` : 0,026 s par tentative) : ces deux chiffres ne se contredisent pas, ils ne mesurent pas la même chose. "
         "(3) `navigateur-identite` n'est pas séparé du navigateur dans le banc : sa valeur est extrapolée et le dit. "
         "(4) Les rythmes, limites de débit et bannissements du simulateur ne sont pas calibrés : aucun blocage dans l'essai réel "
         f"({reel['limites_ou_refus']} sur {reel['episodes']} épisodes ; Wilson 95 % [{_fmt(100 * reel['wilson_limites_ou_refus'][0], 1)} % ; {_fmt(100 * reel['wilson_limites_ou_refus'][1], 1)} %]) "
