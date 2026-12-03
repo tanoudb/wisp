@@ -58,7 +58,7 @@ type: note
 - La valeur de recette `navigateur` garde `resoudre_defis: True` (elle clique la case Turnstile sur un site tiers) ; seul `auto` ne clique jamais. Écart avec la règle « Wisp ne clique jamais » : à trancher.
 - Sentinelle : `[^>]*` des motifs de défi bornés à 1 000 caractères (même défaut de temps quadratique en production) ; les `[^"']*` après `src=` n'y sont pas bornés (non traité).
 
-**Reste / non vérifié.** Aucune mesure contre l'Arena ni contre un vrai site : le corpus est écrit à la main d'après les signatures documentées. Aucune CLI n'existe dans ce dépôt pour choisir `auto` : `moteur_auto_de(recette, reglages, identite)` est à brancher. Le cran atteint n'est pas rejoué à la reprise d'une passe (la reprise repart de `rapide`). Les crans navigateur et identité n'ont jamais été lancés avec ce code (faux moteurs seulement). Concurrence adaptative (Crawlee) non traitée.
+**Reste / non vérifié.** Aucune mesure contre l'Arena ni contre un vrai site : le corpus est écrit à la main d'après les signatures documentées. Aucune CLI n'existe dans ce dépôt pour choisir `auto` : `moteur_auto_de(recette, reglages, identite)` est à brancher. Le cran atteint n'est pas rejoué à la reprise d'une passe (la reprise repart de `rapide`). Les crans navigateur et identité n'ont jamais été lancés avec ce code (faux moteurs seulement). Concurrence adaptative non traitée.
 
 ## 2026-12-01 — Commande `wisp`, option des défis, README (branche `cli-defis`)
 
