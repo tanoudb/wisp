@@ -7,7 +7,7 @@ import time
 
 import pytest
 from outils_memoire import episode  # noqa: F401  (fabrique partagée des tests de la mémoire)
-from test_escalade import BONNE, Cran, auto
+from test_escalade import BONNE, COQUILLE, Cran, auto
 from test_usure import RYTHME_VITE, visite_factice
 
 from wisp import identite as ident
@@ -169,9 +169,10 @@ def test_un_cran_connu_indisponible_est_exclu_avant_le_tirage(tmp_path) -> None:
 
 
 def test_une_panne_decouverte_a_l_ouverture_n_est_jamais_journalisee_comme_choix_du_modele(tmp_path) -> None:
-    """Revue 2, constat 3 : un tirage dont le cran ne s'ouvre pas n'est pas refait (la distribution effective n'est
-    pas celle du modèle) ; la page revient aux règles fixes (propension 1, aucune version de modèle), le cran est
-    exclu des tirages suivants, dont la propension est alors exacte."""
+    """Revue 2 (constat 3) et revue 3 (point 3) : l'action journalisée est « tenter tel cran ». Un tirage dont le cran
+    ne s'ouvre pas n'est ni refait, ni effacé, ni requalifié : la page est lue par le cran atteint, l'épisode garde
+    l'action tirée, sa propension, sa distribution et la version du modèle ; l'échec d'ouverture fait partie de
+    l'issue de cette action. Le cran est ensuite exclu des tirages suivants, dont la propension est exacte."""
     ecrivain, producteur = _producteur(tmp_path)
     decideur = DecideurFixe("navigateur", propension=0.9)
     moteur = auto(Cran("rapide", [(200, BONNE)]), CranFerme("navigateur", sonde=False))
@@ -181,11 +182,119 @@ def test_une_panne_decouverte_a_l_ouverture_n_est_jamais_journalisee_comme_choix
     assert moteur.lire(HOTE).statut == 200
     assert len(decideur.appels) == 1  # pas de second tirage
     moteur.lire(HOTE)  # 2ᵉ page : le cran est connu indisponible
-    ecrivain.fermer()
+    assert ecrivain.fermer().perdus == 0
     premier, second = sorted(_episodes(tmp_path), key=lambda x: x.horodatage)
-    assert (premier.politique, premier.propension, premier.version_politique) == ("regles-fixes", 1.0, "1")
+    assert (premier.action, premier.propension, premier.politique) == ("navigateur", 0.9, "bandit-reference")
+    assert premier.distribution == {"rapide": pytest.approx(0.1), "navigateur": 0.9}
+    assert premier.version_politique == "bandit-reference@1" and premier.issue == "ok"
+    assert premier.observation_avant.explicite["cran"] == "rapide"  # lu, en fait, par le cran atteint
     assert (second.action, second.propension, second.distribution["rapide"]) == ("rapide", 1.0, 1.0)
     assert decideur.appels[-1][1] == ("rapide",)
+
+
+def test_les_faits_suivent_le_cran_qui_a_lu_apres_un_repli(tmp_path) -> None:
+    """Le fait « le cran qui suffit » vient du cran qui a lu la page, pas de l'action tirée mais non ouverte."""
+    from wisp.memoire.faits import _deduire
+
+    ecrivain, producteur = _producteur(tmp_path)
+    moteur = auto(Cran("rapide", [(200, BONNE)]), CranFerme("navigateur", sonde=False))
+    moteur.brancher_memoire(producteur)
+    moteur.brancher_decideur(DecideurFixe("navigateur", propension=0.9), None)
+    moteur.ouvrir()
+    moteur.lire(HOTE)
+    ecrivain.fermer()
+    faits = _deduire(_episodes(tmp_path), time.time())
+    assert faits.cran_qui_suffit == "rapide" and faits.crans_perdants == frozenset()
+
+
+def test_un_cran_exclu_avant_le_tirage_ne_fait_perdre_aucun_episode(tmp_path) -> None:
+    """Revue 3, défaut bloquant : le journal reçoit les possibilités effectives de la décision, pas la liste complète
+    des crans (le schéma refusait une distribution sans le cran exclu, et l'écrivain éliminait l'épisode)."""
+    ecrivain, producteur = _producteur(tmp_path)
+    moteur = auto(Cran("rapide", [(200, BONNE)]), CranFerme("navigateur", sonde=True))
+    moteur.brancher_memoire(producteur)
+    moteur.brancher_decideur(DecideurFixe("rapide", propension=1.0), None)
+    moteur.ouvrir()
+    for _ in range(3):
+        moteur.lire(HOTE)
+    assert ecrivain.fermer().perdus == 0
+    episodes = _episodes(tmp_path)
+    assert len(episodes) == 3
+    assert all(e.actions_possibles == ("rapide",) and e.distribution == {"rapide": 1.0} for e in episodes)
+
+
+class DecideurQuiTire(DecideurFixe):
+    """Un décideur qui TIRE l'action dans sa distribution (rapide 0,8 / navigateur 0,2), comme le fait le vrai."""
+
+    def __init__(self, rng) -> None:
+        super().__init__("rapide")
+        self.rng = rng
+
+    def decider(self, point, contexte, possibles, faits=None, *, exploration_permise=False):
+        if point != "cran":
+            return None
+        poids = {c: (0.8 if c == "rapide" else 0.2 / (len(possibles) - 1)) for c in possibles}
+        if len(possibles) == 1:
+            poids = {possibles[0]: 1.0}
+        action = self.rng.choices(list(poids), weights=list(poids.values()))[0]
+        return Decision("cran", action, tuple(possibles), "bandit-reference", "bandit-reference@1",
+                        poids[action], poids, {})  # fmt: skip
+
+
+class CranCouteux(Cran):
+    """Un faux navigateur dont la page vaut moins que celle du cran rapide (coquille vide : issue `vide`)."""
+
+    def lire(self, adresse):
+        from wisp.parcours import Reponse
+
+        self.lectures.append(adresse)
+        return Reponse(200, adresse, COQUILLE, 5.0, None, {})
+
+
+def _valeurs_estimees(tmp_path, taux_de_panne: float, n: int = 3000):
+    """Rejoue `n` premières pages indépendantes (une panne d'ouverture, découverte à l'ouverture seulement, avec la
+    probabilité `taux_de_panne`) et rend les estimations IPW de « toujours rapide » et « toujours navigateur »
+    avec leur valeur vraie : la récompense d'un cran qui lit, repli compris pour « tenter le navigateur »."""
+    import random
+
+    from wisp.ia.banc import recompense_cran
+    from wisp.ia.contexte import ContexteV1
+    from wisp.ia.hors_politique import ipw, politique_deterministe
+    from wisp.ia.jeux import echantillons_cran
+
+    rng = random.Random(7)
+    ecrivain = Ecrivain(tmp_path / "m.sqlite3")
+    for i in range(n):
+        producteur = Producteur(ecrivain, "essai", f"passe-{i}", "synthetique", "abc", "sha256:00")
+        nav = CranFerme("navigateur", sonde=False) if rng.random() < taux_de_panne else CranCouteux("navigateur", [])
+        moteur = auto(Cran("rapide", [(200, BONNE)]), nav)
+        moteur.brancher_memoire(producteur)
+        moteur.brancher_decideur(DecideurQuiTire(rng), None)
+        moteur.ouvrir()
+        moteur.lire(f"http://hote-{i % 40:03d}.localhost/a{i}")
+    assert ecrivain.fermer().perdus == 0
+    ech = echantillons_cran(_episodes(tmp_path), ContexteV1())
+    assert len(ech) == n
+    r_rapide, r_nav = recompense_cran("ok", 1, 0), recompense_cran("vide", 1, 0)  # coût en temps négligeable ici
+    assert r_nav < r_rapide - 0.5
+    vraies = {"rapide": r_rapide, "navigateur": (1 - taux_de_panne) * r_nav + taux_de_panne * r_rapide}
+    return {a: (ipw(ech, politique_deterministe(lambda e, a=a: a)), vraies[a]) for a in vraies}
+
+
+@pytest.mark.parametrize("taux_de_panne", [0.0, 0.3, 1.0], ids=["sans-panne", "panne-30%", "panne-permanente"])
+def test_ipw_sans_biais_avec_et_sans_pannes_d_ouverture(tmp_path, taux_de_panne) -> None:
+    """Revue 3, point 3 : valeur vraie connue (simulateur à deux crans). L'action est « tenter tel cran » : un échec
+    d'ouverture est une issue de l'action tentée. L'IPW de chaque politique constante retrouve sa valeur vraie."""
+    pytest.importorskip("numpy")
+    estimations = _valeurs_estimees(tmp_path, taux_de_panne)
+    for action, (est, vraie) in estimations.items():
+        print(
+            f"panne {taux_de_panne:.0%} · toujours {action} : IPW {est.valeur:.4f} {est.ic95} contre vrai {vraie:.4f}"
+        )
+        # Le bruit d'échantillonnage de l'IPW (propension 0,2 pour le navigateur) est ~0,04 : on exige la valeur vraie
+        # dans l'IC95 et un écart sous 0,1 ; un biais de requalification (0,3 et plus) est donc vu.
+        assert est.ic95[0] <= vraie <= est.ic95[1], (action, est.valeur, vraie)
+        assert abs(est.valeur - vraie) < 0.1, (action, est.valeur, vraie)
 
 
 def test_un_decideur_qui_plante_rend_la_main_aux_regles_fixes(tmp_path) -> None:

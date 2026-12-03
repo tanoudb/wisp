@@ -146,6 +146,7 @@ class Avant:
     propension: float = 1.0  # probabilité de l'action choisie (1.0 : politique déterministe)
     distribution: dict[str, float] | None = None  # probabilité de chaque cran possible (None : déterministe)
     version_politique: str | None = None  # None : la version de la politique (`regles.VERSIONS_POLITIQUE`)
+    action: str | None = None  # le cran tenté par la décision, s'il diffère de `cran` (ouverture échouée : repli)
 
 
 class Producteur:
@@ -230,9 +231,12 @@ class Producteur:
         propension: float = 1.0,
         distribution: Mapping[str, float] | None = None,
         version_politique: str | None = None,
+        action: str | None = None,
     ) -> Avant | None:
         """Fige l'observation avant l'action ; None si la mémoire est coupée ou en panne. `politique` : qui a choisi
-        le cran ; `possibles` : les crans disponibles à ce moment (vide : le cran tenté est le seul)."""
+        le cran ; `possibles` : les crans disponibles à ce moment (vide : le cran tenté est le seul).
+        `action` : le cran tiré par la décision quand il n'a pas pu s'ouvrir et que `cran` lit la page à sa place
+        (repli). L'action journalisée est « tenter ce cran » : l'issue de cette page est l'issue de cette action."""
         if self.ecrivain is None:
             return None
         try:
@@ -248,7 +252,7 @@ class Producteur:
             self._tentatives[cle] = tentative
             return Avant(adresse, type_page, cran, tentative, self.observation(hote, type_page, cran, tentative),
                          self._horloge(), politique, tuple(possibles), propension,
-                         None if distribution is None else dict(distribution), version_politique)  # fmt: skip
+                         None if distribution is None else dict(distribution), version_politique, action)  # fmt: skip
         except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
             return None
 
@@ -261,7 +265,7 @@ class Producteur:
                 avant.adresse, avant.type_page, avant.cran, avant.tentative, avant.observation, verdict, reponse,
                 avant.debut, self._horloge(), ressources=ressources, politique=avant.politique,
                 possibles=avant.possibles, propension=avant.propension, distribution=avant.distribution,
-                version_politique=avant.version_politique,
+                version_politique=avant.version_politique, tentee=avant.action,
             )  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
@@ -275,7 +279,7 @@ class Producteur:
                 avant.adresse, avant.type_page, avant.cran, avant.tentative, avant.observation, None, None,
                 avant.debut, self._horloge(), interrompue=True, politique=avant.politique, possibles=avant.possibles,
                 propension=avant.propension, distribution=avant.distribution,
-                version_politique=avant.version_politique,
+                version_politique=avant.version_politique, tentee=avant.action,
             )  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
@@ -299,14 +303,16 @@ class Producteur:
         propension: float = 1.0,
         distribution: Mapping[str, float] | None = None,
         version_politique: str | None = None,
+        tentee: str | None = None,
     ) -> None:
-        """Écrit l'épisode d'une tentative (sans rien lever)."""
+        """Écrit l'épisode d'une tentative (sans rien lever). `tentee` : voir `avant(action=...)`."""
         if self.ecrivain is None:
             return
         try:
             self._tentative(adresse, type_page, cran, tentative, observation_avant, verdict, reponse, debut, fin,
                             ressources, interrompue, politique, tuple(possibles), propension,
-                            None if distribution is None else dict(distribution), version_politique)  # fmt: skip
+                            None if distribution is None else dict(distribution), version_politique,
+                            tentee)  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
 
@@ -377,6 +383,7 @@ class Producteur:
         propension: float = 1.0,
         distribution: dict[str, float] | None = None,
         version_politique: str | None = None,
+        tentee: str | None = None,
     ) -> None:
         assert self.ecrivain is not None
         if self._taire_identite and cran == "navigateur-identite":
@@ -425,7 +432,7 @@ class Producteur:
             explicite = dict(self.observation(hote, type_page, cran, tentative).explicite)
             apres = Observation(VERSION_OBSERVATION, explicite, bloc)
         octets = int(bloc["octets_corps"]) if bloc is not None else 0
-        action = cran if cran in CRANS else "rapide"
+        action = tentee if tentee in CRANS else (cran if cran in CRANS else "rapide")
         if action not in possibles:
             possibles = (action,)  # aucun autre cran n'était disponible (parcours sans moteur `auto`)
         politique = politique if politique in VERSIONS_POLITIQUE else "regles-fixes"

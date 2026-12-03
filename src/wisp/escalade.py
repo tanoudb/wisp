@@ -151,15 +151,18 @@ class MoteurAuto:
             avant = None
             if memoire is not None:
                 depuis = self._niveau if niveau_du_choix is None else niveau_du_choix
+                possibles: Sequence[str] = self._noms[depuis:]
                 en_plus: dict[str, Any] = {}
                 if decision is not None:  # la propension, la distribution et la version du modèle (1ʳᵉ tentative)
+                    possibles = tuple(str(a) for a in decision.possibles)  # les possibilités EFFECTIVES du tirage
                     en_plus = {
                         "propension": decision.propension,
                         "distribution": decision.distribution,
                         "version_politique": decision.version_politique,
+                        "action": str(decision.action),  # tentée ; le cran qui lit est `self._noms[self._niveau]`
                     }
                 avant = memoire.avant(
-                    adresse, self._noms[self._niveau], politique=politique, possibles=self._noms[depuis:], **en_plus
+                    adresse, self._noms[self._niveau], politique=politique, possibles=possibles, **en_plus
                 )
             try:
                 a_lire = sans_parametres(adresse, self._parametres_ignores) if self._niveau >= 1 else adresse
@@ -279,13 +282,14 @@ class MoteurAuto:
         return tuple(ouvrables)
 
     def _decision_de_depart(self, adresse: str, hote: str) -> tuple[Decision | None, int | None]:
-        """Voir `_une_decision_de_depart`. Un cran voulu qui ne s'ouvre pas (panne que la sonde n'a pas vue) est exclu
-        des tirages suivants, dont la propension est alors exacte ; **ce** tirage n'est pas refait : la distribution
-        effective d'un second tirage n'est pas celle du modèle. La page revient aux règles fixes (propension 1)."""
+        """Voir `_une_decision_de_depart`. Action journalisée : « **tenter** tel cran ». Un cran tiré qui ne s'ouvre
+        pas (panne que la sonde n'a pas vue) est exclu des tirages suivants ; **ce** tirage n'est ni refait (la
+        distribution d'un second tirage n'est pas celle du modèle) ni effacé : sa page est lue par le cran atteint,
+        et l'épisode garde l'action tirée, sa propension, sa distribution et sa politique. L'issue de cette page est
+        celle de l'action « tenter ce cran », repli compris : les estimateurs hors politique restent sans biais."""
         decision, niveau, refuse = self._une_decision_de_depart(adresse, hote)
         if refuse is not None:
             self._indisponibles.add(refuse)
-            return None, None
         return decision, niveau
 
     def _une_decision_de_depart(self, adresse: str, hote: str) -> tuple[Decision | None, int | None, str | None]:
@@ -327,7 +331,7 @@ class MoteurAuto:
             return None, None, None  # (4) refusé par les gardes : règles fixes
         voulu = str(d.action)
         if self._noms.index(voulu) > niveau and self._partir_du_cran(voulu, adresse) is None:
-            return None, None, voulu  # ne s'ouvre pas : on refait la décision sans lui
+            return d, niveau, voulu  # ne s'ouvre pas : repli sur le cran atteint, le tirage reste journalisé
         return d, niveau, None
 
     def _partir_du_cran_conseille(self, adresse: str) -> int | None:
