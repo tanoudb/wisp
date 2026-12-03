@@ -267,7 +267,9 @@ jamais.
 `--identites a,b,c` (moteur `navigateur`) fait partager une récolte à plusieurs identités : une file commune, une page à
 une seule identité à la fois, chaque identité dans son processus à son rythme (`--pages-visite`, `--ecart`, `--plage`
 pour le fixer). Une identité tombée s'arrête net et sa page retourne en file ; deux identités ne peuvent partager ni
-profil, ni graine, ni proxy.
+profil, ni graine, ni proxy. Une identité qui n'a rien à prendre (les autres tiennent les dernières pages) n'attend plus
+une durée fixe : elle regarde l'état partagé toutes les 0,5 s et repart dès qu'une page revient en file ou que plus
+personne n'en tient une ; 30 s au plus (le plafond).
 
 **Usure et renouvellement.** Chaque identité garde ses compteurs (défis, alertes, refus de ressource, pages lues) dans son
 `identite.json` ; leur somme pondérée avec son âge est son **score d'usure** (`src/wisp/usure.py`). Au seuil

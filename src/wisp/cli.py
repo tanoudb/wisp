@@ -745,6 +745,31 @@ def _renouveleur(
     )
 
 
+def _reveil_de_la_file(dossier: str) -> Callable[[], bool]:
+    """L'événement qui réveille une identité qui attend la file (`gestionnaire.vie_d_une_identite`) : une page est
+    revenue en file (liens trouvés, page rendue par une identité qui s'arrête), ou plus aucune page n'est tenue par
+    personne (la récolte est finie : l'identité peut conclure). Lu dans l'état partagé ; une lecture impossible (base
+    occupée) n'est pas un événement."""
+    chemin = Path(dossier) / "etat.sqlite3"
+
+    def reveil() -> bool:
+        if not chemin.is_file():
+            return False
+        etat = Etat(chemin)
+        try:
+            passe = etat.derniere_passe()
+            if passe is None:
+                return False
+            compteurs = etat.compteurs(passe["numero"])
+            return compteurs["a_faire"] > 0 or compteurs["en_cours"] == 0
+        except Exception:  # noqa: BLE001 — base occupée ou en cours d'écriture : le pas suivant relira
+            return False
+        finally:
+            etat.fermer()
+
+    return reveil
+
+
 def _travailleur_identite(
     chemin_recette: str,
     texte: str,
@@ -781,7 +806,14 @@ def _travailleur_identite(
         return parcours.visiter_partage(nom, pages)
 
     return gestionnaire.vie_d_une_identite(
-        nom, graine, visiter, rythme, attente_file_s=attente_file_s, ecran=ecran, seuil_usure=seuil_usure
+        nom,
+        graine,
+        visiter,
+        rythme,
+        attente_file_s=attente_file_s,
+        ecran=ecran,
+        seuil_usure=seuil_usure,
+        reveil=_reveil_de_la_file(dossier),
     )
 
 
