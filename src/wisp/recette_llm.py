@@ -38,7 +38,7 @@ from parsel import Selector
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .hotes import correspond, hotes_du_site
-from .recettes import Recette, RecetteInvalide, chemin_et_parametres, extraire, lire_texte
+from .recettes import Recette, RecetteInvalide, _motif_valide, chemin_et_parametres, extraire, lire_texte
 from .sans_recette import trouver_blocs
 
 POINT_DEFAUT = "http://127.0.0.1:1234/v1"
@@ -507,11 +507,56 @@ class _Choix:
         default_factory=dict
     )  # type de page → chemin de l'échantillon ajouté au motif
     cles: dict[str, list[str]] = field(default_factory=dict)  # type de page → clé retenue
+    css_corriges: dict[tuple[str, str], str] = field(default_factory=dict)  # (type, champ) → css sans préfixe de bloc
+    chemins: dict[str, str] = field(default_factory=dict)  # type de page → chemin de la page d'échantillon
     alertes: list[str] = field(default_factory=list)
 
     def alerter(self, message: str) -> None:
         if message not in self.alertes:
             self.alertes.append(message)
+
+
+_ID_DYNAMIQUE = re.compile(r"#([A-Za-z_][\w-]*)")
+_CHIFFRES_OU_HEXA = re.compile(r"\d{3,}|[0-9a-f]{8,}", re.IGNORECASE)
+
+
+def _identifiant_dynamique(css: str) -> bool:
+    """Le sélecteur porte-t-il un identifiant qui change d'une page à l'autre (`#live-9f8a3c1d`, `#cart-40213`) ? Un
+    jeton de trois chiffres de suite, ou de huit caractères hexadécimaux, n'est pas un nom que la page garde."""
+    return any(_CHIFFRES_OU_HEXA.search(m.group(1)) for m in _ID_DYNAMIQUE.finditer(css))
+
+
+def _sans_premier_conteneur(css: str) -> str | None:
+    """`css` sans son premier conteneur (`section article h2` donne `article h2`), ou None s'il n'en a qu'un. Les champs
+    d'un bloc se lisent DANS le bloc : un modèle qui répète le conteneur (`main section h2`) ne trouve rien ; on retire
+    un conteneur par tour, tant que le champ reste vide."""
+    reste = re.match(r"\s*[^\s>]+\s*(?:>\s*)?([^\s>].*)$", css)
+    return reste.group(1).strip() if reste else None
+
+
+def _chemins(html: str, css: str) -> list[str]:
+    """Les chemins (XPath absolus) des éléments que `css` désigne dans la page."""
+    try:
+        return [e.root.getroottree().getpath(e.root) for e in Selector(text=html).css(css)]
+    except Exception:  # noqa: BLE001 — un sélecteur que parsel refuse ne désigne rien
+        return []
+
+
+def _conteneur_du_bloc(html: str, bloc: str, css: str) -> bool:
+    """Le premier conteneur de `css` est-il le bloc lui-même ou l'un de ses ancêtres sur la page d'échantillon ? Seul
+    un conteneur répété à tort se retire : un conteneur qui n'enveloppe aucun bloc est un vrai critère (on ne le jette
+    pas : `.badge span` ne devient jamais `span`)."""
+    premier = re.match(r"\s*([^\s>]+)", css)
+    if premier is None:
+        return False
+    blocs = _chemins(html, bloc)
+    conteneurs = _chemins(html, premier.group(1))
+    return bool(blocs) and all(any(b == c or b.startswith(c + "/") for c in conteneurs) for b in blocs)
+
+
+def _motif_de_repli(chemin: str) -> str:
+    """Le motif d'adresse qui reconnaît le chemin de la page d'échantillon, avec ou sans paramètres."""
+    return "^" + re.escape(chemin.split("?")[0]) + r"(?:\?.*)?$"
 
 
 # Champ de contrôle : l'adresse de la page, jamais vide, pour que chaque bloc fasse un enregistrement.
@@ -528,12 +573,30 @@ def _construire(
         if p is None:
             continue
         motif = p.motif_adresse
+        try:
+            _motif_valide(motif, "d'adresse de page")
+        except ValueError:  # refusé (quantificateurs imbriqués…) : le chemin de la page d'échantillon le remplace
+            if type_page in choix.chemins:
+                motif = _motif_de_repli(choix.chemins[type_page])
+                choix.alerter(
+                    f"motif_adresse ({type_page}) refusé par le contrôle anti-ReDoS : remplacé par le chemin de la "
+                    "page d'échantillon, avec ou sans paramètres ; à élargir à la main si d'autres chemins sont voulus"
+                )
         if type_page in choix.motifs_elargis:  # la page d'échantillon est reconnue quoi que dise le modèle
             motif = f"(?:{motif})|(?:^{re.escape(choix.motifs_elargis[type_page])}$)"
         page: dict[str, Any] = {"url": motif}
         if p.requis and type_page not in choix.sans_requis:
-            page["requis"] = p.requis
-        champs = {c.nom: _champ_en_dict(c) for c in p.champs if (type_page, c.nom) not in choix.champs_retires}
+            if _identifiant_dynamique(p.requis):  # un identifiant qui change d'une page à l'autre n'est pas un repère
+                choix.alerter(f"requis « {p.requis} » ({type_page}) retiré : identifiant dynamique, instable")
+            else:
+                page["requis"] = p.requis
+        champs = {}
+        for c in p.champs:
+            if (type_page, c.nom) in choix.champs_retires:
+                continue
+            if (type_page, c.nom) in choix.css_corriges:
+                c = c.model_copy(update={"css": choix.css_corriges[(type_page, c.nom)]})
+            champs[c.nom] = _champ_en_dict(c)
         if type_page == "liste" and fiche is not None:
             champs = {}  # avec une fiche, les données se lisent sur la fiche
         if type_page == "fiche" and "adresse" not in champs:
@@ -622,6 +685,21 @@ def _controler(
                 raise _Defaut(f"page {type_page} : {cause} ({'; '.join(resultat.alertes[:3]) or 'aucune alerte'}).")
             inutiles = [n for n in regle.champs if n != SONDE and all(_vide(e.donnees.get(n)) for e in lus)]
             if inutiles:
+                reparables = {
+                    nom: corrige
+                    for nom in inutiles
+                    if regle.similaires
+                    and _conteneur_du_bloc(html, regle.similaires, regle.champs[nom].css)
+                    and (corrige := _sans_premier_conteneur(regle.champs[nom].css))
+                }
+                if reparables:  # le modèle a répété le conteneur dans le champ : on le retire avant de renoncer
+                    for nom, corrige in reparables.items():
+                        choix.css_corriges[(type_page, nom)] = corrige
+                        choix.alerter(
+                            f"champ « {nom} » ({type_page}) : préfixe du bloc retiré (css « {regle.champs[nom].css} » "
+                            f"devient « {corrige} » : les champs se lisent dans le bloc)"
+                        )
+                    return True
                 for nom in inutiles:
                     choix.champs_retires.add((type_page, nom))
                     choix.alerter(
@@ -724,6 +802,7 @@ def _valider(
     derniere_chance: bool = True,
 ) -> tuple[Recette, str, list[str]]:
     choix = _Choix(derniere_chance=derniere_chance)
+    choix.chemins = {type_page: chemin_et_parametres(adresse) for type_page, (adresse, _) in pages.items()}
     if isinstance(reponse, ReponseListeFiche) and not reponse.liste.liens_fiche.strip():
         raise _Defaut(
             "une page fiche est donnée mais liens_fiche est vide : indique le sélecteur des liens vers les fiches."
