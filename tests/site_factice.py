@@ -333,6 +333,14 @@ pages:
         with self._verrou:
             self.jour += n
 
+    def remettre_a_zero_les_hotes(self) -> None:
+        """Les compteurs des hôtes simulés (fenêtre de débit, pages lues, pages par visiteur) repartent de zéro : chaque
+        passe de la mesure trouve le site dans le même état. Les cookies et la session ne changent pas."""
+        with self._verrou:
+            self._fenetres.clear()
+            self._pages_hote_sim.clear()
+            self._pages_visiteur_sim.clear()
+
     def recette_hotes(self, hote: str, extra: str = "") -> str:
         """La recette du banc à règles cachées pour un hôte simulé (`hotes: [<hote>]`, départ sur son port)."""
         texte = self.recette_regles_cachees(nom=hote.split(".")[0], extra=extra)
