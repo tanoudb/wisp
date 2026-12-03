@@ -312,3 +312,28 @@ def test_decideur_retrait_non_ne_retarde_pas_la_regle(tmp_path, monkeypatch) -> 
         attente_file_s=0.01, decideur_retrait=lambda donnees: False,
     )  # fmt: skip
     assert fin == "retiree" and journal == [5, 5]  # comme sans modèle (test_usure)
+
+
+def test_le_rythme_recoit_le_meme_contexte_que_le_cran_et_l_entrainement() -> None:
+    """Constat 7 : les faits de mémoire sont fondus dans le contexte (comme au point `cran`), pas seulement à côté."""
+    from types import SimpleNamespace
+
+    from wisp.memoire.faits import Faits
+    from wisp.parcours import Parcours
+
+    vus: list[dict] = []
+
+    class Espion:
+        nom, version = "x", "1"
+
+        def decider(self, point, contexte, possibles, faits=None, *, exploration_permise=False):
+            vus.append(dict(contexte))
+            return None
+
+    parcours = Parcours.__new__(Parcours)
+    parcours._decideur, parcours._exploration, parcours._memoire = Espion(), None, None
+    parcours.options = SimpleNamespace(cerveau=True, memoire=True)
+    parcours.recette = SimpleNamespace(cerveau=True)
+    parcours._faits_de = lambda adresse: Faits("navigateur", frozenset({"rapide"}), 2, 0, 1.5)
+    assert parcours._decider_le_rythme("http://hote-001.localhost/a", 1.0) == 1.0
+    assert vus[0]["cran_qui_suffit"] == "navigateur" and vus[0]["limites_recentes"] == 2
