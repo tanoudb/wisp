@@ -447,11 +447,18 @@ def activer(
         raise ModeleRefuse(f"{nom} {version} : verdict « {rapport.get('verdict')} » ({raisons}) : activation refusée")
     # Le verdict est recalculé depuis les mesures du rapport : un ancien rapport « passe » écrit avant un critère
     # (C2 par exemple) ne l'active jamais, même sans version active.
-    non_tenus = [c.code for c in juger_candidat(rapport.get("mesures") or {}).criteres if c.tenu is not True]
-    if non_tenus:
-        raise ModeleRefuse(
-            f"{nom} {version} : le rapport ne tient pas ou ne mesure pas {', '.join(non_tenus)} : à réévaluer"
-        )
+    # Avec une version active, le recalcul inclut aussi la comparaison avec elle (C1, C2, C3 : « égale ou bat ») à
+    # partir des mesures de l'actif gardées dans le rapport ; un rapport qui n'en a pas (écrit avant la comparaison,
+    # ou avant celle de C2) est refusé : il faut réévaluer.
+    mesures_active = None
+    if actif is not None:
+        comparaison = rapport.get("comparaison_active")
+        if not isinstance(comparaison, dict):
+            raise ModeleRefuse(f"{nom} {version} : le rapport n'a aucune comparaison avec la version active : à réévaluer")
+        mesures_active = {cle: (v or {}).get("active") for cle, v in comparaison.items()}
+    verdict = juger_candidat(rapport.get("mesures") or {}, active=mesures_active)
+    if not verdict.passe:
+        raise ModeleRefuse(f"{nom} {version} : le rapport ne tient pas le jugement actuel : {'; '.join(verdict.raisons)}")
     try:
         registre.activer(racine, "modele", nom, version)
     except registre.RegistreRefuse as erreur:

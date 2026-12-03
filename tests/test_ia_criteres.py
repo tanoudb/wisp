@@ -189,6 +189,42 @@ def test_activer_refuse_un_ancien_rapport_passe_sans_c2(monde) -> None:
         commandes.activer(NOM_MODELE, m["version"])
 
 
+def _deux_versions_dont_b_est_active(monde):
+    a = commandes.entrainer("train", graine=1)
+    b = commandes.entrainer("train", graine=2)
+    for v in (a, b):
+        commandes.evaluer(NOM_MODELE, v["version"], "eval", graines=range(1, 2))
+    rb = registre.lire_rapport(racine_modeles(), "modele", NOM_MODELE, b["version"])
+    registre.ecrire_rapport(racine_modeles(), "modele", NOM_MODELE, b["version"], {**rb, "verdict": "passe"})
+    registre.activer(racine_modeles(), "modele", NOM_MODELE, b["version"])  # B active (le juge n'est pas l'objet ici)
+    return a, b
+
+
+@pytest.mark.parametrize("forme", ["c2-moins-bon", "sans-comparaison", "comparaison-sans-c2"])
+def test_activer_recalcule_la_comparaison_c2_avec_l_actif(monde, forme) -> None:
+    """Revue 3, point 1 : un ancien rapport « passe » (validé avant la comparaison C2, ou dont C2 est moins bon que
+    celui de l'actif) ne s'active pas, même si l'actif n'a pas changé depuis."""
+    a, b = _deux_versions_dont_b_est_active(monde)
+    rapport = commandes.evaluer(NOM_MODELE, a["version"], "eval", graines=range(1, 2))
+    mesures = {**rapport["mesures"], **BONNES, "c2_diff_mediane_requetes": -1.0}
+    comparaison = {
+        "c1_gain_relatif": {"candidat": 0.2, "active": 0.1},
+        "c3_part": {"candidat": 0.95, "active": 0.9},
+        "c2_taux": {"candidat": 1.0, "active": 1.0},
+        "c2_diff_mediane_requetes": {"candidat": -1.0, "active": -2.0},
+    }
+    if forme == "sans-comparaison":
+        comparaison = None
+    elif forme == "comparaison-sans-c2":
+        comparaison = {k: v for k, v in comparaison.items() if not k.startswith("c2_")}
+    registre.ecrire_rapport(
+        racine_modeles(), "modele", NOM_MODELE, a["version"],
+        {**rapport, "verdict": "passe", "raisons": [], "mesures": mesures, "comparaison_active": comparaison},
+    )  # fmt: skip
+    with pytest.raises(commandes.ModeleRefuse, match="active|comparaison"):
+        commandes.activer(NOM_MODELE, a["version"])
+
+
 def test_activer_refuse_un_rapport_dont_l_evaluation_chevauche_l_entrainement(monde) -> None:
     m = commandes.entrainer("train")
     rapport = commandes.evaluer(NOM_MODELE, m["version"], "eval", graines=range(1, 2))
