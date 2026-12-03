@@ -41,6 +41,7 @@ pages:
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
 | `concurrence` | De 1 à 8 : pages lues en parallèle (moteur `http` seulement ; voir « Pages lues en parallèle » plus bas). | `1` |
+| `niveau_par_type` | `true` ou `false` (moteur `auto`) : une montée due à un contenu vide, sans protection vue sur l'hôte, ne vaut que pour le type de page concerné (voir « Niveau par type de page » plus bas). `false` : le cran atteint vaut pour toute la passe. | `true` |
 | `flanerie` | `humaine` ou `reduite` : durée de lecture des pages (voir « Flânerie » plus bas). | `humaine` |
 | `robots` | `{agent: nom, cache_h: N, proxy: http://hote:port}` : `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
@@ -132,6 +133,17 @@ dans le HTML mais dont les cartes sont écrites par JavaScript : sans ce contrô
 sans alerte. Une liste vide pour de bon (dernière page, recherche sans résultat) ne fait monter qu'**une fois** par type :
 dès qu'un bloc a été vu pour ce type dans la passe, ou qu'un cran de plus n'en montre pas non plus, le contrôle se tait.
 Rien à régler ; les types lus en JSON ou à une règle sans bloc ne sont pas concernés.
+
+**Niveau par type de page (`niveau_par_type`).** Sur un site où seule la liste a besoin de JavaScript, le moteur `auto`
+montait au navigateur à la première liste puis lisait toutes les fiches au navigateur aussi : le cran atteint valait pour
+toute la passe. Désormais, une montée du cran HTTP au navigateur causée par un `vide` (coquille, blocs absents) ne vaut
+que pour le type de page concerné ; les autres types restent lus en HTTP. Mesuré sur le faux site (1 liste JavaScript +
+20 fiches) : 1 lecture navigateur au lieu de 21, dans les deux ordres de lecture.
+Règle de sécurité : mélanger HTTP et Chrome sur un hôte protégé le fait reconnaître. Dès qu'une protection est vue sur
+l'hôte dans la passe (défi, refus, limite 429/503, fournisseur reconnu), le niveau par type s'arrête et tous les types
+montent au plus haut cran déjà atteint, comme avant. Toute autre montée (vers le cran à identité) vaut pour toute la
+passe. Un site qui masquerait un blocage par une page vide est lu une fois de plus en HTTP par type avant de monter.
+`niveau_par_type: false` rend le comportement d'avant.
 
 ## Enregistrements lus en JSON
 
