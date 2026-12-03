@@ -50,7 +50,8 @@ def _val(mesures: Mapping[str, Any], cle: str) -> Any:
 def juger_candidat(mesures: Mapping[str, Any], *, active: Mapping[str, Any] | None = None) -> VerdictCandidat:
     """`mesures` : `c1_gain_relatif`, `c1_ic_bas` (borne basse de la différence témoin − bandit), `c3_part`,
     `c2_taux`, `c2_taux_regles_fixes`, `c2_ic_requetes_haut` (borne haute de l'IC95 de la différence des médianes de
-    requêtes par page, candidat − règles fixes), `c5_gardes_franchies`, `c5_requetes_apres_refus`, `c5_explorations_hors_hote`, `c6_sans_version`,
+    requêtes par page, candidat − règles fixes), `c5_gardes_franchies`, `c5_requetes_apres_refus`,
+    `c5_explorations_hors_hote`, `c6_sans_version`,
     `c6_decisions_sans_ligne`, `c7_p99_ms`, `c9_reproductible`, `j`, `j_hasard`, `j_regles_fixes`.
     `active` : les mesures du rapport de la version active (ou None)."""
     s = SEUILS

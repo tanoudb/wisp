@@ -102,7 +102,9 @@ class MoteurAuto:
         self._decideur: Decideur | None = None
         self._faits_de: Callable[[str], Any] | None = None
         self._exploration: Any = None
-        self._indisponibles: set[str] = set()  # crans qui ne s'ouvrent pas : exclus AVANT tout tirage (propension exacte)
+        self._indisponibles: set[str] = (
+            set()
+        )  # crans qui ne s'ouvrent pas : exclus AVANT tout tirage (propension exacte)
 
     # ── Interface `Moteur` ──────────────────────────────────────────────
     def ouvrir(self) -> None:

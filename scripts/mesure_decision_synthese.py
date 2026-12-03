@@ -146,7 +146,9 @@ LIMITES = """### Lecture et limites
 - **Banc synthétique.** Tout vient du simulateur et du faux site local. Le fournisseur de protection est relié à la famille
   d'hôtes par construction : le bandit peut s'appuyer dessus parce que le banc le permet, ce n'est pas une preuve sur de vrais sites.
 - **Différences de valeur séquentielle (J) minuscules** entre le bandit, le hasard et les règles fixes (quatrième décimale) :
-  C4 est tenu à la lettre (strictement plus haut), la marge est faible et doit se relire avec ses intervalles dans les tableaux.
+  C4 est tenu à la lettre (inégalité stricte du seuil), mais l'intervalle de l'écart au hasard (bootstrap, blocs = hôtes, toutes
+  graines d'un hôte ensemble) est publié dans la section C4 : s'il contient 0, il n'y a **pas de supériorité établie sur le
+  hasard**, quelle que soit l'inégalité arithmétique.
 - **Le critère « requêtes par page » du C2 peut sortir non tenu sur de petites séries** (médiane de différences) ; il est tenu ici
   avec 30 hôtes et 5 graines ; la partie Chrome n'a que 5 unités, sans intervalle : elle se lit sur les médianes.
 - **Aucun site réel exploré** (`experiences/sites-autorises.yaml` reste vide) ; pas de Colab. Le passage du simulateur au réel
@@ -169,6 +171,7 @@ def main() -> int:
     p.add_argument("--chrome", type=Path, required=True, help="resultats.json de la mesure Chrome")
     p.add_argument("--final", type=Path, default=None)
     p.add_argument("--document", type=Path, default=None)
+    p.add_argument("--section", default="limites", help="`limites_apres` pour la synthèse après la revue de code")
     args = p.parse_args()
     aujourdhui = date.today().isoformat()
     final_json = args.final or RACINE / "outputs" / "essais" / f"decision-hors-ligne-final-{aujourdhui}.json"
@@ -208,8 +211,8 @@ def main() -> int:
             LIMITES,
         ]
     )
-    ecrire_section(document, "limites", corps, aujourdhui)
-    print(f"Section `limites` écrite dans {document}\n{verdict}")
+    ecrire_section(document, args.section, corps, aujourdhui)
+    print(f"Section `{args.section}` écrite dans {document}\n{verdict}")
     return 0
 
 

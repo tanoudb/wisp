@@ -103,7 +103,7 @@ class MoteurNavigateur(MoteurDriver):
         return not self.driver.options.get("headless", True)
 
     def indisponible(self) -> str | None:
-        """Pourquoi ce cran ne s'ouvrirait pas (None : il s'ouvre) ; sans effet : la décision l'exclut avant le tirage."""
+        """Pourquoi ce cran ne s'ouvrirait pas (None : il s'ouvre) ; sans effet : exclut le cran avant le tirage."""
         return DriverWisp.manque() or None
 
     def ouvrir(self) -> None:

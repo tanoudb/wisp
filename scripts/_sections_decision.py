@@ -9,7 +9,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-ORDRE = ("hors_ligne_validation", "hors_ligne_final", "chrome", "limites")
+ORDRE = (
+    "hors_ligne_validation", "hors_ligne_final", "chrome", "limites",  # avant la revue de code
+    "hors_ligne_final2", "chrome_apres", "limites_apres", "revue",  # après la revue de code (lot neuf)
+)  # fmt: skip
 ENTETE = """# Essai de référence : décision apprise, partie 2 ({date})
 
 Document **écrit par les scripts de mesure** (`scripts/mesure_decision_hors_ligne.py`, `scripts/mesure_decision.py`),

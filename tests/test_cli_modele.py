@@ -92,7 +92,7 @@ def test_les_resultats_des_decisions_sont_rattaches_avant_l_entrainement(tmp_pat
 
 
 def test_un_oubli_signale_les_modeles_a_reentrainer_et_le_chargeur_les_ecarte(instantane, tmp_path) -> None:
-    """Constat 11 : l'entraînement enregistre la lignée ; après `memoire oublier`, le modèle n'est ni activable ni chargé."""
+    """Constat 11 : la lignée est enregistrée ; après `memoire oublier`, le modèle n'est ni activable ni chargé."""
     from wisp.encodeurs import registre
     from wisp.ia.chargeur import charger_decideur
     from wisp.memoire import base
