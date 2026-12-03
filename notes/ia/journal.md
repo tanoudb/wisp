@@ -527,3 +527,23 @@ IC95 [+0,000067 ; +0,000125] hors de 0, C7 p99 0,84 ms, Chrome 1,500 contre 2,33
 
 **Non vérifié / reste.** Cran en panne d'ouverture : testé avec de faux crans seulement (aucune panne sur le banc Chrome) ; jugement d'activation par tests, pas par le banc ; rythme réel
 toujours non appris ; Chrome sur 5 unités sans intervalle ; aucun site réel. Données d'épisodes réels déjà écrites avant ce commit : aucune différence (action = cran lu hors repli).
+
+## 2026-12-03 — Consolidation C2 : simulateur calibré et jeux de test sans biais (Claudette, branche `consolidation-c2`)
+
+**Fait.** (1) Coûts mesurés : `scripts/calibrer_simulateur.py` lit en `mode=ro` les bases du banc (lancements 35 et 45, le 45 contient le 35 : vérifié par les jetons),
+la mémoire de l'essai réel du 02/12 et les `resume.json` (nombres seulement), écrit `src/wisp/ia/calibration_simulateur.json` et `docs/essais/calibration-simulateur-2026-12-03.md`
+(ancienne valeur, valeur mesurée, écart, source, intervalle). Le simulateur la lit (`ia/calibration.py`) ; `ANCIENNE` reproduit l'ancien simulateur à l'identique (test, empreinte épinglée).
+Plus grands écarts : octets du cran rapide +17 797 % (réseau réel 716 ko contre 4 ko), secondes du rapide +742 % (0,421 s contre 0,05), secondes du navigateur +523 % (7,48 s contre 1,2),
+octets du navigateur −92 % (DOM rendu, non comparable), requêtes serveur du navigateur +1 452 % (15,5 contre 1, **non appliqué** : Wisp journalise 1). Le cran rapide sur page protégée obtient un défi :
+60 passages sur 60 (Wilson [94 % ; 100 %]) → le simulateur rend « défi » (avant : page vide). (2) Jeux sans corrélation : `banc.generer_hotes_apres_gel` (tirage = fonction de l'empreinte des poids gelés,
+fournisseur dans un flux à part), `ia/independance.py` (χ², seuil 13,277 fixé dans `docs/ia/objectifs-et-metriques-v3.md` avant mesure) ; générateur sur 3 000 hôtes : indépendant ; 30 hôtes du lot : χ² 4,09 (V 0,26).
+(3) Mesure de contrôle, 4 cellules (ancien/calibré × lié/indépendant), graines 501-505, hôtes 235-264, gel commité avant : C1 à C9 **tenus dans les 4** ; D (calibré, indépendant) : C1 +62,0 %, C3 97,8 %,
+C4 écart au hasard +0,000108 IC95 [+0,000054 ; +0,000157] (établi), aux règles fixes +0,000461 [+0,000118 ; +0,000780], C7 p99 0,37 ms. Chrome (hôtes 240-244 tirés du gel, graines 21-25) : C2 tenu, 1,167 contre 1,600 requêtes par page.
+Suite : 1906 tests verts (+16), ruff propre, grep des noms interdits vide. Rapports : `decision-partie2-calibre-2026-12-03.md`, `…-calibre-chrome-2026-12-03.md`.
+
+**Décisions.** Aucun seuil changé ; rapport de référence et objectifs v2 intacts. Constante `REPRISES_APRES_ECHEC` (modèle, 2 contre 1 mesuré) non touchée : publiée seulement. `navigateur-identite` extrapolé (×1,167), dit « non mesuré ».
+Le test de parité avec le faux site compare désormais à `ANCIENNE` (le faux site ne pose aucun défi).
+
+**Non vérifié / reste.** Navigateur sans aucune mesure réelle (banc local ; le coût comprend le geste humain post-page, absent de la mesure Chrome du faux site : 0,026 s) ; limites de débit, bannissements, rythme non calibrés (0 blocage sur 120 pages réelles) ;
+échec du navigateur au niveau 06 en monde partagé (3 sur 16, 19 %) contre échec certain dans le simulateur : écart publié, non appliqué (changerait la vérité de C3) ; gain C1 de +36 % à +62 % avec la calibration : cause non élucidée ;
+l'écart au hasard reste de l'ordre de 1e-4 par page (établi, pas démontré utile) : lot C3 ; modèle entraîné seulement dans le monde lié ; 30 hôtes trop peu pour un test d'indépendance puissant ; aucun site réel.
