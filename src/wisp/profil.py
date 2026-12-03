@@ -257,6 +257,28 @@ def _compter_liens(html: str) -> int:
     return len(_LIEN.findall(html))
 
 
+_SIGNES_CERTIFICAT = (
+    "CertificateVerifyError",
+    "SSLCertVerificationError",
+    "CERTIFICATE_VERIFY_FAILED",
+    "SSL certificate problem",
+)
+
+
+def explication_certificat(erreur: str | None) -> str:
+    """Une phrase quand l'erreur est celle d'un certificat TLS non vérifiable, sinon rien. La cause la plus fréquente :
+    le site n'envoie pas son certificat intermédiaire (chaîne incomplète). Wisp ne coupe jamais la vérification des
+    certificats et ne va pas chercher l'intermédiaire de lui-même (ce serait une requête vers un hôte hors périmètre) :
+    le site doit être corrigé, ou une autre voie choisie."""
+    if not erreur or not any(signe in erreur for signe in _SIGNES_CERTIFICAT):
+        return ""
+    return (
+        " : le certificat TLS du site n'est pas vérifiable (chaîne incomplète : certificat intermédiaire non envoyé "
+        "par le site, ou autorité inconnue). Wisp ne désactive jamais cette vérification : voir « Sites à certificat "
+        "TLS incomplet » dans docs/recettes.md"
+    )
+
+
 def recommander(
     robots: ProfilRobots,
     page: ProfilPage | None,
@@ -265,13 +287,19 @@ def recommander(
 ) -> tuple[str, str, str | None]:
     """(recommandation, raison en une phrase, bloc JSON à lire s'il y en a un)."""
     if robots.etat == "inaccessible":
+        if robots.statut is None and robots.erreur:
+            return (
+                "arret",
+                f"robots.txt non lu ({robots.erreur}){explication_certificat(robots.erreur)} : rien n'est permis",
+                None,
+            )
         return "arret", f"robots.txt inaccessible (statut {robots.statut}) : rien n'est permis", None
     if not robots.permis:
         regle = f" ({robots.regles[-1]})" if robots.regles else ""
         return "arret", f"robots.txt interdit cette adresse pour l'agent {AGENT}{regle}", None
     if page is None or page.statut is None:
         erreur = page.erreur if page else "page non lue"
-        return "arret", f"aucune réponse du site ({erreur})", None
+        return "arret", f"aucune réponse du site ({erreur}){explication_certificat(erreur)}", None
     if 300 <= page.statut < 400:
         cible = f" vers {page.location}" if page.location else ""
         return "arret", f"redirection (statut {page.statut}){cible} : profiler l'adresse d'arrivée", None
@@ -605,7 +633,8 @@ def texte(profil: Profil) -> str:
     lignes = [f"Profil de {profil.adresse}", ""]
     r = profil.robots
     if r.etat == "inaccessible":
-        lignes.append(f"robots.txt : inaccessible (statut {r.statut or 'aucune réponse'}) : rien n'est permis")
+        cause = f" ({r.erreur}){explication_certificat(r.erreur)}" if r.statut is None and r.erreur else ""
+        lignes.append(f"robots.txt : inaccessible (statut {r.statut or 'aucune réponse'}){cause} : rien n'est permis")
     elif r.etat == "absent":
         lignes.append(f"robots.txt : absent (statut {r.statut}) : tout est permis")
     else:
@@ -623,7 +652,7 @@ def texte(profil: Profil) -> str:
     if p is not None:
         lignes += ["", "Page en HTTP :"]
         if p.erreur:
-            lignes.append(f"  non lue : {p.erreur}")
+            lignes.append(f"  non lue : {p.erreur}{explication_certificat(p.erreur)}")
         else:
             lignes.append(f"  statut {p.statut} · {_ko(p.octets)} · {p.duree_ms:g} ms")
             if p.location:

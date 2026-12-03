@@ -430,3 +430,17 @@ type: note
 **Vérifié.** `uv run pytest -q` : 1661 passés ; ruff propre.
 
 **Non vérifié.** Le banc devant la vraie protection (06scorr) : on ignore si le labo attribue au passage un Chrome qui arrive sans `?sl=` (nouvelle session) ; la corrélation d'empreinte du niveau 05 n'est pas corrigeable côté Wisp.
+
+## 2026-12-03 — Trois limites du premier essai réel (Claudette, branche `limites-essai-reel`)
+
+**(1) `auto` + départ `sitemap:`.** Cause : `Parcours` refusait `auto` avec les moteurs navigateur au motif que « Chrome affiche un fichier XML dans sa propre page ». Vrai pour `navigateur`, sans objet pour `auto`, dont le premier cran est HTTP ; aucune raison de sécurité écrite. Fait : `MoteurAuto.lire_borne` (cran `rapide` seul, jamais de montée ; débit, mémoire et compteurs tenus comme pour une page) ; le refus ne vise plus que `navigateur*`, message et docs mis à jour. Un 403 ou un défi sur le fichier arrête toujours la passe (alerte). Tests : `tests/test_sitemap_site.py` (3 nouveaux, rouges avant ; l'ancien test « auto refusé » devient « navigateur refusé »).
+
+**(2) `format: nombre` sur `259,00 € 309,00 € -16%`.** Cause : le nombre doit couvrir tout le texte ; plusieurs montants donnent vide + alerte, ce qui est la règle voulue. Fait : option explicite `montant: seul|premier` (défaut `seul` : rien ne change). `premier` lit le premier montant seulement si le texte entier n'est pas lisible ET qu'une unité ou un symbole suit ce montant (`€`, `£`…, jamais `%`) : sinon vide + alerte (« 259 309 » n'est jamais coupé en deux). Refusé sans `format` numérique. Doc : `docs/recettes.md`. Tests : `tests/test_recettes_montant.py` (rouges avant).
+
+**(3) Chaîne TLS incomplète.** Cause : le client HTTP (curl_cffi) et le lecteur de robots (httpx) ne vérifient qu'avec leurs propres autorités, sans compléter la chaîne. Décision : **pas de complément automatique**. Télécharger l'intermédiaire annoncé par le certificat (AIA) est une requête vers un hôte hors de la recette, ce que le périmètre interdit, et rien ici ne permet de l'essayer sans réseau externe ; la vérification n'est jamais coupée. Fait : `wisp profiler` recommande l'arrêt avec une phrase claire (robots.txt et page ; l'erreur d'origine reste visible, y compris pour httpx qui ne disait que `ConnectError`), section « Sites à certificat TLS incomplet » dans `docs/recettes.md`. Tests : `tests/test_profil_certificat.py` (2 rouges avant, faux lecteurs : pas de vrai serveur TLS à chaîne incomplète en local).
+
+**Vérifié.** `uv run python -m pytest -q` : 1684 passés ; `ruff check` et `ruff format --check` propres (une ligne vide ajoutée au bloc de code du README, déjà non formatée sur HEAD) ; contrôle des noms interdits vide.
+
+**Piège de l'environnement.** `uv run pytest` (commande `pytest` nue) lance ici l'environnement d'une autre copie (`_venvs/wisp-p1`) et teste donc un autre code ; utiliser `uv run python -m pytest`.
+
+**Non vérifié.** (1) Aucun vrai site : `auto` + sitemap n'a été essayé que sur le faux site local. (3) Le cas réel (`CertificateVerifyError` d'un vrai site) n'a pas été rejoué : le test simule l'erreur ; l'hypothèse « intermédiaire non envoyé » est la cause habituelle, non vérifiée sur ce site. (2) Le bon montant « premier » dépend de l'ordre d'écriture du site : à contrôler par recette.
