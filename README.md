@@ -99,7 +99,11 @@ page de liste (et une fiche), envoie un **échantillon compact** à un modèle s
 `http://127.0.0.1:1234/v1` par défaut ; tout autre hôte est refusé) et écrit un **brouillon** de recette. **Un appel par
 site, zéro par page** : le modèle ne propose que des sélecteurs, des formats et des motifs ; Wisp pose les hôtes (celui de
 l'adresse sans `www.`, et ses sous-domaines : `[exemple.fr, "*.exemple.fr"]`), le départ, le rythme, le moteur et une `autorisation` « À REMPLIR », contrôle chaque champ sur l'échantillon (champ vide retiré avec
-alerte, une seule relance) et récolte ensuite sans modèle. Le brouillon se **relit** avant de récolter ; il est écrit par
+alerte, une seule relance) et récolte ensuite sans modèle. Trois réparations sont faites par Wisp, jamais par le modèle,
+et dites dans les alertes : un conteneur répété en tête d'un champ de bloc (`section article h2` pour un bloc
+`article`) est retiré tant qu'il enveloppe bien le bloc ; un identifiant dynamique (`#live-9f8a3c1d`, `#cart-40213`)
+n'est jamais gardé dans `requis` ; un `motif_adresse` refusé par le contrôle anti-ReDoS est remplacé par le chemin de la
+page d'échantillon. Le brouillon se **relit** avant de récolter ; il est écrit par
 défaut dans `outputs/recettes-proposees/<nom>.yaml`. `python -m wisp.sans_recette <url> --llm` y mène quand l'extraction
 sans recette est peu sûre ; sans `--llm`, rien n'est jamais envoyé à un modèle. Mesures : `docs/essais/recette-llm-2026-12-02.md`.
 
