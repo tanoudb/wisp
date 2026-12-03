@@ -108,6 +108,7 @@ class Champ(_Modele):
     motif: str | None = None
     format: Literal["texte", "entier", "nombre", "duree_ms"] = "texte"
     decimale: Literal["virgule", "point"] = "virgule"
+    montant: Literal["seul", "premier"] = "seul"
     correspondance: dict[str, Any] | None = None
     adresse_page: bool = False
     # `json` : chemin dans l'élément du bloc JSON de l'enregistrement (json_embarque.py) ; `json` est pris par pydantic
@@ -216,6 +217,8 @@ class Champ(_Modele):
                 raise ValueError(f"correspondance ne se combine pas avec {', '.join(autres)}")
         if "decimale" in self.model_fields_set and self.format not in ("entier", "nombre"):
             raise ValueError("decimale demande un format numérique (entier ou nombre)")
+        if "montant" in self.model_fields_set and self.format not in ("entier", "nombre"):
+            raise ValueError("montant demande un format numérique (entier ou nombre)")
         if self.lien and self.attribut is None and self.chemin_json is None:
             raise ValueError("lien demande un attribut (href, src…) : c'est son adresse qu'on rend absolue")
         return self
@@ -1006,6 +1009,23 @@ def _nombre(valeur: str, decimale: str = "virgule") -> float | None:
     return float(signe + re.sub(_SEPARATEURS[decimale], "", entiere) + (f".{fraction}" if fraction else ""))
 
 
+# `montant: premier` : le premier montant d'un texte qui en colle plusieurs (« 259,00 € 309,00 € -16% »). Il faut une
+# unité ou un symbole (jamais « % ») collé ou séparé d'une espace après lui : sans cela, « 259 309 » serait lu comme un
+# seul nombre à milliers, et « -16% » comme un montant.
+_UNITE_PREMIER = r"\s*(?!%)[^\d\s,.+\-][^\d\s]*"
+_RE_PREMIER = {
+    (format, decimale): re.compile(f"(?P<tete>{motif.pattern.removesuffix(_APRES)}{_UNITE_PREMIER})")
+    for format, motifs in (("entier", _RE_ENTIER), ("nombre", _RE_NOMBRE))
+    for decimale, motif in motifs.items()
+}
+
+
+def _premier_montant(valeur: str, format: str, decimale: str) -> str | None:
+    """Le texte du premier montant de `valeur` (nombre et son unité), ou None s'il n'y en a pas de sûr."""
+    trouve = _RE_PREMIER[format, decimale].match(valeur.translate(_MOINS).strip())
+    return trouve.group("tete") if trouve else None
+
+
 _RE_DUREE = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:[.,]\d+)?)")
 
 
@@ -1302,6 +1322,9 @@ class _Lecteur:
             return valeur
         if champ.format in ("entier", "nombre"):
             converti = _CONVERSIONS[champ.format](valeur, champ.decimale)
+            if converti is None and champ.montant == "premier":  # choix explicite de la recette
+                premier = _premier_montant(valeur, champ.format, champ.decimale)
+                converti = None if premier is None else _CONVERSIONS[champ.format](premier, champ.decimale)
         else:
             converti = _CONVERSIONS[champ.format](valeur)
         if _nombre_hors_limites(converti):
