@@ -55,7 +55,12 @@ GRAINE_BOOTSTRAP, TIRAGES = 20261203, 2000
 SEUIL_SE_VALENT, SEUIL_COMPTE = 0.001, 0.005
 CLASSES = ("unique", "se_valent", "compte_peu", "compte")
 # définitions de la récompense : (poids requête, poids seconde) ; `premiere` est à part
-DEFINITIONS = {"complete": (PAR_REQUETE, PAR_SECONDE), "succes": (0.0, 0.0), "requetes": (PAR_REQUETE, 0.0), "temps": (0.0, PAR_SECONDE)}
+DEFINITIONS = {
+    "complete": (PAR_REQUETE, PAR_SECONDE),
+    "succes": (0.0, 0.0),
+    "requetes": (PAR_REQUETE, 0.0),
+    "temps": (0.0, PAR_SECONDE),
+}
 TOUTES_DEFINITIONS = (*DEFINITIONS, "premiere")
 
 
@@ -124,14 +129,18 @@ def entrainer_tous(d: Donnees) -> dict[str, BanditReference]:
         if n == 0:
             m["courbe:0"] = BanditReference(ContexteV1(), g)
         else:
-            m[f"courbe:{n}"] = _entrainer_sur(d.train150.episodes, d.train150.decisions, tous, g, garder=n, nom_sous_echantillon="courbe")
+            m[f"courbe:{n}"] = _entrainer_sur(
+                d.train150.episodes, d.train150.decisions, tous, g, garder=n, nom_sous_echantillon="courbe"
+            )
     famille_de = {h.nom: h.famille for h in d.hotes150}
     for fam in FAMILLES:
         eps = [e for e in d.train150.episodes if famille_de[e.hote] != fam]
         decs = [x for x in d.train150.decisions if famille_de[x.hote] != fam]
         m[f"famille:absente_{fam}"] = _entrainer_sur(eps, decs, tous, g)
         n_cran = len(echantillons_cran(eps, ContexteV1()))
-        m[f"famille:controle_{fam}"] = _entrainer_sur(d.train150.episodes, d.train150.decisions, tous, g, garder=n_cran, nom_sous_echantillon=f"controle-{fam}")
+        m[f"famille:controle_{fam}"] = _entrainer_sur(
+            d.train150.episodes, d.train150.decisions, tous, g, garder=n_cran, nom_sous_echantillon=f"controle-{fam}"
+        )
     m["monde:independant"] = _entrainer_sur(d.train_ind.episodes, d.train_ind.decisions, tous, g)
     m["permute:etiquettes"] = _modele_permute(d, g)
     return m
@@ -145,7 +154,13 @@ def _modele_permute(d: Donnees, g: int) -> BanditReference:
     issues = [e.issue for e in cran]
     rng.shuffle(issues)
     cran = [replace(e, issue=i) for e, i in zip(cran, issues, strict=True)]
-    return _modele(tuple(GROUPES), cran, echantillons_decisions(d.train60.decisions, contexte, "rythme"), echantillons_decisions(d.train60.decisions, contexte, "retrait"), g)
+    return _modele(
+        tuple(GROUPES),
+        cran,
+        echantillons_decisions(d.train60.decisions, contexte, "rythme"),
+        echantillons_decisions(d.train60.decisions, contexte, "retrait"),
+        g,
+    )
 
 
 def empreintes(modeles: dict[str, BanditReference]) -> dict[str, str]:
@@ -170,7 +185,9 @@ def verifier_gel(gel: dict, g: int, modeles: dict[str, BanditReference]) -> None
     obtenu = empreintes(modeles)
     if obtenu != attendu:
         faux = sorted(k for k in attendu if obtenu.get(k) != attendu[k])
-        raise SystemExit(f"graine {g} : les poids ne sont pas ceux du gel ({faux[:3]}…) : le modèle évalué n'est pas le modèle gelé.")
+        raise SystemExit(
+            f"graine {g} : les poids ne sont pas ceux du gel ({faux[:3]}…) : le modèle évalué n'est pas le modèle gelé."
+        )
 
 
 def hotes_de(gel: dict, lot: tuple[int, int], fournisseur: str = "independant") -> list[HoteSimule]:
@@ -190,7 +207,9 @@ class Mixte:
 
     def decider(self, point, contexte, possibles, faits=None, *, exploration_permise=False):
         d = self._p.get(point)
-        return None if d is None else d.decider(point, contexte, possibles, faits, exploration_permise=exploration_permise)
+        return (
+            None if d is None else d.decider(point, contexte, possibles, faits, exploration_permise=exploration_permise)
+        )
 
     def observer(self, hote, action, recompense):
         for d in {id(x): x for x in self._p.values() if x is not None}.values():
@@ -199,7 +218,9 @@ class Mixte:
                 obs(hote, action, recompense)
 
 
-def sans_contexte(complet: BanditReference, sans_tout: BanditReference, *, cran=(), rythme=False, retrait=False) -> BanditReference:
+def sans_contexte(
+    complet: BanditReference, sans_tout: BanditReference, *, cran=(), rythme=False, retrait=False
+) -> BanditReference:
     """Le modèle complet dont certaines têtes sont remplacées par la tête de même action entraînée **sans aucun signal**
     (le biais seul : la fréquence moyenne de l'action). `cran` : liste de crans ; `rythme` / `retrait` : tous ou aucun."""
     a, b = complet.en_dict(), sans_tout.en_dict()
@@ -340,6 +361,22 @@ def blocs_de(passes: list[Passe], hotes: list[HoteSimule], cal=None) -> dict[str
     return {h: dict(v) for h, v in blocs.items()}
 
 
+def departs_de(passes: list[Passe], hotes: list[HoteSimule]) -> dict[str, int]:
+    """Le cran de départ choisi, par niveau atteint et cran suffisant : clés « niveau|suffisant|départ » (indices de `CRANS`)."""
+    par_nom = {h.nom: h for h in hotes}
+    compte: dict[str, int] = defaultdict(int)
+    for p in passes:
+        vus: set[str] = set()
+        for e in p.episodes:
+            if e.adresse_hachee in vus:
+                continue
+            vus.add(e.adresse_hachee)
+            niveau = CRANS.index(e.actions_possibles[0])
+            s = CRANS.index(par_nom[p.hote].regles_au_jour(jour_de(e)).regles[e.type_page])
+            compte[f"{niveau}|{s}|{CRANS.index(e.action)}"] += 1
+    return dict(compte)
+
+
 def fusionner(tous: list[dict[str, dict[str, float]]]) -> dict[str, dict[str, float]]:
     """Additionne les blocs de plusieurs graines : un bloc par hôte (toutes ses graines)."""
     sortie: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
@@ -374,12 +411,20 @@ def ecart_somme(a, b, num: str, den: str = "pages") -> tuple[float, float, float
     na, da = _vecteur(a, hotes, num), _vecteur(a, hotes, den)
     nb, db = _vecteur(b, hotes, num), _vecteur(b, hotes, den)
     idx = _tirages(len(hotes))
-    r = na[idx].sum(axis=1) / np.maximum(da[idx].sum(axis=1), 1e-12) - nb[idx].sum(axis=1) / np.maximum(db[idx].sum(axis=1), 1e-12)
-    return float(na.sum() / max(da.sum(), 1e-12) - nb.sum() / max(db.sum(), 1e-12)), float(np.quantile(r, 0.025)), float(np.quantile(r, 0.975))
+    r = na[idx].sum(axis=1) / np.maximum(da[idx].sum(axis=1), 1e-12) - nb[idx].sum(axis=1) / np.maximum(
+        db[idx].sum(axis=1), 1e-12
+    )
+    return (
+        float(na.sum() / max(da.sum(), 1e-12) - nb.sum() / max(db.sum(), 1e-12)),
+        float(np.quantile(r, 0.025)),
+        float(np.quantile(r, 0.975)),
+    )
 
 
 # ── Le rejeu avec oubli, hôtes personnalisés (question 5) ──────────────────────────────────────────────────────
-def jouer_jours(hotes, jours, decideur, *, epsilon: float, graine: int, oublis: dict[str, int] | None = None, pages: int = PAGES) -> list[Passe]:
+def jouer_jours(
+    hotes, jours, decideur, *, epsilon: float, graine: int, oublis: dict[str, int] | None = None, pages: int = PAGES
+) -> list[Passe]:
     """Comme `collecter`, avec un oubli possible : au jour `oublis[hôte]`, la mémoire de l'hôte est effacée avant la passe
     (ce que fait `wisp memoire oublier <hôte>`)."""
     from wisp.ia.collecte import TYPES_PAGE  # noqa: PLC0415
@@ -395,7 +440,17 @@ def jouer_jours(hotes, jours, decideur, *, epsilon: float, graine: int, oublis: 
             faits = {tp: faits_de_l_historique(historique[hote.nom], hote.nom, tp, maintenant) for tp in TYPES_PAGE}
             nom_passe = f"c3-{graine}-{hote.nom}-j{jour}"
             exploration = Exploration(epsilon, zlib.crc32(nom_passe.encode()), {}) if epsilon > 0 else None
-            p = jouer_passe(sim, hote, jour, pages=pages, decideur=decideur, exploration=exploration, graine=graine, passe=nom_passe, faits=faits)
+            p = jouer_passe(
+                sim,
+                hote,
+                jour,
+                pages=pages,
+                decideur=decideur,
+                exploration=exploration,
+                graine=graine,
+                passe=nom_passe,
+                faits=faits,
+            )
             historique[hote.nom].extend(p.episodes)
             passes.append(p)
     return passes
@@ -419,7 +474,12 @@ def hotes_a_regles_changeantes(hotes: list[HoteSimule]) -> list[HoteSimule]:
 
 
 def sorte_de_changement(i: int) -> str:
-    return ("legere→lourde (plus cher)", "lourde→legere (moins cher)", "standard→lourde (plus cher)", "standard→legere (moins cher)")[i % 4]
+    return (
+        "legere→lourde (plus cher)",
+        "lourde→legere (moins cher)",
+        "standard→lourde (plus cher)",
+        "standard→legere (moins cher)",
+    )[i % 4]
 
 
 def ecrire_json(nom: str, contenu) -> Path:
