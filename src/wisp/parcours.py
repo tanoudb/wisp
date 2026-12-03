@@ -1569,6 +1569,7 @@ class Parcours:
         `gardes.MULTIPLICATEUR_MAX`). La décision est journalisée."""
         if self._decideur is None and self._exploration is None:
             return regle
+        from .ia.contexte import champs_faits
         from .ia.decision import ACTIONS_RYTHME, decision_deterministe
 
         hote = _hote(adresse)
@@ -1581,6 +1582,7 @@ class Parcours:
                 faits = self._faits_de(adresse)
             except Exception:  # noqa: BLE001
                 faits = None
+        contexte = {**contexte, **champs_faits(faits)}  # le même vocabulaire qu'à l'entraînement et au point `cran`
         d = None
         if self._decideur is not None:
             try:
