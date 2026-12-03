@@ -173,6 +173,43 @@ class MoteurAuto:
             self._pages[self._noms[self._niveau]] += 1
             return reponse
 
+    def lire_borne(self, adresse: str, octets: int) -> Reponse:
+        """Un fichier qui n'est pas une page (sitemap) : lu tel quel, borné, par le seul cran `rapide`. Jamais de
+        montée : un navigateur affiche un fichier XML dans sa propre page au lieu de le rendre. Un refus ou un défi sur
+        ce fichier arrête la passe (`Parcours._lire_fichier_sitemap`) ; le débit et la mémoire sont tenus comme pour
+        une page."""
+        nom = self._noms[0]
+        cran = self._ouvert(nom)
+        borne = getattr(cran, "lire_borne", None)
+        if borne is None:
+            raise RefusParcours(f"le cran « {nom} » ne sait pas lire un fichier borné (sitemap) : `--moteur http`")
+        hote = (urlsplit(adresse).hostname or "").lower()
+        if self._debit is not None:
+            self._debit.attendre(hote, self._dormir)
+        memoire = self._memoire
+        avant = memoire.avant(adresse, nom, possibles=[nom]) if memoire is not None else None
+        try:
+            reponse = borne(adresse, octets)
+        except (DestinationRefusee, IdentiteRefusee, RefusParcours):
+            raise
+        except Exception:
+            if memoire is not None:
+                memoire.apres(avant, None, None)  # panne réseau
+            raise
+        except BaseException:
+            if memoire is not None:
+                memoire.interrompue(avant)
+            raise
+        self._lectures[nom] += 1
+        verdict = juger(reponse.statut, reponse.entetes, reponse.html)
+        if memoire is not None:
+            memoire.apres(avant, verdict, reponse)
+        if self._debit is not None:
+            self.derniere_penalite = self._debit.noter(
+                hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
+            )
+        return reponse
+
     def relire(self) -> Reponse | None:
         cran = self._ouverts.get(self._noms[self._niveau])
         return None if cran is None else cran.relire()
