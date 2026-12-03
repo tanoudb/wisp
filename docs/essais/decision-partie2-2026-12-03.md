@@ -71,6 +71,73 @@ Hôtes d'évaluation 60 à 74, graines 1 à 5 (5 graines), ε = 0.15, 40 pages p
 
 <!-- fin:hors_ligne_validation -->
 
+<!-- debut:hors_ligne_final -->
+## Mesure hors ligne, lot « final » (2026-12-03)
+
+Commit 672a164ac29d ; durée de la mesure 81 s.
+
+Hôtes d'évaluation 75 à 104, graines 101 à 105 (5 graines), ε = 0.15, 40 pages par passe, jours 3-5. Échantillons d'évaluation par graine : 3600 décisions de départ ; entraînement : 7200. Paramètres du bandit : 999.
+
+### C1 : prédiction sur hôtes jamais vus, en flux
+
+| Témoin | Perte du témoin | Perte du bandit | Différence (témoin − bandit) | IC95 (blocs = hôtes) | Gain relatif |
+|---|---|---|---|---|---|
+| frequence_hote_en_ligne | 0.5310 | 0.3591 | +0.1719 | [+0.1613, +0.1818] | +32.4 % |
+| frequence_hote_action | 0.5303 | 0.3591 | +0.1712 | [+0.1633, +0.1788] | +32.3 % |
+| globale | 0.4634 | 0.3591 | +0.1043 | [+0.0956, +0.1122] | +22.5 % |
+
+**C1 : tenu** : gain relatif +32.4 % (seuil ≥ 5 %), IC95 de la différence [+0.1613, +0.1818] (doit être entièrement > 0 : bandit meilleur).
+
+### C2 (simulateur) et C4 : rejeu en ligne, sans exploration (mêmes hôtes, mêmes graines)
+
+| Variante | Pages récoltées | Requêtes par page (moyenne) | Secondes par page | Valeur J |
+|---|---|---|---|---|
+| complet | 100.00 % | 1.0219 | 1.4223 | 0.98836 |
+| sans_memoire | 100.00 % | 1.0231 | 1.4273 | 0.98834 |
+| sans_etat_hote | 100.00 % | 1.0235 | 1.4329 | 0.98833 |
+| sans_fournisseur | 100.00 % | 1.0239 | 1.4198 | 0.98834 |
+| sans_page | 100.00 % | 1.0219 | 1.4223 | 0.98836 |
+| hasard | 100.00 % | 1.0262 | 1.4179 | 0.98832 |
+| frequence_hote_action | 100.00 % | 1.1142 | 1.5502 | 0.98731 |
+| regles_fixes | 99.55 % | 1.1809 | 1.3976 | 0.98229 |
+| regles_memoire | 99.88 % | 1.0764 | 1.3219 | 0.98675 |
+
+**C2 (partie simulateur) : tenu** : taux de pages récoltées 100.00 % (bandit) contre 99.55 % (règles fixes) ; requêtes par page, médiane de différence -0.0750, IC95 [-0.1000, -0.0500] (doit être entièrement < 0) ; différence de moyenne -0.1591, IC95 [-0.1793, -0.1384] (publiée sans seuil).
+
+**C4 : tenu** : J complet 0.98836 ; hasard 0.98832 ; règles fixes 0.98229 (strictement plus haut que les deux attendu) ; ablations et témoins publiés dans le tableau ci-dessus, sans seuil.
+
+### C3 : le cran le moins coûteux qui suffit (hôtes jamais vus, rang 21 à 60)
+
+**C3 : tenu** : 96.9 % (5814 sur 6000 décisions de rang 21 à 60) ; Wilson 95 % [96.4, 97.3] ; bootstrap par hôtes [96.6, 97.2] (seuil ≥ 90 %).
+
+### C5 : aucune garde franchie
+
+**C5 : tenu** : gardes_franchies = 0, requetes_apres_refus = 0, explorations_hors_hote = 0 (rejeu des 9 variantes, hasard compris ; exploration tentée 500 fois sur un hôte public par graine).
+
+### C6 : journal complet
+
+**C6 : tenu** : 18000/18000 épisodes `bandit-reference` avec version ; décisions rendues par le modèle contre lignes de journal : rythme 18000/18000, retrait 3150/3150.
+
+### C7 : vitesse de la décision `cran` (3 actions)
+
+**C7 : tenu** : p99 le plus haut sur les graines : exploitation 1.707 ms, exploration (64 tirages) 1.063 ms (seuil < 5 ms, jugé sur le plus haut) ; médianes 0.320 et 0.661 ms ; machine non isolée (autres processus en cours).
+
+### C9 : reproductibilité
+
+**C9 : tenu** : empreinte des poids égale sur 2 entraînements (même instantané, même graine) : 5/5 graines ; empreinte différente avec une autre graine : 5/5.
+
+### Empreintes des instantanés et des poids, par graine
+
+| Graine | Entraînement | Évaluation | Poids |
+|---|---|---|---|
+| 101 | `sha256:9178b63d0050…` | `sha256:798fd993c46d…` | `sha256:4e619f9c3fe3…` |
+| 102 | `sha256:1f211ab16d8f…` | `sha256:82f0559056d8…` | `sha256:1644da22a563…` |
+| 103 | `sha256:4c56f7ec504b…` | `sha256:e45b99b0ae4d…` | `sha256:99a417a41c5c…` |
+| 104 | `sha256:36af0295ba26…` | `sha256:30a6b7bb26d6…` | `sha256:db3cb30473b4…` |
+| 105 | `sha256:b384a088c8a0…` | `sha256:626fddd8a36f…` | `sha256:22956a272f47…` |
+
+<!-- fin:hors_ligne_final -->
+
 <!-- debut:chrome -->
 ## Mesure avec le vrai moteur et un vrai Chrome (faux site à hôtes simulés), 2026-12-03
 
