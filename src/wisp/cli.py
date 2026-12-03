@@ -928,19 +928,23 @@ def _retrait_appris(
             if not options.memoire:
                 return
             if "producteur" not in journal:
+                # Une identité sensible n'écrit rien dans la mémoire partagée (ni passe, ni décision), et le contrôle
+                # vient AVANT toute écriture ; l'identifiant de passe est opaque (jamais le nom de l'identité).
+                if (lire_etat(nom) or {}).get("sensible"):
+                    return
                 from .memoire.ecrivain import Ecrivain
                 from .memoire.producteur import Producteur, commit_de_wisp
                 from .parcours import _empreinte
 
-                passe = f"retrait-{nom}-{uuid.uuid4()}"
+                passe = f"retrait-{uuid.uuid4()}"
                 ecrivain = Ecrivain(memoire_des_sites.chemins(None).partagee)
                 ecrivain.debut_passe(passe, recette.nom, sensible=False)
-                taire = bool((lire_etat(nom) or {}).get("sensible"))
                 journal["producteur"] = Producteur(
                     ecrivain, recette.nom, passe, options.source, commit_de_wisp(), _empreinte(texte),
-                    identite=nom, taire_identite=taire,
+                    identite=nom, taire_identite=False,
                 )  # fmt: skip
-            journal["producteur"].decision(d, sorted(recette.hotes)[0], identite=nom)
+            if "producteur" in journal:
+                journal["producteur"].decision(d, sorted(recette.hotes)[0], identite=nom)
 
         def fermer() -> None:
             producteur = journal.pop("producteur", None)
