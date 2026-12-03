@@ -148,9 +148,10 @@ class CranFerme(Cran):
         raise RefusParcours("moteur navigateur indisponible")
 
 
-@pytest.mark.parametrize("sonde", [True, False])
-def test_un_cran_qui_ne_s_ouvre_pas_est_exclu_avant_le_tirage(tmp_path, sonde) -> None:
-    """Constat 3 : la propension journalisée est celle de la politique réellement appliquée (rapide à 1, pas 0,9)."""
+def test_un_cran_connu_indisponible_est_exclu_avant_le_tirage(tmp_path) -> None:
+    """La sonde (sans effet) le dit avant : la propension journalisée est celle de la politique réellement appliquée
+    (rapide à 1, pas 0,9)."""
+    sonde = True
     ecrivain, producteur = _producteur(tmp_path)
     decideur = DecideurFixe("navigateur", propension=0.9)
     moteur = auto(Cran("rapide", [(200, BONNE)]), CranFerme("navigateur", sonde=sonde))
@@ -164,8 +165,26 @@ def test_un_cran_qui_ne_s_ouvre_pas_est_exclu_avant_le_tirage(tmp_path, sonde) -
         "rapide", 1.0, 1.0, 0.0,
     )  # fmt: skip
     assert decideur.appels[-1][1] == ("rapide",)  # le dernier tirage ne portait que sur ce qui s'ouvre
-    assert len(decideur.appels) == (1 if sonde else 2)
-    moteur.lire(HOTE)  # la 2ᵉ page : le cran est connu indisponible, aucune nouvelle tentative d'ouverture
+    assert len(decideur.appels) == 1
+
+
+def test_une_panne_decouverte_a_l_ouverture_n_est_jamais_journalisee_comme_choix_du_modele(tmp_path) -> None:
+    """Revue 2, constat 3 : un tirage dont le cran ne s'ouvre pas n'est pas refait (la distribution effective n'est
+    pas celle du modèle) ; la page revient aux règles fixes (propension 1, aucune version de modèle), le cran est
+    exclu des tirages suivants, dont la propension est alors exacte."""
+    ecrivain, producteur = _producteur(tmp_path)
+    decideur = DecideurFixe("navigateur", propension=0.9)
+    moteur = auto(Cran("rapide", [(200, BONNE)]), CranFerme("navigateur", sonde=False))
+    moteur.brancher_memoire(producteur)
+    moteur.brancher_decideur(decideur, None)
+    moteur.ouvrir()
+    assert moteur.lire(HOTE).statut == 200
+    assert len(decideur.appels) == 1  # pas de second tirage
+    moteur.lire(HOTE)  # 2ᵉ page : le cran est connu indisponible
+    ecrivain.fermer()
+    premier, second = sorted(_episodes(tmp_path), key=lambda x: x.horodatage)
+    assert (premier.politique, premier.propension, premier.version_politique) == ("regles-fixes", 1.0, "1")
+    assert (second.action, second.propension, second.distribution["rapide"]) == ("rapide", 1.0, 1.0)
     assert decideur.appels[-1][1] == ("rapide",)
 
 
