@@ -1,0 +1,57 @@
+"""`wisp modele` : codes de sortie (0 succès, 2 entrée invalide), candidat jamais actif, aucun réseau."""
+
+from __future__ import annotations
+
+import json
+import socket
+import sys
+from pathlib import Path
+
+import pytest
+
+from wisp import cli
+from wisp.ia.banc import generer_hotes
+from wisp.ia.collecte import collecter
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from collecte_exploration import ecrire  # noqa: E402
+
+
+@pytest.fixture
+def instantane(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    ecrire(collecter(generer_hotes(1, 10), range(3), pages=30, epsilon=0.2, graine=1), tmp_path, "essai")
+    monkeypatch.setenv("WISP_MEMOIRE", str(tmp_path / "memoire"))
+
+
+def test_entrainer_puis_lister(instantane, capsys) -> None:
+    assert cli.main(["modele", "entrainer", "--instantane", "essai", "--graine", "3"]) == 0
+    sortie = capsys.readouterr().out
+    assert "Candidat" in sortie and "pas actif" in sortie
+    assert cli.main(["modele", "lister", "--json"]) == 0
+    (v,) = json.loads(capsys.readouterr().out)
+    assert v["statut"] == "candidat" and v["graine"] == 3 and v["verdict"] is None
+
+
+def test_lister_sans_version(capsys) -> None:
+    assert cli.main(["modele", "lister"]) == 0
+    assert "Aucune version" in capsys.readouterr().out
+
+
+def test_codes_de_sortie_de_wisp_modele(instantane, capsys) -> None:
+    assert cli.main(["modele", "entrainer", "--instantane", "absent"]) == 2
+    assert "introuvable" in capsys.readouterr().err
+    assert cli.main(["modele", "entrainer", "--instantane", "essai"]) == 0
+    assert cli.main(["modele", "entrainer", "--instantane", "essai"]) == 2  # même version : jamais écrasée
+    assert cli.main(["modele", "revenir"]) == 2  # rien à rétablir
+    assert cli.main(["modele", "entrainer", "--instantane", "essai", "--nom", "Mauvais Nom"]) == 2
+    with pytest.raises(SystemExit):
+        cli.main(["modele", "inconnue"])
+
+
+def test_entrainer_n_ouvre_aucune_connexion(instantane, monkeypatch) -> None:
+    def interdit(*a, **k):
+        raise AssertionError("connexion réseau tentée")
+
+    monkeypatch.setattr(socket.socket, "connect", interdit)
+    assert cli.main(["modele", "entrainer", "--instantane", "essai"]) == 0
