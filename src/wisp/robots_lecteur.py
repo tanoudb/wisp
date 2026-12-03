@@ -3,9 +3,10 @@
 Pourquoi à part : un `robots.txt` n'est jamais ouvert par un visiteur humain. Lu par le moteur de la récolte, il
 partirait avec le navigateur, les cookies et la sortie réseau de l'identité (le site pourrait lier cette lecture à
 l'identité). Ici :
-- jamais le navigateur, jamais un profil, des cookies, le relais ou le proxy d'une identité : un client HTTP simple
-  (`httpx`), sans cookie, sans variable d'environnement de proxy. Aucun en-tête ne porte le nom du produit : le
-  `User-Agent` est celui que `httpx` envoie de lui-même (`python-httpx/<version>`), sauf `robots.user_agent`
+- jamais le navigateur, jamais un profil, des cookies, le relais ou le proxy d'une identité : le client HTTP de Wisp
+  (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome, comme le cran HTTP de la récolte : une empreinte Python
+  reconnaissable se faisait refuser `robots.txt` par des protections), sans cookie, sans variable d'environnement de
+  proxy. Aucun en-tête ne porte le nom du produit : le `User-Agent` est celui de Chrome, sauf `robots.user_agent`
   (`--user-agent-robots`). Le nom sous lequel les règles sont lues (`robots.agent`) ne part jamais sur le réseau ;
 - sortie réseau : le proxy « robots » s'il est réglé (`robots: {proxy: …}` ou `--proxy-robots`), sinon l'accès direct
   (même adresse IP que la récolte, ce que la passe note une fois) ;
@@ -32,6 +33,7 @@ from typing import Any
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 import httpx
+from curl_cffi.requests.exceptions import RequestException as _ErreurCurl
 
 from .hotes import correspond
 from .perimetre import DestinationRefusee, verifier_url
@@ -44,6 +46,8 @@ CACHE_H_MIN = 1
 CACHE_H_MAX = 168  # une semaine
 REDIRECTIONS_MAX = 5  # RFC 9309 : au moins 5 sauts suivis
 DELAI_S = 15.0
+IMPERSONATE = "chrome"  # le même que le cran HTTP de la récolte (`rapide.IMPERSONATE_DEFAUT`)
+_ERREURS_RESEAU = (httpx.HTTPError, _ErreurCurl)
 DOSSIER_CACHE = RACINE / "outputs" / "robots"  # ignoré par git (`outputs/`) ; les tests le déplacent
 
 SORTIE_DIRECTE = "direct"
@@ -273,6 +277,52 @@ class LecteurRobots:
             return lecture
 
     # ── réseau ──────────────────────────────────────────────────────────
+    @contextlib.contextmanager
+    def _client(self) -> Iterator[Callable[[str], tuple[int, str | None, str]]]:
+        """Le client d'une lecture : une fonction `url -> (statut, location, texte)`. Par défaut le client HTTP de Wisp
+        (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome : la même que le cran HTTP de la récolte), jamais une
+        empreinte Python reconnaissable ; `httpx` seulement quand un transport est injecté (tests)."""
+        if self._transport is not None:
+            entetes = {"Accept": "text/plain, */*;q=0.1"}
+            if self.user_agent:
+                entetes["User-Agent"] = self.user_agent
+            with httpx.Client(
+                headers=entetes,
+                timeout=DELAI_S,
+                follow_redirects=False,
+                trust_env=False,
+                verify=self.verifier_tls,
+                proxy=self.proxy,
+                transport=self._transport,
+            ) as client:
+
+                def lire_httpx(url: str) -> tuple[int, str | None, str]:
+                    with client.stream("GET", url) as reponse:
+                        return reponse.status_code, reponse.headers.get("location"), _corps_borne(reponse.iter_bytes())
+
+                yield lire_httpx
+            return
+        from curl_cffi import requests
+
+        session = requests.Session(
+            impersonate=IMPERSONATE,
+            headers={"User-Agent": self.user_agent} if self.user_agent else None,
+            proxies={"http": self.proxy, "https": self.proxy} if self.proxy else None,
+            trust_env=False,  # aucune variable HTTP_PROXY / netrc du poste ; un `Session` neuf : aucun cookie gardé
+        )
+
+        def lire_chrome(url: str) -> tuple[int, str | None, str]:
+            reponse = session.get(url, timeout=DELAI_S, verify=self.verifier_tls, allow_redirects=False, stream=True)
+            try:
+                return reponse.status_code, reponse.headers.get("location"), _corps_borne(reponse.iter_content())
+            finally:
+                reponse.close()
+
+        try:
+            yield lire_chrome
+        finally:
+            session.close()
+
     def _depuis_le_reseau(self, origine: str) -> LectureRobots:
         maintenant = self._horloge()
 
@@ -281,39 +331,31 @@ class LecteurRobots:
 
         courante = f"{origine}/robots.txt"
         try:
-            entetes = {"Accept": "text/plain, */*;q=0.1"}
-            if self.user_agent:
-                entetes["User-Agent"] = self.user_agent
-            with httpx.Client(
-                headers=entetes,
-                timeout=DELAI_S,
-                follow_redirects=False,
-                trust_env=False,  # aucune variable HTTP_PROXY / cookie / netrc du poste
-                verify=self.verifier_tls,
-                proxy=self.proxy,
-                transport=self._transport,
-            ) as client:
+            with self._client() as lire:
                 for _ in range(REDIRECTIONS_MAX + 1):
-                    with client.stream("GET", courante) as reponse:
-                        cible = reponse.headers.get("location")
-                        if reponse.status_code in (301, 302, 303, 307, 308) and cible:
-                            courante = urldefrag(urljoin(courante, cible))[0]
-                            try:
-                                verifier_url(courante, self.hotes_autorises)
-                            except DestinationRefusee as erreur:
-                                return lecture(None, erreur=f"redirection refusée : {erreur}")
-                            if not correspond(urlsplit(courante).hostname or "", self.hotes):
-                                return lecture(None, erreur="redirection vers un autre hôte")
-                            continue
-                        corps = bytearray()
-                        for morceau in reponse.iter_bytes():
-                            corps += morceau
-                            if len(corps) > TAILLE_MAX_OCTETS:
-                                break  # la suite est ignorée (`Robots` note « fichier tronqué »)
-                        texte = bytes(corps[: TAILLE_MAX_OCTETS + 1]).decode("utf-8", errors="replace")
-                        return lecture(reponse.status_code, texte)
+                    statut, cible, texte = lire(courante)
+                    if statut in (301, 302, 303, 307, 308) and cible:
+                        courante = urldefrag(urljoin(courante, cible))[0]
+                        try:
+                            verifier_url(courante, self.hotes_autorises)
+                        except DestinationRefusee as erreur:
+                            return lecture(None, erreur=f"redirection refusée : {erreur}")
+                        if not correspond(urlsplit(courante).hostname or "", self.hotes):
+                            return lecture(None, erreur="redirection vers un autre hôte")
+                        continue
+                    return lecture(statut, texte)
                 return lecture(None, erreur=f"plus de {REDIRECTIONS_MAX} redirections")
-        except httpx.HTTPError as erreur:
+        except _ERREURS_RESEAU as erreur:
             cause = erreur.__cause__ or erreur.__context__
             detail = type(cause).__name__ if isinstance(cause, ssl.SSLCertVerificationError) else None
             return lecture(None, erreur=f"{type(erreur).__name__} ({detail})" if detail else type(erreur).__name__)
+
+
+def _corps_borne(morceaux: Iterable[bytes]) -> str:
+    """Le texte d'une réponse lue en flux, jamais au-delà de `TAILLE_MAX_OCTETS` (`Robots` note « fichier tronqué »)."""
+    corps = bytearray()
+    for morceau in morceaux:
+        corps += morceau
+        if len(corps) > TAILLE_MAX_OCTETS:
+            break
+    return bytes(corps[: TAILLE_MAX_OCTETS + 1]).decode("utf-8", errors="replace")

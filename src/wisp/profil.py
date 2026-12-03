@@ -1,11 +1,12 @@
 """Le profil d'un site avant de le récolter : en lecture seule et en très peu de requêtes, à quoi a-t-on affaire ?
 
-Au plus trois requêtes sans navigateur : `robots.txt`, la page, et un sitemap s'il est annoncé (on ne fait que compter
-ses `<loc>`). Avec le navigateur, une lecture de plus (la même page, rendue), et le relevé des réponses JSON que la
-page reçoit pendant son rendu (appels `fetch` et XHR du même hôte ; les autres sont comptés, pas listés). Jamais de
-contournement : aucune résolution de défi, aucun nouvel essai après un refus ; si `robots.txt` interdit l'adresse, la
-page n'est pas demandée. Le seul clic possible est celui que la personne demande (`cliquer`, avec le navigateur) : un
-seul, sur un élément de la page elle-même, jamais sur un défi.
+Peu de requêtes sans navigateur : `robots.txt`, la page (plus, au plus trois fois, un 301 ou 308 qui reste sur le même
+hôte, sous `robots.txt`), et un sitemap s'il est annoncé et que la page n'a pas été refusée ni mise en défi (on ne fait
+que compter ses `<loc>`). Avec le navigateur, une lecture de plus (la même page, rendue), et le relevé des réponses
+JSON que la page reçoit pendant son rendu (appels `fetch` et XHR du même hôte ; les autres sont comptés, pas listés).
+Jamais de contournement : aucune résolution de défi, aucun nouvel essai après un refus ; si `robots.txt` interdit
+l'adresse, la page n'est pas demandée. Le seul clic possible est celui que la personne demande (`cliquer`, avec le
+navigateur) : un seul, sur un élément de la page elle-même, jamais sur un défi.
 
 Ce module est de la logique pure : le réseau est injecté (`lire`, et `lire_navigateur` pour la comparaison,
 `observateur` pour le relevé et le clic), de sorte que les tests tournent contre le faux site local. La recommandation
@@ -25,7 +26,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 from .api_json import Releve, ReponseJson
 from .blocage import Verdict, _texte_visible, juger
@@ -41,6 +42,10 @@ AGENT = "wisp"
 TAILLE_JSON_UTILE = 100  # un bloc JSON plus petit n'est pas un jeu de données (fil d'Ariane, marque, drapeau)
 TEXTE_PAUVRE = 200  # texte visible sous lequel la page est une coquille si elle porte des scripts
 SCRIPTS_NOMBREUX = 15
+TEXTE_COQUILLE = 1_000  # une coquille de SPA avec bandeau et pied de page : moins de texte que cela...
+SCRIPTS_COQUILLE = 5  # ... au moins autant de scripts...
+PART_TEXTE_COQUILLE = 20  # ... et un texte qui pèse moins d'un vingtième de la page
+REDIRECTIONS_INTERNES_MAX = 3  # sauts 301/308 suivis sur le même hôte (jamais un autre hôte)
 ELEMENTS_LISTES_MAX = 20  # blocs listés dans la sortie
 
 RECOMMANDATIONS = ("api", "http", "json", "navigateur", "arret")
@@ -239,7 +244,12 @@ def signes_js(html: str) -> SignesJs:
         signes.append(f"{visible} caractères de texte visible")
     if scripts >= SCRIPTS_NOMBREUX:
         signes.append(f"{scripts} scripts")
-    probable = racine is not None or (visible < TEXTE_PAUVRE and scripts >= 1)
+    # Une coquille de SPA porte souvent un bandeau et un pied de page (quelques centaines de caractères) : peu de texte,
+    # des scripts, et un texte qui ne pèse presque rien dans la page.
+    coquille = visible < TEXTE_COQUILLE and scripts >= SCRIPTS_COQUILLE and visible * PART_TEXTE_COQUILLE < len(html)
+    if coquille and not racine and visible >= TEXTE_PAUVRE:
+        signes.append(f"{visible} caractères de texte visible pour {len(html)} de page")
+    probable = racine is not None or (visible < TEXTE_PAUVRE and scripts >= 1) or coquille
     return SignesJs(visible, scripts, racine.group("id") if racine else None, tuple(signes), probable)
 
 
@@ -330,6 +340,12 @@ def recommander(
             f"conteneur #{js.racine_vide} vide et aucun bloc JSON : la page se remplit par JavaScript",
             None,
         )
+    if js.probable:
+        return (
+            "navigateur",
+            f"page probablement écrite par JavaScript ({', '.join(js.signes)}) et aucun bloc JSON",
+            None,
+        )
     return (
         "http",
         f"contenu lisible en HTTP ({js.texte_visible} caractères de texte visible, verdict {page.verdict})",
@@ -410,6 +426,33 @@ def _profil_page(reponse: Reponse) -> ProfilPage:
         fournisseur_verdict=verdict.fournisseur,
         location=reponse.location,
     )
+
+
+def _suivre_les_sauts_internes(
+    adresse: str, reponse: Reponse, lire: Lecteur, regles: Robots | None
+) -> tuple[Reponse, int, str | None]:
+    """Suit les 301 et 308 qui restent sur le même hôte (une page déplacée : `/achat` devient `/acheter`), au plus
+    `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un autre hôte (le profil le signale : « profiler l'adresse
+    d'arrivée »), jamais un 302, 303 ou 307 (temporaires : à la personne de choisir). Le saut est demandé comme toute
+    page, sous les règles de `robots.txt` (déjà lu) : s'il est interdit il n'est pas demandé et la règle est rendue.
+    Rend (dernière réponse, requêtes faites, règle de robots.txt qui interdit le saut ou None)."""
+    hote = (urlsplit(adresse).hostname or "").lower()
+    courante, faites = adresse, 0
+    while faites < REDIRECTIONS_INTERNES_MAX and reponse.statut in (301, 308) and reponse.location:
+        cible = urldefrag(urljoin(courante, reponse.location))[0]
+        morceaux = urlsplit(cible)
+        if morceaux.scheme not in ("http", "https") or (morceaux.hostname or "").lower() != hote:
+            break
+        if regles is not None and not regles.permis(chemin_et_requete(cible)):
+            correspondantes = regles.regles_correspondantes(chemin_et_requete(cible))
+            return reponse, faites, correspondantes[-1] if correspondantes else "Disallow"
+        faites += 1
+        try:
+            reponse = lire(cible)
+        except Exception:  # noqa: BLE001 — réseau coupé, périmètre refusé : la redirection reste signalée, sans suite
+            break
+        courante = cible
+    return reponse, faites, None
 
 
 def _lire_sitemap(
@@ -497,12 +540,22 @@ def _observer(observateur: Observateur, adresse: str, comparaison: Comparaison, 
     return replace(api, clic="fait", apres_clic=apres.reponses, autres_hotes_apres_clic=apres.autres_hotes)
 
 
-def _reponse_a_donnees(api: ProfilApi | None) -> ReponseJson | None:
-    """L'appel qui porte le plus de données (la plus longue liste ; au chargement avant le clic à égalité)."""
+def _pertinence(r: ReponseJson, champs: tuple[str, ...]) -> tuple[int, int, int]:
+    """(champs attendus présents, nombre de champs, éléments) : l'appel le plus pertinent n'est pas le plus volumineux
+    (des punaises de carte, cent éléments de trois champs, pèsent moins que vingt annonces complètes). Un champ attendu
+    est présent quand une clé le contient (sans casse) : `prix` est dans `prixAnnonce`."""
+    cles = [c.lower() for c in r.champs]
+    presents = sum(1 for champ in champs if any(champ.lower() in c for c in cles))
+    return presents, len(r.champs), r.elements or 0
+
+
+def _reponse_a_donnees(api: ProfilApi | None, champs: tuple[str, ...] = ()) -> ReponseJson | None:
+    """L'appel le plus pertinent parmi ceux qui portent des données : les champs attendus d'abord, puis la richesse des
+    éléments, puis leur nombre ; à égalité, celui du chargement avant celui du clic."""
     if api is None:
         return None
     portent = [r for r in (*api.au_chargement, *api.apres_clic) if r.donnees]
-    return max(portent, key=lambda r: r.elements or 0) if portent else None
+    return max(portent, key=lambda r: _pertinence(r, champs)) if portent else None
 
 
 def profiler(
@@ -513,13 +566,15 @@ def profiler(
     cliquer: str | None = None,
     lire_borne: Callable[[str, int], Reponse] | None = None,
     lecteur_robots: LecteurRobots | None = None,
+    champs: tuple[str, ...] = (),
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
     page, puis le premier sitemap annoncé : trois au plus. Le navigateur n'est lancé que si la page a été lue sans
     refus. `observateur` (avec `lire_navigateur`) relève les réponses JSON que la page a reçues pendant son rendu ;
     `cliquer` (un sélecteur) ajoute UN clic sur un élément de la page, puis le relevé de ce qu'il a déclenché. Quand
-    une réponse JSON porte des données, la recommandation devient `api` (sauf `arret`)."""
+    une réponse JSON porte des données, la recommandation devient `api` (sauf `arret`) ; `champs` : les champs que la
+    récolte attend (`prix`, `surface`…), pour choisir l'appel le plus pertinent."""
     # robots.txt : par le lecteur à part (client simple, cache disque), jamais par `lire` ni par le navigateur.
     lecteur = lecteur_robots or LecteurRobots(
         [urlsplit(adresse).hostname or ""], charger().hotes_autorises, agent=AGENT
@@ -539,6 +594,15 @@ def profiler(
             None, adresse, 0, 0.0, (), "bloque", "aucune réponse", erreur=f"{type(erreur).__name__}: {erreur}"
         )
     requetes += 1
+    if reponse is not None:
+        reponse, requetes_sauts, arret_robots = _suivre_les_sauts_internes(adresse, reponse, lire, regles_robots)
+        requetes += requetes_sauts
+        if requetes_sauts:
+            page = _profil_page(reponse)
+        if arret_robots is not None:
+            robots = replace(robots, permis=False, regles=(arret_robots,))
+            recommandation, raison, _ = recommander(robots, None, ProfilJson(), None)
+            return Profil(adresse, robots, page, ProfilJson(), None, None, recommandation, raison, requetes=requetes)
 
     json_page = ProfilJson()
     js: SignesJs | None = None
@@ -549,7 +613,9 @@ def profiler(
 
     refus = recommandation == "arret" or (page is not None and page.verdict in ("bloque", "limite"))
     sitemap: ProfilSitemap | None = None
-    if robots.sitemaps and not refus:  # après un refus, plus aucune requête au site
+    # Après un refus ou un défi (403, 429, page de défi), plus aucune requête au site, sitemap compris.
+    refuse = refus or (page is not None and (page.verdict == "defi" or (page.statut or 0) >= 400))
+    if robots.sitemaps and not refuse:
         sitemap = _lire_sitemap(robots.sitemaps[0], lire, lire_borne, regles_robots)
         requetes += sitemap.requetes
 
@@ -567,7 +633,7 @@ def profiler(
     api: ProfilApi | None = None
     if observateur is not None and comparaison is not None and comparaison.erreur is None:
         api = _observer(observateur, adresse, comparaison, cliquer)
-    porteuse = _reponse_a_donnees(api)
+    porteuse = _reponse_a_donnees(api, champs)
     if porteuse is not None and recommandation != "arret":
         forme = (
             f"{porteuse.forme}, {porteuse.elements} éléments à {porteuse.liste}" if porteuse.liste else porteuse.forme
@@ -593,7 +659,16 @@ def _ligne_reponse(r: ReponseJson) -> list[str]:
     detail = f" · clés : {', '.join(r.cles)}" if r.cles else ""
     liste = f" · {r.elements} éléments à {r.liste}" if r.elements is not None and r.liste else ""
     entete = f"  {r.methode} {r.statut} {r.type_contenu} · {_ko(r.octets)} · {r.forme}{liste}{detail}"
-    return [entete, f"    {r.adresse}"]
+    lignes = [entete, f"    {r.adresse}"]
+    if r.sous_domaine:
+        hote = urlsplit(r.adresse).hostname or ""
+        lignes.append(f"    sous-domaine du site : à déclarer dans les hôtes de la recette ({_joker_du_site(hote)})")
+    return lignes
+
+
+def _joker_du_site(hote: str) -> str:
+    """Le joker à écrire dans `hotes:` pour atteindre `hote` : `*.` suivi de l'hôte sans son premier label."""
+    return "*." + hote.partition(".")[2] if "." in hote else hote
 
 
 def _lignes_reponses(titre: str, reponses: tuple[ReponseJson, ...], autres: int, vide: str) -> list[str]:
@@ -712,6 +787,14 @@ def texte(profil: Profil) -> str:
     if profil.api_adresse:
         elements = f', elements: "{profil.api_liste}"' if profil.api_liste else ""
         lignes.append(f"  recette : un type de page `reponse: json`, adresse {profil.api_adresse}")
+        hote_api = urlsplit(profil.api_adresse).hostname or ""
+        if profil.api is not None and any(
+            r.sous_domaine and r.adresse == profil.api_adresse
+            for r in (*profil.api.au_chargement, *profil.api.apres_clic)
+        ):
+            lignes.append(
+                f"            hôtes : ajouter {_joker_du_site(hote_api)} (sous-domaine du site, jamais suivi sans cela)"
+            )
         lignes.append(f'            enregistrements : json: {{bloc: "reponse"{elements}}}')
     lignes.append(f"({profil.requetes} requête(s) au site hors navigateur)")
     return "\n".join(lignes)

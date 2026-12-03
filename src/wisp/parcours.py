@@ -20,8 +20,9 @@ import random
 import re
 import time
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +37,7 @@ from .extraction import Signatures
 from .gardes import refus_explicite
 from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
-from .lecture import LectureHumaine, PlanDeLecture
+from .lecture import LECTURE_REDUITE, LectureHumaine, PlanDeLecture
 from .memoire.producteur import Producteur
 from .perimetre import DestinationRefusee
 from .proxy_identite import ProxyInvalide
@@ -519,6 +520,12 @@ class Parcours:
         self._identite_partage: str | None = None
         self._refus_ressource_vu: Alerte | None = None  # le dernier refus franc d'une ressource (compteur d'usure)
         self._reservee: Page | None = None
+        # Concurrence (`concurrence` de la recette, moteur http) : les pages prises ensemble, leur lecture déjà lancée
+        # (par adresse) et le fil de lecture. `_largeur` retombe à 1 au premier 429 ou 503 de la passe.
+        self._lot: deque[Page] = deque()
+        self._prelues: dict[str, Future[Reponse]] = {}
+        self._fils: ThreadPoolExecutor | None = None
+        self._largeur = 1
         self._debut_visite = ""
         self._lues_identite_debut = (0, 0)
         self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
@@ -1593,7 +1600,11 @@ class Parcours:
         if brancher is not None:  # moteur `auto` : ses montées passent par le même état de débit par hôte
             brancher(self._cadence.debit, self._dormir)
         self._brancher_memoire()
-        self._plan = PlanDeLecture(self.options.lecture, self._alea) if self.options.lecture is not None else None
+        lecture = self.options.lecture
+        if lecture is not None and self.recette.flanerie == "reduite":
+            lecture = LECTURE_REDUITE  # demandé par la recette (défaut 11) ; sans lecture humaine, rien à réduire
+        self._plan = PlanDeLecture(lecture, self._alea) if lecture is not None else None
+        self._largeur = self._largeur_voulue()
         self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
         # Une visite qui reprend la passe entre par la dernière liste lue, puis y revient.
         self._entree_par_la_liste = self._plan is not None and reprise
@@ -1645,6 +1656,12 @@ class Parcours:
         self._ecran(f"{'Reprise de la passe' if reprise else 'Passe'} {passe} · état : {etat.chemin}")
 
     def _boucle(self) -> tuple[str, dict[str, Any] | None]:
+        try:
+            return self._boucle_pages()
+        finally:
+            self._rendre_le_lot()  # quelle que soit la sortie (arrêt, limite, Ctrl-C) : rien ne reste « en cours »
+
+    def _boucle_pages(self) -> tuple[str, dict[str, Any] | None]:
         etat = self._etat
         limite = self._pages_max()
         lues = self._lues_debut
@@ -1655,7 +1672,7 @@ class Parcours:
                 return "arretee", self._arret(alerte)
             if (limite is not None and lues >= limite) or self._borne_partagee_atteinte():
                 return self._limite_atteinte(), None
-            page = self._prendre()
+            page = self._prendre(None if limite is None else limite - lues)
             if page is None:
                 return self._file_vide(), None
             self._courante = page
@@ -1687,13 +1704,77 @@ class Parcours:
                 self._progression(lues)
 
     # ── Récolte partagée entre identités (étape 4.2) ────────────────────
-    def _prendre(self) -> Page | None:
+    def _prendre(self, restant: int | None = None) -> Page | None:
         """La page suivante : celle prise avant d'ouvrir le navigateur (récolte partagée), sinon la file. Dans une
-        récolte partagée, la page est prise au nom de l'identité : aucune autre ne peut la prendre."""
+        récolte partagée, la page est prise au nom de l'identité : aucune autre ne peut la prendre. `restant` : pages
+        encore permises par la limite (None : sans limite), pour ne pas en prendre plus que la visite n'en lira."""
         if self._reservee is not None:
             page, self._reservee = self._reservee, None
             return page
+        if not self._lot and self._largeur > 1:
+            self._remplir_lot(restant)
+        if self._lot:
+            return self._lot.popleft()
+        if self._largeur > 1:
+            return None  # la file est vide
         return self._etat.prochaine(self._passe, identite=self._identite_partage)
+
+    # ── Concurrence (`concurrence` de la recette) ───────────────────────
+    def _largeur_voulue(self) -> int:
+        """Combien de pages lire à la fois : la clé de la recette (1 par défaut). Seul le moteur http sait lire de
+        plusieurs fils ; la lecture humaine (une page à la fois, à la durée d'un visiteur) et la porte d'entrée (une
+        première page lue seule) n'y vont pas."""
+        voulue = self.recette.concurrence
+        if voulue > 1 and not getattr(self.moteur, "lecture_parallele", False):
+            raise RefusParcours("concurrence : plusieurs pages à la fois demande le moteur http")
+        if self._plan is not None or self.recette.porte_entree is not None or self._identite_partage is not None:
+            return 1
+        return voulue
+
+    def _remplir_lot(self, restant: int | None) -> None:
+        """Prend jusqu'à `_largeur` pages et lance la lecture de chacune. Le départ de chaque requête passe par la
+        cadence de la recette (délai, plafond par heure, attente d'un 429) : la concurrence recouvre les durées de
+        réponse, elle n'accélère jamais le rythme que la recette fixe."""
+        place = self._largeur if restant is None else min(self._largeur, restant)
+        for _ in range(max(place, 1)):
+            page = self._etat.prochaine(self._passe)
+            if page is None:
+                break
+            self._lot.append(page)
+            self._lancer_la_lecture(page)
+
+    def _lancer_la_lecture(self, page: Page) -> None:
+        """Lance dans un fil la lecture d'une page qui sera lue telle quelle (GET simple, hôte et robots permis) ; toute
+        autre page est lue plus tard, comme sans concurrence."""
+        if (
+            self._incrementale
+            or self.recette.pages[page.type].post is not None
+            or not correspond(_hote(page.adresse), self._hotes)
+        ):
+            return
+        crawl_delay = None
+        if not self.options.ignorer_robots:
+            robots = self._robots_de(page.adresse)
+            if not robots.permis(_chemin_et_requete(page.adresse)):
+                return
+            crawl_delay = robots.crawl_delay
+        self._ralentir_selon_les_faits(page.adresse)
+        self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
+        if self._fils is None:
+            self._fils = ThreadPoolExecutor(max_workers=self._largeur, thread_name_prefix="wisp-lecture")
+        self._prelues[page.adresse] = self._fils.submit(self.moteur.lire, page.adresse)
+
+    def _rendre_le_lot(self) -> None:
+        """Fin de boucle : les pages prises en avance et non lues repartent en file ; les lectures en route sont
+        attendues (le moteur se ferme après)."""
+        for futur in self._prelues.values():
+            futur.cancel()
+        if self._fils is not None:
+            self._fils.shutdown(wait=True)
+            self._fils = None
+        self._prelues.clear()
+        while self._lot:
+            self._etat.rendre(self._lot.popleft())
 
     def _file_vide(self) -> str:
         """Plus rien à prendre. Seul : la passe est terminée. Récolte partagée : terminée si plus aucune page n'est à
@@ -2054,12 +2135,16 @@ class Parcours:
         # La durée de lecture se tire ici, pour une page vraiment demandée : une fiche évitée (passe incrémentale) ne
         # prend rien au plan, sinon les blocs de trois de la lecture humaine ne valent plus pour les pages lues.
         self._regler_lecture()
-        self._ralentir_selon_les_faits(page.adresse)
-        self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
+        if page.adresse not in self._prelues:  # une lecture déjà lancée (concurrence) a passé la cadence à son départ
+            self._ralentir_selon_les_faits(page.adresse)
+            self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
         conditionnel, anciens = self._conditionnel_de(page, changement)
+        corps_post = self._corps_post_de(page.type)
+        if corps_post is not None:
+            conditionnel = anciens = None  # un POST n'est jamais conditionnel
         try:
-            reponse = self._lire(page.adresse, conditionnel=conditionnel)
+            reponse = self._lire(page.adresse, conditionnel=conditionnel, corps_post=corps_post)
         except DestinationRefusee as erreur:
             etat.rendre(page)
             return Alerte("hors_site", f"hors périmètre : {erreur}", page.adresse), 0
@@ -2666,13 +2751,31 @@ class Parcours:
         self._etat.noter_hors_site_hotes(self._passe, par_hote)
         return self._sentinelle.noter(page.type, "ok", page.adresse)
 
-    def _lire(self, adresse: str, borne: int | None = None, conditionnel: Mapping[str, str] | None = None) -> Reponse:
+    def _corps_post_de(self, type_page: str) -> Any | None:
+        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, ou None (lecture en GET, comme
+        toujours : jamais un POST deviné). Un moteur qui ne sait pas rappeler une API est refusé."""
+        post = self.recette.pages[type_page].post
+        if post is None:
+            return None
+        if not getattr(self.moteur, "accepte_post", False):
+            raise RefusParcours("post (API en POST JSON) demande le moteur http ou auto")
+        return post.corps
+
+    def _lire(
+        self,
+        adresse: str,
+        borne: int | None = None,
+        conditionnel: Mapping[str, str] | None = None,
+        corps_post: Any | None = None,
+    ) -> Reponse:
         """Lit une page. Les redirections sont suivies une à une, chacune contrôlée AVANT d'être demandée. `borne` :
         lire le corps en octets bruts, jamais au-delà (fichier de sitemap : `Moteur.lire_borne`). `conditionnel` : les
         en-têtes `If-None-Match` / `If-Modified-Since` (le serveur peut répondre 304)."""
         courante = adresse
         for saut in range(REDIRECTIONS_MAX + 1):
-            reponse = self._lire_une(courante, borne, conditionnel)
+            reponse = self._lire_une(courante, borne, conditionnel, corps_post)
+            if corps_post is not None and reponse.statut in REDIRECTIONS:
+                return reponse  # une redirection d'un POST n'est pas suivie : la page est notée telle qu'elle est
             if reponse.statut not in REDIRECTIONS or not reponse.location:
                 # Un navigateur suit lui-même les redirections : son adresse finale est la vraie. Si elle sort des hôtes
                 # de la recette, c'est une redirection vers un autre hôte, même avec un statut 200.
@@ -2705,6 +2808,8 @@ class Parcours:
         """Note la réponse dans l'état de débit de l'hôte (statut, `Retry-After`, latence, verdict limite ou bloque),
         et la tentative dans la mémoire des sites (le même verdict : aucun jugement de plus)."""
         verdict = juger(reponse.statut, reponse.entetes, reponse.html)
+        if reponse.statut in STATUTS_LIMITE or verdict.etat in ("limite", "bloque"):
+            self._largeur = 1  # le site demande de ralentir : une page à la fois, jusqu'à la fin de la passe
         if memoire is not None:
             memoire.apres(avant, verdict, reponse)
         return self._cadence.debit.noter(hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat)
@@ -2723,7 +2828,11 @@ class Parcours:
         )
 
     def _lire_une(
-        self, adresse: str, borne: int | None = None, conditionnel: Mapping[str, str] | None = None
+        self,
+        adresse: str,
+        borne: int | None = None,
+        conditionnel: Mapping[str, str] | None = None,
+        corps_post: Any | None = None,
     ) -> Reponse:
         """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504, et 2 sur un 429
         ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
@@ -2736,7 +2845,12 @@ class Parcours:
         while True:
             avant = memoire.avant(adresse, self._cran_memoire) if memoire is not None else None
             try:
-                if borne is not None:
+                prelue = self._prelues.pop(adresse, None) if essai == 0 and limites == 0 else None
+                if prelue is not None:  # lecture lancée en avance (concurrence) : seule sa première tentative
+                    reponse = prelue.result()
+                elif corps_post is not None:
+                    reponse = self.moteur.lire(adresse, corps_post=corps_post)
+                elif borne is not None:
                     reponse = self.moteur.lire_borne(adresse, borne)
                 elif conditionnel:
                     reponse = self.moteur.lire(adresse, conditionnel)

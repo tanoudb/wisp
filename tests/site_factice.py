@@ -66,6 +66,14 @@ DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
     'action="/annonces?__cf_chl_f_tk=zz"></form></body></html>'
 )
+PAGE_ATTENTE_DEFI = (
+    "<html><head><title>Vérification</title></head><body><p>Vérification en cours.</p><script>"
+    "setTimeout(function(){document.cookie='passe=oui; path=/';location.reload();},300);</script></body></html>"
+)
+PAGE_APRES_DEFI = (
+    '<html><head><title>Catalogue</title></head><body><ul><li class="annonce">T2 Lyon</li></ul>'
+    "<p>La vraie page, arrivée après le défi.</p></body></html>"
+)
 
 
 def annonce(rang: int) -> dict[str, Any]:
@@ -129,6 +137,7 @@ class SiteFactice:
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
         self.requetes: list[str] = []
         self.entetes_vus: list[dict[str, str]] = []  # les en-têtes (noms en minuscules) de chaque page demandée
+        self.posts: list[tuple[str, bytes, str]] = []  # (chemin, corps, Content-Type) de chaque POST reçu
         self.api_externe: str | None = None  # l'adresse d'un autre hôte que `/spa/chargement` appelle aussi
         # Sitemaps (`/sm/…`) : la date de modification de chaque fiche (None : sans `lastmod`), qu'un test change entre
         # deux passes ; les chemins que `/robots.txt` annonce par des lignes `Sitemap:`.
@@ -145,6 +154,8 @@ class SiteFactice:
         self.conditionnelles: list[str] = []  # chemins demandés avec un en-tête conditionnel
         self.reponses_304: list[str] = []
         self._fiches = 0
+        self._en_vol = 0  # fiches en cours de service en ce moment
+        self.max_simultanees = 0  # le plus de fiches servies en même temps (la concurrence que le site a vue)
         self._verrou = threading.Lock()
         self._serveur: ThreadingHTTPServer | None = None
         self.port = 0
@@ -475,6 +486,10 @@ pages:
         charge = rendu % "'/api/citations?page=1'"
         externe = f"fetch('{self.api_externe}/api/citations?page=1');" if self.api_externe else ""
         scripts = {
+            # l'API vit sur un sous-domaine de l'hôte de la page (`api.<hôte>`), comme `api.<domaine>` d'un vrai site
+            "sous_domaine": "fetch('//api.' + location.host + '/api/annonces').then(r => r.json());",
+            # deux appels : des cartes légères (beaucoup d'éléments, trois champs) et les annonces riches (moins)
+            "cartes_et_annonces": "fetch('/api/cartes').then(r => r.json()); fetch('/api/annonces');",
             "chargement": f"{charge}{externe} fetch('/api/texte');",
             "clic": f"document.getElementById('charger').addEventListener('click', () => {{ {charge} }});",
             "rien": "",
@@ -496,6 +511,22 @@ pages:
         if chemin == "/api/citations":
             donnees = self.api_citations(int((options.get("page") or ["1"])[0] or 1), "absolu" in options)
             return (200, "application/json", json.dumps(donnees)) if donnees else (404, "application/json", "{}")
+        if chemin == "/api/cartes":  # 100 éléments légers : de quoi placer des punaises sur une carte
+            return (
+                200,
+                "application/json",
+                json.dumps([{"id": i, "lat": 45.0 + i / 100, "lon": 4.8} for i in range(100)]),
+            )
+        if chemin == "/api/annonces":  # 26 annonces complètes
+            return 200, "application/json", json.dumps(
+                [
+                    {
+                        "id": i, "titre": f"T3 {i}", "prix": 200_000 + i, "surface": 60 + i, "ville": "Lyon",
+                        "pieces": 3, "description": "x" * 40,
+                    }
+                    for i in range(26)
+                ]
+            )  # fmt: skip
         if chemin == "/api/liste":
             return 200, "application/json", json.dumps(self.citations_api())
         if chemin == "/api/casse":
@@ -723,6 +754,13 @@ pages:
             if page is None:
                 return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
             return 200, "text/html; charset=utf-8", page
+        if morceaux.path == "/defi-passe":
+            # Un défi qui se franchit seul : 403 et une page d'attente qui pose un cookie puis recharge ; avec le
+            # cookie, la même adresse rend 200 (le mécanisme d'un défi de CDN franchi par le navigateur).
+            cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
+            if "passe=oui" in cookie:
+                return 200, "text/html; charset=utf-8", PAGE_APRES_DEFI
+            return 403, "text/html; charset=utf-8", PAGE_ATTENTE_DEFI, {"cf-mitigated": "challenge"}
         if morceaux.path.startswith("/profil/"):
             profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
             if profil is None:
@@ -741,8 +779,14 @@ pages:
             with self._verrou:
                 self._fiches += 1
                 rang_demande = self._fiches
-            if self.delai_fiche:
-                time.sleep(self.delai_fiche)
+                self._en_vol += 1
+                self.max_simultanees = max(self.max_simultanees, self._en_vol)
+            try:
+                if self.delai_fiche:
+                    time.sleep(self.delai_fiche)
+            finally:
+                with self._verrou:
+                    self._en_vol -= 1
             if self.defi_apres is not None and rang_demande >= self.defi_apres:
                 return 200, "text/html; charset=utf-8", DEFI
             page = self.page_fiche(int(trouve.group(1)))
@@ -762,6 +806,23 @@ pages:
                 return 304, "text/html; charset=utf-8", b"", validateurs
         return 200, "text/html; charset=utf-8", page, validateurs
 
+    def _repondre_post(self, chemin_complet: str, corps: bytes, entetes: Any) -> tuple[int, str, str]:
+        """`/api/recherche` : une recherche en POST JSON (le corps dit `query` et `taille`), comme une API de recherche
+        qui n'existe qu'en POST ; en GET (ou sans `query`), un refus. Chaque POST reçu est gardé dans `posts`."""
+        chemin = urlsplit(chemin_complet).path
+        with self._verrou:
+            self.requetes.append(chemin)
+            self.posts.append((chemin, corps, (entetes.get("Content-Type") or "") if entetes is not None else ""))
+        if chemin != "/api/recherche":
+            return 404, "application/json", "{}"
+        try:
+            demande = json.loads(corps)
+            requete = demande["query"]
+        except (ValueError, KeyError, TypeError):
+            return 400, "application/json", '{"erreur": "corps JSON avec query attendu"}'
+        trouves = [c for c in self.citations_api() if requete in c["texte"] or requete == "*"]
+        return 200, "application/json", json.dumps({"hits": trouves[: int(demande.get("taille", 10))]})
+
     def demarrer(self) -> SiteFactice:
         site = self
 
@@ -774,6 +835,17 @@ pages:
                     self.send_header(nom, valeur)
                 self.send_header("Content-Type", genre)
                 self.send_header("Access-Control-Allow-Origin", "*")  # un appel d'un autre hôte (`api_externe`)
+                self.send_header("Content-Length", str(len(donnees)))
+                self.end_headers()
+                self.wfile.write(donnees)
+
+            def do_POST(self) -> None:  # noqa: N802 — nom imposé par http.server
+                longueur = int(self.headers.get("Content-Length") or 0)
+                corps_recu = self.rfile.read(longueur)
+                statut, genre, corps = site._repondre_post(self.path, corps_recu, self.headers)
+                donnees = corps.encode("utf-8")
+                self.send_response(statut)
+                self.send_header("Content-Type", genre)
                 self.send_header("Content-Length", str(len(donnees)))
                 self.end_headers()
                 self.wfile.write(donnees)
