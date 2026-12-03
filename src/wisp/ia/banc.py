@@ -69,6 +69,25 @@ class HoteSimule:
         return courante
 
 
+def _tirer_hote(i: int, rng: random.Random, avec_changement: bool, fournisseur_de) -> HoteSimule:
+    """Un hôte tiré dans `rng` : famille, règles (un hôte atypique sur sept environ), fournisseur, limite, bannissement
+    et changement de règle au jour 3. `fournisseur_de(famille, rng)` rend le fournisseur, au même point du flux."""
+    famille = rng.choice(FAMILLES)
+    regles = dict(REGLES_FAMILLE[famille])
+    if rng.random() < 0.15:  # un hôte atypique : un type de page tire un cran au hasard
+        regles[rng.choice(TYPES_PAGE)] = rng.choice(CRANS)
+    fournisseur = fournisseur_de(famille, rng)
+    limite = rng.choice((None, 4, 6))
+    bannir = rng.choice((None, None, 30))
+    periodes = [Periode(0, regles, limite, bannir)]
+    if avec_changement:
+        regles2 = dict(regles)
+        type_change = rng.choice(TYPES_PAGE)
+        regles2[type_change] = rng.choice([c for c in CRANS if c != regles[type_change]])
+        periodes.append(Periode(JOUR_DU_CHANGEMENT, regles2, limite, bannir))
+    return HoteSimule(f"hote-{i:03d}.localhost", famille, fournisseur, tuple(periodes))
+
+
 def generer_hotes(
     graine: int,
     nombre: int,
@@ -78,26 +97,51 @@ def generer_hotes(
     premier: int = 0,
 ) -> list[HoteSimule]:
     """Les hôtes `premier` à `premier + nombre − 1` de la graine (même numéro, même hôte, quel que soit `nombre`).
-    Avec `fournisseur_decorrele`, le fournisseur est tiré sans lien avec la famille (banc de généralisation)."""
-    hotes: list[HoteSimule] = []
-    for i in range(premier, premier + nombre):
-        rng = random.Random(f"banc:{graine}:{i}")
-        famille = rng.choice(FAMILLES)
-        regles = dict(REGLES_FAMILLE[famille])
-        if rng.random() < 0.15:  # un hôte atypique : un type de page tire un cran au hasard
-            regles[rng.choice(TYPES_PAGE)] = rng.choice(CRANS)
-        fournisseur = FOURNISSEUR_DE_FAMILLE[famille]
+    Le fournisseur est **fonction de la famille** (c'est le monde de l'entraînement et des anciens jeux). Avec
+    `fournisseur_decorrele`, il est tiré sans lien avec la famille (banc de généralisation)."""
+
+    def fournisseur_de(famille: str, rng: random.Random) -> str:
         if fournisseur_decorrele:
-            fournisseur = rng.choice(("aucun", "cloudflare", "datadome", "akamai"))
-        limite = rng.choice((None, 4, 6))
-        bannir = rng.choice((None, None, 30))
-        periodes = [Periode(0, regles, limite, bannir)]
-        if avec_changement:
-            regles2 = dict(regles)
-            type_change = rng.choice(TYPES_PAGE)
-            regles2[type_change] = rng.choice([c for c in CRANS if c != regles[type_change]])
-            periodes.append(Periode(JOUR_DU_CHANGEMENT, regles2, limite, bannir))
-        hotes.append(HoteSimule(f"hote-{i:03d}.localhost", famille, fournisseur, tuple(periodes)))
+            return rng.choice(("aucun", "cloudflare", "datadome", "akamai"))
+        return FOURNISSEUR_DE_FAMILLE[famille]
+
+    return [
+        _tirer_hote(i, random.Random(f"banc:{graine}:{i}"), avec_changement, fournisseur_de)
+        for i in range(premier, premier + nombre)
+    ]
+
+
+FOURNISSEURS_DES_JEUX_NEUFS = tuple(FOURNISSEUR_DE_FAMILLE.values())  # même loi marginale qu'avant : un tiers chacun
+
+
+def generer_hotes_apres_gel(
+    empreinte_gel: str,
+    nombre: int,
+    *,
+    premier: int = 0,
+    fournisseur: str = "independant",
+    avec_changement: bool = True,
+) -> list[HoteSimule]:
+    """Les hôtes d'un jeu de test **neuf** : familles et règles tirées **après** le gel du modèle évalué.
+
+    Le tirage est une fonction de `empreinte_gel` (l'empreinte des poids gelés) : il est impossible de le faire avant le
+    gel, ni de le refaire pour un autre modèle. Le fournisseur est tiré **indépendamment de la famille**, dans un flux
+    à part (`fournisseur="independant"`) ; `"lie"` rend les mêmes hôtes avec le fournisseur d'avant (fonction de la
+    famille), pour mesurer l'effet du lien seul."""
+    if not empreinte_gel:
+        raise ValueError("une empreinte de gel est exigée : les hôtes de test se tirent après le gel du modèle")
+    if fournisseur not in ("independant", "lie"):
+        raise ValueError(f"fournisseur « {fournisseur} » inconnu : « independant » ou « lie »")
+    hotes = []
+    for i in range(premier, premier + nombre):
+        flux_fournisseur = random.Random(f"banc-gel-fournisseur:{empreinte_gel}:{i}")
+
+        def fournisseur_de(famille: str, _rng: random.Random, flux=flux_fournisseur) -> str:
+            if fournisseur == "lie":
+                return FOURNISSEUR_DE_FAMILLE[famille]
+            return flux.choice(FOURNISSEURS_DES_JEUX_NEUFS)
+
+        hotes.append(_tirer_hote(i, random.Random(f"banc-gel:{empreinte_gel}:{i}"), avec_changement, fournisseur_de))
     return hotes
 
 

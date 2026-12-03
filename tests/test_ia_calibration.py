@@ -23,7 +23,9 @@ def _hote(regle: str) -> HoteSimule:
     return HoteSimule("hote-000.localhost", "standard", "aucun", (Periode(0, regles),))
 
 
-def test_l_ancien_simulateur_reste_reproductible() -> None:
+def test_l_ancien_simulateur_reste_reproductible(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L'empreinte couvre le commit du code : on impose celui où elle a été mesurée (56b32f18b146).
+    monkeypatch.setattr("wisp.ia.collecte.commit_de_wisp", lambda: "56b32f18b146")
     c = collecter(generer_hotes(1, 6), range(3), pages=25, epsilon=0.15, graine=1, calibration=ANCIENNE)
     assert c.empreinte == EMPREINTE_ANCIEN_SIMULATEUR
 
