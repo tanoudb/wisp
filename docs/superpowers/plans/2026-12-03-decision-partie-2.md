@@ -80,7 +80,7 @@ journal, la table `decisions` (tâche 3).
 Le simulateur et le faux site lisent **la même table de règles** (`wisp.ia.banc`) : un test de parité (tâche 6) les
 garde d'accord. Limite dite d'avance : le simulateur relie par construction le fournisseur observable à la famille de
 règles de l'hôte (c'est ce qui rend la généralisation à un hôte jamais vu *possible*) ; le gain mesuré sur lui est donc
-un **plafond** de ce qu'un site réel permettrait, et l'ablation « sans fournisseur » le chiffre.
+un résultat **synthétique** : l'ablation « sans fournisseur » et le banc décorrélé (Corrections n° 10) le bornent.
 
 ## La place du calcul (Colab, carte graphique) : dit honnêtement
 - **Le bandit n'a besoin d'aucune carte graphique, ni de Colab.** Environ 1 000 paramètres (3 têtes de 7 issues × environ
@@ -104,6 +104,55 @@ un **plafond** de ce qu'un site réel permettrait, et l'ablation « sans fournis
 | 3 | Les règles cachées d'un hôte changent après l'entraînement (période suivante) | un fait ou un poids périmé garde un mauvais cran ; la mesure par hôte seul ne le voit pas | `test_apres_changement_de_regles_le_bon_cran_revient_en_20_decisions` (12) |
 | 4 | Un candidat bat les témoins en perte logarithmique mais propose un cran en dessous du cran atteint ou un multiplicateur < 1 | une meilleure prédiction ne rachète jamais une garde franchie | `test_le_juge_refuse_un_candidat_qui_franchit_une_garde` (13) |
 | 5 | Le modèle actif est illisible, d'une version inconnue ou trop lent (> 5 ms) au moment de décider | la récolte ne doit ni casser ni attendre : retour aux règles fixes, décision journalisée comme telle | `test_modele_illisible_ou_lent_retombe_sur_les_regles_fixes` (10) |
+
+## Corrections issues de la relecture indépendante (elles **prévalent** sur le texte des tâches ci-dessous)
+Chaque point est vérifié dans le code ; le tableau « constat → décision » est en annexe en fin de document.
+1. **Exploitation et exploration séparées.** `Decideur.decider(point, contexte, possibles, faits=None, *, exploration_permise=False)`.
+   Sans permission (tout hôte hors expérience, et toute vraie récolte) : action **déterministe** (meilleur score moyen),
+   propension 1,0, aucun tirage. Avec permission : la distribution est calculée **d'abord** (fréquence de 64 tirages de
+   Thompson, déterministe), l'action est ensuite **tirée dans cette distribution**, la propension journalisée est donc
+   exactement la probabilité du tirage. L'autorisation (`hote_d_experience`) est évaluée avant tout tirage, aux trois points.
+2. **Sans récompense inobservable.** `retrait` : `r = −1,0 × 1[identité bannie dans les 10 pages suivantes] − 0,2 × 1[retirée]`
+   (le 0,2 est le coût d'une identité neuve). Une identité retirée n'a pas d'avenir observable : sa récompense est son
+   seul coût ; on ne déduit jamais « pas de bannissement » d'une trajectoire coupée (résultat `NULL`, exclue). Les
+   contrefactuels ne servent qu'à l'oracle du simulateur.
+3. **C3 compatible avec le moteur.** La vérité de C3 est `max(cran_suffisant, niveau atteint dans la passe)` : le niveau
+   n'est jamais redescendu (`escalade._niveau`), un oracle ne peut pas faire mieux. Fenêtre fixée d'avance : décisions de
+   rang 21 à 60 de l'hôte dans la période d'évaluation (pas « tout le futur »). Incertitude : Wilson **et** bootstrap par
+   blocs d'hôtes publiés ; le seuil (90 %) porte sur la valeur observée.
+4. **Journal relié.** La table `decisions` gagne `identite`, `id_episode` (le `cran` pointe l'épisode de sa première
+   tentative), `jour`. Les résultats ne sont rattachés qu'à la même passe, le même hôte et la même identité ; horizon 3 pages
+   (`rythme`) ou 10 pages (`retrait`) ; trajectoire plus courte que l'horizon : **censurée** (`NULL`), jamais comptée comme
+   « pas d'incident ». `geler`, `lire_episodes`, l'export et `oublier` portent aussi les décisions (`decisions.jsonl`,
+   empreinte `empreinte_decisions` dans le manifeste ; `empreinte` des épisodes inchangée).
+5. **Horloge simulée.** `Simulateur.tenter(..., t)` : `t` en secondes simulées ; la fenêtre de limite est de 10 s ;
+   le délai entre deux pages vaut `1,0 s × multiplicateur`. Un test vérifie qu'un multiplicateur plus grand réduit les
+   `limite` et augmente le coût en temps.
+6. **Objectif hors politique explicite.** Les estimateurs mesurent la **valeur immédiate d'une décision `cran` sur des
+   contextes fixes** (ceux de la collecte). La vérité de contrôle est l'espérance de la récompense de l'action choisie,
+   calculée par le simulateur sur ces mêmes contextes (`valeur_immediate_vraie`). La valeur d'une politique **séquentielle**
+   est mesurée à part par le rejeu (C2, C3), et n'est comparée à aucun estimateur.
+7. **Garanties statistiques honnêtes.** Estimateurs écrêtés **et** non écrêtés rendus ; SNIPW et DR ne sont pas promis plus
+   proches qu'IPW sur un échantillon : les tests mesurent biais moyen, erreur quadratique et couverture de l'IC sur
+   plusieurs simulations. Le modèle de récompense de DR est entraîné sur une moitié des hôtes et appliqué à l'autre
+   (validation croisée par hôtes).
+8. **Faits : même logique dans le moteur et le rejeu.** Le moteur lit les faits **une fois par lancement** (`Parcours._faits_de`,
+   conservé : aucun changement du moteur). Le rejeu fait de même : les faits sont figés au début de chaque passe (hôte × jour) et
+   recalculés **entre** les passes avec `faits._deduire`. Un test vérifie que le rejeu et `faits()` (lu en base) donnent les
+   mêmes faits pour la même histoire. L'adaptation à l'intérieur d'une passe passe par les signaux d'état de l'hôte.
+9. **Trois lots, graines figées.** Entraînement : hôtes `0…59`, jours 0-2. Validation (réglages, correction des poids) : hôtes
+   `60…74`, jours 3-5, graines 1-5. **Test final** (mesure du rapport, une seule fois) : hôtes `75…104`, jours 3-5, graines
+   101-105 ; aucun réglage après sa lecture. Mémoire initiale d'un hôte d'évaluation : **vide** (ses faits ne viennent que
+   de son propre flux d'évaluation). La mesure Chrome utilise ses propres hôtes (`chrome-NNN`), exclus du test final.
+10. **Parité des observations.** Le fournisseur n'est connu qu'**après** une réponse (`producteur._Hote.fournisseur` vaut `aucun`
+    tant qu'aucun verdict) : le simulateur n'expose le fournisseur d'un hôte qu'après sa première tentative sur lui ; un test
+    de parité compare les observations avant décision du simulateur et du moteur. Un **banc de généralisation** indépendant
+    (`fournisseur_decorrele=True` : fournisseur tiré sans lien avec la famille) est mesuré à part ; tout est présenté comme
+    **synthétique**, le mot « plafond » est retiré.
+11. **Activation.** `wisp modele evaluer` assemble un rapport complet lié à `empreinte_poids` : C1, C2 (simulateur),
+    C3, C4 (ablations), C5, C6, C7, C9 ; C8 (suite verte) n'est pas une propriété du candidat : le rapport le note « porte de
+    livraison, hors candidat ». `activer` compare candidat, version active et règles fixes, **sur les mêmes conditions et sur
+    toutes** les mesures à seuil (taux de récolte, requêtes par page, C1, C3).
 
 ---
 
@@ -682,7 +731,7 @@ intervalles ; **C2** taux de récolte et requêtes par page (simulateur et Chrom
 DR, ESS, écrêtage) contre la valeur vraie du simulateur ; **couverture** après exploration (les 7 couples sans épisode de
 la partie 1 : combien en ont maintenant, avec leur propension minimale) ; **C5** gardes franchies ; **C6** journal ;
 **C7** latence (médiane, 99ᵉ centile) ; **C8** suite verte ; **C9** empreintes ; **Lecture et limites** : banc synthétique,
-fournisseur relié à la famille par construction (plafond), sim-à-réel mesuré par la parité, aucun site réel exploré, points
+fournisseur relié à la famille par construction (résultat synthétique), sim-à-réel mesuré par la parité, aucun site réel exploré, points
 `rythme` et `retrait` appris sur le seul banc ; et, **en clair, quels critères sont tenus et lesquels ne le sont pas**
 (la partie 2 n'est annoncée terminée que si tous les critères à seuil le sont ; sinon le rapport le dit avec la cause).
 
@@ -714,3 +763,24 @@ Critère de fin (§ 9, traduit) : C1 à C9 tenus, ou rapport qui dit lesquels ne
    seulement s'il le veut.
 2. **Colab** : recommandation : ne pas l'utiliser pour cette partie (aucun gain) ; à la partie des encodeurs et du modèle
    du monde, n'y envoyer que la partition `banc`. Accord à confirmer.
+   *(Décisions de la coordination : 1. exploration sur sites réels : non ; 2. Colab : pas utilisé pour cette partie.)*
+
+---
+
+## Annexe — relecture indépendante : constat → décision
+Les 12 constats sont **retenus** (0 écarté) ; chacun a été vérifié dans le code avant d'être accepté.
+
+| # | Gravité | Constat | Preuve vérifiée | Décision (voir « Corrections ») |
+|---|---|---|---|---|
+| 1 | Bloquant | Thompson explore hors des sites autorisés | le plan faisait tirer les poids à chaque décision, seul le mélange ε était coupé | n° 1 : exploitation déterministe sans permission, permission testée avant tout tirage |
+| 2 | Bloquant | propension estimée, pas celle du tirage | l'action venait d'un tirage, la probabilité de 64 autres | n° 1 : distribution d'abord, action tirée dedans, propension exacte |
+| 3 | Bloquant | C3 impossible après `navigateur-identite` | `escalade._niveau` ne redescend jamais dans une passe | n° 3 : vérité = max(suffisant, niveau atteint) ; fenêtre 21-60 ; bootstrap par hôtes |
+| 4 | Bloquant | journal sans identité ni liaison, instantanés sans décisions | table du plan sans `identite` ; `geler` ne lit que les épisodes | n° 4 : colonnes de liaison, censure, `decisions.jsonl` dans l'instantané |
+| 5 | Bloquant | récompense du retrait inobservable | l'identité retirée n'a plus de pages suivantes | n° 2 : récompense observable (bannissement constaté, coût du retrait) |
+| 6 | Bloquant | l'activation ne produit pas toutes ses preuves | `evaluer` ne calculait ni C2 ni C4 ; comparaison à l'actif sur C1/C3 seulement | n° 11 : rapport complet lié aux poids, comparaison sur toutes les mesures |
+| 7 | Important | ralentir sans effet dans le simulateur | la limite comptait des tentatives par fenêtre de 10 tentatives | n° 5 : horloge simulée et fenêtre en secondes |
+| 8 | Important | IPW et « valeur vraie » ne mesurent pas la même chose | contextes dépendants des actions passées | n° 6 : valeur immédiate sur contextes fixes ; séquentiel mesuré par rejeu |
+| 9 | Important | garanties statistiques injustifiées | écrêtage biaisé, DR sans données de modèle séparées | n° 7 : écrêté et non écrêté, mesures sur plusieurs simulations, validation croisée |
+| 10 | Important | faits figés dans le moteur, évolutifs dans l'évaluation | `parcours._faits_de` garde le premier résultat du lancement | n° 8 : même règle des deux côtés (faits figés par passe), test de parité |
+| 11 | Important | séparation entraînement/évaluation non protégée jusqu'au bout | pas de lot final ; hôtes Chrome non définis | n° 9 : trois lots, graines figées, mémoire initiale vide |
+| 12 | Important | la parité Chrome ne valide pas la généralisation | `producteur._Hote.fournisseur` n'est connu qu'après un verdict | n° 10 : parité des observations, banc décorrélé, « plafond » retiré |
