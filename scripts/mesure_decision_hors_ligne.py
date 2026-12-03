@@ -54,6 +54,8 @@ LOTS = {
     "final": {"premier": 75, "nombre": 30, "graines": range(101, 106)},
     # Lot de test neuf, après la revue de code : hôtes et graines jamais lus (ni 60-74/1-5, ni 75-104/101-105).
     "final2": {"premier": 105, "nombre": 30, "graines": range(201, 206)},
+    # Lot de test neuf, après la seconde revue : hôtes et graines jamais lus (ni les lots précédents).
+    "final3": {"premier": 135, "nombre": 30, "graines": range(301, 306)},
 }
 JOURS_ENTRAINEMENT, JOURS_EVALUATION = range(0, 3), range(3, 6)
 GRAINE_BOOTSTRAP = 20261203
