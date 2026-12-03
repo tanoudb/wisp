@@ -692,6 +692,7 @@ def _lancer_partage(
         source=args.source,
         sensible=_identifiant_sensible(args),
         cerveau=args.cerveau,
+        sans_modele=args.sans_modele,  # `--exploration` reste refusée avec `--identites` (`_verifier_exploration`)
     )
     _dire_sensible(options.sensible, ecrit=options.memoire)
     modele = Parcours(
@@ -747,6 +748,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         source=gardees.get("source"),
         sensible=mode_sensible_de_la_reprise(gardees, args.sensible),
         cerveau=args.cerveau if args.cerveau is not None else gardees.get("cerveau"),
+        sans_modele=bool(gardees.get("sans_modele", False)),
     )
     if options.sensible is not None:
         print(f"Mission sensible « {options.sensible} » (mode gardé dans l'état de la passe) : la mémoire partagée "

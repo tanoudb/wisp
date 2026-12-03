@@ -102,6 +102,7 @@ class MoteurAuto:
         self._decideur: Decideur | None = None
         self._faits_de: Callable[[str], Any] | None = None
         self._exploration: Any = None
+        self._indisponibles: set[str] = set()  # crans qui ne s'ouvrent pas : exclus AVANT tout tirage (propension exacte)
 
     # ── Interface `Moteur` ──────────────────────────────────────────────
     def ouvrir(self) -> None:
@@ -261,9 +262,33 @@ class MoteurAuto:
         les règles de mémoire puis les règles fixes, comme avant. Sans décideur ni exploration, rien ne change."""
         self._decideur, self._faits_de, self._exploration = decideur, faits_de, exploration
 
+    def _crans_ouvrables(self, niveau: int) -> tuple[str, ...]:
+        """Les crans du niveau atteint et au-dessus qui peuvent s'ouvrir : le cran atteint reste toujours, un cran
+        connu fermé (sonde sans effet `indisponible()`, ou ouverture déjà refusée) est exclu **avant** le tirage, pour
+        que la propension journalisée soit celle de la politique réellement appliquée."""
+        ouvrables = [self._noms[niveau]]
+        for nom in self._noms[niveau + 1 :]:
+            if nom not in self._indisponibles:
+                sonde = getattr(self.creer(nom), "indisponible", None)
+                if sonde is not None and sonde():
+                    self._indisponibles.add(nom)
+            if nom not in self._indisponibles:
+                ouvrables.append(nom)
+        return tuple(ouvrables)
+
     def _decision_de_depart(self, adresse: str, hote: str) -> tuple[Decision | None, int | None]:
+        """Voir `_une_decision_de_depart` ; un cran voulu qui ne s'ouvre pas est exclu et la décision refaite sur
+        les crans restants (au plus un tour par cran)."""
+        for _ in self._noms:
+            decision, niveau, refuse = self._une_decision_de_depart(adresse, hote)
+            if refuse is None:
+                return decision, niveau
+            self._indisponibles.add(refuse)
+        return None, None
+
+    def _une_decision_de_depart(self, adresse: str, hote: str) -> tuple[Decision | None, int | None, str | None]:
         niveau = self._niveau
-        possibles = tuple(self._noms[niveau:])  # (1) les gardes : jamais un cran sous le niveau atteint
+        possibles = self._crans_ouvrables(niveau)  # (1) les gardes : jamais un cran sous le niveau atteint
         exploration = self._exploration
         permise = exploration is not None and exploration.permise(hote)  # avant tout tirage, du modèle compris
         contexte = self._memoire.contexte(adresse) if self._memoire is not None else {}
@@ -297,11 +322,11 @@ class MoteurAuto:
             except Exception:  # noqa: BLE001
                 pass
         if d is None or d.point != "cran" or not cran_permis(str(d.action), possibles, self._noms, niveau):
-            return None, None  # (4) refusé par les gardes : règles fixes
+            return None, None, None  # (4) refusé par les gardes : règles fixes
         voulu = str(d.action)
         if self._noms.index(voulu) > niveau and self._partir_du_cran(voulu, adresse) is None:
-            return None, None
-        return d, niveau
+            return None, None, voulu  # ne s'ouvre pas : on refait la décision sans lui
+        return d, niveau, None
 
     def _partir_du_cran_conseille(self, adresse: str) -> int | None:
         """Règles de mémoire : partir directement du cran qui a suffi pour ce type de page, s'il est plus haut que le

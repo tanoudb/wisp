@@ -617,7 +617,13 @@ class Parcours:
                 sensible=mode_sensible_de_la_reprise(gardees, self.options.sensible),
                 # les règles de mémoire : celles de cette reprise si elle le dit, sinon celles de la passe
                 cerveau=self.options.cerveau if self.options.cerveau is not None else gardees.get("cerveau"),
+                # partie 2 : une passe lancée sans modèle ou avec exploration reprend de même (jamais le modèle actif)
+                exploration=self.options.exploration
+                if self.options.exploration is not None
+                else gardees.get("exploration"),
+                sans_modele=bool(gardees.get("sans_modele", False)) or self.options.sans_modele,
             )
+            self._verifier_perimetre_exploration()
             if self.options.sensible is not None:
                 self._ecran(
                     f"Mission sensible « {self.options.sensible} » (mode gardé dans l'état de la passe) : la mémoire "
@@ -1032,6 +1038,24 @@ class Parcours:
         self._controles(reprise=True)
         self._avec_etat(lambda etat: self._refus_reprendre(etat, maintenant, recette_modifiee))
 
+    def _verifier_perimetre_exploration(self) -> None:
+        """Une exploration reprise (ou gardée de la passe) ne sort jamais des hôtes d'expérience : un `--hote` ajouté à
+        la reprise, ou une recette changée, ne l'étend pas à un site public."""
+        if self.options.exploration is None:
+            return
+        from .ia.exploration import ExperienceRefusee, charger_sites_autorises, hote_d_experience
+
+        try:
+            sites = charger_sites_autorises()
+        except ExperienceRefusee as erreur:
+            raise RefusParcours(str(erreur)) from None
+        interdits = sorted(h for h in self.recette.hotes if not hote_d_experience(h, sites))
+        if interdits:
+            raise RefusParcours(
+                f"exploration reprise refusée : {', '.join(interdits)} n'est pas un hôte d'expérience "
+                "(la passe a été lancée avec `--exploration`)"
+            )
+
     # ── Contrôles de départ ─────────────────────────────────────────────
     def _controles(self, reprise: bool = False) -> None:
         recette = self.recette
@@ -1107,6 +1131,8 @@ class Parcours:
             "source": o.source,
             "sensible": o.sensible,
             "cerveau": o.cerveau,
+            "exploration": o.exploration,
+            "sans_modele": o.sans_modele,
         }
 
     def _pages_max(self) -> int | None:

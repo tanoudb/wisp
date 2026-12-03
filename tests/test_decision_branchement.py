@@ -132,6 +132,43 @@ def test_sans_decideur_le_comportement_est_celui_de_la_partie_1(tmp_path) -> Non
     assert jouer(True) == jouer(False)
 
 
+class CranFerme(Cran):
+    """Un cran qui ne s'ouvre pas ; `sonde` : il le dit avant (sans effet), sinon on ne le découvre qu'à l'ouverture."""
+
+    def __init__(self, nom, *, sonde: bool) -> None:
+        super().__init__(nom, [(200, BONNE)])
+        self.sonde = sonde
+
+    def indisponible(self):
+        return "absent" if self.sonde else None
+
+    def ouvrir(self):
+        from wisp.parcours import RefusParcours
+
+        raise RefusParcours("moteur navigateur indisponible")
+
+
+@pytest.mark.parametrize("sonde", [True, False])
+def test_un_cran_qui_ne_s_ouvre_pas_est_exclu_avant_le_tirage(tmp_path, sonde) -> None:
+    """Constat 3 : la propension journalisée est celle de la politique réellement appliquée (rapide à 1, pas 0,9)."""
+    ecrivain, producteur = _producteur(tmp_path)
+    decideur = DecideurFixe("navigateur", propension=0.9)
+    moteur = auto(Cran("rapide", [(200, BONNE)]), CranFerme("navigateur", sonde=sonde))
+    moteur.brancher_memoire(producteur)
+    moteur.brancher_decideur(decideur, None)
+    moteur.ouvrir()
+    assert moteur.lire(HOTE).statut == 200
+    ecrivain.fermer()
+    (e,) = _episodes(tmp_path)
+    assert (e.action, e.propension, e.distribution["rapide"], e.distribution.get("navigateur", 0.0)) == (
+        "rapide", 1.0, 1.0, 0.0,
+    )  # fmt: skip
+    assert decideur.appels[-1][1] == ("rapide",)  # le dernier tirage ne portait que sur ce qui s'ouvre
+    assert len(decideur.appels) == (1 if sonde else 2)
+    moteur.lire(HOTE)  # la 2ᵉ page : le cran est connu indisponible, aucune nouvelle tentative d'ouverture
+    assert decideur.appels[-1][1] == ("rapide",)
+
+
 def test_un_decideur_qui_plante_rend_la_main_aux_regles_fixes(tmp_path) -> None:
     class Plante:
         nom, version = "x", "1"
