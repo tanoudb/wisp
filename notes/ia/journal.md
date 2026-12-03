@@ -456,7 +456,7 @@ seule fois), mesure avec le vrai moteur et un vrai Chrome, rapport chiffré, gui
 **Résultats (lot final, hôtes 75 à 104, graines 101 à 105).** C1 à C9 tous tenus : C1 +32,4 % de perte log en moins ; C2 simulateur
 100 % contre 99,55 % de pages récoltées et moins de requêtes par page, Chrome réel taux égal et 1,167 contre 1,600 requêtes par page
 (5 unités) ; C3 96,9 % ; C4 J 0,98836 contre 0,98832 (hasard) et 0,98229 (règles fixes) : **marge très faible** ; C5 0 garde franchie ;
-C6 journal complet ; C7 p99 1,7 ms ; C8 1843 tests verts ; C9 poids identiques.
+C6 journal complet ; C7 p99 1,7 ms ; C8 1854 tests verts ; C9 poids identiques.
 
 **Décisions.** Exploitation déterministe sans permission d'explorer, exploration seulement sur hôtes autorisés ; seuils figés avant
 mesure et jamais changés ; lot final lu une seule fois ; aucun site réel, pas de Colab (décisions de la coordination).
