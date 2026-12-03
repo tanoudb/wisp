@@ -398,3 +398,13 @@ type: note
 **Vérifié.** `uv run pytest -q` : 1648 passés en 7 min 23 ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
 
 **Reste / non vérifié.** Banc synthétique seulement ; mort tirée par sondage de l'état (pas un instant aléatoire) ; pas de coupure de courant ; temps et ressources indicatifs (machine chargée) ; le critère M2 ≥ 30 % de la section A reste non tenu sur 4 combinaisons sur 9.
+
+## 2026-12-03 — Moteur `auto` : la montée au navigateur échouait sur l'incohérence d'identité (Claudette, branche `auto-session`)
+
+**Cause (preuves : lancement 35 du banc, passage `wisp-auto` niveau 04+, base du labo).** L'hypothèse « le navigateur reprend l'état du client HTTP » est **en partie fausse** : le premier GET de Chrome n'envoie aucun cookie (pas d'état repris). Ce qui lie les deux, c'est le jeton de session porté par l'adresse de départ (`?sl=…`, déclaré dans `parametres_ignores`). Or le cran HTTP (curl_cffi `impersonate=chrome`) se présentait comme Windows / Chrome 152 / `en-US` et Chrome comme macOS / 158 / `fr-FR`. Le détecteur `coherence` a relevé exactement ces écarts : `ua_divergent`, `plateforme_divergente`, `langue_divergente`, puis le défi a été rejeté (`empreinte_suspecte`). Le moteur `navigateur` seul n'a pas de premier client HTTP, d'où ses 5/5.
+
+**Fait.** `src/wisp/entetes_locaux.py` (identité HTTP du Chrome installé, lue par `chrome --version`, sans le lancer ; langue lue dans les réglages macOS, sinon l'environnement ; rien d'inventé si Chrome est illisible). `MoteurRapide` accepte `entetes` ; `moteur_auto_de` les donne au cran `rapide`. Moteurs `http` et `navigateur` choisis à la main inchangés. Test : `tests/test_auto_identite_commune.py` (8 tests, faux site local : `SiteFactice.entetes_vus` ajouté). README : une phrase (le cran HTTP reprend l'identité de Chrome ; Chrome de la montée = profil neuf).
+
+**Vérifié.** `uv run pytest -q` : 1656 passés ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
+
+**Non vérifié.** Le banc devant la vraie protection (à faire par la coordination, niveaux 04 à 06). La lecture de la langue macOS (`defaults read -g AppleLanguages`) n'a pas été exécutée ici (commande non permise) : seule son analyse est testée. L'en-tête `Sec-CH-UA` (marque « Not-A.Brand ») est une approximation. Si la protection exige aussi la même empreinte TLS (curl_cffi imite Chrome 152, pas 158), la correction ne suffira pas.
