@@ -128,6 +128,7 @@ class SiteFactice:
         self.annonces, self.par_page = annonces, par_page
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
         self.requetes: list[str] = []
+        self.entetes_vus: list[dict[str, str]] = []  # les en-têtes (noms en minuscules) de chaque page demandée
         self.api_externe: str | None = None  # l'adresse d'un autre hôte que `/spa/chargement` appelle aussi
         # Sitemaps (`/sm/…`) : la date de modification de chaque fiche (None : sans `lastmod`), qu'un test change entre
         # deux passes ; les chemins que `/robots.txt` annonce par des lignes `Sitemap:`.
@@ -698,6 +699,8 @@ pages:
         morceaux = urlsplit(chemin_complet)
         with self._verrou:
             self.requetes.append(morceaux.path + (f"?{morceaux.query}" if morceaux.query else ""))
+            if entetes_requete is not None:
+                self.entetes_vus.append({k.lower(): v for k, v in entetes_requete.items()})
         if morceaux.path == "/robots.txt":
             annonces = "".join(f"Sitemap: {self.racine}{chemin}\n" for chemin in self.sitemaps_annonces)
             return 200, "text/plain; charset=utf-8", self.robots + annonces

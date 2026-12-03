@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .blocage import Verdict, juger
+from .entetes_locaux import entetes_du_chrome_local
 from .gardes import refus_explicite
 from .identite import IdentiteRefusee
 from .memoire.producteur import Producteur
@@ -352,8 +353,17 @@ def moteur_auto_de(
         except RefusParcours:
             return None
 
+    def rapide() -> MoteurRapide:
+        # Le même visiteur que le Chrome de la montée : même identité HTTP (lue sans lancer Chrome).
+        return MoteurRapide(
+            reglages.hotes_autorises,
+            tuple(recette.hotes),
+            verifier_tls=not local,
+            entetes=entetes_du_chrome_local(),
+        )
+
     crans: list[Usine] = [
-        (CRAN_RAPIDE, lambda: MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)),
+        (CRAN_RAPIDE, rapide),
         (CRAN_NAVIGATEUR, lambda: MoteurNavigateur.depuis(recette, reglages, resoudre_defis=defis.resoudre)),
     ]
     if identite is not None:
