@@ -725,3 +725,10 @@ Diagnostic hors protocole : le gain du bandit vient du rythme et du retrait (+0,
 **Décisions.** Aucun seuil ni critère changé. Diagnostics (3 variantes par point) ajoutés après la première lecture, dits tels dans le rapport. Générations HTTP et navigateur modélisées comme un moteur sans montée.
 
 **Non vérifié / reste.** Processeur et mémoire vive : « non mesuré ici » (banc du labo) ; aucun vrai navigateur ni site réel ; l'oracle ne décide pas du rythme ; pages non appariées d'une génération à l'autre (appariement par hôte) ; l'ouverture du réglage `hasard` n'est testée que sur le faux site. Suite : 1936 tests verts, ruff propre, grep vide.
+
+## 2026-12-03 — Fusion de la partie 2 dans la branche des 12 défauts, fenêtre de Chrome, test stabilisé (Claudette, `fusion-partie2`)
+
+**Fait.** (1) Fusion de `consolidation-c5` (partie 2, C2, C3, C5) : quatre conflits d'un bloc, les deux comportements gardés. `gestionnaire.vie_d_une_identite` : paramètres `reveil` (master) et `decideur_retrait` (partie 2). `cli.py` : l'appel passe `reveil=_reveil_de_la_file(dossier)` et `decideur_retrait`, dans le `try/finally` qui ferme le journal de retrait. `navigateur.py` : `recevoir_cookies` et `indisponible` côte à côte. `parcours.py` : imports `zlib` et `deque`. Journal : les deux côtés. (2) `WISP_FENETRE_POSITION="x,y"` (`reglages.argument_position_fenetre`, `moteur.py` aux deux lancements) : `--window-position=x,y` en dernier, seulement avec fenêtre ; invalide : `ValueError` ; tests `tests/test_fenetre_position.py` ; une ligne dans le README. (3) `test_verrou_tenu_par_un_autre_processus_aucun_blocage` : maximum sous 100 ms (un blocage dure des secondes) et médiane sous 1 ms, au lieu d'un maximum sous 1 ms.
+**Décisions.** Le seuil de 100 ms est ~50 fois sous la durée du verrou (2 s) et ~20 fois au-dessus de l'à-coup observé (5 ms).
+**Vérifié.** Suite : 2063 réussis ; ruff check et format propres ; grep des noms interdits vide. `uv sync --extra dev` est nécessaire (numpy).
+**Reste.** Aucun vrai Chrome lancé : le positionnement de la fenêtre n'est vérifié que sur un faux Playwright.
