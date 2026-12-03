@@ -77,12 +77,33 @@ def _alerte_stderr(message: str) -> None:
     print(f"Alerte : {message}", file=sys.stderr)
 
 
+def _a_reentrainer(nom: str, version: str, racine_memoire: Path | None) -> bool:
+    """La lignée (mémoire des sites) dit-elle que ce modèle dépend de données oubliées ? Une mémoire absente ou
+    illisible ne dit rien (False) : le modèle n'est pas écarté pour une panne de lecture."""
+    try:
+        from .. import memoire as memoire_des_sites
+        from ..memoire import base as base_memoire
+        from ..memoire.instantanes import composant_a_reentrainer
+
+        chemin = (racine_memoire or memoire_des_sites.racine()) / memoire_des_sites.NOM_PARTAGEE
+        if not chemin.is_file():
+            return False
+        con = base_memoire.ouvrir(chemin, lecture_seule=True)
+        try:
+            return composant_a_reentrainer(con, "modele", nom, version)
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def charger_decideur(
     racine: Path | None = None,
     *,
     budget_ms: float = BUDGET_MS,
     nom: str = NOM_MODELE,
     alerte: Callable[[str], None] | None = None,
+    racine_memoire: Path | None = None,
 ) -> DecideurProtege | None:
     """Le modèle actif de `nom`, enveloppé ; `None` sans version active, ou si quoi que ce soit est illisible."""
     racine = racine or racine_modeles()
@@ -99,6 +120,9 @@ def charger_decideur(
         modele = BanditReference.de_dict(json.loads((dossier / "poids.json").read_text(encoding="utf-8")))
         if modele.empreinte_poids() != manifeste.get("empreinte_poids"):
             raise ValueError("les poids ne correspondent pas à l'empreinte du manifeste")
+        if _a_reentrainer(nom, version, racine_memoire):
+            dire(f"modèle « {nom} » version {version} entraîné sur des données oubliées : à réentraîner, règles fixes")
+            return None
     except Exception as erreur:  # noqa: BLE001 — jamais d'exception : règles fixes, une alerte
         dire(f"modèle « {nom} » version {version} illisible ({type(erreur).__name__}) : règles fixes")
         return None
