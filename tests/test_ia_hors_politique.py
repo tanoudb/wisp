@@ -117,6 +117,18 @@ def test_seules_les_decisions_de_depart_comptent() -> None:
     assert est.n == len(departs)
 
 
+def test_le_repli_du_modele_de_recompense_ne_voit_pas_la_moitie_evaluee() -> None:
+    """Constat 10 : sans tête pour l'action, la prédiction pour un hôte vient de l'autre moitié seulement."""
+    from wisp.ia.hors_politique import modele_recompense_croise
+
+    base = _synthetique(20, 0.5)
+    ech = [dataclasses.replace(e, hote="a.localhost", recompense=1.0) for e in base[:10]]
+    ech += [dataclasses.replace(e, hote="b.localhost", recompense=9.0) for e in base[10:]]
+    q = modele_recompense_croise(ech)
+    assert q(ech[0], "navigateur") == pytest.approx(9.0)  # hôte a : repli = moyenne de b
+    assert q(ech[-1], "navigateur") == pytest.approx(1.0)  # hôte b : repli = moyenne de a
+
+
 def test_un_modele_de_recompense_est_croise_par_hotes(monde) -> None:
     from wisp.ia.hors_politique import modele_recompense_croise
 

@@ -163,7 +163,10 @@ def modele_recompense_croise(echantillons: Sequence[EchantillonCran], graine: in
     random.Random(f"croise:{graine}").shuffle(hotes)
     moitie = {h: i % 2 for i, h in enumerate(hotes)}
     modeles: dict[tuple[int, str], list[float]] = {}
-    moyenne_globale = sum(e.recompense for e in echantillons) / max(len(echantillons), 1)
+    moyennes: dict[int, float] = {}  # repli par groupe : calculé sur l'autre moitié seulement
+    for groupe in (0, 1):
+        autres = [e.recompense for e in echantillons if moitie[e.hote] != groupe]
+        moyennes[groupe] = sum(autres) / len(autres) if autres else 0.0
     for groupe in (0, 1):
         for action in {e.action for e in echantillons}:
             choisis = [e for e in echantillons if moitie[e.hote] != groupe and e.action == action]
@@ -176,8 +179,9 @@ def modele_recompense_croise(echantillons: Sequence[EchantillonCran], graine: in
             modeles[(groupe, action)] = tete.poids  # appris sur l'autre moitié, appliqué à `groupe`
 
     def predire(e: EchantillonCran, action: str) -> float:
-        poids = modeles.get((moitie.get(e.hote, 0), action))
-        return moyenne_globale if poids is None else sum(a * b for a, b in zip(poids, e.contexte, strict=True))
+        groupe = moitie.get(e.hote, 0)
+        poids = modeles.get((groupe, action))
+        return moyennes[groupe] if poids is None else sum(a * b for a, b in zip(poids, e.contexte, strict=True))
 
     return predire
 
