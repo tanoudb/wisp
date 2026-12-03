@@ -547,3 +547,19 @@ Le test de parité avec le faux site compare désormais à `ANCIENNE` (le faux s
 **Non vérifié / reste.** Navigateur sans aucune mesure réelle (banc local ; le coût comprend le geste humain post-page, absent de la mesure Chrome du faux site : 0,026 s) ; limites de débit, bannissements, rythme non calibrés (0 blocage sur 120 pages réelles) ;
 échec du navigateur au niveau 06 en monde partagé (3 sur 16, 19 %) contre échec certain dans le simulateur : écart publié, non appliqué (changerait la vérité de C3) ; gain C1 de +36 % à +62 % avec la calibration : cause non élucidée ;
 l'écart au hasard reste de l'ordre de 1e-4 par page (établi, pas démontré utile) : lot C3 ; modèle entraîné seulement dans le monde lié ; 30 hôtes trop peu pour un test d'indépendance puissant ; aucun site réel.
+
+## 2026-12-03 — Consolidation C3 : l'intelligence de décision, mesurée (Claudette, branche `consolidation-c3`)
+
+**Fait.** Protocole écrit d'avance (`docs/ia/objectifs-et-metriques-v4.md`), gel de 22 modèles par graine (graines 601 à 608, commité avant tout tirage d'hôtes de test : 305-364, 400-459, 500-649),
+puis les sept questions du client sur le simulateur calibré et des hôtes à fournisseur indépendant. Scripts : `scripts/_c3_commun.py`, `scripts/intelligence_decision.py`
+(`geler`, `principal`, `departs`, `courbes`, `adaptation`, `fuites`, `--graine a-b`), `scripts/intelligence_decision_rapport.py` (écrit `docs/essais/intelligence-decision-2026-12-03.md` : réponses, tableaux, verdicts, pistes).
+Tests : `tests/test_ia_mesures_c3.py` (11, dont le gel : réentraîner la graine 601 redonne les empreintes écrites). Aucun modèle, seuil ni critère C1 à C9 changé.
+
+**Résultats.** (1) Presque le hasard : 96 % des pages n'ont qu'un cran de départ permis (le niveau ne redescend pas dans une passe ; le bandit part de `navigateur-identite` dans 84 % des cas à niveau 0 et ferme l'option) ; marge d'un oracle sur les règles fixes 0,00056 par page ;
+sur les pages à choix le bandit prend le cran suffisant dans 26 % des cas (hasard 34 %, règles fixes 70 %, mémoire 81 %) ; sous la définition « première tentative » il bat le hasard de +0,0074, sous `J` de +0,00009. (2) Bandit contre mémoire seule : `J` −0,00043 [−0,00095 ; −0,00001], −2,1 % de requêtes, +9,3 % de secondes.
+(3) Seuls gains mesurables sur `J` : retrait (+0,00011, bannissements 0,0071 → 0,0009), tête `navigateur`, mémoire en entrée (minuscules) ; rien pour les têtes de rythme, `page` (constant à 0 dans le simulateur), `fournisseur` (dégrade la prédiction sur hôtes indépendants). (4) Perte 1,946 → 0,1385, plateau dès N = 5 000, `J` plat.
+(5) La mémoire ne redescend jamais après un changement vers des règles plus légères ; `memoire oublier` répare (2 jours) au prix de l'historique. (6) ECE : rapide 0,064, navigateur 0,044, identité 0,003. (7) Aucune fuite (étiquettes permutées : pas mieux que la fréquence) ; famille absente : perte +0,004 à +0,008, `J` inchangé.
+
+**Décisions.** La mesure de récupération du protocole (part de départs suffisants) est aveugle (97-98 % tout du long) : publiée telle quelle, puis une mesure sur les pages à choix **ajoutée après coup** et dite telle. Pistes écrites dans le rapport, aucune codée (objectif aligné sur `J`, niveau par type de page, retirer ce qui ne sert à rien, collecter plus de choix, publier requêtes et secondes à côté de `J`, redescendre).
+
+**Non vérifié / reste.** Tout est dans le simulateur calibré (navigateur sans mesure réelle) ; mêmes 60 hôtes pour les questions 1 à 4 et 6 ; groupe `page` jamais exercé ; seuils d'enjeu (0,001 ; 0,005) et seuil 1,5 × plateau arbitraires ; aucun site réel. La décision sur les pistes (en particulier le niveau par type de page, qui touche une garde du moteur) revient à Ethan.
