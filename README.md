@@ -183,7 +183,8 @@ une clé `escalade` : cran atteint, chaque montée (adresse, verdict, motif, fou
 cran, sur le dernier lancement ; `wisp recolte etat` les affiche aussi. Sur un site sans protection, `auto` reste au
 cran `http` (nommé `rapide` dans les comptes rendus). Avec `auto`, le cran `http` se présente comme le Chrome installé
 (même système, même version, même langue, lus sans lancer Chrome ; Chrome introuvable : il garde sa propre identité) pour
-que la montée reste le même visiteur ; le Chrome de la montée repart d'un profil neuf, sans cookie du cran `http`, et lit les adresses sans les paramètres que
+que la montée reste le même visiteur. Il garde les cookies que le site pose et les renvoie (par hôte, le temps de la
+passe) ; à la montée, le Chrome (profil neuf) reçoit ces cookies, et lit les adresses sans les paramètres que
 la recette déclare dans `parametres_ignores` (le jeton de session d'une adresse de départ n'est pas rejoué). Le
 moteur `http` choisi à la main ne change pas.
 
