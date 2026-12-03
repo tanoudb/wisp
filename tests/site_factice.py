@@ -41,27 +41,23 @@ import re
 import threading
 import time
 import zlib
+from collections.abc import Sequence
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+
+from wisp.ia.banc import FENETRE_S, REGLES_FAMILLE, VERITE_CRANS, HoteSimule
 
 VILLES = ("Lyon", "Nantes", "Lille", "Bordeaux")
 ANONYME = (
     "(anonyme)"  # mode `bannir_apres` : une requête sans cookie hors des pages (robots.txt) n'est d'aucun visiteur
 )
 PAR_PAGE_API = 3  # citations par page de l'API JSON (`/api/citations?page=N`)
-# Le cran le moins coûteux qui suffit pour chaque type de page du banc à règles cachées (`/rc/`).
-VERITE_CRANS = {"liste": "rapide", "fiche": "navigateur", "zone": "navigateur-identite"}
-# Trois structures de site : `paginee` (listes paginées qui renvoient aux fiches et aux zones), `plate` (une seule liste
-# qui renvoie à tout), `catalogue` (une liste de catégories ; chaque catégorie renvoie à ses fiches et zones : un type
-# de page de plus, `categorie`). Trois jeux de règles cachées : le cran qui suffit pour chaque type de page.
+# Le cran le moins coûteux qui suffit pour chaque type de page du banc à règles cachées (`/rc/`) : la source unique est
+# `wisp.ia.banc` (le simulateur sans réseau lit la même table).
 STRUCTURES_RC = ("paginee", "plate", "catalogue")
-REGLES_RC = {
-    "standard": {**VERITE_CRANS, "categorie": "rapide"},
-    "legere": {"liste": "rapide", "categorie": "rapide", "fiche": "rapide", "zone": "navigateur"},
-    "lourde": {"liste": "navigateur", "categorie": "navigateur", "fiche": "navigateur-identite", "zone": "rapide"},
-}
+REGLES_RC = REGLES_FAMILLE
 DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
     'action="/annonces?__cf_chl_f_tk=zz"></form></body></html>'
@@ -90,6 +86,10 @@ def zone(rang: int) -> dict[str, Any]:
     }
 
 
+def _de(regles: Any, type_page: str) -> str | None:
+    return None if regles is None else regles[type_page]
+
+
 def _milliers(n: int) -> str:
     return f"{n:,}".replace(",", " ")
 
@@ -109,11 +109,20 @@ class SiteFactice:
         rc_par_page: int = 2,
         rc_structure: str = "paginee",
         rc_regles: str = "standard",
+        hotes_simules: Sequence[HoteSimule] | None = None,
     ) -> None:
         if rc_structure not in STRUCTURES_RC or rc_regles not in REGLES_RC:
             raise ValueError(f"structure {rc_structure!r} ou règles {rc_regles!r} inconnues")
         self.rc_structure, self.rc_regles = rc_structure, rc_regles
         self._port_voulu = port
+        # Hôtes simulés (`*.localhost`) : règles par période (`jour`), limite de débit, bannissement de visiteur.
+        self._hotes_sim = {h.nom: h for h in hotes_simules or ()}
+        self.jour = 0
+        self.fenetre_s = FENETRE_S
+        self._fenetres: dict[str, list[float]] = {}
+        self._pages_hote_sim: dict[str, int] = {}
+        self._pages_visiteur_sim: dict[tuple[str, str], int] = {}
+        self._nb_visiteurs_sim = 0
         # Banc à règles cachées : la session courante du site (un cookie `rcv` d'une session plus ancienne est celui
         # d'un visiteur connu), le nombre de fiches (et de zones) et leur nombre par page de liste.
         self.session = 0
@@ -319,20 +328,82 @@ pages:
             "</article>"
         )
 
+    def avancer_jour(self, n: int = 1) -> None:
+        """Le jour du site change : les hôtes simulés passent à la période de règles qui commence ce jour-là."""
+        with self._verrou:
+            self.jour += n
+
+    def recette_hotes(self, hote: str, extra: str = "") -> str:
+        """La recette du banc à règles cachées pour un hôte simulé (`hotes: [<hote>]`, départ sur son port)."""
+        texte = self.recette_regles_cachees(nom=hote.split(".")[0], extra=extra)
+        return texte.replace("hotes: [127.0.0.1]", f"hotes: [{hote}]").replace(
+            self.racine, f"http://{hote}:{self.port}"
+        )
+
     def _rc_servir(
-        self, type_page: str, interieur: str, connu: bool, entetes: dict[str, str]
+        self,
+        type_page: str,
+        interieur: str,
+        connu: bool,
+        entetes: dict[str, str],
+        exigence: str | None = None,
     ) -> tuple[int, str, str, dict[str, str]]:
         """La page selon la règle cachée de son type : `rapide` (HTML lisible tel quel), `navigateur` (contenu écrit par
         JavaScript), `navigateur-identite` (HTML lisible, mais 403 pour un visiteur pas encore connu)."""
         genre = "text/html; charset=utf-8"
-        exigence = REGLES_RC[self.rc_regles][type_page]
+        exigence = exigence or REGLES_RC[self.rc_regles][type_page]
         if exigence == "navigateur-identite" and not connu:
             return 403, genre, "<html><body><h1>Réservé aux visiteurs connus</h1></body></html>", entetes
         if exigence == "navigateur":
             return 200, genre, self._rc_coquille(interieur), entetes
         return 200, genre, f"<html><body>{interieur}</body></html>", entetes
 
+    def _repondre_rc_simule(
+        self, sim: HoteSimule, chemin: str, requete: str, entetes_requete: Any
+    ) -> tuple[int, str, str, dict[str, str]]:
+        """Un hôte simulé : mêmes décisions que `Simulateur.tenter` (refus explicite, limite, bannissement du visiteur,
+        règle de son type de page à la période du jour)."""
+        periode = sim.regles_au_jour(self.jour)
+        cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
+        trouve = re.search(r"(?:^|;\s*)rch=(\d+)\.(\d+)(?:;|$)", cookie)
+        entetes: dict[str, str] = {}
+        with self._verrou:
+            session = self.session
+            if trouve is None:
+                self._nb_visiteurs_sim += 1
+                visiteur = f"{session}.{self._nb_visiteurs_sim}"
+                entetes["Set-Cookie"] = f"rch={visiteur}; Path=/; Max-Age=86400"  # durable : le profil Chrome le garde
+            else:
+                visiteur = f"{trouve.group(1)}.{trouve.group(2)}"
+            connu = trouve is not None and int(trouve.group(1)) < session
+            pages_hote = self._pages_hote_sim.get(sim.nom, 0)
+            self._pages_hote_sim[sim.nom] = pages_hote + 1
+            maintenant = time.monotonic()
+            fenetre = self._fenetres.setdefault(sim.nom, [])
+            recentes = sum(1 for x in fenetre if maintenant - x < self.fenetre_s)
+            limitee = periode.limite_par_fenetre is not None and recentes >= periode.limite_par_fenetre
+            if not limitee:
+                fenetre.append(maintenant)
+            pages_visiteur = self._pages_visiteur_sim.get((sim.nom, visiteur), 0)
+            self._pages_visiteur_sim[(sim.nom, visiteur)] = pages_visiteur + 1
+        genre = "text/html; charset=utf-8"
+        if periode.refus_apres is not None and pages_hote >= periode.refus_apres:
+            return 401, genre, "<html><body><h1>Connexion requise</h1></body></html>", entetes
+        if limitee:
+            return 429, genre, "<html><body><p>Too Many Requests</p></body></html>", {**entetes, "Retry-After": "1"}
+        if periode.bannir_apres is not None and pages_visiteur >= periode.bannir_apres:
+            return (
+                403,
+                genre,
+                "<html><body><h1>Interdit</h1></body></html>",
+                {**entetes, "X-Wisp-Refus": "bannissement"},
+            )
+        return self._repondre_rc_regles(chemin, requete, connu, entetes, periode.regles)
+
     def _repondre_rc(self, chemin: str, requete: str, entetes_requete: Any) -> tuple[int, str, str, dict[str, str]]:
+        hote = ((entetes_requete.get("Host") if entetes_requete is not None else None) or "").rsplit(":", 1)[0].lower()
+        if hote in self._hotes_sim:
+            return self._repondre_rc_simule(self._hotes_sim[hote], chemin, requete, entetes_requete)
         cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
         trouve = re.search(r"(?:^|;\s*)rcv=(\d+)(?:;|$)", cookie)
         with self._verrou:
@@ -341,19 +412,31 @@ pages:
         if trouve is None:
             entetes["Set-Cookie"] = f"rcv={session}; Path=/; Max-Age=86400"  # durable : le profil Chrome le garde
         connu = trouve is not None and int(trouve.group(1)) < session
+        return self._repondre_rc_regles(chemin, requete, connu, entetes, None)
+
+    def _repondre_rc_regles(
+        self, chemin: str, requete: str, connu: bool, entetes: dict[str, str], regles: Any
+    ) -> tuple[int, str, str, dict[str, str]]:
+        """Les pages `/rc/…` selon `regles` (type de page → cran qui suffit ; None : le jeu de règles du site)."""
         introuvable = (404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>", entetes)
         if chemin == "/rc/liste":
             page = self._rc_liste(int((parse_qs(requete).get("page") or ["0"])[0] or 0))
-            return introuvable if page is None else self._rc_servir("liste", page, connu, entetes)
+            return introuvable if page is None else self._rc_servir("liste", page, connu, entetes, _de(regles, "liste"))
         if (cat := re.fullmatch(r"/rc/cat/(\d+)", chemin)) is not None:
             page = self._rc_categorie(int(cat.group(1)))
-            return introuvable if page is None else self._rc_servir("categorie", page, connu, entetes)
+            return (
+                introuvable
+                if page is None
+                else self._rc_servir("categorie", page, connu, entetes, _de(regles, "categorie"))
+            )
         if (trouvee := re.fullmatch(r"/rc/(fiche|zone)/(\d+)", chemin)) is not None:
             rang = int(trouvee.group(2))
             if not 1 <= rang <= self.rc_elements:
                 return introuvable
             contenu = (annonce if trouvee.group(1) == "fiche" else zone)(rang)
-            return self._rc_servir(trouvee.group(1), self._rc_article(contenu), connu, entetes)
+            return self._rc_servir(
+                trouvee.group(1), self._rc_article(contenu), connu, entetes, _de(regles, trouvee.group(1))
+            )
         return introuvable
 
     # ── Pages ───────────────────────────────────────────────────────────
