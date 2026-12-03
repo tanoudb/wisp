@@ -324,6 +324,27 @@ def contenu_attendu_present(
     )
 
 
+_SCRIPT_DEFI_AWSWAF = 'html > head > script[src*=".awswaf.com/"]'
+_CONTENEUR_DEFI_AWSWAF = "html > body > #challenge-container"
+
+
+def _defi_awswaf_de_structure(corps: str) -> bool:
+    """Une page de défi AWS WAF, quelle que soit sa taille : son en-tête charge le script `challenge.js` ou
+    `captcha.js` d'AWS WAF et son conteneur `#challenge-container` est un enfant direct du corps. Une page ordinaire qui
+    charge seulement le script d'intégration n'en est pas une. L'analyse ne se lance que si les deux marques sont dans
+    le texte (une recherche de sous-chaîne, linéaire) ; la page est lue sur ses premiers `TAILLE_SELECTEURS_MAX`."""
+    if "awswaf.com/" not in corps or "challenge-container" not in corps:
+        return False
+    try:
+        racine = Selector(text=corps[:TAILLE_SELECTEURS_MAX])
+        scripts = racine.css(_SCRIPT_DEFI_AWSWAF).xpath("@src").getall()
+        return any(s.endswith(("/challenge.js", "/captcha.js")) for s in scripts) and bool(
+            racine.css(_CONTENEUR_DEFI_AWSWAF)
+        )
+    except Exception:  # noqa: BLE001 — un HTML illisible n'est pas un défi de plus : les autres contrôles jugent
+        return False
+
+
 def blocs_absents(statut: int | None, html: str | None, selecteur: str | None) -> bool:
     """Vrai si la page de succès (2xx) n'a aucun bloc répété de ce sélecteur (`similaires` ou `lignes` d'une règle
     d'enregistrements). Faux dès qu'un bloc est là, ou que le sélecteur est inutilisable : dans le doute, on ne dit
@@ -488,6 +509,8 @@ def _juger(
     verdict = _signature(SIGNATURES, balisage, texte) or _signatures_de_balises(balisage)
     if verdict is not None:
         return verdict
+    if _defi_awswaf_de_structure(corps):
+        return Verdict("defi", "défi AWS WAF (structure de la page : script de défi et conteneur du corps)", "awswaf")
     code = _CODE_CLOUDFLARE.search(balisage)
     if code is not None:
         numero = code.group(1)
@@ -513,8 +536,9 @@ def _juger(
     # Texte visible, utile aux signatures faibles et aux mots génériques.
     visible = _texte_visible(borne)
     courte = taille < TAILLE_MOTS_MAX and len(visible) < TEXTE_COURT
+    page_attendue = bool(succes and contenu)  # un 2xx qui porte son contenu attendu n'est pas une page de défi
     for fournisseur, etat, motif, expression, _ in FAIBLES:
-        if (courte or en_erreur or sans_contenu_attendu) and expression.search(balisage):  # signature à bornes
+        if ((courte and not page_attendue) or en_erreur or sans_contenu_attendu) and expression.search(balisage):
             return Verdict(etat, motif, fournisseur)
 
     # Couche 3, mots génériques : sur une page en erreur, courte, ou dont le titre les porte.
