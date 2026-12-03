@@ -22,6 +22,23 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `uv run python scripts/mesure_memoire.py --repetitions 5 --graine 1 --par-lancement 2` puis la même commande avec
   `--dossier <dossier affiché>` jusqu'à la fin : la mesure du critère de la mémoire (un vrai Chrome s'ouvre ; une
   répétition dure environ 3 min 30, d'où `--par-lancement`).
+- Partie 2 (décision apprise, guide `docs/decision.md`) : `uv run wisp modele entrainer|evaluer|activer|lister|revenir`
+  (sans réseau) ; `uv run python scripts/mesure_decision_hors_ligne.py --lot validation` (environ 1 min ; le lot `final`
+  ne se lit qu'**une fois**) ; `uv run python scripts/mesure_decision.py --repetitions 5 --graine 1 --par-lancement 3`
+  puis `--dossier <dossier affiché>` (vrai Chrome, environ 10 min au total, chaque lancement sous 9 min) ;
+  `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json`.
+  La suite complète fait environ 7 min 20 (1843 tests au 03/12/2026).
+
+## Carte du code : décision apprise (partie 2)
+- `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation
+  des lots), `bandit` (tête logistique par cran, têtes linéaires rythme et retrait, Thompson, poids en JSON, NumPy seulement
+  à l'entraînement), `decision` (interface `Decideur`), `chargeur` (modèle actif, `DecideurProtege` : budget de 5 ms, repli
+  sur les règles fixes), `commandes` (`wisp modele`), `criteres` (le juge de candidat, seuils du code = seuils du document v2),
+  `evaluation`, `hors_politique` (IPW, SNIPW, doublement robuste), `ablations` (variantes et rejeu), `banc` (simulateur),
+  `collecte`. `wisp.ia` n'importe jamais le moteur ; `wisp.gardes` n'importe jamais `wisp.ia`. Le moteur importe `ia`.
+- `src/wisp/encodeurs/registre.py` : versions de modèle (actif, candidat, retiré), rapport lié aux poids, retour arrière.
+- Mesures : `scripts/mesure_decision_hors_ligne.py`, `scripts/mesure_decision.py`, `scripts/mesure_decision_synthese.py`
+  (sections de `docs/essais/decision-partie2-<date>.md`, jamais retouchées à la main).
 
 ## Carte du code : mémoire des sites (partie 1)
 - `src/wisp/memoire/` : `schema` (épisode et observation versionnés), `projection` (liste blanche, empreintes salées),
@@ -37,6 +54,11 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `docs/essais/memoire-partie1-2026-12-02.md`.
 
 ## Pièges
+- Chrome ne contourne pas le mandataire bloquant pour `x.localhost` avec la seule règle `*.localhost` : `base.liste_directe`
+  ajoute `localhost` (sans quoi `ERR_PROXY_CONNECTION_FAILED`, aucune page lue sur les hôtes simulés).
+- Sur le faux site à hôtes simulés, un 403 ou un 429 voulu met l'identité en alerte pour une heure (ou la bannit) :
+  `scripts/mesure_decision.py` la remet en service entre les passes ; ne pas le faire hors banc.
+- Le lot final de la mesure hors ligne ne se relit pas : ne jamais changer un seuil après avoir vu un résultat.
 - Deux Chrome pilotés par Playwright en mode synchrone ne cohabitent pas dans un même fil : fermer un cran navigateur
   avant d'en ouvrir un autre (`escalade._fermer_le_cran`). Les faux crans des tests ne le voient pas.
 - `wisp/__init__.py` importe le pilote du navigateur : tout `import wisp.x` le charge à l'exécution.

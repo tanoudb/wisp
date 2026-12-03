@@ -625,6 +625,9 @@ concentration : 20 000 exemples (à 6 000, la distribution du jeu jouet atteint 
 - [ ] **Step 4: Run** la même commande → PASS.
 - [ ] **Step 5: Commit** — `git commit -m "IA : évaluation hors ligne en flux, témoins par hôte, estimateurs hors politique avec contrôle du support"`.
 
+**Écart (tâche 11, fait) :** `comparer` prend des listes d'échantillons (un jeu par prédicteur), pas un `JeuSepare` ; la
+séparation des lots reste contrôlée à part (`verifier_separation`).
+
 ### Tâche 12 : Ablations et rejeu en ligne sur le simulateur
 
 **Files:**
@@ -659,6 +662,10 @@ concentration : 20 000 exemples (à 6 000, la distribution du jeu jouet atteint 
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** la même commande → PASS.
 - [ ] **Step 5: Commit** — `git commit -m "IA : ablations et rejeu en ligne sur le simulateur, mesure hors ligne"`.
+
+**Écart (tâche 12, fait) :** `rejouer(hotes, jours, decideur, *, pages, graine)` prend les hôtes du banc et recrée son
+simulateur, pas un `sim` déjà construit ; `entrainer_variante(nom, episodes, decisions, graine)` prend des épisodes et des
+décisions, pas un instantané gelé. Le script de mesure a été livré dans un second commit (`mesure_decision_hors_ligne.py`).
 
 ### Tâche 13 : Le juge de candidat : critères du § 9 en commandes, seuils et activation
 
@@ -697,6 +704,10 @@ concentration : 20 000 exemples (à 6 000, la distribution du jeu jouet atteint 
 - [ ] **Step 4: Run** la même commande → PASS.
 - [ ] **Step 5: Commit** — `git commit -m "IA : le juge de candidat, critères en code, activation refusée sans verdict"`.
 
+**Écart (tâche 13, fait) :** `wisp modele evaluer` mesure C3, C5, C6 et J par **rejeu sur le simulateur** (hôtes `hote-NNN.localhost`,
+`--monde` pour la graine du monde) ; sans ces hôtes dans l'instantané d'évaluation, ces mesures restent « non mesuré » et le
+verdict est `echoue`. C2 et C8 ne sont pas recalculés par la commande : C2 vient des scripts de mesure, C8 de la suite de tests.
+
 ### Tâche 14 : Mesure réelle sur le faux site (vrai moteur, vrai Chrome)
 
 **Files:**
@@ -723,6 +734,12 @@ La machine peut être chargée par un autre travail : les comptes valent, les du
 - [ ] **Step 4: Run** `uv run pytest tests/test_mesure_decision.py -q` → PASS, puis la mesure complète comme ci-dessus
   (lancée en tâche de fond, plusieurs lancements de moins de 9 minutes) → le script écrit sa section.
 - [ ] **Step 5: Commit** — `git commit -m "Mesure : décision sur le faux site à hôtes simulés avec un vrai Chrome (règles fixes, règles de mémoire, bandit)"`.
+
+**Écart (tâche 14, fait) :** (a) deux défauts de banc trouvés à la première vraie mesure : Chrome ne joignait pas les hôtes
+`*.localhost` à travers le verrou réseau (règle `localhost` ajoutée à `base.liste_directe`, avec test), et un 403 ou un 429
+voulu du faux site mettait l'identité en alerte ou la bannissait (remise en service entre les passes, `_remettre_en_service`) ;
+(b) 5 unités seulement : C2 se lit sur les médianes, sans intervalle de bootstrap ; (c) 6 hôtes d'entraînement réels
+(`chrome-t-NNN`), dont un peut perdre ses épisodes si le faux site bannit son identité.
 
 ### Tâche 15 : Rapport chiffré, documentation et mémoire du projet
 
@@ -754,6 +771,9 @@ fournisseur relié à la famille par construction (résultat synthétique), sim-
   questions.
 - [ ] **Step 4: Run** `uv run pytest tests/test_documents_decision.py -q` → PASS.
 - [ ] **Step 5: Vérification finale** (voir ci-dessous), puis commit — `git commit -m "Décision partie 2 : rapport chiffré, guide, mémoire du projet"`.
+
+**Écart (tâche 15, fait) :** le script `scripts/mesure_decision_synthese.py` (non prévu) écrit la section `limites` du rapport :
+tableau C1 à C9, estimateurs contre la valeur vraie, couverture, limites ; le rapport reste ainsi écrit par des scripts.
 
 ## Vérification finale (avant d'annoncer « fait »)
 ```bash

@@ -1,0 +1,72 @@
+# La décision apprise (partie 2)
+
+Wisp peut choisir son **cran de départ** (`rapide`, `navigateur`, `navigateur-identite`), son **rythme** et le **retrait** d'une
+identité avec un petit modèle appris sur la mémoire des sites (`docs/memoire.md`). Ce modèle est un **bandit contextuel** :
+une tête logistique par cran pour la décision de cran, des têtes linéaires pour le rythme et le retrait. Il est **inactif
+tant qu'on ne l'active pas** ; sans modèle actif, ou sur la moindre erreur, le moteur garde ses règles fixes.
+
+Objectifs et seuils (écrits avant toute mesure, jamais modifiés après) : `docs/ia/objectifs-et-metriques-v2.md`. Résultats chiffrés :
+`docs/essais/decision-partie2-2026-12-03.md`. Plan : `docs/superpowers/plans/2026-12-03-decision-partie-2.md`.
+
+## Ce que le modèle décide, et ce qu'il ne décide jamais
+
+- **Points de décision** : `cran` (départ d'un type de page), `rythme` (multiplicateur du délai, jamais en dessous de 1),
+  `retrait` (retirer ou garder une identité). La montée vers un cran supérieur après un échec reste une règle fixe.
+- **Jamais** : l'accès à un site refusé. Les gardes (`src/wisp/gardes.py` : refus explicite 401, 451, bannissement ; périmètre ;
+  robots.txt) s'exécutent **avant** et **hors** du modèle, et le paquet `wisp.gardes` n'importe pas `wisp.ia`. Le modèle ne peut
+  que proposer une action parmi celles que les règles permettent ; une action jamais vue assez (moins de 30 exemples) n'est
+  jamais proposée.
+- Le calcul de la décision est en Python pur (99ᵉ centile d'environ 1 ms, seuil 5 ms) ; NumPy ne sert qu'à l'entraînement
+  (extra `ia`). Un modèle trop lent est coupé pour la passe (budget de 5 ms, trois dépassements de suite).
+
+## L'exploration
+
+Sur demande (`--exploration 0,15` sur `wisp recolte lancer`) et **seulement sur les hôtes autorisés** (jamais sur un hôte public),
+le moteur tire son action dans une distribution (échantillonnage de Thompson sur les poids). La **propension** écrite dans le
+journal est exacte : l'action est tirée dans la distribution journalisée. Sans exploration, la décision est déterministe
+(propension 1,0). C'est cette propension qui rend l'évaluation hors ligne possible (estimateurs IPW, SNIPW, doublement
+robuste, avec contrôle du support : une politique qui choisit une action sans propension est refusée, `SupportInsuffisant`).
+
+## Le cycle d'un modèle (`wisp modele`)
+
+```bash
+uv run wisp memoire geler entrainement --source synthetique        # un instantané d'entraînement (partie 1)
+uv run wisp modele entrainer --instantane entrainement [--nom decision-bandit] [--graine 1]
+uv run wisp modele evaluer decision-bandit <version> --instantane-eval evaluation [--graines 1-5]
+uv run wisp modele activer decision-bandit <version>
+uv run wisp modele lister [--json]
+uv run wisp modele revenir                                          # reprend la version précédente
+```
+
+- `entrainer` écrit un **candidat** (`outputs/modeles/modele/<nom>/<version>/`, dossier changé par `WISP_MODELES`) : poids en
+  JSON (jamais de pickle), empreinte SHA-256 qui inclut la graine, manifeste avec l'empreinte de l'instantané. Même instantané et
+  même graine donnent les mêmes poids (C9).
+- `evaluer` rejoue le candidat sur un instantané d'**autres hôtes** (refusé si un hôte a servi à l'entraînement), calcule C1, C3,
+  C4, C5, C6, C7 et C9, écrit `rapport.json` et affiche le verdict (`passe` ou `echoue`). Le C2 et le C8 se lisent dans les
+  mesures (`scripts/`) et la suite de tests.
+- `activer` **refuse** un candidat sans rapport `passe` pour les **mêmes poids**, avec une évaluation disjointe de l'entraînement,
+  ou moins bon que la version active (« égale ou bat »). `revenir` rétablit la version précédente ; une version retirée ne
+  sert plus.
+- `lister` montre chaque version (actif, candidat, retiré) et son verdict. Codes de sortie : 0, ou 2 si l'action est refusée.
+- Au lancement (`recolte lancer`, `reprendre`), le moteur charge le modèle actif : `--sans-modele` force les règles fixes.
+  Chaque décision du modèle écrit une ligne du journal (point, action, actions possibles, propension, distribution, version
+  de la politique, identité, passe), jamais de contenu de page.
+
+## Les mesures et comment les rejouer
+
+| Quoi | Commande | Durée |
+|---|---|---|
+| Mesure hors ligne, lot de validation (réglages) | `uv run python scripts/mesure_decision_hors_ligne.py --lot validation` | environ 1 min |
+| Mesure hors ligne, lot final (**une seule lecture**) | `uv run python scripts/mesure_decision_hors_ligne.py --lot final` | environ 1 min |
+| Vrai moteur, vrai Chrome, faux site à hôtes simulés | `uv run python scripts/mesure_decision.py --repetitions 5 --graine 1 --par-lancement 3`, puis `--dossier <dossier affiché>` jusqu'à la fin | environ 10 min |
+| Synthèse (critères, estimateurs, couverture, limites) | `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json` | environ 1 min |
+
+Protocole : entraînement sur les hôtes 0 à 59 (jours 0 à 2), validation sur 60 à 74 (graines 1 à 5), essai final sur 75 à 104
+(graines 101 à 105). Le lot final refuse une seconde lecture (`--refaire` pour le dire explicitement). Chaque script écrit
+sa section du rapport, jamais retouchée à la main. Aucun réseau hors 127.0.0.1 et `*.localhost`.
+
+## Limites
+
+Banc synthétique (fournisseur relié à la famille d'hôtes par construction), aucun site réel exploré, points `rythme` et `retrait`
+appris sur le seul banc, écarts de valeur séquentielle très petits entre le bandit et le hasard. Détail et chiffres dans le
+rapport.
