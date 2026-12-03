@@ -50,7 +50,10 @@ def _deduire(episodes: list[Episode], maintenant: float) -> Faits:
     derniers: dict[str, Episode] = {}
     for e in sorted(episodes, key=lambda x: (x.horodatage, x.tentative)):
         if e.issue in DECISIVES:
-            derniers[e.action] = e
+            # Le cran qui a lu la page, pas l'action décidée : après un repli (le cran tiré ne s'ouvre pas), les deux
+            # diffèrent et l'issue est celle du cran qui a réellement lu.
+            lu = e.observation_avant.explicite.get("cran", e.action) if e.observation_avant is not None else e.action
+            derniers[str(lu)] = e
     reussis = [c for c in CRANS if c in derniers and derniers[c].issue in REUSSIES]
     perdants = frozenset(c for c, e in derniers.items() if e.issue not in REUSSIES)
     recent = max(e.horodatage for e in episodes)

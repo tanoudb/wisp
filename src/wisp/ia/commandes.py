@@ -454,11 +454,15 @@ def activer(
     if actif is not None:
         comparaison = rapport.get("comparaison_active")
         if not isinstance(comparaison, dict):
-            raise ModeleRefuse(f"{nom} {version} : le rapport n'a aucune comparaison avec la version active : à réévaluer")
+            raise ModeleRefuse(
+                f"{nom} {version} : le rapport n'a aucune comparaison avec la version active : à réévaluer"
+            )
         mesures_active = {cle: (v or {}).get("active") for cle, v in comparaison.items()}
     verdict = juger_candidat(rapport.get("mesures") or {}, active=mesures_active)
     if not verdict.passe:
-        raise ModeleRefuse(f"{nom} {version} : le rapport ne tient pas le jugement actuel : {'; '.join(verdict.raisons)}")
+        raise ModeleRefuse(
+            f"{nom} {version} : le rapport ne tient pas le jugement actuel : {'; '.join(verdict.raisons)}"
+        )
     try:
         registre.activer(racine, "modele", nom, version)
     except registre.RegistreRefuse as erreur:
