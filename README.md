@@ -106,7 +106,9 @@ sans recette est peu sûre ; sans `--llm`, rien n'est jamais envoyé à un modè
 ## Profiler un site avant d'écrire la recette
 
 `wisp profiler <url>` dit à quoi on a affaire, en lecture seule et **en trois requêtes au plus** : `robots.txt`, la page
-(moteur HTTP, redirections non suivies), puis le premier sitemap annoncé s'il y en a un (le premier fichier seulement :
+(moteur HTTP ; un 301 ou 308 qui reste sur le même hôte est suivi, trois sauts au plus, chacun sous `robots.txt` ;
+jamais une redirection vers un autre hôte, ni un 302), puis le premier sitemap annoncé s'il y en a un, **sauf après un
+refus ou une page de défi** (le premier fichier seulement :
 combien de `<loc>`, et la part qui porte un `lastmod` ; un index : le nombre de fichiers qu'il annonce, plus la lecture
 de son premier enfant pour cette part, soit **quatre requêtes** dans ce seul cas). Il rend :
 
@@ -115,7 +117,9 @@ de son premier enfant pour cette part, soit **quatre requêtes** dans ce seul ca
   détecteur de blocage (`ok`, `bloque`, `defi`, `limite`, `vide`) et son motif ;
 - le JSON embarqué : chaque bloc trouvé (`ld+json` avec ses `@type`, `next_data`, `etat:NOM`, `variable:NOM`), sa taille
   et ses premières clés, et les blocs écartés avec leur motif ;
-- les signes d'une page écrite par JavaScript (texte presque absent, `#root` ou `#app` vide, nombre de scripts) ;
+- les signes d'une page écrite par JavaScript (texte presque absent, `#root` ou `#app` vide, nombre de scripts, ou une
+  coquille : moins de 1 000 caractères de texte, au moins 5 scripts, texte sous un vingtième de la page) ; une page
+  probablement écrite par JavaScript, sans bloc JSON, recommande `navigateur` ;
 - une **recommandation** et sa raison : `api` (la page lit ses données par un appel JSON : l'adresse est donnée, voir
   plus bas), `http` (contenu lisible en HTTP), `json` (données dans un bloc : le bloc est nommé, prêt à copier dans la
   recette), `navigateur` (page vide sans bloc JSON, ou page de défi), `arret` (refus, limite de débit, redirection,
