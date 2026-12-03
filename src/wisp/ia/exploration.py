@@ -21,6 +21,7 @@ from ..reglages import RACINE
 from .decision import Decision
 
 EPSILON_MAX = 0.3
+EPSILON_HASARD = 1.0  # tirage uniforme : seulement par `--generation hasard`, jamais par `--exploration`
 HOTES_LOCAUX = frozenset({"127.0.0.1", "localhost", "::1"})
 CHEMIN_PAR_DEFAUT = RACINE / "experiences" / "sites-autorises.yaml"
 VARIABLE = "WISP_EXPERIENCES"
@@ -60,7 +61,7 @@ def hote_d_experience(hote: str, sites: Mapping[str, str]) -> bool:
 
 class Exploration:
     def __init__(self, epsilon: float, graine: int, sites: Mapping[str, str]) -> None:
-        if not (0.0 <= epsilon <= EPSILON_MAX):
+        if not (0.0 <= epsilon <= EPSILON_MAX or epsilon == EPSILON_HASARD):
             raise ExperienceRefusee(f"epsilon hors de [0, {EPSILON_MAX}] : {epsilon}")
         self.epsilon = epsilon
         self._rng = random.Random(f"exploration:{graine}")

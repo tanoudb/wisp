@@ -530,7 +530,33 @@ def _executer_protege(faire: Callable[[], int]) -> int:
         return ALERTE
 
 
+def _appliquer_generation(args: argparse.Namespace) -> bool:
+    """`--generation` : remplit les options équivalentes (`wisp.generations`). Vrai pour le hasard (exploration à 1, que
+    `--exploration` seul refuse). Un conflit ou un bandit sans modèle actif : refus avant toute requête (code 2)."""
+    nom = getattr(args, "generation", None)
+    if nom is None:
+        return False
+    from .generations import GENERATIONS, conflits
+
+    pris = conflits(args)
+    if pris:
+        raise RefusParcours(f"--generation {nom} remplace {', '.join(pris)} : donner l'un ou l'autre")
+    g = GENERATIONS[nom]
+    if g.modele:
+        from .ia.chargeur import charger_decideur
+
+        if charger_decideur(alerte=lambda _: None) is None:
+            raise RefusParcours(
+                f"--generation {nom} demande un modèle actif (`wisp modele activer`) : aucun, ou illisible"
+            )
+    args.moteur, args.sans_memoire, args.sans_modele = g.moteur, not g.memoire, not g.modele
+    args.cerveau = True if g.cerveau else (False if g.memoire else None)
+    args.exploration = g.exploration
+    return g.exploration is not None
+
+
 def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
+    hasard = _appliquer_generation(args)
     chemin = Path(args.recette)
     recette, texte = _lire_recette(chemin)
     hotes_en_plus = _hotes_de_la_ligne(args)
@@ -538,7 +564,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.pages_max is not None and args.pages_max < 1:
         raise RefusParcours("--pages-max : au moins 1")
     defis = _defis_de_la_ligne(args, recette)
-    _verifier_exploration(args, recette)
+    _verifier_exploration(args, recette, hasard=hasard)
     if args.identites is not None:
         return _lancer_partage(args, reglages, chemin, recette, texte, defis, hotes_en_plus)
     _sans_identites(args)
@@ -572,13 +598,14 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     return _code(parcours.lancer())
 
 
-def _verifier_exploration(args: argparse.Namespace, recette) -> None:
-    """`--exploration` : refusée (code 2) avant toute requête si un hôte de la recette n'est pas d'expérience."""
+def _verifier_exploration(args: argparse.Namespace, recette, *, hasard: bool = False) -> None:
+    """`--exploration` : refusée (code 2) avant toute requête si un hôte de la recette n'est pas d'expérience.
+    `hasard` (`--generation hasard`) : l'exploration à 1 est permise, avec les mêmes contrôles d'hôtes."""
     if args.exploration is None:
         return
     from .ia.exploration import EPSILON_MAX, ExperienceRefusee, charger_sites_autorises, hote_d_experience
 
-    if not 0.0 <= args.exploration <= EPSILON_MAX:
+    if not hasard and not 0.0 <= args.exploration <= EPSILON_MAX:
         raise RefusParcours(f"--exploration : un nombre de 0 à {EPSILON_MAX}")
     if args.identites is not None:
         raise RefusParcours("--exploration ne va pas encore avec `--identites` (récolte partagée)")
@@ -1821,6 +1848,14 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     _ajouter_proxy_robots(lancer)
     _ajouter_memoire(lancer)
+    from .generations import GENERATIONS
+
+    lancer.add_argument(
+        "--generation",
+        choices=sorted(GENERATIONS),
+        help="une génération de Wisp d'un seul réglage (remplace --moteur, --sans-memoire, --cerveau, --sans-modele "
+        "et --exploration ; table dans docs/decision.md)",
+    )
     _ajouter_sensible(lancer)
     _ajouter_sortie(lancer)
 
