@@ -282,9 +282,8 @@ class MoteurAuto:
             return None
         quitte = self._noms[self._niveau]
         niveau_quitte = self._niveau
-        self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
         try:
-            self._ouvert(voulu)
+            self._ouvrir_a_la_place(quitte, voulu)
         except Exception:  # noqa: BLE001 — identité refusée, navigateur absent : la montée normale le dira
             return None  # le cran quitté se rouvre à la lecture (`_actif`)
         self._niveau = self._noms.index(voulu)
@@ -298,6 +297,18 @@ class MoteurAuto:
         ancien = self._ouverts.pop(nom, None)
         if ancien is not None:
             ancien.fermer()
+
+    def _ouvrir_a_la_place(self, quitte: str, voulu: str) -> None:
+        """Ferme le cran `quitte` puis ouvre `voulu`. Les cookies que le cran HTTP a reçus passent au cran
+        `navigateur` (même visiteur : sans eux, le site voit un second visiteur qui ignore ses cookies) ; ils sont lus
+        AVANT la fermeture. Le cran à identité garde son propre profil : on n'y verse rien."""
+        lire_cookies = getattr(self._ouverts.get(quitte), "cookies", None)
+        cookies = list(lire_cookies()) if lire_cookies is not None else []
+        self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
+        nouveau = self._ouvert(voulu)
+        recevoir = getattr(nouveau, "recevoir_cookies", None)
+        if cookies and voulu == CRAN_NAVIGATEUR and recevoir is not None:
+            recevoir(cookies)
 
     @property
     def note_sa_memoire(self) -> bool:
@@ -335,8 +346,8 @@ class MoteurAuto:
 
     def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict) -> None:
         quitte = self._noms[self._niveau]
-        self._fermer_le_cran(quitte)  # avant d'ouvrir le suivant (deux Chrome synchrones ne cohabitent pas)
-        self._ouvert(self._noms[self._niveau + 1])  # un refus (identité, navigateur absent) laisse le niveau en place
+        # Un refus (identité, navigateur absent) laisse le niveau en place.
+        self._ouvrir_a_la_place(quitte, self._noms[self._niveau + 1])
         self._niveau += 1
         montee = {
             "adresse": adresse,
