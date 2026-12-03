@@ -4,9 +4,9 @@ Pourquoi à part : un `robots.txt` n'est jamais ouvert par un visiteur humain. L
 partirait avec le navigateur, les cookies et la sortie réseau de l'identité (le site pourrait lier cette lecture à
 l'identité). Ici :
 - jamais le navigateur, jamais un profil, des cookies, le relais ou le proxy d'une identité : le client HTTP de Wisp
-  (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome, comme le cran HTTP de la récolte : une empreinte Python reconnaissable
-  se faisait refuser `robots.txt` par des protections), sans cookie, sans variable d'environnement de proxy. Aucun
-  en-tête ne porte le nom du produit : le `User-Agent` est celui de Chrome, sauf `robots.user_agent`
+  (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome, comme le cran HTTP de la récolte : une empreinte Python
+  reconnaissable se faisait refuser `robots.txt` par des protections), sans cookie, sans variable d'environnement de
+  proxy. Aucun en-tête ne porte le nom du produit : le `User-Agent` est celui de Chrome, sauf `robots.user_agent`
   (`--user-agent-robots`). Le nom sous lequel les règles sont lues (`robots.agent`) ne part jamais sur le réseau ;
 - sortie réseau : le proxy « robots » s'il est réglé (`robots: {proxy: …}` ou `--proxy-robots`), sinon l'accès direct
   (même adresse IP que la récolte, ce que la passe note une fois) ;
