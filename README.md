@@ -355,6 +355,9 @@ exports sont réécrits en entier à chaque arrêt.
   aucune identité neuve dans la passe, quelles que soient les règles de mémoire (`src/wisp/gardes.py`).
 - **Périmètre** : `WISP_HOTES_AUTORISES` (liste d'hôtes séparés par des virgules) restreint les destinations
   joignables ; par défaut `*` (illimité), à durcir pour la production.
+- **Position de la fenêtre** : `WISP_FENETRE_POSITION="x,y"` (entiers, négatifs permis, ex. `-1680,0` pour un écran
+  à gauche) ajoute `--window-position=x,y`, en dernier, à chaque Chrome à fenêtre ; absent : rien ; invalide : erreur ;
+  sans interface : ignoré.
 - **Rien n'est cliqué sur un défi si `resoudre_defis` est `false`**, et Wisp n'a aucun solveur de CAPTCHA.
 
 ## Tests

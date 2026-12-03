@@ -56,7 +56,7 @@ from .perimetre import est_autorisee
 from .profils.generateur import ProfilNavigateur, generer_profil
 from .profils.stockage import charger_ou_creer
 from .proxy_identite import ProxyInvalide, RelaisProxy
-from .reglages import RACINE
+from .reglages import RACINE, argument_position_fenetre
 from .rythme import lire_retry_after
 from .sentinelle import MOTIF_NON_LU, RefusRessource, detecter_defi_ressource, motif_de_refus
 
@@ -506,6 +506,9 @@ class DriverWisp(Driver):
             # profil : plus de « HeadlessChrome » d'origine (PLAN § 2). Identité native : rien n'est imposé.
             args.append(entetes_profil.argument_user_agent(self._profil))
 
+        if not self._config.headless:
+            args += argument_position_fenetre()  # toujours en dernier : rien ne l'écrase
+
         self._navigateur = self._pw.chromium.launch(
             headless=self._config.headless,
             channel=self._canal_de_lancement(),
@@ -562,6 +565,7 @@ class DriverWisp(Driver):
             arguments += ARGUMENTS_PROXY_IDENTITE
         else:
             proxy = self._proxy_navigateur(tuple(self.hotes_autorises) + HOTES_CHALLENGES)
+        arguments += argument_position_fenetre()  # toujours en dernier : rien ne l'écrase
         contexte = self._pw.chromium.launch_persistent_context(
             user_data_dir=str(self._identite.dossier_profil),
             channel=self._config.channel,

@@ -7,6 +7,7 @@ embarque le moteur de le faire.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,18 @@ class Reglages:
     """Ce que le moteur lit de l'extérieur : le périmètre des destinations joignables."""
 
     hotes_autorises: tuple[str, ...]
+
+
+def argument_position_fenetre() -> list[str]:
+    """`WISP_FENETRE_POSITION` (`"x,y"`, entiers, négatifs permis : écran secondaire à gauche ou au-dessus) devient
+    `--window-position=x,y` pour un Chrome à fenêtre ; absent ou vide : rien. Valeur invalide : `ValueError`."""
+    brut = os.environ.get("WISP_FENETRE_POSITION", "").strip()
+    if not brut:
+        return []
+    morceaux = [m.strip() for m in brut.split(",")]
+    if len(morceaux) != 2 or not all(re.fullmatch(r"[+-]?\d+", m) for m in morceaux):
+        raise ValueError(f"WISP_FENETRE_POSITION invalide ({brut!r}) : attendu « x,y » en entiers, par exemple -1680,0")
+    return [f"--window-position={int(morceaux[0])},{int(morceaux[1])}"]
 
 
 def charger() -> Reglages:
