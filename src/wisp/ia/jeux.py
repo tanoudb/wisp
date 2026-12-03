@@ -89,7 +89,10 @@ def faits_a_la_date(episodes: Sequence[Episode]) -> Iterator[tuple[Episode, Fait
     for e in episodes:
         cle = (e.hote, e.type_page, e.passe)
         if cle not in cache:
-            avant = [x for x in par_cle[(e.hote, e.type_page)] if debut_passe[x.passe] < debut_passe[e.passe]]
+            debut = debut_passe[e.passe]
+            # Passe antérieure ET épisode antérieur au lancement : une passe concurrente qui continue après
+            # le départ de celle-ci ne fuit pas son futur.
+            avant = [x for x in par_cle[(e.hote, e.type_page)] if debut_passe[x.passe] < debut and x.horodatage < debut]
             cache[cle] = faits_de_l_historique(avant, e.hote, e.type_page, debut_passe[e.passe])
         yield e, cache[cle]
 

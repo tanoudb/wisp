@@ -44,6 +44,19 @@ def test_les_faits_ne_viennent_que_des_passes_anterieures() -> None:
     assert faits["p1"] is not None  # la passe 0 compte pour la passe 1
 
 
+def test_les_faits_ignorent_les_episodes_d_une_passe_concurrente_posterieurs_au_debut() -> None:
+    """A commence avant B mais continue après : ses épisodes tardifs sont dans le futur de B (constat 4)."""
+    t0 = DEBUT_EPOQUE
+    eps = [
+        episode(hote="a.test", passe="A", horodatage=t0 + 0, issue="ok"),
+        episode(hote="a.test", passe="B", horodatage=t0 + 10, issue="ok"),
+        episode(hote="a.test", passe="A", horodatage=t0 + 20, issue="limite"),
+    ]
+    faits = {e.horodatage: f for e, f in faits_a_la_date(eps)}
+    assert faits[t0 + 10] is not None
+    assert faits[t0 + 10].limites_recentes == 0  # la « limite » de A à t=20 est dans le futur de B
+
+
 def test_les_faits_d_une_passe_ignorent_ses_propres_episodes() -> None:
     eps = [_ep("a.test", 0, "p0", issue="ok"), _ep("a.test", 0, "p0", issue="ok", tentative=2)]
     assert all(f is None for _, f in faits_a_la_date(eps))
