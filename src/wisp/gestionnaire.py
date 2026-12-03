@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from . import usure, visites
+from .gardes import retrait_final
 from .identite import (
     IdentiteRefusee,
     attribuer_proxy,
@@ -516,6 +517,7 @@ def vie_d_une_identite(
     ecran: Callable[[str], None] = lambda _message: None,
     seuil_usure: float | None = usure.SEUIL_DEFAUT,
     reveil: Callable[[], bool] | None = None,
+    decideur_retrait: Callable[[dict], bool | None] | None = None,
 ) -> str:
     """Les visites d'une identité dans une récolte partagée, jusqu'à la fin. Rend `fini` (plus rien à faire pour
     personne), `bannie`, `retiree` (usée) ou `interrompue`.
@@ -567,9 +569,19 @@ def vie_d_une_identite(
             if donnees.get("etat") == "retiree":
                 ecran(f"identité {nom} retirée : plus aucune visite ({donnees.get('raison', '')})")
                 return "retiree"
-            if usure.depasse(donnees, seuil_usure, horloge()):
+            regle = usure.depasse(donnees, seuil_usure, horloge())
+            modele = None
+            if decideur_retrait is not None:
+                try:
+                    modele = decideur_retrait(donnees)  # le modèle peut AVANCER le retrait, jamais le retarder
+                except Exception:  # noqa: BLE001 — un modèle qui plante : la règle seule
+                    modele = None
+            if retrait_final(regle, modele):
                 score = usure.score(donnees, horloge())
-                raison = f"usure : score {score:g} au seuil {seuil_usure:g}"
+                if regle:
+                    raison = f"usure : score {score:g} au seuil {seuil_usure:g}"
+                else:
+                    raison = f"retrait anticipé par le modèle : score {score:g}"
                 if retirer(nom, raison):
                     ecran(f"identité {nom} retirée ({raison}) : plus aucune visite")
                     return "retiree"

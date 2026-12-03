@@ -577,3 +577,151 @@ de 0/5 à 5/5, niveau 05 de 0/5 à 4/5 (campagne 158). Le second correctif est g
 **Vérifié.** Suite complète : 1772 réussis, 1 échec (`test_memoire_ecrivain::test_verrou_tenu_par_un_autre_processus_aucun_blocage`, seuil de 1 ms dépassé de 0,01 ms pendant la suite entière ; passe quand le fichier est lancé seul ; l'écriture mémoire n'est pas touchée par ce travail). `ruff check` et `ruff format --check` propres ; la recherche de noms interdits est vide.
 
 **Reste.** Rien rejoué sur un site réel. L'empreinte TLS du lecteur `robots.txt` n'est pas vérifiable en local (seul l'User-Agent l'est). Observé hors défauts : le résumé du mode 4 affiche `durée 0.0 s`.
+
+## 2026-12-03 — Plan de la partie 2 de l'IA (modèle de décision), sans code (Claudette, branche `partie2`)
+
+**Fait.** `docs/superpowers/plans/2026-12-03-decision-partie-2.md` : 15 tâches (objectifs v2 écrits avant mesure, règles cachées et simulateur, journal de décision et interface `Decideur`, exploration bornée, branchement des trois points derrière les gardes, faux site à hôtes simulés, collecte, jeux séparés par hôte et période, bandit, registre des candidats, évaluation hors politique, ablations, juge et activation, mesure réelle, rapport).
+
+**Choix.** Bandit à tête multinomiale sur les issues par cran ; exploration ε à propension exacte ; NumPy seulement à l'entraînement (extra `ia`), décision en Python pur ; points `rythme` et `retrait` journalisés dans une table `decisions` (les épisodes ne changent pas, `VERSION_SCHEMA` reste 1) ; le simulateur sans réseau fournit le volume, le faux site et Chrome la preuve ; Colab inutile pour le bandit.
+
+**Reste.** Toute l'exécution. Risque à lever en premier (tâche 6) : résolution de `*.localhost` par le client HTTP, repli écrit. Aucun test lancé (consigne de la mission).
+
+## 2026-12-03 — Partie 2 de l'IA : la décision apprise, exécution des 15 tâches (Claudette, branche `partie2`)
+
+**Fait.** Plan corrigé d'après la relecture indépendante (12 constats retenus, 0 écarté, tableau en annexe), puis les 15 tâches,
+un commit chacune, test d'abord : contexte versionné, journal de décision avec propension exacte, bandit (tête logistique par cran,
+têtes linéaires rythme et retrait, Thompson, poids en JSON, décision en Python pur), registre de modèles et chargeur protégé
+(repli sur les règles fixes), commandes `wisp modele`, évaluation hors ligne et estimateurs hors politique, ablations et rejeu,
+juge de candidat (activation refusée sans verdict « passe » lié aux poids), mesure hors ligne (lots validation puis final, lu une
+seule fois), mesure avec le vrai moteur et un vrai Chrome, rapport chiffré, guide.
+
+**Fichiers.** `src/wisp/ia/` (contexte, jeux, bandit, chargeur, commandes, criteres, evaluation, hors_politique, ablations, collecte),
+`src/wisp/encodeurs/registre.py`, `src/wisp/cli.py`, `src/wisp/escalade.py`, `src/wisp/parcours.py`, `src/wisp/base.py` ;
+`scripts/mesure_decision_hors_ligne.py`, `mesure_decision.py`, `mesure_decision_synthese.py` ; `docs/decision.md`,
+`docs/essais/decision-partie2-2026-12-03.md`, `docs/ia/objectifs-et-metriques-v2.md` ; `AGENTS.md`, `README.md`, `docs/memoire.md`.
+
+**Résultats (lot final, hôtes 75 à 104, graines 101 à 105).** C1 à C9 tous tenus : C1 +32,4 % de perte log en moins ; C2 simulateur
+100 % contre 99,55 % de pages récoltées et moins de requêtes par page, Chrome réel taux égal et 1,167 contre 1,600 requêtes par page
+(5 unités) ; C3 96,9 % ; C4 J 0,98836 contre 0,98832 (hasard) et 0,98229 (règles fixes) : **marge très faible** ; C5 0 garde franchie ;
+C6 journal complet ; C7 p99 1,7 ms ; C8 1854 tests verts ; C9 poids identiques.
+
+**Décisions.** Exploitation déterministe sans permission d'explorer, exploration seulement sur hôtes autorisés ; seuils figés avant
+mesure et jamais changés ; lot final lu une seule fois ; aucun site réel, pas de Colab (décisions de la coordination).
+
+**Pièges trouvés.** Chrome ne contournait pas le verrou réseau pour `x.localhost` avec `*.localhost` (règle `localhost` ajoutée,
+`base.liste_directe`) ; un 403 ou 429 voulu du faux site met l'identité en alerte ou la bannit (remise en service entre les passes,
+dans le script de mesure seulement) ; le Newton diagonal divergeait (variables colinéaires) : borne de Böhning.
+
+**Non vérifié.** Aucun site réel ; points `rythme` et `retrait` appris sur le seul banc ; fournisseur relié à la famille par
+construction ; Chrome sur 5 unités sans intervalle ; durées et mémoire de la machine non isolée.
+
+**Reste.** Les deux questions ouvertes (sites réels, Colab) ; une version 3 des objectifs avec la calibration des coûts mesurée
+sur Chrome (secondes réelles par cran, section Chrome du rapport) ; `ruff format --check` signale `README.md` (bloc de code
+déjà présent avant ce travail), non touché.
+
+## 2026-12-03 — Partie 2 : traitement de la revue de code indépendante (Claudette, branche `partie2`)
+
+**Fait.** Relecture « non fusionnable » (12 constats : 2 bloquants, 9 importants, 1 mineur) : les 12 sont justes et corrigés, test d'abord,
+un commit par groupe. Bloquants : C2 exigé par le juge d'activation ; verdict lié à la version active comparée (mesurée à neuf, mêmes
+conditions), refusé si elle a changé. Autres : propensions exactes quand un cran ne s'ouvre pas, fuite du futur entre passes concurrentes,
+`--sans-modele` / `--exploration` gardés, repris et transmis en récolte partagée, retrait appris branché entre deux visites (`ia/retrait.py`),
+contexte du rythme enrichi, résultats rattachés avant l'entraînement, blocs de bootstrap par hôte, repli du doublement robuste sans fuite,
+lignée des modèles (oubli → « à réentraîner »), intervalle de C4.
+
+**Mesure refaite sur un lot neuf** (hôtes 105-134, graines 201-205 ; Chrome hôtes 210-214, graines 6-10) : C1 à C9 tenus (C1 +36,2 %, C3 97,3 %,
+C4 écart au hasard +0,000059 IC95 [+0,000023 ; +0,000095] hors de 0, C7 p99 1,03 ms). Suite : 1876 tests verts. Rapport : sections `*_final2`, `chrome_apres`,
+`limites_apres`, `revue` (avant/après + annexe constat → décision → commit) de `docs/essais/decision-partie2-2026-12-03.md`.
+
+**Décisions.** Seuils inchangés ; lot « avant » conservé tel quel ; un point `rythme`/`retrait` dont une seule action est apprise rend la main aux règles.
+
+**Non vérifié / reste.** Le retrait appris n'est entraîné que par le simulateur (les `garder` réels restent censurés : la passe de l'identité n'est pas
+celle d'une visite) ; le branchement du retrait n'est testé que par faux crans ; Chrome sur 5 unités sans intervalle ; récolte partagée avec vrais navigateurs non rejouée ;
+aucun site réel.
+
+## 2026-12-03 — Partie 2 : seconde relecture du code (Claudette, branche `partie2`)
+
+**Fait.** Relecture de `a1c9978` : 10 constats déjà corrigés, 2 ouverts, 3 défauts nouveaux. Les 5 traités, test d'abord. (1) `activer` recalcule le verdict
+depuis les mesures du rapport (un ancien « passe » sans C2 ne s'active plus) et la comparaison à l'actif porte aussi sur C2 ; (3) un tirage dont le cran ne
+s'ouvre pas n'est plus refait, la page revient aux règles fixes ; (13) identifiant de passe du retrait opaque, une identité sensible n'écrit rien dans la mémoire
+partagée ; (14) le rattachement des résultats respecte la coupure d'entraînement ; (15) le rythme réel reste censuré (délai non observé).
+Fichiers : `ia/criteres.py`, `ia/commandes.py`, `ia/jeux.py`, `escalade.py`, `cli.py`, `docs/decision.md`, tests associés, scripts de mesure (lot `final3`).
+
+**Mesure sur un lot neuf** (hôtes 135-164, graines 301-305 ; Chrome hôtes 220-224, graines 11-15) : C1 à C9 tenus (C1 +40,0 %, C3 97,4 %, C4 écart au hasard
++0,000070 IC95 [+0,000036 ; +0,000105], C7 p99 0,74 ms, Chrome 1,167 contre 1,750 requêtes par page). Suite : 1882 tests verts. Rapport : sections `hors_ligne_final3`,
+`chrome_apres2`, `limites_apres2`, et la partie « seconde relecture » de `revue` (avant/après + annexe constat → décision → commit).
+
+**Décisions.** Seuils inchangés. Constat 3 corrigé en partie : les tirages d'avant la première panne gardent leur propension déclarée (tester l'ouverture d'un cran
+consommerait une identité) ; limite écrite dans le rapport et le guide.
+
+**Non vérifié / reste.** Comportement des corrections en production (couvert par des tests, pas par le banc) ; le rythme réel n'est pas appris tant que le délai ajouté
+n'est pas journalisé ; retrait appris par le seul simulateur ; Chrome sur 5 unités sans intervalle ; aucun site réel.
+
+## 2026-12-03 — Partie 2 : troisième relecture du code (Claudette, branche `partie2`)
+
+**Fait.** Relecture de `720ac43` : 3 sujets ouverts, test d'abord. (1) `activer` recalcule le verdict avec les mesures de l'actif tirées de `comparaison_active`
+du rapport : un rapport sans comparaison, sans C2 ou avec un C2 moins bon que l'actif est refusé ; (3) l'action journalisée est « tenter tel cran » : un tirage dont le
+cran ne s'ouvre pas garde son action, sa propension, sa distribution et sa politique, la page est lue par le cran atteint (`observation_avant.cran`), les faits suivent le cran
+qui a lu ; (perte) le journal reçoit les possibilités effectives du tirage (avant : 3 pages, 3 épisodes perdus). Preuve d'absence de biais : IPW à valeur vraie connue,
+avec 0 %, 30 % et 100 % de pannes d'ouverture (échoue avec l'ancien comportement). La réfutation de la 2ᵉ relecture (« tirages à 0,9 corrects ») est retirée.
+Fichiers : `ia/commandes.py`, `escalade.py`, `memoire/producteur.py`, `memoire/faits.py`, `docs/decision.md`, `docs/memoire.md`, tests (`test_ia_criteres`, `test_decision_branchement`,
+`outils_memoire`, `test_documents_decision`), scripts de mesure (lot `final4`).
+
+**Mesure sur un lot neuf** (hôtes 165-194, graines 401-405 ; Chrome hôtes 230-234, graines 16-20) : C1 à C9 tenus (C1 +38,1 %, C3 97,0 %, C4 écart au hasard +0,000095
+IC95 [+0,000067 ; +0,000125] hors de 0, C7 p99 0,84 ms, Chrome 1,500 contre 2,333 requêtes par page). Suite : 1890 tests verts. Rapport : sections `hors_ligne_final4`, `chrome_apres3`,
+`limites_apres3` et « Troisième relecture » (avant/après + annexe constat → décision → commit).
+
+**Décisions.** Seuils inchangés. `Episode.action` = cran tenté (le cran qui lit est dans `observation_avant.cran`) ; la fabrique de tests `episode()` aligne les deux.
+
+**Non vérifié / reste.** Cran en panne d'ouverture : testé avec de faux crans seulement (aucune panne sur le banc Chrome) ; jugement d'activation par tests, pas par le banc ; rythme réel
+toujours non appris ; Chrome sur 5 unités sans intervalle ; aucun site réel. Données d'épisodes réels déjà écrites avant ce commit : aucune différence (action = cran lu hors repli).
+
+## 2026-12-03 — Consolidation C2 : simulateur calibré et jeux de test sans biais (Claudette, branche `consolidation-c2`)
+
+**Fait.** (1) Coûts mesurés : `scripts/calibrer_simulateur.py` lit en `mode=ro` les bases du banc (lancements 35 et 45, le 45 contient le 35 : vérifié par les jetons),
+la mémoire de l'essai réel du 02/12 et les `resume.json` (nombres seulement), écrit `src/wisp/ia/calibration_simulateur.json` et `docs/essais/calibration-simulateur-2026-12-03.md`
+(ancienne valeur, valeur mesurée, écart, source, intervalle). Le simulateur la lit (`ia/calibration.py`) ; `ANCIENNE` reproduit l'ancien simulateur à l'identique (test, empreinte épinglée).
+Plus grands écarts : octets du cran rapide +17 797 % (réseau réel 716 ko contre 4 ko), secondes du rapide +742 % (0,421 s contre 0,05), secondes du navigateur +523 % (7,48 s contre 1,2),
+octets du navigateur −92 % (DOM rendu, non comparable), requêtes serveur du navigateur +1 452 % (15,5 contre 1, **non appliqué** : Wisp journalise 1). Le cran rapide sur page protégée obtient un défi :
+60 passages sur 60 (Wilson [94 % ; 100 %]) → le simulateur rend « défi » (avant : page vide). (2) Jeux sans corrélation : `banc.generer_hotes_apres_gel` (tirage = fonction de l'empreinte des poids gelés,
+fournisseur dans un flux à part), `ia/independance.py` (χ², seuil 13,277 fixé dans `docs/ia/objectifs-et-metriques-v3.md` avant mesure) ; générateur sur 3 000 hôtes : indépendant ; 30 hôtes du lot : χ² 4,09 (V 0,26).
+(3) Mesure de contrôle, 4 cellules (ancien/calibré × lié/indépendant), graines 501-505, hôtes 235-264, gel commité avant : C1 à C9 **tenus dans les 4** ; D (calibré, indépendant) : C1 +62,0 %, C3 97,8 %,
+C4 écart au hasard +0,000108 IC95 [+0,000054 ; +0,000157] (établi), aux règles fixes +0,000461 [+0,000118 ; +0,000780], C7 p99 0,37 ms. Chrome (hôtes 240-244 tirés du gel, graines 21-25) : C2 tenu, 1,167 contre 1,600 requêtes par page.
+Suite : 1906 tests verts (+16), ruff propre, grep des noms interdits vide. Rapports : `decision-partie2-calibre-2026-12-03.md`, `…-calibre-chrome-2026-12-03.md`.
+
+**Décisions.** Aucun seuil changé ; rapport de référence et objectifs v2 intacts. Constante `REPRISES_APRES_ECHEC` (modèle, 2 contre 1 mesuré) non touchée : publiée seulement. `navigateur-identite` extrapolé (×1,167), dit « non mesuré ».
+Le test de parité avec le faux site compare désormais à `ANCIENNE` (le faux site ne pose aucun défi).
+
+**Non vérifié / reste.** Navigateur sans aucune mesure réelle (banc local ; le coût comprend le geste humain post-page, absent de la mesure Chrome du faux site : 0,026 s) ; limites de débit, bannissements, rythme non calibrés (0 blocage sur 120 pages réelles) ;
+échec du navigateur au niveau 06 en monde partagé (3 sur 16, 19 %) contre échec certain dans le simulateur : écart publié, non appliqué (changerait la vérité de C3) ; gain C1 de +36 % à +62 % avec la calibration : cause non élucidée ;
+l'écart au hasard reste de l'ordre de 1e-4 par page (établi, pas démontré utile) : lot C3 ; modèle entraîné seulement dans le monde lié ; 30 hôtes trop peu pour un test d'indépendance puissant ; aucun site réel.
+
+## 2026-12-03 — Consolidation C3 : l'intelligence de décision, mesurée (Claudette, branche `consolidation-c3`)
+
+**Fait.** Protocole écrit d'avance (`docs/ia/objectifs-et-metriques-v4.md`), gel de 22 modèles par graine (graines 601 à 608, commité avant tout tirage d'hôtes de test : 305-364, 400-459, 500-649),
+puis les sept questions du client sur le simulateur calibré et des hôtes à fournisseur indépendant. Scripts : `scripts/_c3_commun.py`, `scripts/intelligence_decision.py`
+(`geler`, `principal`, `departs`, `courbes`, `adaptation`, `fuites`, `--graine a-b`), `scripts/intelligence_decision_rapport.py` (écrit `docs/essais/intelligence-decision-2026-12-03.md` : réponses, tableaux, verdicts, pistes).
+Tests : `tests/test_ia_mesures_c3.py` (11, dont le gel : réentraîner la graine 601 redonne les empreintes écrites). Aucun modèle, seuil ni critère C1 à C9 changé.
+
+**Résultats.** (1) Presque le hasard : 96 % des pages n'ont qu'un cran de départ permis (le niveau ne redescend pas dans une passe ; le bandit part de `navigateur-identite` dans 84 % des cas à niveau 0 et ferme l'option) ; marge d'un oracle sur les règles fixes 0,00056 par page ;
+sur les pages à choix le bandit prend le cran suffisant dans 26 % des cas (hasard 34 %, règles fixes 70 %, mémoire 81 %) ; sous la définition « première tentative » il bat le hasard de +0,0074, sous `J` de +0,00009. (2) Bandit contre mémoire seule : `J` −0,00043 [−0,00095 ; −0,00001], −2,1 % de requêtes, +9,3 % de secondes.
+(3) Seuls gains mesurables sur `J` : retrait (+0,00011, bannissements 0,0071 → 0,0009), tête `navigateur`, mémoire en entrée (minuscules) ; rien pour les têtes de rythme, `page` (constant à 0 dans le simulateur), `fournisseur` (dégrade la prédiction sur hôtes indépendants). (4) Perte 1,946 → 0,1385, plateau dès N = 5 000, `J` plat.
+(5) La mémoire ne redescend jamais après un changement vers des règles plus légères ; `memoire oublier` répare (2 jours) au prix de l'historique. (6) ECE : rapide 0,064, navigateur 0,044, identité 0,003. (7) Aucune fuite (étiquettes permutées : pas mieux que la fréquence) ; famille absente : perte +0,004 à +0,008, `J` inchangé.
+
+**Décisions.** La mesure de récupération du protocole (part de départs suffisants) est aveugle (97-98 % tout du long) : publiée telle quelle, puis une mesure sur les pages à choix **ajoutée après coup** et dite telle. Pistes écrites dans le rapport, aucune codée (objectif aligné sur `J`, niveau par type de page, retirer ce qui ne sert à rien, collecter plus de choix, publier requêtes et secondes à côté de `J`, redescendre).
+
+**Non vérifié / reste.** Tout est dans le simulateur calibré (navigateur sans mesure réelle) ; mêmes 60 hôtes pour les questions 1 à 4 et 6 ; groupe `page` jamais exercé ; seuils d'enjeu (0,001 ; 0,005) et seuil 1,5 × plateau arbitraires ; aucun site réel. La décision sur les pistes (en particulier le niveau par type de page, qui touche une garde du moteur) revient à Ethan.
+
+## 2026-12-03 — Consolidation C5 : les générations de Wisp à budget identique (Claudette, branche `consolidation-c5`)
+
+**Fait.** (1) Un réglage par génération : `wisp recolte lancer --generation http|navigateur|auto-regles|auto-memoire|auto-bandit|hasard` (`src/wisp/generations.py`, table dans `docs/decision.md`, `tests/test_generations.py`, 18 tests avec ceux de l'exploration).
+Le hasard = exploration à 1 (`EPSILON_HASARD`), ouverte seulement par ce réglage (`--exploration 1` reste refusé, borne 0,3) et refusée hors hôtes d'expérience ; `auto-bandit` est refusé sans modèle actif ; `--generation` avec une option qu'il remplace est refusé (code 2). L'oracle n'est pas un réglage.
+(2) Protocole écrit d'avance `docs/ia/objectifs-et-metriques-v5.md`, gel `docs/essais/gel-c5-2026-12-03.json` (graines 701 à 708, commité avant le tirage des hôtes 1000 à 1059), `scripts/generations_banc.py` (`geler`, `mesurer --graine a-b`), `scripts/generations_rapport.py` → `docs/essais/generations-2026-12-03.md` (jamais retouché à la main).
+(3) Trois réglages de mesure dans `ia/collecte.py` et `ablations.rejouer` (défauts = comportement de toujours, bit à bit) : `montee=False` (moteur à un seul cran), `redescente=p` (niveau qui retombe au cran bas, flux à part), `oracle` (départ exact). Jeu de plus avec p = 0,2 ; C1 à C9 non touchés. Tests : `tests/test_banc_generations.py` (6).
+
+**Résultats (simulateur calibré, J par page).** HTTP 0,395, navigateur 0,711, Auto règles fixes 0,9803, Auto mémoire 0,9811, Auto bandit 0,9811, hasard 0,9810, oracle de cran 0,9810. Gain mesurable : navigateur sur HTTP, Auto sur navigateur, mémoire sur règles fixes (+0,00073 [+0,00022 ; +0,00166]) ;
+bandit sur mémoire : non démontré (0,00000 [−0,00040 ; +0,00035]). Jeu où le niveau redescend : 41 % de pages sans choix (contre 69 %), même chaîne de verdicts, écarts plus grands (mémoire +0,0034, bandit +0,0006 non démontré) ; un bandit entraîné dans ce monde bat la mémoire de peu (+0,0006 [+0,00001 ; +0,0013]).
+Diagnostic hors protocole : le gain du bandit vient du rythme et du retrait (+0,0004 mesurable), pas du cran (le cran du bandit perd 0,0004 contre celui des règles de mémoire) ; l'oracle de cran garde +0,0007 à gagner. Famille absente : pas de perte mesurable contre le témoin (sauf −0,0001 en jeu redescendant, légère).
+
+**Décisions.** Aucun seuil ni critère changé. Diagnostics (3 variantes par point) ajoutés après la première lecture, dits tels dans le rapport. Générations HTTP et navigateur modélisées comme un moteur sans montée.
+
+**Non vérifié / reste.** Processeur et mémoire vive : « non mesuré ici » (banc du labo) ; aucun vrai navigateur ni site réel ; l'oracle ne décide pas du rythme ; pages non appariées d'une génération à l'autre (appariement par hôte) ; l'ouverture du réglage `hasard` n'est testée que sur le faux site. Suite : 1936 tests verts, ruff propre, grep vide.

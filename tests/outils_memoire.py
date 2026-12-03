@@ -54,6 +54,8 @@ def episode(**champs: Any) -> Episode:
         "horodatage": 1_800_000_000.0,
     }
     base.update(champs)
+    if "observation_avant" not in champs:  # le cran qui lit est celui de l'action (hors repli, voir le test du repli)
+        base["observation_avant"] = observation(cran=base["action"])
     return Episode(**base)
 
 

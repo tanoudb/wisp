@@ -1,0 +1,110 @@
+{
+ "date": "2026-12-03",
+ "commit": "2f77e3c8d525",
+ "graines": [
+  701,
+  702,
+  703,
+  704,
+  705,
+  706,
+  707,
+  708
+ ],
+ "epsilon": 0.15,
+ "pages": 40,
+ "redescente": 0.2,
+ "entrainement": "hôtes 0 à 149 de « entrainement-c5 » (60 pour le bandit complet), jours 0 à 2",
+ "hotes_test": {
+  "premier": 1000,
+  "nombre": 60,
+  "jours": [
+   3,
+   5
+  ]
+ },
+ "table_de_calibration_sha256": "sha256:36beff11466e6294a412a2a1dc933a2df23f8955c87d9181ae9070e8c8510305",
+ "poids": {
+  "701": {
+   "complet": "sha256:efad26807a6c21f6da195cc6fbafc76b3713970c6e73d499bb7e6444439e1238",
+   "redescente": "sha256:948253eeda552ca2d2c533df0b023fe6bdf80fa93994c0589b75cfd0cc8a7569",
+   "absente_legere": "sha256:1fe490d44c2fc5b153b0eaf3346775b71d2a07db09a08cfcaa186fc5ec94460a",
+   "controle_legere": "sha256:3501433a0cf7106a53f6a924de19a19119cbd2a1cfb8e640bd60eacfab3d5731",
+   "absente_standard": "sha256:137e09243c63d7365c0cd9cc6c5ffdc055c2b0b809a2942337e4ad945484af07",
+   "controle_standard": "sha256:6c44a8fc80ad54bc145cd4a4aa1d5555ffea75f1b1ea93acab706cfa1103c956",
+   "absente_lourde": "sha256:961245986a372385392da1f36741f271f698b6c749c27fe322ba1015777f25a0",
+   "controle_lourde": "sha256:c75b434b3f6c95aa35cc707e510d5757261f4d702b39509cb41a9813e51ef80d"
+  },
+  "702": {
+   "complet": "sha256:ac610199b1fbf7fd4e67232966ec54d534889b8bfd80b5cb13aae53a551f613f",
+   "redescente": "sha256:13fa0dd7a3739d31edb81b2fc707ab295b5637c23a5165ed00984c9722c21814",
+   "absente_legere": "sha256:5d97b1e02111d06c993815d2373856b77445ab25acc32b51c9014f217eb98ef9",
+   "controle_legere": "sha256:f652967f7f164eb11a816a49db57a3e9e471466c3803f3e082a76d7e78ce68aa",
+   "absente_standard": "sha256:4a1418e837780504671a80e681eb81f8cd7df781fc6fd9656d58b33b38d00626",
+   "controle_standard": "sha256:28397a6277c6df788aa5300fac30db995737ebe6347623301e14da48f501ed45",
+   "absente_lourde": "sha256:4ea92224e52751ee02798b15434c6785a0385e5ad55a5721b9f071e690324f1a",
+   "controle_lourde": "sha256:de70cee20cbf089be841c615d3cae6bc0fab7d3571e3c87f45297ea5f84d5d15"
+  },
+  "703": {
+   "complet": "sha256:a295d2e695d4d072c2444e461a03b260f54f05bc95cc1f92854097750c2ac77e",
+   "redescente": "sha256:d842f22fce6bf552f01dd2b4452e98b4f97987d98f14ee3b0977a3d9195e49a8",
+   "absente_legere": "sha256:7fd929f04ae07a59f2247268b78d1390e743a9542523ba02b8db5d821389e35f",
+   "controle_legere": "sha256:d13e16cdc34c4cac37fe5550b312b85b5ca951fe5276944edacbd275a2522d8f",
+   "absente_standard": "sha256:3e205c3d5689044a5e699c4ba507ff7afe6a3e0a962308ae0b9fa821cbe58340",
+   "controle_standard": "sha256:eb017e717ec2a18ff4cdc7f1acb68bc760464421172bf828ac765ba4e0cda037",
+   "absente_lourde": "sha256:d6688e1f3c3b0330a2bedcaef898acb90fb01f174fce27051c603129f68205a8",
+   "controle_lourde": "sha256:4c5149f91657a7b0e683398e975a19d20c42530b4b77e4bfd20d898374abf290"
+  },
+  "704": {
+   "complet": "sha256:ad4ef857496b6e49f592ad45658c5c29b5c9f705884e9bb42919a6942ae51baa",
+   "redescente": "sha256:9160f47947aee9b11311add85018b869d374e710e823e3ec453cadde300685c6",
+   "absente_legere": "sha256:1a1148e872d895a654a373a0933f47d35df6e06cc94cc959c26ffd932809e911",
+   "controle_legere": "sha256:3cc9c9d9fb5ce13261f20d0872d94c849507195c99a835aeaec059faea9775c3",
+   "absente_standard": "sha256:b172dc01bda484a2bf2f35141461f6876451ac4aaf348bdb2756aee8ccf77d6a",
+   "controle_standard": "sha256:a0893ad2761fb828bc5072e59b48b66569eb104133c51b8608ec73165d42593a",
+   "absente_lourde": "sha256:c42ad70f31a1ab18065f8cabe1c4a7fddedcb035bb2008d2ed8928653bcbed1f",
+   "controle_lourde": "sha256:68d8504597098381217bd45388a43c0bd968c791f0a24ab0208974e82044990a"
+  },
+  "705": {
+   "complet": "sha256:6e725f0254011c0950e2cddf87e4ebb6ba062c4cf1a90ca83486a962d153dba5",
+   "redescente": "sha256:1498fe64d7fc61075bc1138bafc88122b01c0755e5aa514403a3faf5d126cbfc",
+   "absente_legere": "sha256:26dbc7330f50480d1d7d6d5cb42bb5178c2578e3cfea1bc4ecdad409fdbb6171",
+   "controle_legere": "sha256:56091399a11fa58a8e0bf42c521b9a58400a211db913d1d480bf16ef351a9fb4",
+   "absente_standard": "sha256:384e1a1baf5a410c750b93f5e6ac84317cd43dd39dd50f3d7da4f812737febc7",
+   "controle_standard": "sha256:ac915bf19c4dd5678337f3277797925a9b3b64e8658ee7ef28e0acf27228f823",
+   "absente_lourde": "sha256:c92a5a5d65a9ed76d76283f6f05e40665665d6809a9f7c783c12ae6748549840",
+   "controle_lourde": "sha256:491f8cf8453fa82f4255bcda2f3db9c73a1bab5e8a47282ebde467e3fb80e771"
+  },
+  "706": {
+   "complet": "sha256:218b4b38b1f3e684077d44dc8c3b5a8ef38cdf174375f69285c84e0c066cd3f6",
+   "redescente": "sha256:2520fcb3419ec17598e37d4095122794698d2cf5ebcaf2d59fc0c3d23635ffe6",
+   "absente_legere": "sha256:40e5bacd5f3981a59b8f358c2a88e85f0e26394fcdd1ad0e09a33b75b152c76f",
+   "controle_legere": "sha256:09d9a2ec6365822aa6e53ac3bec138c7c7061e934fef72465a446c01252199e2",
+   "absente_standard": "sha256:1220d1911d9822112909115d7bdf47ffa111916c1e48ed1c6ca60c5257d6b7c4",
+   "controle_standard": "sha256:cb18627ec50a04b75285ac28fb7194ba997db73a6f434a185b7752127ef2f69b",
+   "absente_lourde": "sha256:13c3ef4c4415bac72b184a03bda807299c51a687f25d0b9cc86e58e59984b370",
+   "controle_lourde": "sha256:5263b91fc9b84d4caca597b5744a9b8414b0f16b8c7f116fc6b94f855ea4c2f5"
+  },
+  "707": {
+   "complet": "sha256:3517ff7fa1f139804bb8aecd19265842013f768868155d824b6dbb7c8926739e",
+   "redescente": "sha256:b80c797ab27c6d345f02b1132a515fe1aebfab92e1699dece11ddd8865d874c4",
+   "absente_legere": "sha256:2c12f3232075229676ae9886a340bc7592d11e19d87dd6d2f64888b84d243ef5",
+   "controle_legere": "sha256:acac25591cd947190c711a4c95823fa54b183ca6e719949c851198843234f674",
+   "absente_standard": "sha256:fd85dbb21e1f4046b819ccc76e45fe605867a4f39cc9bc13f2b97c51e13e34c1",
+   "controle_standard": "sha256:ab807f11a17af43be1e158e6fa170c66aff1cca57ad9ae653012674736b5dac2",
+   "absente_lourde": "sha256:ed19f0754c404cc86f2f76af985138865aea028e35f9f7656a0f181ae7d5a417",
+   "controle_lourde": "sha256:e6baf9cdf19cef61ae688664994aa99839640dffed8bb311192336a80149f7b9"
+  },
+  "708": {
+   "complet": "sha256:b119b6ded9bc9551536adc4627c6ebc173a5cc4c11044b1f63bd67ab2e2e4d3c",
+   "redescente": "sha256:6ea206679dcf086c81474ca76182190bdd48c8f910f562c3c0494d1d22ab2d46",
+   "absente_legere": "sha256:9aedf4f0b13c85a06627d010b96aa384f22bc970775da642a5cfbe100a73bd6f",
+   "controle_legere": "sha256:5dbd2df33eda6bff3fe105b223143e1d33fc91925c189a5cccdb9f7732a7e491",
+   "absente_standard": "sha256:abdd0973e8a289ab9a5250142fd49e1c564b6bc32ef9672b50c101be4af6eb40",
+   "controle_standard": "sha256:c7b544a86f608b4c66fbde49db60843935068a21df928d57174ff0822fecaa60",
+   "absente_lourde": "sha256:9b4b27d0f69075a388a680bbce3a6d93a82fd9354f5410457e42adbb6837ff17",
+   "controle_lourde": "sha256:58f5abb831a4349a563f30be30c0948552da247a9bd318de4254b49fe66bbf87"
+  }
+ },
+ "empreinte_commune": "sha256:c2b5cc26ab224c7b25e8633a9eac1ba134d131fd5f29a8d95370084cc5d1517e"
+}

@@ -50,3 +50,11 @@ def _memoire_isolee(monkeypatch, tmp_path_factory):
     dossier = tmp_path_factory.mktemp("memoire")
     monkeypatch.setenv("WISP_MEMOIRE", str(dossier))
     return dossier
+
+
+@pytest.fixture(autouse=True)
+def _modeles_isoles(monkeypatch, tmp_path_factory):
+    """Le registre des modèles (`outputs/modeles/`) : chaque test a le sien, vide. Jamais de modèle actif hérité."""
+    dossier = tmp_path_factory.mktemp("modeles")
+    monkeypatch.setenv("WISP_MODELES", str(dossier))
+    return dossier

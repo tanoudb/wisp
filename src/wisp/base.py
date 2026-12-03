@@ -22,7 +22,14 @@ MANDATAIRE_BLOQUANT = "http://127.0.0.1:9"
 
 def liste_directe(hotes_autorises: tuple[str, ...]) -> list[str]:
     """Hôtes joints en direct (hors mandataire bloquant), au format des règles de Chrome."""
-    return [f"[{h}]" if ":" in h else h for h in map(normaliser, hotes_autorises)]  # `*.exemple.fr` : règle de Chrome
+    # `*.exemple.fr` : règle de Chrome
+    directs = [f"[{h}]" if ":" in h else h for h in map(normaliser, hotes_autorises)]
+    # Chrome range `x.localhost` parmi les adresses locales : la règle `*.localhost` n'y contourne pas le mandataire
+    # (ERR_PROXY_CONNECTION_FAILED mesuré), seule la règle `localhost` le fait. Le périmètre reste contrôlé avant
+    # chaque URL.
+    if "localhost" not in directs and any(h.endswith(".localhost") for h in directs):
+        directs.append("localhost")
+    return directs
 
 
 def perimetre_illimite(hotes_autorises: tuple[str, ...]) -> bool:

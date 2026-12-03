@@ -1,0 +1,12 @@
+# Sites sur lesquels Wisp a le droit d'EXPLORER (essayer un cran que son modèle n'a pas choisi) pour apprendre.
+# Une vraie récolte n'est jamais une expérience : sur tout autre site, le modèle exploite seulement.
+#
+# Le faux site et le laboratoire local (127.0.0.1, localhost, *.localhost) n'ont pas besoin d'être listés.
+# Un site réel s'ajoute seulement avec son autorisation écrite, une ligne par site :
+#
+#   sites:
+#     - hote: exemple.fr
+#       autorisation: "accord écrit du propriétaire du site, daté, référence ..."
+#
+# Liste volontairement VIDE (décision de la coordination, partie 2 : aucune exploration sur un site réel).
+sites: []

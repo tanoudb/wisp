@@ -108,6 +108,10 @@ class MoteurNavigateur(MoteurDriver):
         if ajouter is not None:
             ajouter(cookies)
 
+    def indisponible(self) -> str | None:
+        """Pourquoi ce cran ne s'ouvrirait pas (None : il s'ouvre) ; sans effet : exclut le cran avant le tirage."""
+        return DriverWisp.manque() or None
+
     def ouvrir(self) -> None:
         manque = DriverWisp.manque()
         if manque:
