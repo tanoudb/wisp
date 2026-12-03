@@ -66,6 +66,14 @@ DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
     'action="/annonces?__cf_chl_f_tk=zz"></form></body></html>'
 )
+PAGE_ATTENTE_DEFI = (
+    "<html><head><title>Vérification</title></head><body><p>Vérification en cours.</p><script>"
+    "setTimeout(function(){document.cookie='passe=oui; path=/';location.reload();},300);</script></body></html>"
+)
+PAGE_APRES_DEFI = (
+    '<html><head><title>Catalogue</title></head><body><ul><li class="annonce">T2 Lyon</li></ul>'
+    "<p>La vraie page, arrivée après le défi.</p></body></html>"
+)
 
 
 def annonce(rang: int) -> dict[str, Any]:
@@ -723,6 +731,13 @@ pages:
             if page is None:
                 return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
             return 200, "text/html; charset=utf-8", page
+        if morceaux.path == "/defi-passe":
+            # Un défi qui se franchit seul : 403 et une page d'attente qui pose un cookie puis recharge ; avec le
+            # cookie, la même adresse rend 200 (le mécanisme d'un défi de CDN franchi par le navigateur).
+            cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
+            if "passe=oui" in cookie:
+                return 200, "text/html; charset=utf-8", PAGE_APRES_DEFI
+            return 403, "text/html; charset=utf-8", PAGE_ATTENTE_DEFI, {"cf-mitigated": "challenge"}
         if morceaux.path.startswith("/profil/"):
             profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
             if profil is None:
