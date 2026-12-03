@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from ..memoire.schema import CRANS, FOURNISSEURS, ISSUES
+from .calibration import Calibration, charger
 
 TYPES_PAGE = ("liste", "categorie", "fiche", "zone")
 FAMILLES = ("legere", "standard", "lourde")
@@ -30,9 +31,8 @@ FOURNISSEUR_DE_FAMILLE = {"legere": "aucun", "standard": "cloudflare", "lourde":
 JOUR_DU_CHANGEMENT = 3
 FENETRE_S = 10.0
 DELAI_DE_BASE_S = 1.0
-# Coûts initiaux (objectifs v2) : secondes d'une tentative par cran, 1 requête par tentative.
-SECONDES_PAR_CRAN = {"rapide": 0.05, "navigateur": 1.2, "navigateur-identite": 1.4}
-OCTETS_PAR_CRAN = {"rapide": 4_000, "navigateur": 60_000, "navigateur-identite": 60_000}
+# Les coûts d'une tentative (secondes, octets, requêtes par cran) ne sont plus ici : ils viennent de la table de
+# calibration versionnée (`calibration.py`, `docs/essais/calibration-simulateur-*.md`), tirée de mesures réelles.
 PAR_REQUETE = 0.01
 PAR_SECONDE = 0.001
 REPRISES_APRES_ECHEC = 2
@@ -131,6 +131,7 @@ class Simulateur:
     hotes: Sequence[HoteSimule]
     graine: int
     bruit_reseau: float = 0.01
+    calibration: Calibration | None = None  # défaut : la table versionnée ; `ANCIENNE` pour l'ancien simulateur
     _rng: random.Random = field(init=False, repr=False)
     _par_nom: dict[str, HoteSimule] = field(init=False, repr=False)
     _tentatives: dict[str, list[float]] = field(init=False, repr=False, default_factory=dict)
@@ -141,6 +142,8 @@ class Simulateur:
     def __post_init__(self) -> None:
         self._rng = random.Random(f"simulateur:{self.graine}")
         self._par_nom = {h.nom: h for h in self.hotes}
+        if self.calibration is None:
+            self.calibration = charger()
 
     def hote(self, nom: str) -> HoteSimule:
         return self._par_nom[nom]
@@ -169,7 +172,9 @@ class Simulateur:
         self._pages_hote[hote] = pages_hote + 1
         pages_identite = self._pages.get((hote, identite), 0)
         self._pages[(hote, identite)] = pages_identite + 1
-        cout = (1, int(SECONDES_PAR_CRAN[cran] * 1000), OCTETS_PAR_CRAN[cran])
+        cal = self.calibration
+        assert cal is not None
+        cout = (cal.requetes[cran], int(cal.secondes[cran] * 1000), cal.octets[cran])
         tirage = self._rng.random()  # un tirage par tentative : le flux ne dépend pas de la branche prise
         if periode.refus_apres is not None and pages_hote >= periode.refus_apres:
             return Tentative("bloque", "refus_explicite", *cout)
@@ -180,6 +185,11 @@ class Simulateur:
         if tirage < self.bruit_reseau:
             return Tentative("erreur_reseau", "reseau", *cout)
         issue, motif = issue_des_regles(periode.regles[type_page], cran)
+        if issue != "ok" and cran == "rapide" and cal.defi_si_rapide_insuffisant > 0.0:
+            # Mesuré : le cran rapide, sur une page protégée, obtient un défi (jamais la page). Le tirage n'est fait
+            # que pour une part strictement entre 0 et 1, de sorte que le flux de l'ancien simulateur ne change pas.
+            if cal.defi_si_rapide_insuffisant >= 1.0 or self._rng.random() < cal.defi_si_rapide_insuffisant:
+                issue, motif = "defi", "defi_js"
         assert issue in ISSUES
         return Tentative(issue, motif, *cout)
 
@@ -190,4 +200,5 @@ class Simulateur:
         """La récompense `cran` d'une première tentative sans limite ni bruit : la vérité de contrôle du simulateur."""
         regle = self._par_nom[hote].regles_au_jour(jour).regles[type_page]
         issue, _ = issue_des_regles(regle, cran)
-        return recompense_cran(issue, 1, int(SECONDES_PAR_CRAN[cran] * 1000))
+        assert self.calibration is not None
+        return recompense_cran(issue, self.calibration.requetes[cran], int(self.calibration.secondes[cran] * 1000))

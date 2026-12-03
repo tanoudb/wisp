@@ -26,6 +26,7 @@ from ..memoire.faits import EXPIRATION_J, Faits, _deduire
 from ..memoire.producteur import commit_de_wisp
 from ..memoire.schema import CRANS, VERSION_OBSERVATION, VERSION_SCHEMA, Episode, LigneDecision, Observation
 from .banc import DELAI_DE_BASE_S, TYPES_PAGE, HoteSimule, Simulateur, recompense_cran
+from .calibration import Calibration
 from .contexte import champs_faits
 from .decision import ACTIONS_RETRAIT, ACTIONS_RYTHME, Decision, decision_deterministe
 from .exploration import Exploration
@@ -327,11 +328,13 @@ def collecter(
     graine: int,
     decideur=None,
     bruit_reseau: float = 0.01,
+    calibration: Calibration | None = None,
 ) -> Collecte:
-    """Toutes les passes (jour après jour, hôte après hôte), avec exploration ε sur ces hôtes d'expérience."""
+    """Toutes les passes (jour après jour, hôte après hôte), avec exploration ε sur ces hôtes d'expérience.
+    `calibration` : les coûts du simulateur (défaut : la table versionnée)."""
     from .jeux import completer_resultats  # le rattachement des résultats : une seule logique
 
-    sim = Simulateur(list(hotes), graine, bruit_reseau)
+    sim = Simulateur(list(hotes), graine, bruit_reseau, calibration)
     passes: list[Passe] = []
     historique: dict[str, list[Episode]] = {h.nom: [] for h in hotes}
     for jour in jours:

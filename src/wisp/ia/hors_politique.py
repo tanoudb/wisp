@@ -19,7 +19,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from .banc import SECONDES_PAR_CRAN, Simulateur, issue_des_regles, recompense_cran
+from .banc import Simulateur, issue_des_regles, recompense_cran
 from .jeux import EchantillonCran
 
 CLIP = 20.0
@@ -196,7 +196,8 @@ def valeur_immediate_vraie(sim: Simulateur, echantillons: Sequence[EchantillonCr
         for action, p in politique(e).items():
             if p <= 0.0:
                 continue
-            ms = int(SECONDES_PAR_CRAN[str(action)] * 1000)
+            assert sim.calibration is not None
+            ms = int(sim.calibration.secondes[str(action)] * 1000)
             if e.motif in ("retry_after", "refus_explicite", "bannissement"):
                 issue = "limite" if e.motif == "retry_after" else "bloque"
                 r = recompense_cran(issue, 1, ms)
