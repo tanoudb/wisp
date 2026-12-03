@@ -173,13 +173,24 @@ class ResultatRejeu:
     passes: list[Passe] = field(default_factory=list, repr=False)
 
 
-def _part_suffisant(passes: Sequence[Passe]) -> float | None:
+def fenetre_c3(passes: Sequence[Passe]) -> dict[str, tuple[int, int]]:
+    """C3 : par hôte, (décisions qui ont pris le cran suffisant permis, décisions comptées) sur les rangs 21 à 60 de
+    l'hôte dans la période rejouée (les jours à la suite : le rang court d'une passe à la suivante)."""
     par_hote: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for p in sorted(passes, key=lambda x: (x.hote, x.jour)):
         par_hote[p.hote].extend((depart, suffisant) for _, _, depart, suffisant in p.departs)
     debut, fin = FENETRE_C3
-    fenetre = [x for liste in par_hote.values() for x in liste[debut - 1 : fin]]
-    return sum(d == s for d, s in fenetre) / len(fenetre) if fenetre else None
+    sortie = {}
+    for hote, liste in par_hote.items():
+        fenetre = liste[debut - 1 : fin]
+        sortie[hote] = (sum(d == s for d, s in fenetre), len(fenetre))
+    return sortie
+
+
+def _part_suffisant(passes: Sequence[Passe]) -> float | None:
+    comptes = fenetre_c3(passes).values()
+    total = sum(n for _, n in comptes)
+    return sum(k for k, _ in comptes) / total if total else None
 
 
 def rejouer(
