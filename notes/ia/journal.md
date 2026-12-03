@@ -490,3 +490,21 @@ C4 écart au hasard +0,000059 IC95 [+0,000023 ; +0,000095] hors de 0, C7 p99 1,0
 **Non vérifié / reste.** Le retrait appris n'est entraîné que par le simulateur (les `garder` réels restent censurés : la passe de l'identité n'est pas
 celle d'une visite) ; le branchement du retrait n'est testé que par faux crans ; Chrome sur 5 unités sans intervalle ; récolte partagée avec vrais navigateurs non rejouée ;
 aucun site réel.
+
+## 2026-12-03 — Partie 2 : seconde relecture du code (Claudette, branche `partie2`)
+
+**Fait.** Relecture de `a1c9978` : 10 constats déjà corrigés, 2 ouverts, 3 défauts nouveaux. Les 5 traités, test d'abord. (1) `activer` recalcule le verdict
+depuis les mesures du rapport (un ancien « passe » sans C2 ne s'active plus) et la comparaison à l'actif porte aussi sur C2 ; (3) un tirage dont le cran ne
+s'ouvre pas n'est plus refait, la page revient aux règles fixes ; (13) identifiant de passe du retrait opaque, une identité sensible n'écrit rien dans la mémoire
+partagée ; (14) le rattachement des résultats respecte la coupure d'entraînement ; (15) le rythme réel reste censuré (délai non observé).
+Fichiers : `ia/criteres.py`, `ia/commandes.py`, `ia/jeux.py`, `escalade.py`, `cli.py`, `docs/decision.md`, tests associés, scripts de mesure (lot `final3`).
+
+**Mesure sur un lot neuf** (hôtes 135-164, graines 301-305 ; Chrome hôtes 220-224, graines 11-15) : C1 à C9 tenus (C1 +40,0 %, C3 97,4 %, C4 écart au hasard
++0,000070 IC95 [+0,000036 ; +0,000105], C7 p99 0,74 ms, Chrome 1,167 contre 1,750 requêtes par page). Suite : 1882 tests verts. Rapport : sections `hors_ligne_final3`,
+`chrome_apres2`, `limites_apres2`, et la partie « seconde relecture » de `revue` (avant/après + annexe constat → décision → commit).
+
+**Décisions.** Seuils inchangés. Constat 3 corrigé en partie : les tirages d'avant la première panne gardent leur propension déclarée (tester l'ouverture d'un cran
+consommerait une identité) ; limite écrite dans le rapport et le guide.
+
+**Non vérifié / reste.** Comportement des corrections en production (couvert par des tests, pas par le banc) ; le rythme réel n'est pas appris tant que le délai ajouté
+n'est pas journalisé ; retrait appris par le seul simulateur ; Chrome sur 5 unités sans intervalle ; aucun site réel.

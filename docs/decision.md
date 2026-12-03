@@ -46,8 +46,10 @@ uv run wisp modele revenir                                          # reprend la
   au moins égal à celui des règles fixes **et** différence des médianes de requêtes par page dont l'IC95 (blocs = hôtes) est
   entièrement négatif. Le C8 se lit dans la suite de tests. Si une version est déjà active, elle est **mesurée à neuf** dans
   les mêmes conditions (mêmes hôtes, jours, graines) et le rapport garde laquelle (`comparee_a`).
+- `activer` **recalcule** le verdict depuis les mesures du rapport : un ancien rapport « passe » écrit avant un critère
+  (C2 par exemple) ne s'active pas, même sans version active.
 - `activer` **refuse** un candidat sans rapport `passe` pour les **mêmes poids**, avec une évaluation disjointe de
-  l'entraînement, moins bon que la version active (« égale ou bat » sur C1 et C3), dont le rapport a été fait **contre une
+  l'entraînement, moins bon que la version active (« égale ou bat » sur C1, C3 et C2 : taux et requêtes par page), dont le rapport a été fait **contre une
   autre version active** que l'actuelle (verdict périmé : à réévaluer), ou **entraîné sur des données oubliées** depuis
   (`memoire oublier` marque la lignée `a_reentrainer`; le chargeur écarte aussi un tel modèle). `revenir` rétablit la
   version précédente ; une version retirée ne sert plus.
@@ -58,8 +60,13 @@ uv run wisp modele revenir                                          # reprend la
 - `--sans-modele` et `--exploration` sont **gardés dans l'état de la passe** : `reprendre` les rétablit (une passe lancée sans
   modèle ne reprend jamais avec le modèle actif ; une exploration reprise reste limitée aux hôtes d'expérience) et la récolte
   partagée (`--identites`) transmet `--sans-modele` à chaque visite.
-- Un cran qui ne s'ouvre pas (navigateur absent, identité refusée) est **exclu avant le tirage** : la propension journalisée
-  est celle de la politique réellement appliquée.
+- Un cran que la sonde dit fermé (navigateur absent) est **exclu avant le tirage** : la propension journalisée est celle de la
+  politique réellement appliquée. Une panne que seule l'ouverture révèle (identité refusée) ne refait pas le tirage : la page
+  revient aux règles fixes (propension 1) et le cran est exclu ensuite ; les tirages d'avant la première panne gardent leur
+  propension déclarée (ouvrir un cran pour le tester consommerait une identité).
+- Le rythme **réel** n'est pas appris : son résultat reste censuré tant que le délai ajouté n'est pas journalisé (seul le
+  simulateur, de délai fixé, le calcule). Le rattachement des résultats ne regarde que les épisodes d'avant la coupure.
+- Une identité sensible n'écrit rien dans la mémoire partagée ; l'identifiant de passe du retrait est opaque.
 - Le retrait appris s'applique **entre deux visites** d'une identité (récolte partagée) : contexte = pages lues de l'identité,
   garde `retrait_final` (le modèle ne fait qu'avancer le retrait), décision journalisée ; jamais en mission sensible. À
   l'entraînement, les résultats des décisions réelles se rattachent aux épisodes qui suivent ; les `garder` réels restent
