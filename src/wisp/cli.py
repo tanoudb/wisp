@@ -446,6 +446,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.pages_max is not None and args.pages_max < 1:
         raise RefusParcours("--pages-max : au moins 1")
     defis = _defis_de_la_ligne(args, recette)
+    _verifier_exploration(args, recette)
     if args.identites is not None:
         return _lancer_partage(args, reglages, chemin, recette, texte, defis, hotes_en_plus)
     _sans_identites(args)
@@ -465,6 +466,8 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         source=args.source,
         sensible=_identifiant_sensible(args),
         cerveau=args.cerveau,
+        exploration=args.exploration,
+        sans_modele=args.sans_modele,
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
     parcours = Parcours(
@@ -475,6 +478,28 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
     _dire_sensible(options.sensible, ecrit=options.memoire)
     return _code(parcours.lancer())
+
+
+def _verifier_exploration(args: argparse.Namespace, recette) -> None:
+    """`--exploration` : refusée (code 2) avant toute requête si un hôte de la recette n'est pas d'expérience."""
+    if args.exploration is None:
+        return
+    from .ia.exploration import EPSILON_MAX, ExperienceRefusee, charger_sites_autorises, hote_d_experience
+
+    if not 0.0 <= args.exploration <= EPSILON_MAX:
+        raise RefusParcours(f"--exploration : un nombre de 0 à {EPSILON_MAX}")
+    if args.identites is not None:
+        raise RefusParcours("--exploration ne va pas encore avec `--identites` (récolte partagée)")
+    try:
+        sites = charger_sites_autorises()
+    except ExperienceRefusee as erreur:
+        raise RefusParcours(str(erreur)) from None
+    interdits = sorted(h for h in recette.hotes if not hote_d_experience(h, sites))
+    if interdits:
+        raise RefusParcours(
+            f"--exploration refusée : {', '.join(interdits)} n'est pas un hôte d'expérience (faux site, laboratoire "
+            "local ou site de experiences/sites-autorises.yaml). Une vraie récolte n'est jamais une expérience."
+        )
 
 
 def _sans_identites(args: argparse.Namespace) -> None:
@@ -1421,6 +1446,17 @@ def _ajouter_memoire(parser: argparse.ArgumentParser, *, source: bool = True) ->
             "--source",
             choices=SOURCES_MEMOIRE,
             help="provenance des épisodes notés (sinon : synthetique pour un hôte local, reel ailleurs)",
+        )
+    if source:
+        parser.add_argument(
+            "--exploration",
+            type=float,
+            metavar="EPSILON",
+            help="collecte avec exploration journalisée (0 à 0,3) ; refusée hors faux site, laboratoire local et "
+            "sites de experiences/sites-autorises.yaml",
+        )
+        parser.add_argument(
+            "--sans-modele", action="store_true", help="aucun modèle appris, même actif : règles fixes et de mémoire"
         )
     regles = parser.add_mutually_exclusive_group()
     regles.add_argument(

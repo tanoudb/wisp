@@ -320,6 +320,10 @@ class Options:
     sensible: str | None = None
     # Règles de mémoire : `--cerveau` (vrai), `--sans-cerveau` (faux), None : la clé `cerveau` de la recette.
     cerveau: bool | None = None
+    # Partie 2 : `--exploration ε` (collecte avec exploration journalisée, hôtes d'expérience seulement) et
+    # `--sans-modele` (aucun modèle appris, même actif). Lus par `wisp.ia`, jamais par les gardes.
+    exploration: float | None = None
+    sans_modele: bool = False
 
 
 @dataclass
