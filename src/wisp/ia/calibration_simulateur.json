@@ -1,0 +1,418 @@
+{
+ "version": 1,
+ "date": "2026-12-03",
+ "crans": {
+  "rapide": {
+   "secondes": 0.421,
+   "octets": 715870,
+   "requetes": 1,
+   "source": "essai réel du 02/12 (épisodes réels, lecture rapide) : médiane du coût d'une tentative"
+  },
+  "navigateur": {
+   "secondes": 7.481,
+   "octets": 4974,
+   "requetes": 1,
+   "source": "banc, Wisp navigateur, passages complets de 21 pages (lancements 35 et 45) : durée du passage ÷ 21"
+  },
+  "navigateur-identite": {
+   "secondes": 8.728,
+   "octets": 4974,
+   "requetes": 1,
+   "source": "NON MESURÉ : coût du navigateur mesuré × 1,167 (rapport des anciennes valeurs 1,4 / 1,2)"
+  }
+ },
+ "defi_si_rapide_insuffisant": 1.0,
+ "mesures": {
+  "crans": {
+   "rapide": {
+    "banc": {
+     "passages": 53,
+     "secondes_par_page": [
+      0.04816190476190477,
+      0.024852380952380952,
+      0.04985238095238096
+     ],
+     "cpu_ms_par_page": [
+      21.795238095238094,
+      19.866666666666667,
+      25.67142857142857
+     ],
+     "memoire_pic_mo": [
+      190.3,
+      185.4,
+      202.4
+     ],
+     "octets_par_page": [
+      3560.9523809523807,
+      3560.9523809523807,
+      3560.9523809523807
+     ],
+     "requetes_serveur_par_page": [
+      1.0,
+      0.0,
+      1.0
+     ]
+    }
+   },
+   "navigateur": {
+    "banc": {
+     "passages": 107,
+     "secondes_par_page": [
+      7.481309523809523,
+      7.278585714285713,
+      7.661423809523809
+     ],
+     "cpu_ms_par_page": [
+      2621.1285714285714,
+      2572.7619047619046,
+      2719.8333333333335
+     ],
+     "memoire_pic_mo": [
+      1838.8,
+      1820.0,
+      2131.3
+     ],
+     "octets_par_page": [
+      4974.809523809524,
+      4974.809523809524,
+      4974.809523809524
+     ],
+     "requetes_serveur_par_page": [
+      15.523809523809524,
+      15.428571428571429,
+      15.523809523809524
+     ]
+    }
+   }
+  },
+  "niveaux": {
+   "rapide|01": {
+    "passages": 37,
+    "reussis": 37,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.09406095745514377
+    ],
+    "wilson_reussi": [
+     0.9059390425448564,
+     1.0
+    ],
+    "defis_emis_par_passage": 0.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 0.023688095238095237,
+    "secondes_du_passage": 0.5137999999999999
+   },
+   "rapide|02": {
+    "passages": 11,
+    "reussis": 11,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     2.7755575615628914e-17,
+     0.2588400172488141
+    ],
+    "wilson_reussi": [
+     0.7411599827511859,
+     1.0
+    ],
+    "defis_emis_par_passage": 0.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 0.05378095238095239,
+    "secondes_du_passage": 1.1294000000000002
+   },
+   "rapide|03": {
+    "passages": 16,
+    "reussis": 16,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.19361341827271994
+    ],
+    "wilson_reussi": [
+     0.8063865817272802,
+     1.0
+    ],
+    "defis_emis_par_passage": 0.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 0.05531428571428571,
+    "secondes_du_passage": 1.1616
+   },
+   "rapide|04": {
+    "passages": 29,
+    "reussis": 0,
+    "defi_non_valide": 29,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.8830264055344442,
+     1.0
+    ],
+    "wilson_reussi": [
+     0.0,
+     0.11697359446555587
+    ],
+    "defis_emis_par_passage": 1.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": null,
+    "secondes_du_passage": 0.48410000000000003
+   },
+   "rapide|05": {
+    "passages": 16,
+    "reussis": 0,
+    "defi_non_valide": 16,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.8063865817272802,
+     1.0
+    ],
+    "wilson_reussi": [
+     0.0,
+     0.19361341827271994
+    ],
+    "defis_emis_par_passage": 1.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": null,
+    "secondes_du_passage": 0.49395
+   },
+   "rapide|06scorr": {
+    "passages": 15,
+    "reussis": 0,
+    "defi_non_valide": 15,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.7961107336956521,
+     1.0
+    ],
+    "wilson_reussi": [
+     0.0,
+     0.20388926630434784
+    ],
+    "defis_emis_par_passage": 1.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": null,
+    "secondes_du_passage": 0.4923
+   },
+   "navigateur|01": {
+    "passages": 23,
+    "reussis": 23,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.14312112541726274
+    ],
+    "wilson_reussi": [
+     0.8568788745827374,
+     1.0
+    ],
+    "defis_emis_par_passage": 0.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 6.763349999999999,
+    "secondes_du_passage": 163.5984
+   },
+   "navigateur|02": {
+    "passages": 11,
+    "reussis": 11,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     2.7755575615628914e-17,
+     0.2588400172488141
+    ],
+    "wilson_reussi": [
+     0.7411599827511859,
+     1.0
+    ],
+    "defis_emis_par_passage": 0.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 7.095390476190477,
+    "secondes_du_passage": 149.00320000000002
+   },
+   "navigateur|03": {
+    "passages": 16,
+    "reussis": 16,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.19361341827271994
+    ],
+    "wilson_reussi": [
+     0.8063865817272802,
+     1.0
+    ],
+    "defis_emis_par_passage": 0.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 6.7478333333333325,
+    "secondes_du_passage": 141.7045
+   },
+   "navigateur|04": {
+    "passages": 20,
+    "reussis": 19,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 1,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.16113012549493322
+    ],
+    "wilson_reussi": [
+     0.7638641064874331,
+     0.9911187805671268
+    ],
+    "defis_emis_par_passage": 1.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 7.06362380952381,
+    "secondes_du_passage": 147.5052
+   },
+   "navigateur|05": {
+    "passages": 16,
+    "reussis": 16,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.19361341827271994
+    ],
+    "wilson_reussi": [
+     0.8063865817272802,
+     1.0
+    ],
+    "defis_emis_par_passage": 3.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 8.017430952380954,
+    "secondes_du_passage": 168.36605000000003
+   },
+   "navigateur|06": {
+    "passages": 11,
+    "reussis": 9,
+    "defi_non_valide": 1,
+    "bloques": 1,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.01623175226282597,
+     0.3773646254862038
+    ],
+    "wilson_reussi": [
+     0.5230138624217553,
+     0.9486333993289995
+    ],
+    "defis_emis_par_passage": 2.727272727272727,
+    "refus_par_passage": 0.09090909090909091,
+    "secondes_par_page": 8.343890476190476,
+    "secondes_du_passage": 170.3822
+   },
+   "navigateur|06scorr": {
+    "passages": 20,
+    "reussis": 20,
+    "defi_non_valide": 0,
+    "bloques": 0,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.16113012549493322
+    ],
+    "wilson_reussi": [
+     0.8388698745050667,
+     1.0
+    ],
+    "defis_emis_par_passage": 3.0,
+    "refus_par_passage": 0.0,
+    "secondes_par_page": 7.950321428571428,
+    "secondes_du_passage": 166.95675
+   },
+   "navigateur|endurance": {
+    "passages": 5,
+    "reussis": 4,
+    "defi_non_valide": 0,
+    "bloques": 1,
+    "autres": 0,
+    "wilson_defi_non_valide": [
+     0.0,
+     0.43449149475208104
+    ],
+    "wilson_reussi": [
+     0.3755282641185388,
+     0.9637768390302125
+    ],
+    "defis_emis_par_passage": 1.0,
+    "refus_par_passage": 0.2,
+    "secondes_par_page": 7.223878571428571,
+    "secondes_du_passage": 140.9889
+   }
+  },
+  "reel": {
+   "episodes": 120,
+   "hotes": 3,
+   "issues_ok": 120,
+   "secondes": [
+    0.421,
+    0.275,
+    0.4585
+   ],
+   "secondes_moyenne": 0.44258333333333333,
+   "secondes_par_hote": {
+    "A": 0.1775,
+    "B": 0.2595,
+    "C": 0.6845
+   },
+   "octets": [
+    715870.5,
+    696613.0,
+    1328727.5
+   ],
+   "octets_moyenne": 1381984.8916666666,
+   "requetes": 1.0,
+   "limites_ou_refus": 0,
+   "wilson_limites_ou_refus": [
+    0.0,
+    0.031020271055929513
+   ],
+   "resume": {
+    "passes": 6,
+    "pages": 120,
+    "blocages": 0,
+    "duree_passe_s": [
+     76.0,
+     95.0
+    ],
+    "latence_ms": [
+     120.0,
+     510.7
+    ]
+   }
+  },
+  "defi_si_rapide_insuffisant": {
+   "k": 60,
+   "n": 60,
+   "wilson": [
+    0.9398260695220669,
+    0.9999999999999999
+   ]
+  },
+  "rapide_sans_defi": {
+   "k": 64,
+   "n": 64
+  },
+  "navigateur_echecs_sans_monde_partage": {
+   "k": 1,
+   "n": 86
+  },
+  "navigateur_echecs_monde_partage": {
+   "k": 3,
+   "n": 16
+  }
+ }
+}

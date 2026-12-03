@@ -49,7 +49,8 @@ def test_le_fournisseur_suit_la_famille_sauf_banc_decorrele() -> None:
 def test_un_cran_suffisant_reussit_et_un_cran_insuffisant_echoue() -> None:
     sim = Simulateur([_hote()], 1, bruit_reseau=0)
     h = "hote-000.localhost"
-    assert sim.tenter(h, "fiche", "rapide", 0).issue == "vide"
+    # Calibré (banc, 60 passages sur 60) : le cran rapide, sur une page protégée, obtient un défi (plus une page vide).
+    assert sim.tenter(h, "fiche", "rapide", 0).issue == "defi"
     t = sim.tenter(h, "zone", "navigateur", 0)
     assert (t.issue, t.motif) == ("bloque", "statut_4xx")
     assert sim.tenter(h, "liste", "navigateur-identite", 0).issue == "ok"

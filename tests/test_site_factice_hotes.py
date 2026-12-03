@@ -10,6 +10,7 @@ from site_factice import SiteFactice
 
 from wisp.blocage import juger
 from wisp.ia.banc import HoteSimule, Periode, Simulateur, generer_hotes
+from wisp.ia.calibration import ANCIENNE
 from wisp.memoire.producteur import source_par_defaut
 from wisp.rapide import MoteurRapide
 
@@ -59,7 +60,8 @@ def test_parite_simulateur_et_faux_site_au_cran_rapide() -> None:
         for h in hotes:
             for jour in (0, 3):
                 site.jour = jour
-                sim = Simulateur([h], 1, bruit_reseau=0)
+                # Les règles seules : le faux site ne pose aucun défi, donc on compare à la calibration sans défi.
+                sim = Simulateur([h], 1, bruit_reseau=0, calibration=ANCIENNE)
                 moteur = _moteur(h.nom)
                 for type_page in CHEMINS:
                     attendu = sim.tenter(h.nom, type_page, "rapide", jour).issue

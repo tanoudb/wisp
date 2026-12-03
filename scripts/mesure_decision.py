@@ -143,7 +143,7 @@ def agreger(unites: list[dict]) -> dict:
 
 def _calibration(unites: list[dict]) -> dict[str, dict]:
     """Les secondes réelles par tentative et par cran (toutes les passes) contre les constantes du simulateur."""
-    from wisp.ia.banc import SECONDES_PAR_CRAN
+    from wisp.ia.calibration import ANCIENNE, charger
 
     par_cran: dict[str, list[float]] = {}
     for u in unites:
@@ -153,7 +153,8 @@ def _calibration(unites: list[dict]) -> dict[str, dict]:
     return {
         cran: {
             "reel_s": statistics.fmean(v) / 1000 if v else None,
-            "simulateur_s": SECONDES_PAR_CRAN[cran],
+            "simulateur_s": ANCIENNE.secondes[cran],  # la constante d'avant (clé du rapport inchangée)
+            "simulateur_calibre_s": charger().secondes[cran],
             "tentatives": len(v),
         }
         for cran, v in sorted(par_cran.items())

@@ -18,6 +18,7 @@ from ..memoire.regles import cran_de_depart, multiplicateur_rythme
 from ..memoire.schema import CRANS, Episode, LigneDecision
 from .banc import HoteSimule, recompense_cran
 from .bandit import BanditReference
+from .calibration import Calibration
 from .collecte import Passe, collecter
 from .contexte import GROUPES, ContexteV1
 from .decision import ACTIONS_RYTHME, Decision, decision_deterministe
@@ -233,11 +234,21 @@ def _part_suffisant(passes: Sequence[Passe]) -> float | None:
 
 
 def rejouer(
-    hotes: Sequence[HoteSimule], jours: range, decideur, *, pages: int, graine: int, bruit_reseau: float = 0.01
+    hotes: Sequence[HoteSimule],
+    jours: range,
+    decideur,
+    *,
+    pages: int,
+    graine: int,
+    bruit_reseau: float = 0.01,
+    calibration: Calibration | None = None,
 ) -> ResultatRejeu:
     """Rejoue des passes complètes (jour après jour, hôte après hôte) dans le simulateur, **sans exploration** : les
     faits sont figés au début de chaque passe et recalculés entre les passes ; la mémoire initiale est vide."""
-    c = collecter(hotes, jours, pages=pages, epsilon=0.0, graine=graine, decideur=decideur, bruit_reseau=bruit_reseau)
+    c = collecter(
+        hotes, jours, pages=pages, epsilon=0.0, graine=graine, decideur=decideur, bruit_reseau=bruit_reseau,
+        calibration=calibration,
+    )  # fmt: skip
     total_pages = sum(p.pages for p in c.passes)
     recompense = sum(recompense_cran(e.issue or "erreur_reseau", e.cout_requetes, e.cout_ms) for e in c.episodes)
     return ResultatRejeu(
