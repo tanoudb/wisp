@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import bisect
 import math
-from collections.abc import Mapping, Sequence
+import random
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..memoire.schema import ISSUES
@@ -114,6 +115,23 @@ def wilson(succes: int, total: int, z: float = 1.96) -> tuple[float, float]:
     centre = (p + z2 / (2 * total)) / (1 + z2 / total)
     demi = z * math.sqrt(p * (1 - p) / total + z2 / (4 * total * total)) / (1 + z2 / total)
     return max(0.0, centre - demi), min(1.0, centre + demi)
+
+
+def bootstrap_blocs(
+    blocs: Mapping[str, object],
+    statistique: Callable[[Sequence[object]], float],
+    *,
+    tirages: int = 2000,
+    graine: int | str = 20261203,
+) -> tuple[float, float]:
+    """Intervalle à 95 % d'une statistique de blocs rééchantillonnés avec remise. Un bloc = **un hôte** avec toutes ses
+    graines et tous ses jours : les mesures d'un même hôte ne sont jamais des réplications indépendantes."""
+    noms = sorted(blocs)
+    if not noms:
+        return 0.0, 0.0
+    rng = random.Random(f"blocs:{graine}")
+    valeurs = sorted(statistique([blocs[rng.choice(noms)] for _ in noms]) for _ in range(tirages))
+    return valeurs[int(0.025 * tirages)], valeurs[min(int(0.975 * tirages), tirages - 1)]
 
 
 def oubli(avant: float, apres: float, plus_haut_est_mieux: bool) -> float:

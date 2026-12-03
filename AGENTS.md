@@ -22,6 +22,46 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `uv run python scripts/mesure_memoire.py --repetitions 5 --graine 1 --par-lancement 2` puis la même commande avec
   `--dossier <dossier affiché>` jusqu'à la fin : la mesure du critère de la mémoire (un vrai Chrome s'ouvre ; une
   répétition dure environ 3 min 30, d'où `--par-lancement`).
+- Partie 2 (décision apprise, guide `docs/decision.md`) : `uv run wisp modele entrainer|evaluer|activer|lister|revenir`
+  (sans réseau) ; `uv run python scripts/mesure_decision_hors_ligne.py --lot validation` (environ 1 min ; le lot `final`
+  ne se lit qu'**une fois**) ; `uv run python scripts/mesure_decision.py --repetitions 5 --graine 1 --par-lancement 3`
+  puis `--dossier <dossier affiché>` (vrai Chrome, environ 10 min au total, chaque lancement sous 9 min) ;
+  `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json`.
+  La suite complète fait environ 8 min 30 (1917 tests au 03/12/2026 : `uv run python -m pytest -q`).
+- Consolidation C2 (protocole `docs/ia/objectifs-et-metriques-v3.md`) : `scripts/calibrer_simulateur.py` (table de coûts,
+  sources en arguments) ; `scripts/mesure_decision_calibre.py geler`, puis `cellule A|B|C|D`, puis `rapport` (chaque appel
+  sous 10 min). Le gel se commite **avant** les cellules : les hôtes de test en sont tirés. Chrome sur hôtes du gel :
+  `scripts/mesure_decision.py --hotes-apres-gel docs/essais/gel-calibre-<date>.json --document <autre fichier>`.
+- Consolidation C3 (protocole `docs/ia/objectifs-et-metriques-v4.md`, graines 601 à 608, hôtes de test au-delà de 300) :
+  `uv run python scripts/intelligence_decision.py geler` (écrit `docs/essais/gel-c3-<date>.json`, à commiter **avant** le reste), puis
+  `principal|departs|courbes|adaptation|fuites --graine a-b` (un JSON par graine dans `outputs/essais/`, chaque appel sous 10 min ;
+  `principal` ≈ 80 s, `fuites` ≈ 130 s, `adaptation` ≈ 80 s par graine), puis `uv run python scripts/intelligence_decision_rapport.py`
+  (écrit `docs/essais/intelligence-decision-<date>.md`, jamais retouché à la main). Outils : `scripts/_c3_commun.py`.
+- Consolidation C5 (protocole `docs/ia/objectifs-et-metriques-v5.md`, graines 701 à 708, hôtes de test 1000 à 1059) : générations
+  de Wisp, un réglage chacune : `wisp recolte lancer --generation http|navigateur|auto-regles|auto-memoire|auto-bandit|hasard`
+  (`src/wisp/generations.py`, table dans `docs/decision.md` : un test les garde d'accord). `uv run python scripts/generations_banc.py
+  geler` (à commiter avant la suite), puis `mesurer --graine 701-706` et `707-708` (≈ 100 s par graine), puis
+  `scripts/generations_rapport.py` (écrit `docs/essais/generations-<date>.md`). Réglages de mesure de la collecte : `montee`,
+  `redescente`, `oracle` (`ia/collecte.jouer_passe`). La suite complète fait 1936 tests au 03/12/2026 (environ 9 min).
+
+## Carte du code : décision apprise (partie 2)
+- `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation
+  des lots), `bandit` (tête logistique par cran, têtes linéaires rythme et retrait, Thompson, poids en JSON, NumPy seulement
+  à l'entraînement), `decision` (interface `Decideur`), `chargeur` (modèle actif, `DecideurProtege` : budget de 5 ms, repli
+  sur les règles fixes), `commandes` (`wisp modele`), `criteres` (le juge de candidat, seuils du code = seuils du document v2),
+  `evaluation`, `hors_politique` (IPW, SNIPW, doublement robuste), `ablations` (variantes et rejeu), `banc` (simulateur),
+  `collecte`. `wisp.ia` n'importe jamais le moteur ; `wisp.gardes` n'importe jamais `wisp.ia`. Le moteur importe `ia`.
+- `src/wisp/encodeurs/registre.py` : versions de modèle (actif, candidat, retiré), rapport lié aux poids, retour arrière.
+- Simulateur calibré : `ia/calibration.py` (`charger()` lit `ia/calibration_simulateur.json`, écrit par le script de
+  calibration ; `ANCIENNE` = constantes d'avant, reproduit l'ancien simulateur à l'identique) ; `Simulateur(calibration=…)`,
+  `collecter(…, calibration=…)`, `rejouer(…, calibration=…)`. Jeux neufs : `banc.generer_hotes_apres_gel` (tirage dépendant de
+  l'empreinte du modèle gelé, fournisseur indépendant de la famille), test d'indépendance `ia/independance.py` (χ², seuil 13,277).
+- Mesures : `scripts/mesure_decision_hors_ligne.py`, `scripts/mesure_decision.py`, `scripts/mesure_decision_synthese.py`
+  (sections de `docs/essais/decision-partie2-<date>.md`, jamais retouchées à la main).
+- Mesures C3 (`scripts/_c3_commun.py` : entraînements déterministes empreintés par le gel, hybrides par point `Mixte`, valeur
+  d'un départ et regret analytiques, `blocs_de` par hôte, bootstrap par hôtes). Ce que la mesure a trouvé et qui sert à la suite :
+  96 % des pages n'ont qu'un cran de départ permis (le niveau ne redescend jamais dans une passe) ; la tête de cran compte
+  l'échec de la première tentative pour 1, `J` le rend par la montée ; le groupe `page` est constant à 0 dans le simulateur.
 
 ## Carte du code : mémoire des sites (partie 1)
 - `src/wisp/memoire/` : `schema` (épisode et observation versionnés), `projection` (liste blanche, empreintes salées),
@@ -30,13 +70,18 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `commandes` (le groupe `wisp memoire`). Guide : `docs/memoire.md`.
 - `src/wisp/ia/` : métriques (perte log, Brier, ECE, PSI, Wilson, oubli), témoins de fréquence, juge. Aucun modèle
   appris. Objectifs écrits avant mesure : `docs/ia/objectifs-et-metriques.md` (ne se modifie que par une version
-  nouvelle).
+  nouvelle) ; version 2 (partie 2, critères C1 à C9) : `docs/ia/objectifs-et-metriques-v2.md`.
 - `src/wisp/encodeurs/` : contrat `Encodeur`, encodeur `classique`, `registre` versionné. N'importe jamais le moteur.
 - `src/wisp/gardes.py` : refus explicite d'accès (401, 451, motif `bannissement`), hors mémoire et hors modèle.
 - Banc : `tests/site_factice.py`, chemins `/rc/` et `VERITE_CRANS` ; mesure : `scripts/mesure_memoire.py`, résultat
   `docs/essais/memoire-partie1-2026-12-02.md`.
 
 ## Pièges
+- Chrome ne contourne pas le mandataire bloquant pour `x.localhost` avec la seule règle `*.localhost` : `base.liste_directe`
+  ajoute `localhost` (sans quoi `ERR_PROXY_CONNECTION_FAILED`, aucune page lue sur les hôtes simulés).
+- Sur le faux site à hôtes simulés, un 403 ou un 429 voulu met l'identité en alerte pour une heure (ou la bannit) :
+  `scripts/mesure_decision.py` la remet en service entre les passes ; ne pas le faire hors banc.
+- Le lot final de la mesure hors ligne ne se relit pas : ne jamais changer un seuil après avoir vu un résultat.
 - Deux Chrome pilotés par Playwright en mode synchrone ne cohabitent pas dans un même fil : fermer un cran navigateur
   avant d'en ouvrir un autre (`escalade._fermer_le_cran`). Les faux crans des tests ne le voient pas.
 - `wisp/__init__.py` importe le pilote du navigateur : tout `import wisp.x` le charge à l'exécution.

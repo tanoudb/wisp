@@ -36,6 +36,7 @@ from .schema import (
     VERSION_OBSERVATION,
     VERSION_SCHEMA,
     Episode,
+    LigneDecision,
     Observation,
 )
 
@@ -66,8 +67,9 @@ def adresse_hachee(adresse: str) -> str:
 
 
 def source_par_defaut(hote: str) -> str:
-    """`synthetique` pour un hôte local (faux site), `reel` sinon."""
-    return "synthetique" if normaliser(hote) in HOTES_LOCAUX else "reel"
+    """`synthetique` pour un hôte local (faux site, `*.localhost` compris), `reel` sinon."""
+    h = normaliser(hote)
+    return "synthetique" if h in HOTES_LOCAUX or h.endswith(".localhost") else "reel"
 
 
 def _type_contenu(entetes: Mapping[str, str]) -> str:
@@ -141,6 +143,10 @@ class Avant:
     debut: float
     politique: str = "regles-fixes"
     possibles: tuple[str, ...] = ()  # les crans disponibles au moment du choix (vide : le seul cran tenté)
+    propension: float = 1.0  # probabilité de l'action choisie (1.0 : politique déterministe)
+    distribution: dict[str, float] | None = None  # probabilité de chaque cran possible (None : déterministe)
+    version_politique: str | None = None  # None : la version de la politique (`regles.VERSIONS_POLITIQUE`)
+    action: str | None = None  # le cran tenté par la décision, s'il diffère de `cran` (ouverture échouée : repli)
 
 
 class Producteur:
@@ -204,12 +210,33 @@ class Producteur:
             None,
         )
 
+    def contexte(self, adresse: str) -> dict[str, float | str]:
+        """Le contexte d'une décision de départ : le bloc explicite d'avant action, sans le cran (c'est l'action) ni
+        le type de page (nom choisi par la recette, non transférable d'un hôte à l'autre). Ne lève jamais."""
+        try:
+            hote = normaliser(urlsplit(adresse).hostname or "")
+            explicite = dict(self.observation(hote, "autre", "rapide", 1).explicite)
+            return {k: v for k, v in explicite.items() if k not in ("cran", "type_page")}
+        except Exception:  # noqa: BLE001
+            return {}
+
     # ── Autour d'une requête ────────────────────────────────────────────
     def avant(
-        self, adresse: str, cran: str, *, politique: str = "regles-fixes", possibles: Sequence[str] = ()
+        self,
+        adresse: str,
+        cran: str,
+        *,
+        politique: str = "regles-fixes",
+        possibles: Sequence[str] = (),
+        propension: float = 1.0,
+        distribution: Mapping[str, float] | None = None,
+        version_politique: str | None = None,
+        action: str | None = None,
     ) -> Avant | None:
         """Fige l'observation avant l'action ; None si la mémoire est coupée ou en panne. `politique` : qui a choisi
-        le cran ; `possibles` : les crans disponibles à ce moment (vide : le cran tenté est le seul)."""
+        le cran ; `possibles` : les crans disponibles à ce moment (vide : le cran tenté est le seul).
+        `action` : le cran tiré par la décision quand il n'a pas pu s'ouvrir et que `cran` lit la page à sa place
+        (repli). L'action journalisée est « tenter ce cran » : l'issue de cette page est l'issue de cette action."""
         if self.ecrivain is None:
             return None
         try:
@@ -224,7 +251,8 @@ class Producteur:
             tentative = self._tentatives.get(cle, 0) + 1
             self._tentatives[cle] = tentative
             return Avant(adresse, type_page, cran, tentative, self.observation(hote, type_page, cran, tentative),
-                         self._horloge(), politique, tuple(possibles))  # fmt: skip
+                         self._horloge(), politique, tuple(possibles), propension,
+                         None if distribution is None else dict(distribution), version_politique, action)  # fmt: skip
         except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
             return None
 
@@ -236,7 +264,8 @@ class Producteur:
             self.tentative(
                 avant.adresse, avant.type_page, avant.cran, avant.tentative, avant.observation, verdict, reponse,
                 avant.debut, self._horloge(), ressources=ressources, politique=avant.politique,
-                possibles=avant.possibles,
+                possibles=avant.possibles, propension=avant.propension, distribution=avant.distribution,
+                version_politique=avant.version_politique, tentee=avant.action,
             )  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
@@ -249,6 +278,8 @@ class Producteur:
             self.tentative(
                 avant.adresse, avant.type_page, avant.cran, avant.tentative, avant.observation, None, None,
                 avant.debut, self._horloge(), interrompue=True, politique=avant.politique, possibles=avant.possibles,
+                propension=avant.propension, distribution=avant.distribution,
+                version_politique=avant.version_politique, tentee=avant.action,
             )  # fmt: skip
         except Exception:  # noqa: BLE001
             pass
@@ -269,14 +300,62 @@ class Producteur:
         interrompue: bool = False,
         politique: str = "regles-fixes",
         possibles: Sequence[str] = (),
+        propension: float = 1.0,
+        distribution: Mapping[str, float] | None = None,
+        version_politique: str | None = None,
+        tentee: str | None = None,
     ) -> None:
-        """Écrit l'épisode d'une tentative (sans rien lever)."""
+        """Écrit l'épisode d'une tentative (sans rien lever). `tentee` : voir `avant(action=...)`."""
         if self.ecrivain is None:
             return
         try:
             self._tentative(adresse, type_page, cran, tentative, observation_avant, verdict, reponse, debut, fin,
-                            ressources, interrompue, politique, tuple(possibles))  # fmt: skip
+                            ressources, interrompue, politique, tuple(possibles), propension,
+                            None if distribution is None else dict(distribution), version_politique,
+                            tentee)  # fmt: skip
         except Exception:  # noqa: BLE001
+            pass
+
+    def decision(
+        self,
+        d: Any,
+        hote: str,
+        *,
+        identite: str | None = None,
+        id_episode: str = "",
+        jour: int = 0,
+        horodatage: float | None = None,
+    ) -> None:
+        """Journalise une décision (`wisp.ia.decision.Decision`, lue par ses attributs) dans la partition de l'hôte.
+        `identite` : le nom de l'identité concernée (haché ici). Ne lève jamais."""
+        if self.ecrivain is None:
+            return
+        try:
+            if identite is not None and self._taire_identite:
+                return
+            hote = normaliser(hote)
+            self.ecrivain.noter(
+                LigneDecision(
+                    id=str(uuid.uuid4()),
+                    passe=self.passe,
+                    mission=self.mission,
+                    source=self.source or source_par_defaut(hote),
+                    hote=hote,
+                    point=d.point,
+                    horodatage=self._horloge() if horodatage is None else horodatage,
+                    action=str(d.action),
+                    actions_possibles=tuple(str(a) for a in d.possibles),
+                    propension=d.propension,
+                    distribution=dict(d.distribution),
+                    politique=d.politique,
+                    version_politique=d.version_politique,
+                    contexte=dict(d.contexte),
+                    identite="" if identite is None else hacher("identite\n" + identite),
+                    id_episode=id_episode,
+                    jour=jour,
+                )
+            )
+        except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
             pass
 
     def _alias_identite(self, cran: str) -> str:
@@ -301,6 +380,10 @@ class Producteur:
         interrompue: bool,
         politique: str,
         possibles: tuple[str, ...],
+        propension: float = 1.0,
+        distribution: dict[str, float] | None = None,
+        version_politique: str | None = None,
+        tentee: str | None = None,
     ) -> None:
         assert self.ecrivain is not None
         if self._taire_identite and cran == "navigateur-identite":
@@ -349,10 +432,13 @@ class Producteur:
             explicite = dict(self.observation(hote, type_page, cran, tentative).explicite)
             apres = Observation(VERSION_OBSERVATION, explicite, bloc)
         octets = int(bloc["octets_corps"]) if bloc is not None else 0
-        action = cran if cran in CRANS else "rapide"
+        action = tentee if tentee in CRANS else (cran if cran in CRANS else "rapide")
         if action not in possibles:
             possibles = (action,)  # aucun autre cran n'était disponible (parcours sans moteur `auto`)
         politique = politique if politique in VERSIONS_POLITIQUE else "regles-fixes"
+        if distribution is None:
+            # Politique déterministe : l'action choisie a la probabilité 1 et chaque autre cran possible, 0.
+            propension, distribution = 1.0, {a: 1.0 if a == action else 0.0 for a in possibles}
         episode = Episode(
             id=str(uuid.uuid4()),
             version_schema=VERSION_SCHEMA,
@@ -369,12 +455,11 @@ class Producteur:
             tentative=tentative,
             observation_avant=observation_avant,
             action=action,
-            # Politique déterministe : l'action choisie a la probabilité 1 et chaque autre cran possible, 0.
             politique=politique,
-            version_politique=VERSIONS_POLITIQUE[politique],
+            version_politique=version_politique or VERSIONS_POLITIQUE[politique],
             actions_possibles=possibles,
-            propension=1.0,
-            distribution={a: 1.0 if a == action else 0.0 for a in possibles},
+            propension=propension,
+            distribution=distribution,
             issue=issue,
             motif=motif,
             cout_ms=int(max(0.0, fin - debut) * 1000),

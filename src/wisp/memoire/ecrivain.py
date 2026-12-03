@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import base
-from .schema import Episode, valider
+from .schema import Episode, LigneDecision, valider, valider_decision
 
 TAILLE_LOT = 200
 PERIODE_S = 0.5
@@ -47,7 +47,7 @@ class Ecrivain:
 
     def __init__(self, chemin: Path, capacite: int = 10_000, *, demarrer: bool = True) -> None:
         self.chemin = Path(chemin)
-        self._file: queue.Queue[Episode] = queue.Queue(maxsize=max(1, capacite))
+        self._file: queue.Queue[Episode | LigneDecision] = queue.Queue(maxsize=max(1, capacite))
         self._verrou = threading.Lock()
         self._debuts: list[tuple[str, str, float, bool]] = []
         self._fins: list[tuple[str, float]] = []
@@ -61,7 +61,7 @@ class Ecrivain:
             self.demarrer()
 
     # ── Côté récolte : jamais d'exception, jamais d'attente ──────────────
-    def noter(self, e: Episode) -> None:
+    def noter(self, e: Episode | LigneDecision) -> None:
         try:
             if self._ferme:
                 self._perdre(1, "épisode noté après la fermeture de la mémoire")
@@ -151,8 +151,8 @@ class Ecrivain:
                 return None
             raise
 
-    def _prendre_lot(self, attente_s: float) -> list[Episode]:
-        lot: list[Episode] = []
+    def _prendre_lot(self, attente_s: float) -> list[Episode | LigneDecision]:
+        lot: list[Episode | LigneDecision] = []
         limite = time.monotonic() + attente_s
         while len(lot) < TAILLE_LOT:
             reste = limite - time.monotonic()
@@ -167,7 +167,7 @@ class Ecrivain:
     def _boucle(self) -> None:
         con: sqlite3.Connection | None = None
         cassee = False  # base illisible : plus aucune tentative d'ouverture, tout est compté perdu
-        en_attente: list[Episode] = []
+        en_attente: list[Episode | LigneDecision] = []
         try:
             while not self._abandon:
                 arret = self._arret.is_set()
@@ -198,15 +198,18 @@ class Ecrivain:
                     with self._verrou:
                         del self._debuts[: len(debuts)]
                     if en_attente:
-                        valides = [e for e in en_attente if not valider(e)]
-                        if len(valides) < len(en_attente):
-                            self._perdre(len(en_attente) - len(valides), "épisode invalide refusé par le schéma")
+                        valides = [e for e in en_attente if isinstance(e, Episode) and not valider(e)]
+                        decisions = [d for d in en_attente if isinstance(d, LigneDecision) and not valider_decision(d)]
+                        refuses = len(en_attente) - len(valides) - len(decisions)
+                        if refuses:
+                            self._perdre(refuses, "épisode ou décision invalide refusé par le schéma")
                         if self._abandon:
                             break
                         ecrits = base.inserer(con, valides) if valides else 0
+                        ecrites = base.inserer_decisions(con, decisions) if decisions else 0
                         with self._verrou:
-                            self._bilan.ecrits += ecrits
-                            self._bilan.doublons += len(valides) - ecrits
+                            self._bilan.ecrits += ecrits + ecrites
+                            self._bilan.doublons += len(valides) + len(decisions) - ecrits - ecrites
                         en_attente = []
                         self._en_cours = 0
                     if self._file.empty():  # la fin d'une passe s'écrit après ses épisodes

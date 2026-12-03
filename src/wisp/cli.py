@@ -1,5 +1,6 @@
 """La commande `wisp` : `wisp recolte lancer | reprendre | etat | essayer | noter`, `wisp profiler <url>`, et
-`wisp memoire voir | qualite | geler | oublier | exporter | juger` (la mémoire des sites, `memoire/commandes.py`).
+`wisp memoire voir | qualite | geler | oublier | exporter | importer | juger` (la mémoire des sites,
+`memoire/commandes.py`).
 
 Un branchement fin sur `parcours.py` (le travail) : lecture de la recette, choix du moteur, affichage, codes de sortie.
 
@@ -27,6 +28,7 @@ import random
 import re
 import shlex
 import sys
+import uuid
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,7 @@ from . import memoire as memoire_des_sites
 from .escalade import moteur_auto_de
 from .etat import Etat
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
+from .ia import commandes as commandes_modele
 from .identite import IdentiteRefusee, lire_etat
 from .identite import verifier_nom as verifier_nom_identite
 from .lecture import LectureHumaine
@@ -289,6 +292,8 @@ def executer(args: argparse.Namespace, reglages: Reglages) -> int:
         return _executer_protege(lambda: _proposer(args, reglages))
     if args.groupe == "memoire":
         return _executer_protege(lambda: _action_de_memoire(args))
+    if args.groupe == "modele":
+        return _executer_protege(lambda: _action_de_modele(args))
     return _executer_protege(lambda: _action_de_recolte(args, reglages))
 
 
@@ -312,6 +317,7 @@ def _action_de_memoire(args: argparse.Namespace) -> int:
             "geler": _memoire_geler,
             "oublier": _memoire_oublier,
             "exporter": _memoire_exporter,
+            "importer": _memoire_importer,
             "juger": _memoire_juger,
         }[args.action](args)
     except (commandes_memoire.MemoireRefusee, commandes_memoire.InstantaneRefuse) as erreur:
@@ -398,6 +404,15 @@ def _memoire_exporter(args: argparse.Namespace) -> int:
     return OK
 
 
+def _memoire_importer(args: argparse.Namespace) -> int:
+    bilan = commandes_memoire.importer(Path(args.fichier), source=args.source)
+    print(_lignes_nettoyees(f"{bilan.lus} ligne(s) lue(s) : {bilan.ecrits} écrite(s), {bilan.doublons} doublon(s), "
+                            f"{len(bilan.refuses)} refusée(s)."))  # fmt: skip
+    for refus in bilan.refuses[:20]:
+        print(_lignes_nettoyees(f"  {refus}"))
+    return OK
+
+
 def _memoire_juger(args: argparse.Namespace) -> int:
     d = commandes_memoire.juger(args.entrainement, args.evaluation)
     if args.json:
@@ -411,6 +426,83 @@ def _memoire_juger(args: argparse.Namespace) -> int:
     for nom, r in d["temoins"].items():
         lignes.append(f"  {nom} : perte log {r['perte_log']:.4f} ; Brier {r['brier']:.4f} ; jugés {r['effectif']}")
     print(_lignes_nettoyees("\n".join(lignes)))
+    return OK
+
+
+# ═══ Modèles appris (`wisp modele`) ══════════════════════════════════════════════════════════════
+
+
+def _action_de_modele(args: argparse.Namespace) -> int:
+    """Le groupe `wisp modele` : 0 succès, 2 entrée invalide (refus écrit sur la sortie d'erreur)."""
+    try:
+        return {
+            "entrainer": _modele_entrainer,
+            "evaluer": _modele_evaluer,
+            "activer": _modele_activer,
+            "lister": _modele_lister,
+            "revenir": _modele_revenir,
+        }[args.action](args)
+    except (commandes_modele.ModeleRefuse, commandes_memoire.InstantaneRefuse) as erreur:
+        _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
+
+
+def _modele_entrainer(args: argparse.Namespace) -> int:
+    m = commandes_modele.entrainer(
+        args.instantane, nom=args.nom, graine=args.graine, jour_de_coupure=args.jour_de_coupure
+    )
+    print(_lignes_nettoyees(
+        f"Candidat « {m['nom']} » version {m['version']} ({m['nb_parametres']} paramètres, graine {m['graine']}). "
+        "Il n'est pas actif : `wisp modele evaluer` puis `wisp modele activer`."
+    ))  # fmt: skip
+    return OK
+
+
+def _graines(texte: str) -> range:
+    debut, _, fin = texte.partition("-")
+    try:
+        return range(int(debut), int(fin or debut) + 1)
+    except ValueError:
+        raise commandes_modele.ModeleRefuse(f"graines illisibles : {texte!r} (ex. 1-5)") from None
+
+
+def _modele_evaluer(args: argparse.Namespace) -> int:
+    rapport = commandes_modele.evaluer(
+        args.nom, args.version, args.instantane_eval, graines=_graines(args.graines), pages=args.pages, monde=args.monde
+    )
+    if args.json:
+        print(_json(rapport))
+        return OK
+    for c in rapport["criteres"]:
+        etat = "non mesuré" if c["tenu"] is None else "tenu" if c["tenu"] else "non tenu"
+        print(_lignes_nettoyees(f"{c['code']}  {etat:<10}  {c['valeur']}  (seuil : {c['seuil']})"))
+    print(_lignes_nettoyees(f"Verdict : {rapport['verdict']}" + "".join(f"\n  - {r}" for r in rapport["raisons"])))
+    return OK  # un verdict « echoue » est un résultat, pas une erreur
+
+
+def _modele_activer(args: argparse.Namespace) -> int:
+    commandes_modele.activer(args.nom, args.version)
+    print(f"Version active : {args.nom} {args.version}")
+    return OK
+
+
+def _modele_lister(args: argparse.Namespace) -> int:
+    versions = commandes_modele.lister(args.nom)
+    if args.json:
+        print(_json(versions))
+        return OK
+    if not versions:
+        print(f"Aucune version de « {args.nom} ».")
+    for v in versions:
+        verdict = v["verdict"] or "pas évalué"
+        print(
+            _lignes_nettoyees(f"{v['version']}  {v['statut']:<8}  {verdict:<10}  instantané {v['instantane']['nom']}")
+        )
+    return OK
+
+
+def _modele_revenir(args: argparse.Namespace) -> int:
+    print(f"Version active rétablie : {commandes_modele.revenir(args.nom)}")
     return OK
 
 
@@ -443,7 +535,33 @@ def _executer_protege(faire: Callable[[], int]) -> int:
         return ALERTE
 
 
+def _appliquer_generation(args: argparse.Namespace) -> bool:
+    """`--generation` : remplit les options équivalentes (`wisp.generations`). Vrai pour le hasard (exploration à 1, que
+    `--exploration` seul refuse). Un conflit ou un bandit sans modèle actif : refus avant toute requête (code 2)."""
+    nom = getattr(args, "generation", None)
+    if nom is None:
+        return False
+    from .generations import GENERATIONS, conflits
+
+    pris = conflits(args)
+    if pris:
+        raise RefusParcours(f"--generation {nom} remplace {', '.join(pris)} : donner l'un ou l'autre")
+    g = GENERATIONS[nom]
+    if g.modele:
+        from .ia.chargeur import charger_decideur
+
+        if charger_decideur(alerte=lambda _: None) is None:
+            raise RefusParcours(
+                f"--generation {nom} demande un modèle actif (`wisp modele activer`) : aucun, ou illisible"
+            )
+    args.moteur, args.sans_memoire, args.sans_modele = g.moteur, not g.memoire, not g.modele
+    args.cerveau = True if g.cerveau else (False if g.memoire else None)
+    args.exploration = g.exploration
+    return g.exploration is not None
+
+
 def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
+    hasard = _appliquer_generation(args)
     chemin = Path(args.recette)
     recette, texte = _lire_recette(chemin)
     hotes_en_plus = _hotes_de_la_ligne(args)
@@ -451,6 +569,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.pages_max is not None and args.pages_max < 1:
         raise RefusParcours("--pages-max : au moins 1")
     defis = _defis_de_la_ligne(args, recette)
+    _verifier_exploration(args, recette, hasard=hasard)
     if args.identites is not None:
         return _lancer_partage(args, reglages, chemin, recette, texte, defis, hotes_en_plus)
     _sans_identites(args)
@@ -470,6 +589,8 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         source=args.source,
         sensible=_identifiant_sensible(args),
         cerveau=args.cerveau,
+        exploration=args.exploration,
+        sans_modele=args.sans_modele,
     )
     moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
     parcours = Parcours(
@@ -480,6 +601,29 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
     parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
     _dire_sensible(options.sensible, ecrit=options.memoire)
     return _code(parcours.lancer())
+
+
+def _verifier_exploration(args: argparse.Namespace, recette, *, hasard: bool = False) -> None:
+    """`--exploration` : refusée (code 2) avant toute requête si un hôte de la recette n'est pas d'expérience.
+    `hasard` (`--generation hasard`) : l'exploration à 1 est permise, avec les mêmes contrôles d'hôtes."""
+    if args.exploration is None:
+        return
+    from .ia.exploration import EPSILON_MAX, ExperienceRefusee, charger_sites_autorises, hote_d_experience
+
+    if not hasard and not 0.0 <= args.exploration <= EPSILON_MAX:
+        raise RefusParcours(f"--exploration : un nombre de 0 à {EPSILON_MAX}")
+    if args.identites is not None:
+        raise RefusParcours("--exploration ne va pas encore avec `--identites` (récolte partagée)")
+    try:
+        sites = charger_sites_autorises()
+    except ExperienceRefusee as erreur:
+        raise RefusParcours(str(erreur)) from None
+    interdits = sorted(h for h in recette.hotes if not hote_d_experience(h, sites))
+    if interdits:
+        raise RefusParcours(
+            f"--exploration refusée : {', '.join(interdits)} n'est pas un hôte d'expérience (faux site, laboratoire "
+            "local ou site de experiences/sites-autorises.yaml). Une vraie récolte n'est jamais une expérience."
+        )
 
 
 def _sans_identites(args: argparse.Namespace) -> None:
@@ -581,6 +725,7 @@ def _lancer_partage(
         source=args.source,
         sensible=_identifiant_sensible(args),
         cerveau=args.cerveau,
+        sans_modele=args.sans_modele,  # `--exploration` reste refusée avec `--identites` (`_verifier_exploration`)
     )
     _dire_sensible(options.sensible, ecrit=options.memoire)
     modele = Parcours(
@@ -636,6 +781,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         source=gardees.get("source"),
         sensible=mode_sensible_de_la_reprise(gardees, args.sensible),
         cerveau=args.cerveau if args.cerveau is not None else gardees.get("cerveau"),
+        sans_modele=bool(gardees.get("sans_modele", False)),
     )
     if options.sensible is not None:
         print(f"Mission sensible « {options.sensible} » (mode gardé dans l'état de la passe) : la mémoire partagée "
@@ -805,16 +951,67 @@ def _travailleur_identite(
         )
         return parcours.visiter_partage(nom, pages)
 
-    return gestionnaire.vie_d_une_identite(
-        nom,
-        graine,
-        visiter,
-        rythme,
-        attente_file_s=attente_file_s,
-        ecran=ecran,
-        seuil_usure=seuil_usure,
-        reveil=_reveil_de_la_file(dossier),
-    )
+    retrait, fermer_journal = _retrait_appris(options, recette, texte, nom, ecran)
+    try:
+        return gestionnaire.vie_d_une_identite(
+            nom, graine, visiter, rythme, attente_file_s=attente_file_s, ecran=ecran, seuil_usure=seuil_usure,
+            reveil=_reveil_de_la_file(dossier), decideur_retrait=retrait,
+        )  # fmt: skip
+    finally:
+        fermer_journal()
+
+
+def _retrait_appris(
+    options: Options, recette: Recette, texte: str, nom: str, ecran: Callable[[str], None]
+) -> tuple[Callable[[dict[str, Any]], bool | None] | None, Callable[[], None]]:
+    """Le point `retrait` appris, entre deux visites d'une identité : `(décideur, fermer le journal)`, ou
+    `(None, rien)` : `--sans-modele`, mission sensible (rien n'y entre dans un jeu d'entraînement), aucun modèle
+    actif ou illisible. La décision est journalisée dans la mémoire (hôte : le premier de la recette ; identité
+    hachée), sauf pour une identité marquée sensible ; les résultats se rattachent à l'entraînement. La garde est
+    `retrait_final`."""
+    rien: tuple[None, Callable[[], None]] = (None, lambda: None)
+    if options.sans_modele or options.sensible is not None:
+        return rien
+    try:
+        from .ia.chargeur import charger_decideur
+        from .ia.retrait import decideur_de_retrait
+
+        modele = charger_decideur(alerte=ecran)
+        if modele is None:
+            return rien
+        journal: dict[str, Any] = {}
+
+        def noter(d: Any) -> None:
+            if not options.memoire:
+                return
+            if "producteur" not in journal:
+                # Une identité sensible n'écrit rien dans la mémoire partagée (ni passe, ni décision), et le contrôle
+                # vient AVANT toute écriture ; l'identifiant de passe est opaque (jamais le nom de l'identité).
+                if (lire_etat(nom) or {}).get("sensible"):
+                    return
+                from .memoire.ecrivain import Ecrivain
+                from .memoire.producteur import Producteur, commit_de_wisp
+                from .parcours import _empreinte
+
+                passe = f"retrait-{uuid.uuid4()}"
+                ecrivain = Ecrivain(memoire_des_sites.chemins(None).partagee)
+                ecrivain.debut_passe(passe, recette.nom, sensible=False)
+                journal["producteur"] = Producteur(
+                    ecrivain, recette.nom, passe, options.source, commit_de_wisp(), _empreinte(texte),
+                    identite=nom, taire_identite=False,
+                )  # fmt: skip
+            if "producteur" in journal:
+                journal["producteur"].decision(d, sorted(recette.hotes)[0], identite=nom)
+
+        def fermer() -> None:
+            producteur = journal.pop("producteur", None)
+            if producteur is not None and producteur.ecrivain is not None:
+                producteur.ecrivain.fin_passe(producteur.passe)
+                producteur.ecrivain.fermer()
+
+        return decideur_de_retrait(modele, noter), fermer
+    except Exception:  # noqa: BLE001 — un modèle ou un journal qui plante : la règle d'usure seule
+        return rien
 
 
 def _passe_de(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
@@ -1459,6 +1656,17 @@ def _ajouter_memoire(parser: argparse.ArgumentParser, *, source: bool = True) ->
             choices=SOURCES_MEMOIRE,
             help="provenance des épisodes notés (sinon : synthetique pour un hôte local, reel ailleurs)",
         )
+    if source:
+        parser.add_argument(
+            "--exploration",
+            type=float,
+            metavar="EPSILON",
+            help="collecte avec exploration journalisée (0 à 0,3) ; refusée hors faux site, laboratoire local et "
+            "sites de experiences/sites-autorises.yaml",
+        )
+        parser.add_argument(
+            "--sans-modele", action="store_true", help="aucun modèle appris, même actif : règles fixes et de mémoire"
+        )
     regles = parser.add_mutually_exclusive_group()
     regles.add_argument(
         "--cerveau",
@@ -1676,6 +1884,14 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     _ajouter_proxy_robots(lancer)
     _ajouter_memoire(lancer)
+    from .generations import GENERATIONS
+
+    lancer.add_argument(
+        "--generation",
+        choices=sorted(GENERATIONS),
+        help="une génération de Wisp d'un seul réglage (remplace --moteur, --sans-memoire, --cerveau, --sans-modele "
+        "et --exploration ; table dans docs/decision.md)",
+    )
     _ajouter_sensible(lancer)
     _ajouter_sortie(lancer)
 
@@ -1750,6 +1966,7 @@ def construire_parser() -> argparse.ArgumentParser:
     noter.add_argument("--seuil", type=float, default=1.0, metavar="X", help="taux à atteindre, de 0 à 1 (défaut : 1)")
     _ajouter_sortie(noter)
     _ajouter_groupe_memoire(groupes)
+    _ajouter_groupe_modele(groupes)
     return parser
 
 
@@ -1814,6 +2031,15 @@ def _ajouter_groupe_memoire(groupes: Any) -> None:
     exporter.add_argument("--format", choices=commandes_memoire.FORMATS, default="episodes")
     exporter.add_argument("--sortie", metavar="FICHIER.jsonl", help="écrire dans ce fichier (défaut : la sortie)")
     exporter.add_argument("--sensible", metavar="IDENTIFIANT", help="la mémoire privée de cette mission sensible")
+    importer = actions.add_parser(
+        "importer",
+        formatter_class=_formatter,
+        help="importer des épisodes d'un laboratoire (JSON Lines) dans la partition banc",
+        description="Importe un fichier JSON Lines au format de `wisp memoire exporter`. Refuse le réel, les missions "
+        "sensibles et les épisodes invalides ; ignore les doublons ; n'ouvre aucune connexion.",
+    )
+    importer.add_argument("fichier", metavar="FICHIER.jsonl")
+    importer.add_argument("--source", choices=("labo", "synthetique", "rejeu"), default="labo")
     juger = actions.add_parser(
         "juger",
         formatter_class=_formatter,
@@ -1824,6 +2050,54 @@ def _ajouter_groupe_memoire(groupes: Any) -> None:
     juger.add_argument("entrainement", metavar="INSTANTANÉ_ENTRAÎNEMENT")
     juger.add_argument("evaluation", metavar="INSTANTANÉ_ÉVALUATION")
     juger.add_argument("--json", action="store_true", help="écrire en JSON")
+
+
+def _ajouter_groupe_modele(groupes: Any) -> None:
+    modele = groupes.add_parser(
+        "modele",
+        formatter_class=_formatter,
+        help="entraîner, lister et rétablir les modèles de décision",
+        description="Les modèles de décision (docs/decision.md). Aucune requête réseau. Un modèle entraîné est un "
+        "candidat : il n'est jamais actif sans évaluation et activation explicite. Codes de sortie : 0 succès, "
+        "2 entrée invalide.",
+        epilog=EPILOGUE,
+    )
+    actions = modele.add_subparsers(dest="action", metavar="<action>", required=True)
+    entrainer = actions.add_parser(
+        "entrainer", formatter_class=_formatter, help="entraîner un candidat sur un instantané gelé"
+    )
+    entrainer.add_argument("--instantane", required=True, metavar="NOM", help="l'instantané d'entraînement")
+    entrainer.add_argument("--nom", default="decision-bandit", metavar="NOM")
+    entrainer.add_argument("--graine", type=int, default=1)
+    entrainer.add_argument(
+        "--jour-de-coupure", type=int, default=None, metavar="J", help="n'entraîner que sur les jours avant J (banc)"
+    )
+    evaluer = actions.add_parser(
+        "evaluer",
+        formatter_class=_formatter,
+        help="évaluer un candidat sur un instantané d'évaluation (hôtes et période absents de l'entraînement)",
+        description="Recalcule C1, C3, C4, C5, C6, C7 et C9 (docs/ia/objectifs-et-metriques-v2.md), écrit "
+        "rapport.json à côté du manifeste et affiche le verdict. Code 0 même si le verdict est « echoue ».",
+    )
+    evaluer.add_argument("nom")
+    evaluer.add_argument("version")
+    evaluer.add_argument("--instantane-eval", required=True, metavar="NOM")
+    evaluer.add_argument("--graines", default="1-5", metavar="A-B", help="graines du rejeu (défaut : 1-5)")
+    evaluer.add_argument("--pages", type=int, default=40, help="pages par passe du rejeu (défaut : 40)")
+    evaluer.add_argument("--monde", type=int, default=1, help="graine du monde simulé des hôtes du banc (défaut : 1)")
+    evaluer.add_argument("--json", action="store_true", help="écrire en JSON")
+    activer = actions.add_parser(
+        "activer",
+        formatter_class=_formatter,
+        help="rendre une version active (refusé sans rapport « passe » pour ces poids)",
+    )
+    activer.add_argument("nom")
+    activer.add_argument("version")
+    lister = actions.add_parser("lister", formatter_class=_formatter, help="les versions, leur statut et leur verdict")
+    lister.add_argument("nom", nargs="?", default="decision-bandit")
+    lister.add_argument("--json", action="store_true", help="écrire en JSON")
+    revenir = actions.add_parser("revenir", formatter_class=_formatter, help="rétablir la version active précédente")
+    revenir.add_argument("nom", nargs="?", default="decision-bandit")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
