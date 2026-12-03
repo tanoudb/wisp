@@ -71,7 +71,7 @@ wisp recolte reprendre <nom>           continuer la dernière passe (coupée, ar
 wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
 wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
-wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR]]   le profil d'un site avant de le récolter
+wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR] [--champs a,b]] le profil d'un site avant de le récolter
 wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL écrit un brouillon de recette (un appel par site)
 wisp memoire voir|qualite|geler|oublier|exporter|juger            la mémoire des sites (docs/memoire.md), sans réseau
 ```
@@ -147,12 +147,18 @@ wisp profiler https://www.scrapethissite.com/pages/ajax-javascript/ --navigateur
 
 Avec `--navigateur`, le profil liste les réponses JSON que la page a reçues au chargement : adresse, méthode, statut,
 `Content-Type`, taille, premières clés, et le nombre d'éléments de la liste principale avec son chemin (`[*]`,
-`results[*]`). Seules les réponses **du même hôte que la page** sont listées ; celles d'un autre hôte sont comptées, jamais
+`results[*]`). Sont listées les réponses **du même hôte que la page** et celles d'un **sous-domaine du site** que les hôtes
+du profil déclarent (`api.<domaine>`, `efts.<domaine>` : repérées « sous-domaine du site », avec le joker `*.domaine` à
+écrire dans `hotes:` de la recette : jamais suivies sans cette déclaration) ; celles de tout autre hôte sont comptées, jamais
 listées ni lues. Si la page n'en fait aucune au chargement, le profil le dit. `--cliquer <sélecteur>` ajoute **un seul clic**
 sur un élément de la page elle-même (lien, bouton), puis relève les réponses JSON qui suivent. Il n'a jamais lieu sur une
 page qui est un défi, un refus ou une limite ; l'élément doit exister, être visible et ne pas être un cadre
 (`iframe`) : un cadre d'un autre site n'est jamais cliqué. Quand une réponse porte des données (succès, au moins
-100 octets, une liste non vide), la recommandation devient `api`, avec l'adresse et le chemin des éléments.
+100 octets, une liste non vide), la recommandation devient `api`, avec l'adresse et le chemin des éléments. Quand la
+page en fait plusieurs, c'est la plus **pertinente** qui est proposée, pas la plus volumineuse : d'abord celle qui porte le
+plus des champs attendus (`--champs prix,surface,ville`, une clé qui les contient compte), puis celle dont les éléments
+ont le plus de champs, puis le plus d'éléments (des punaises de carte, cent éléments de trois champs, cèdent devant vingt
+annonces complètes).
 
 ### Partir du sitemap d'un site
 

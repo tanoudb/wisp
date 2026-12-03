@@ -32,6 +32,8 @@ class ReponseJson:
     elements: int | None = None  # éléments de la liste principale (la plus longue)
     liste: str | None = None  # son chemin dans une recette : `[*]`, `results[*]` ; None si la clé n'est pas écrivable
     donnees: bool = False
+    sous_domaine: bool = False  # l'appel part vers un sous-domaine du site (`api.<hôte>`), pas vers l'hôte de la page
+    champs: tuple[str, ...] = ()  # toutes les clés (200 au plus) de l'objet ou du premier élément : la pertinence
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,32 @@ class Releve:
 
     reponses: tuple[ReponseJson, ...] = ()
     autres_hotes: int = 0
+
+
+CHAMPS_MAX = 200
+
+
+def meme_site(hote_page: str, hote: str) -> bool:
+    """`hote` est-il un sous-domaine du site de la page (`api.openalex.org` pour `openalex.org`, `efts.sec.gov` pour
+    `www.sec.gov`) ? Le site est l'hôte de la page sans un `www.` de tête ; jamais un nom qui ne fait que finir pareil
+    (`malsite.fr`), jamais une adresse IP, jamais le site lui-même (c'est le même hôte, pas un sous-domaine)."""
+    page = hote_page.strip().lower().rstrip(".")
+    autre = hote.strip().lower().rstrip(".")
+    base = page.removeprefix("www.") if page.count(".") >= 2 else page
+    if not base or base.count(".") < 1 or all(c.isdigit() or c in ".:" for c in base):
+        return False  # un nom d'un seul label (`localhost`) ou une adresse IP n'a pas de sous-domaines
+    return autre.endswith("." + base) and autre != base
+
+
+def _champs(valeur: Any) -> tuple[str, ...]:
+    """Toutes les clés de l'objet, ou du premier objet d'un tableau, ou de la liste principale d'un objet."""
+    if isinstance(valeur, dict):
+        listes = [v for v in valeur.values() if isinstance(v, list) and v]
+        premier = next((v for v in max(listes, key=len) if isinstance(v, dict)), None) if listes else None
+        valeur = premier if premier is not None else valeur
+    elif isinstance(valeur, list):
+        valeur = next((v for v in valeur if isinstance(v, dict)), None)
+    return tuple(list(valeur)[:CHAMPS_MAX]) if isinstance(valeur, dict) else ()
 
 
 def _liste_principale(valeur: Any) -> tuple[int | None, str | None, tuple[str, ...]]:
@@ -87,5 +115,13 @@ def decrire(
     succes = statut is not None and 200 <= statut < 300
     donnees = succes and taille >= TAILLE_DONNEES and bool(elements)
     return ReponseJson(
-        **base, octets=taille, forme=forme, lisible=True, cles=cles, elements=elements, liste=liste, donnees=donnees
+        **base,
+        octets=taille,
+        forme=forme,
+        lisible=True,
+        cles=cles,
+        elements=elements,
+        liste=liste,
+        donnees=donnees,
+        champs=tuple(str(c) for c in _champs(lecture.valeur)),
     )

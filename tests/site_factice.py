@@ -483,6 +483,10 @@ pages:
         charge = rendu % "'/api/citations?page=1'"
         externe = f"fetch('{self.api_externe}/api/citations?page=1');" if self.api_externe else ""
         scripts = {
+            # l'API vit sur un sous-domaine de l'hôte de la page (`api.<hôte>`), comme `api.<domaine>` d'un vrai site
+            "sous_domaine": "fetch('//api.' + location.host + '/api/annonces').then(r => r.json());",
+            # deux appels : des cartes légères (beaucoup d'éléments, trois champs) et les annonces riches (moins)
+            "cartes_et_annonces": "fetch('/api/cartes').then(r => r.json()); fetch('/api/annonces');",
             "chargement": f"{charge}{externe} fetch('/api/texte');",
             "clic": f"document.getElementById('charger').addEventListener('click', () => {{ {charge} }});",
             "rien": "",
@@ -504,6 +508,22 @@ pages:
         if chemin == "/api/citations":
             donnees = self.api_citations(int((options.get("page") or ["1"])[0] or 1), "absolu" in options)
             return (200, "application/json", json.dumps(donnees)) if donnees else (404, "application/json", "{}")
+        if chemin == "/api/cartes":  # 100 éléments légers : de quoi placer des punaises sur une carte
+            return (
+                200,
+                "application/json",
+                json.dumps([{"id": i, "lat": 45.0 + i / 100, "lon": 4.8} for i in range(100)]),
+            )
+        if chemin == "/api/annonces":  # 26 annonces complètes
+            return 200, "application/json", json.dumps(
+                [
+                    {
+                        "id": i, "titre": f"T3 {i}", "prix": 200_000 + i, "surface": 60 + i, "ville": "Lyon",
+                        "pieces": 3, "description": "x" * 40,
+                    }
+                    for i in range(26)
+                ]
+            )  # fmt: skip
         if chemin == "/api/liste":
             return 200, "application/json", json.dumps(self.citations_api())
         if chemin == "/api/casse":

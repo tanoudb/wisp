@@ -540,12 +540,22 @@ def _observer(observateur: Observateur, adresse: str, comparaison: Comparaison, 
     return replace(api, clic="fait", apres_clic=apres.reponses, autres_hotes_apres_clic=apres.autres_hotes)
 
 
-def _reponse_a_donnees(api: ProfilApi | None) -> ReponseJson | None:
-    """L'appel qui porte le plus de données (la plus longue liste ; au chargement avant le clic à égalité)."""
+def _pertinence(r: ReponseJson, champs: tuple[str, ...]) -> tuple[int, int, int]:
+    """(champs attendus présents, nombre de champs, éléments) : l'appel le plus pertinent n'est pas le plus volumineux
+    (des punaises de carte, cent éléments de trois champs, pèsent moins que vingt annonces complètes). Un champ attendu
+    est présent quand une clé le contient (sans casse) : `prix` est dans `prixAnnonce`."""
+    cles = [c.lower() for c in r.champs]
+    presents = sum(1 for champ in champs if any(champ.lower() in c for c in cles))
+    return presents, len(r.champs), r.elements or 0
+
+
+def _reponse_a_donnees(api: ProfilApi | None, champs: tuple[str, ...] = ()) -> ReponseJson | None:
+    """L'appel le plus pertinent parmi ceux qui portent des données : les champs attendus d'abord, puis la richesse des
+    éléments, puis leur nombre ; à égalité, celui du chargement avant celui du clic."""
     if api is None:
         return None
     portent = [r for r in (*api.au_chargement, *api.apres_clic) if r.donnees]
-    return max(portent, key=lambda r: r.elements or 0) if portent else None
+    return max(portent, key=lambda r: _pertinence(r, champs)) if portent else None
 
 
 def profiler(
@@ -556,13 +566,15 @@ def profiler(
     cliquer: str | None = None,
     lire_borne: Callable[[str, int], Reponse] | None = None,
     lecteur_robots: LecteurRobots | None = None,
+    champs: tuple[str, ...] = (),
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
     page, puis le premier sitemap annoncé : trois au plus. Le navigateur n'est lancé que si la page a été lue sans
     refus. `observateur` (avec `lire_navigateur`) relève les réponses JSON que la page a reçues pendant son rendu ;
     `cliquer` (un sélecteur) ajoute UN clic sur un élément de la page, puis le relevé de ce qu'il a déclenché. Quand
-    une réponse JSON porte des données, la recommandation devient `api` (sauf `arret`)."""
+    une réponse JSON porte des données, la recommandation devient `api` (sauf `arret`) ; `champs` : les champs que la
+    récolte attend (`prix`, `surface`…), pour choisir l'appel le plus pertinent."""
     # robots.txt : par le lecteur à part (client simple, cache disque), jamais par `lire` ni par le navigateur.
     lecteur = lecteur_robots or LecteurRobots(
         [urlsplit(adresse).hostname or ""], charger().hotes_autorises, agent=AGENT
@@ -621,7 +633,7 @@ def profiler(
     api: ProfilApi | None = None
     if observateur is not None and comparaison is not None and comparaison.erreur is None:
         api = _observer(observateur, adresse, comparaison, cliquer)
-    porteuse = _reponse_a_donnees(api)
+    porteuse = _reponse_a_donnees(api, champs)
     if porteuse is not None and recommandation != "arret":
         forme = (
             f"{porteuse.forme}, {porteuse.elements} éléments à {porteuse.liste}" if porteuse.liste else porteuse.forme
@@ -647,7 +659,16 @@ def _ligne_reponse(r: ReponseJson) -> list[str]:
     detail = f" · clés : {', '.join(r.cles)}" if r.cles else ""
     liste = f" · {r.elements} éléments à {r.liste}" if r.elements is not None and r.liste else ""
     entete = f"  {r.methode} {r.statut} {r.type_contenu} · {_ko(r.octets)} · {r.forme}{liste}{detail}"
-    return [entete, f"    {r.adresse}"]
+    lignes = [entete, f"    {r.adresse}"]
+    if r.sous_domaine:
+        hote = urlsplit(r.adresse).hostname or ""
+        lignes.append(f"    sous-domaine du site : à déclarer dans les hôtes de la recette ({_joker_du_site(hote)})")
+    return lignes
+
+
+def _joker_du_site(hote: str) -> str:
+    """Le joker à écrire dans `hotes:` pour atteindre `hote` : `*.` suivi de l'hôte sans son premier label."""
+    return "*." + hote.partition(".")[2] if "." in hote else hote
 
 
 def _lignes_reponses(titre: str, reponses: tuple[ReponseJson, ...], autres: int, vide: str) -> list[str]:
@@ -766,6 +787,14 @@ def texte(profil: Profil) -> str:
     if profil.api_adresse:
         elements = f', elements: "{profil.api_liste}"' if profil.api_liste else ""
         lignes.append(f"  recette : un type de page `reponse: json`, adresse {profil.api_adresse}")
+        hote_api = urlsplit(profil.api_adresse).hostname or ""
+        if profil.api is not None and any(
+            r.sous_domaine and r.adresse == profil.api_adresse
+            for r in (*profil.api.au_chargement, *profil.api.apres_clic)
+        ):
+            lignes.append(
+                f"            hôtes : ajouter {_joker_du_site(hote_api)} (sous-domaine du site, jamais suivi sans cela)"
+            )
         lignes.append(f'            enregistrements : json: {{bloc: "reponse"{elements}}}')
     lignes.append(f"({profil.requetes} requête(s) au site hors navigateur)")
     return "\n".join(lignes)
