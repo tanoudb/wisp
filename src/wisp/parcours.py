@@ -36,7 +36,7 @@ from .extraction import Signatures
 from .gardes import refus_explicite
 from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
-from .lecture import LectureHumaine, PlanDeLecture
+from .lecture import LECTURE_REDUITE, LectureHumaine, PlanDeLecture
 from .memoire.producteur import Producteur
 from .perimetre import DestinationRefusee
 from .proxy_identite import ProxyInvalide
@@ -1593,7 +1593,10 @@ class Parcours:
         if brancher is not None:  # moteur `auto` : ses montées passent par le même état de débit par hôte
             brancher(self._cadence.debit, self._dormir)
         self._brancher_memoire()
-        self._plan = PlanDeLecture(self.options.lecture, self._alea) if self.options.lecture is not None else None
+        lecture = self.options.lecture
+        if lecture is not None and self.recette.flanerie == "reduite":
+            lecture = LECTURE_REDUITE  # demandé par la recette (défaut 11) ; sans lecture humaine, rien à réduire
+        self._plan = PlanDeLecture(lecture, self._alea) if lecture is not None else None
         self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
         # Une visite qui reprend la passe entre par la dernière liste lue, puis y revient.
         self._entree_par_la_liste = self._plan is not None and reprise
