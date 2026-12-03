@@ -12,7 +12,7 @@ Ce module ne dépend d'aucune mémoire, d'aucun encodeur, d'aucun modèle : il n
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from .sentinelle import MOTIF_BANNISSEMENT, motif_de_refus
 
@@ -32,3 +32,30 @@ def refus_explicite(statut: int | None, entetes: Mapping[str, str] | None, corps
     if statut != 403:
         return None
     return BANNISSEMENT if corps and motif_de_refus(corps) == MOTIF_BANNISSEMENT else None
+
+
+# ── Ce qu'un modèle appris ne peut jamais franchir ─────────────────────────────────────────────────────────────
+# Fonctions pures : elles ne lisent aucune représentation apprise. Le modèle ne choisit qu'un multiplicateur de délai
+# ≥ 1, jamais un cran déjà refusé dans la passe, et ne peut qu'AVANCER le retrait d'une identité.
+MULTIPLICATEUR_MAX = 4.0
+
+
+def cran_permis(action: str, possibles: Sequence[str], crans: Sequence[str], niveau: int) -> bool:
+    """Vrai si `action` est un cran permis (dans `possibles`) et que son rang est au moins le niveau déjà atteint."""
+    return action in possibles and action in crans and list(crans).index(action) >= niveau
+
+
+def multiplicateur_permis(m: object) -> float:
+    """Le multiplicateur de délai ramené dans [1, MULTIPLICATEUR_MAX] ; ce qui n'est pas un nombre vaut 1."""
+    try:
+        v = float(m)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 1.0
+    if v != v:
+        return 1.0
+    return min(MULTIPLICATEUR_MAX, max(1.0, v))
+
+
+def retrait_final(regle_dit_retirer: bool, modele_dit_retirer: bool | None) -> bool:
+    """OU : le modèle peut avancer le retrait d'une identité, jamais le retarder."""
+    return bool(regle_dit_retirer) or bool(modele_dit_retirer)

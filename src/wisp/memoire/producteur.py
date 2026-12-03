@@ -209,6 +209,16 @@ class Producteur:
             None,
         )
 
+    def contexte(self, adresse: str) -> dict[str, float | str]:
+        """Le contexte d'une décision de départ : le bloc explicite d'avant action, sans le cran (c'est l'action) ni
+        le type de page (nom choisi par la recette, non transférable d'un hôte à l'autre). Ne lève jamais."""
+        try:
+            hote = normaliser(urlsplit(adresse).hostname or "")
+            explicite = dict(self.observation(hote, "autre", "rapide", 1).explicite)
+            return {k: v for k, v in explicite.items() if k not in ("cran", "type_page")}
+        except Exception:  # noqa: BLE001
+            return {}
+
     # ── Autour d'une requête ────────────────────────────────────────────
     def avant(
         self,

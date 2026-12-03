@@ -20,6 +20,7 @@ import random
 import re
 import time
 import uuid
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -33,7 +34,7 @@ from .blocage import contenu_attendu_present, juger
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
-from .gardes import refus_explicite
+from .gardes import multiplicateur_permis, refus_explicite
 from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
 from .lecture import LectureHumaine, PlanDeLecture
@@ -531,6 +532,9 @@ class Parcours:
         self._lues: tuple[Any, Any] = (None, None)  # mémoires lues par les règles (lecture seule)
         self._faits_cache: dict[tuple[str, str], Any] = {}
         self._multiplicateur_max = 1.0
+        # Partie 2 : le décideur appris (aucun par défaut) et la collecte à exploration de ce lancement.
+        self._decideur: Any = None
+        self._exploration: Any = None
 
     @property
     def reglage_defis(self) -> ReglageDefis:
@@ -1462,6 +1466,20 @@ class Parcours:
         if self.regles_actives:
             self._lues = self._memoires_lues()
             self._faits_cache = {}
+        self._exploration = self._creer_exploration()
+
+    def _creer_exploration(self) -> Any:
+        """La collecte à exploration de ce lancement (`--exploration ε`), ou None. Les hôtes d'expérience sont
+        revérifiés à chaque décision : hors faux site, laboratoire local et sites listés, rien n'est jamais tiré."""
+        epsilon = self.options.exploration
+        if epsilon is None or self._memoire is None:
+            return None
+        try:
+            from .ia.exploration import Exploration, charger_sites_autorises
+
+            return Exploration(epsilon, zlib.crc32(self._memoire.passe.encode()), charger_sites_autorises())
+        except Exception:  # noqa: BLE001 — sans exploration, la récolte garde ses règles
+            return None
 
     # ── Règles de mémoire (`--cerveau`) ─────────────────────────────────
     @property
@@ -1492,22 +1510,68 @@ class Parcours:
         return cran_de_depart(self._faits_de(adresse), crans)
 
     def _ralentir_selon_les_faits(self, adresse: str) -> None:
-        """Règles actives : le multiplicateur (≥ 1) du délai de la prochaine page ; sinon il reste 1."""
-        if not self.regles_actives:
+        """Règles actives : le multiplicateur (≥ 1) du délai de la prochaine page ; sinon il reste 1. Avec un décideur
+        appris ou une exploration (partie 2), le point `rythme` choisit, derrière `gardes.multiplicateur_permis`."""
+        if not self.regles_actives and self._decideur is None and self._exploration is None:
             return
         from .memoire.regles import multiplicateur_rythme
 
-        try:
-            self._cadence.multiplicateur = multiplicateur_rythme(self._faits_de(adresse))
-        except Exception:  # noqa: BLE001 — un fait illisible : le rythme de la recette, tel quel
-            self._cadence.multiplicateur = 1.0
+        regle = 1.0
+        if self.regles_actives:
+            try:
+                regle = multiplicateur_rythme(self._faits_de(adresse))
+            except Exception:  # noqa: BLE001 — un fait illisible : le rythme de la recette, tel quel
+                regle = 1.0
+        self._cadence.multiplicateur = self._decider_le_rythme(adresse, regle)
         self._multiplicateur_max = max(self._multiplicateur_max, self._cadence.multiplicateur)
+
+    def _decider_le_rythme(self, adresse: str, regle: float) -> float:
+        """Le multiplicateur de délai : celui des règles, ou celui du point `rythme` (jamais sous 1, jamais sur plus que
+        `gardes.MULTIPLICATEUR_MAX`). La décision est journalisée."""
+        if self._decideur is None and self._exploration is None:
+            return regle
+        from .ia.decision import ACTIONS_RYTHME, decision_deterministe
+
+        hote = _hote(adresse)
+        exploration = self._exploration
+        permise = exploration is not None and exploration.permise(hote)  # avant tout tirage
+        contexte = self._memoire.contexte(adresse) if self._memoire is not None else {}
+        faits = None
+        if self.regles_actives:
+            try:
+                faits = self._faits_de(adresse)
+            except Exception:  # noqa: BLE001
+                faits = None
+        d = None
+        if self._decideur is not None:
+            try:
+                d = self._decideur.decider("rythme", contexte, ACTIONS_RYTHME, faits, exploration_permise=permise)
+            except Exception:  # noqa: BLE001 — un modèle qui plante : les règles
+                d = None
+        if permise:
+            if d is None:
+                base = next((a for a in ACTIONS_RYTHME if a >= regle), ACTIONS_RYTHME[-1])
+                d = decision_deterministe(
+                    "rythme", base, ACTIONS_RYTHME, contexte, politique="regles-fixes", version_politique="1"
+                )
+            try:
+                d = exploration.choisir("rythme", hote, d, ACTIONS_RYTHME)
+            except Exception:  # noqa: BLE001
+                pass
+        if d is None or d.point != "rythme":
+            return regle
+        if self._memoire is not None:
+            self._memoire.decision(d, hote)
+        return multiplicateur_permis(d.action)
 
     def _brancher_memoire(self) -> None:
         """Moteur `auto` : il note lui-même une tentative par cran essayé et, règles actives, part du cran conseillé."""
         brancher = getattr(self.moteur, "brancher_memoire", None)
         if brancher is not None:
             brancher(self._memoire, self._cran_conseille if self.regles_actives else None)
+        decideur = getattr(self.moteur, "brancher_decideur", None)
+        if decideur is not None and (self._decideur is not None or self._exploration is not None):
+            decideur(self._decideur, self._faits_de if self.regles_actives else None, self._exploration)
 
     def _fermer_memoire(self) -> None:
         """Fin de la passe de la mémoire ; les épisodes perdus sont dits (jamais une erreur de la récolte)."""

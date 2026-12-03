@@ -99,6 +99,12 @@ def test_ia_n_importe_pas_le_moteur():
         assert not transitifs(nom) & set(MOTEUR), (nom, sorted(transitifs(nom) & set(MOTEUR)))
 
 
+def test_ni_l_exploration_ni_la_decision_n_importent_le_moteur_ni_les_gardes_les_lisent():
+    for nom in ("wisp.ia.exploration", "wisp.ia.decision"):
+        assert not transitifs(nom) & set(MOTEUR), (nom, sorted(transitifs(nom) & set(MOTEUR)))
+    assert not {n for n in transitifs("wisp.gardes") if n.startswith("wisp.ia")}
+
+
 def test_gardes_n_importent_ni_encodeurs_ni_ia():
     interdits = {n for n in MODULES if n.startswith(("wisp.encodeurs", "wisp.ia"))}
     assert not transitifs("wisp.gardes") & interdits, sorted(transitifs("wisp.gardes") & interdits)
