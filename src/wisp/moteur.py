@@ -21,13 +21,14 @@ import random
 import re
 import subprocess
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from . import extraction, identite
 from .analyseur import Analyseur
-from .api_json import Releve, ReponseJson, decrire
+from .api_json import Releve, ReponseJson, decrire, meme_site
 from .base import (
     Driver,
     FonctionIndisponible,
@@ -745,7 +746,7 @@ class DriverWisp(Driver):
 
     def _noter_reponse(self, reponse) -> None:
         if reponse.request.resource_type in ("fetch", "xhr"):
-            if not self._meme_hote(reponse.url):
+            if not self._meme_hote(reponse.url) and not self._sous_domaine_declare(reponse.url):
                 # un autre hôte (mesure, publicité) : seulement compté, il ne prend aucune des places de la liste
                 if "json" in str(reponse.headers.get("content-type", "")).lower():
                     self._autres_donnees += 1
@@ -786,6 +787,19 @@ class DriverWisp(Driver):
         except Exception:  # noqa: BLE001 — page fermée
             return False
         return bool(hote_page) and (urlsplit(url).hostname or "").lower() == hote_page
+
+    def _sous_domaine_declare(self, url: str) -> bool:
+        """`url` est-elle sur un sous-domaine du site de la page (`api.<hôte>`) que la recette déclare
+        (`hotes_navigation` : l'hôte ou un joker `*.hôte`) ? Sans déclaration, jamais : le sous-domaine n'est alors
+        que compté."""
+        if not self.hotes_navigation:
+            return False
+        try:
+            hote_page = (urlsplit(self._page.url).hostname or "").lower()
+        except Exception:  # noqa: BLE001 — page fermée
+            return False
+        hote = (urlsplit(url).hostname or "").lower()
+        return meme_site(hote_page, hote) and correspond(hote, self.hotes_navigation)
 
     def refus_ressources(self) -> list[RefusRessource]:
         """Les 403 reçus pour des ressources de la page (photo, appel de données du même hôte) depuis le dernier appel :
@@ -829,9 +843,15 @@ class DriverWisp(Driver):
             genre = entetes.get("content-type", "")
             if "json" not in genre.lower():
                 continue
+            sous_domaine = False
             if (urlsplit(r.url).hostname or "").lower() != hote.lower():
-                autres += 1
-                continue
+                sous_domaine = self.hotes_navigation is not None and (
+                    meme_site(hote, urlsplit(r.url).hostname or "")
+                    and correspond(urlsplit(r.url).hostname or "", self.hotes_navigation)
+                )
+                if not sous_domaine:
+                    autres += 1
+                    continue
             taille = int(entetes["content-length"]) if entetes.get("content-length", "").isdigit() else None
             corps = None
             if id(r.request) in finies and (taille is None or taille <= REPONSE_MAX):
@@ -840,7 +860,10 @@ class DriverWisp(Driver):
                 except Exception:  # noqa: BLE001 — corps oublié par le navigateur, redirection : décrite sans corps
                     corps = None
             decrites.append(
-                decrire(r.url, r.request.method, r.status, genre, corps, octets=taille if corps is None else None)
+                replace(
+                    decrire(r.url, r.request.method, r.status, genre, corps, octets=taille if corps is None else None),
+                    sous_domaine=sous_domaine,
+                )
             )
         return Releve(tuple(decrites), autres)
 

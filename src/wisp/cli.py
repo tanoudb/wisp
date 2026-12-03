@@ -240,6 +240,10 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
         _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
         return USAGE
+    champs = tuple(c.strip() for c in (args.champs or "").split(",") if c.strip())
+    if any(not re.fullmatch(r"[\w-]{1,60}", c) for c in champs):
+        _err("Refus : --champs attend des noms de champs simples séparés par des virgules (prix,surface,ville)")
+        return USAGE
     _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette = _recette_de_profil(adresse)
     lecteur = _lecteur_de_la_ligne(args, recette)
@@ -263,6 +267,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                 cliquer=args.cliquer,
                 lire_borne=http.lire_borne,
                 lecteur_robots=lecteur,
+                champs=champs,
             )
         finally:
             if navigateur is not None:
@@ -1538,6 +1543,12 @@ def construire_parser() -> argparse.ArgumentParser:
         metavar="SÉLECTEUR",
         help="avec --navigateur : UN clic sur cet élément de la page elle-même (lien, bouton ; jamais un défi ni un "
         "cadre d'un autre site), puis le relevé des réponses JSON qui suivent",
+    )
+    profil.add_argument(
+        "--champs",
+        metavar="CHAMP,CHAMP",
+        help="avec --navigateur : les champs que la récolte attend (prix,surface,ville…) ; quand la page appelle "
+        "plusieurs API, la recommandation va à celle qui en porte le plus (puis à la plus riche, pas à la plus grosse)",
     )
     _ajouter_lecture_robots(profil)
     _ajouter_sensible(profil)
