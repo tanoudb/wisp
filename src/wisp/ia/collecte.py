@@ -18,7 +18,7 @@ import json
 import random
 import uuid
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 
 from ..gardes import cran_permis, multiplicateur_permis
@@ -98,8 +98,17 @@ def jouer_passe(
     graine: int,
     passe: str,
     faits: Mapping[str, Faits | None] | None = None,
+    montee: bool = True,
+    redescente: float = 0.0,
+    oracle: Callable[[HoteSimule, str, int, tuple[str, ...]], str] | None = None,
 ) -> Passe:
-    """Rejoue une passe complète. `faits` : les faits figés au début de la passe, par type de page."""
+    """Rejoue une passe complète. `faits` : les faits figés au début de la passe, par type de page.
+
+    Trois réglages de **mesure** (les valeurs par défaut sont le comportement de toujours, bit à bit) :
+    `montee=False` coupe la montée après un échec (un moteur qui n'a qu'un cran : Wisp HTTP, Wisp navigateur) ;
+    `redescente=p` : avant chaque page, le niveau atteint retombe au cran le plus bas avec la probabilité `p`
+    (tirée dans un flux à part : celui de la passe n'est pas touché) ; `oracle(hôte, type, jour, crans permis)` rend
+    le cran de départ qui rapporte le plus (il connaît la vérité du simulateur : borne haute de toute comparaison)."""
     rng = random.Random(f"collecte:{graine}:{hote.nom}:{jour}")
     sortie = Passe(hote.nom, jour)
     faits = faits or {}
@@ -116,6 +125,7 @@ def jouer_passe(
     sequences: dict[str, int] = {}
     fournisseur_vu = "aucun"
     observer = getattr(decideur, "observer", None)
+    flux_redescente = random.Random(f"redescente:{graine}:{hote.nom}:{jour}") if redescente > 0 else None
 
     def uid() -> str:
         return str(uuid.UUID(int=rng.getrandbits(128), version=4))
@@ -181,11 +191,18 @@ def jouer_passe(
                 identite = f"id-{jour}-{n_identite}"
                 pages_identite = 0
         # ── le cran de départ ────────────────────────────────────────────────────────────────────
+        if flux_redescente is not None and niveau > 0 and flux_redescente.random() < redescente:
+            niveau = 0
         possibles = tuple(CRANS[niveau:])
         permise = exploration is not None and exploration.permise(hote.nom)
         ctx = contexte_de(type_page, faits_type)
         d = _proposer(decideur, "cran", ctx, possibles, faits_type, permise)
-        if permise:
+        if oracle is not None:
+            d = decision_deterministe(
+                "cran", oracle(hote, type_page, jour, possibles), possibles, ctx, politique="oracle",
+                version_politique="1",
+            )  # fmt: skip
+        elif permise:
             if d is None:
                 d = decision_deterministe(
                     "cran", possibles[0], possibles, ctx, politique="regles-fixes", version_politique="1"
@@ -282,7 +299,7 @@ def jouer_passe(
                 continue
             if resultat.issue == "erreur_reseau":
                 continue
-            if resultat.issue in ("vide", "bloque", "defi") and niveau < len(CRANS) - 1:
+            if montee and resultat.issue in ("vide", "bloque", "defi") and niveau < len(CRANS) - 1:
                 niveau += 1  # la montée par règles fixes : jamais de descente
                 continue
             break
@@ -329,6 +346,9 @@ def collecter(
     decideur=None,
     bruit_reseau: float = 0.01,
     calibration: Calibration | None = None,
+    montee: bool = True,
+    redescente: float = 0.0,
+    oracle: Callable[[HoteSimule, str, int, tuple[str, ...]], str] | None = None,
 ) -> Collecte:
     """Toutes les passes (jour après jour, hôte après hôte), avec exploration ε sur ces hôtes d'expérience.
     `calibration` : les coûts du simulateur (défaut : la table versionnée)."""
@@ -347,7 +367,7 @@ def collecter(
             exploration = Exploration(epsilon, zlib.crc32(nom_passe.encode()), {}) if epsilon > 0 else None
             p = jouer_passe(
                 sim, hote, jour, pages=pages, decideur=decideur, exploration=exploration, graine=graine,
-                passe=nom_passe, faits=faits,
+                passe=nom_passe, faits=faits, montee=montee, redescente=redescente, oracle=oracle,
             )  # fmt: skip
             historique[hote.nom].extend(p.episodes)
             passes.append(p)
