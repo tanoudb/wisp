@@ -55,6 +55,7 @@ LIENS_JSON_MAX = 10_000  # liens retenus par page dans une réponse JSON (les su
 _RE_IMBRIQUE = re.compile(r"[+*]\??\)\s*(?:[+*]|\{)")
 
 
+CONCURRENCE_MAX = 8  # pages lues en parallèle au plus (`concurrence`)
 CLES_RYTHME = frozenset({"delai_s", "pages_par_heure_max", "pause_longue"})  # le détail d'un `rythme` (rythme.py)
 
 
@@ -602,6 +603,9 @@ class Recette(_Modele):
     # `humaine` (défaut) : pages lues à la façon d'un visiteur (`lecture.py`). `reduite` : durées de page courtes, à
     # choisir quand le profil du site ne montre aucune protection ; jamais décidé par Wisp.
     flanerie: Literal["humaine", "reduite"] = "humaine"
+    # Pages lues en parallèle (moteur `http` seulement) : 1 = une par une, comme toujours. Le `rythme` règle toujours le
+    # départ de chaque requête ; un 429 ou 503 ramène à 1 pour le reste de la passe.
+    concurrence: int = 1
     robots: Robots = Robots()
     porte_entree: PorteEntree | None = None
     bornes: Bornes = Bornes()
@@ -655,6 +659,13 @@ class Recette(_Modele):
         for nom in valeur:
             if not re.fullmatch(r"\w+", str(nom)):
                 raise ValueError(f"nom de variable « {nom} » : lettres, chiffres et _")
+        return valeur
+
+    @field_validator("concurrence")
+    @classmethod
+    def concurrence_bornee(cls, valeur: int) -> int:
+        if not 1 <= valeur <= CONCURRENCE_MAX:
+            raise ValueError(f"concurrence : de 1 à {CONCURRENCE_MAX} pages à la fois")
         return valeur
 
     @field_validator("rythme")
@@ -779,6 +790,14 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
             )
         if depart.type not in recette.pages:
             fautes.append(_Faute(("depart", i, "type"), f"type de page « {depart.type} » absent de pages"))
+    if recette.concurrence > 1 and recette.moteur != "http":
+        fautes.append(
+            _Faute(
+                ("concurrence",),
+                "concurrence : plusieurs pages à la fois demande le moteur http (un navigateur ou l'escalade `auto` "
+                "garde un état d'une page à l'autre)",
+            )
+        )
     for type_page in recette.bornes.par_type:
         if type_page not in recette.pages:
             fautes.append(_Faute(("bornes", "par_type", type_page), "type de page absent de pages"))
