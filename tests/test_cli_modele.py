@@ -89,3 +89,26 @@ def test_les_resultats_des_decisions_sont_rattaches_avant_l_entrainement(tmp_pat
     rattachees = [d for d in decisions if d.resultat is not None]
     attendues = [d for d in collecte.decisions if d.resultat is not None]
     assert len(rattachees) == len(attendues) > 0
+
+
+def test_un_oubli_signale_les_modeles_a_reentrainer_et_le_chargeur_les_ecarte(instantane, tmp_path) -> None:
+    """Constat 11 : l'entraînement enregistre la lignée ; après `memoire oublier`, le modèle n'est ni activable ni chargé."""
+    from wisp.encodeurs import registre
+    from wisp.ia.chargeur import charger_decideur
+    from wisp.memoire import base
+    from wisp.memoire.instantanes import oublier
+
+    racine_memoire, racine = tmp_path / "memoire", tmp_path / "modeles"
+    manifeste = commandes.entrainer("essai", graine=3, racine_memoire=racine_memoire, racine=racine)
+    con = base.ouvrir(racine_memoire / "sites.sqlite3")
+    (ligne,) = con.execute("SELECT instantane, type_composant, nom, version_composant, statut FROM lignee").fetchall()
+    assert ligne == ("essai", "modele", manifeste["nom"], manifeste["version"], "a_jour")
+    hote = commandes._charger_instantane("essai", racine_memoire)[0][0].hote
+    bilan = oublier(con, hote=hote, racine=racine_memoire)
+    assert f"modele/{manifeste['nom']}/{manifeste['version']}" in bilan.composants_a_reentrainer
+    with pytest.raises(commandes.ModeleRefuse, match="réentraîner"):
+        commandes.activer(manifeste["nom"], manifeste["version"], racine_memoire=racine_memoire, racine=racine)
+    registre.activer(racine, "modele", manifeste["nom"], manifeste["version"])  # contournement : le chargeur résiste
+    alertes: list[str] = []
+    assert charger_decideur(racine, nom=manifeste["nom"], alerte=alertes.append, racine_memoire=racine_memoire) is None
+    assert alertes and "réentraîner" in alertes[0]

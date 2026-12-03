@@ -17,7 +17,16 @@ from pathlib import Path
 from typing import Any
 
 from ..encodeurs import registre
-from ..memoire.instantanes import InstantaneRefuse, lire_decisions, lire_episodes, lire_manifeste
+from .. import memoire as memoire_des_sites
+from ..memoire import base as base_memoire
+from ..memoire.instantanes import (
+    InstantaneRefuse,
+    composant_a_reentrainer,
+    enregistrer_lignee,
+    lire_decisions,
+    lire_episodes,
+    lire_manifeste,
+)
 from ..memoire.producteur import commit_de_wisp
 from ..memoire.schema import CRANS
 from . import bandit
@@ -120,7 +129,33 @@ def entrainer(
         registre.enregistrer(racine or racine_modeles(), "modele", manifeste, {"poids.json": modele.en_dict()})
     except registre.RegistreRefuse as erreur:
         raise ModeleRefuse(str(erreur)) from None
+    _noter_lignee(instantane, manifeste, racine_memoire)
     return manifeste
+
+
+def _base_memoire(racine_memoire: Path | None) -> Path:
+    return (racine_memoire or memoire_des_sites.racine()) / memoire_des_sites.NOM_PARTAGEE
+
+
+def _noter_lignee(instantane: str, manifeste: dict[str, Any], racine_memoire: Path | None) -> None:
+    """Le modèle cite l'instantané (et sa version) dans la lignée : `memoire oublier` le marquera `a_reentrainer`."""
+    con = base_memoire.ouvrir(_base_memoire(racine_memoire))
+    try:
+        version = lire_manifeste(instantane, racine_memoire).version
+        enregistrer_lignee(con, instantane, version, "modele", manifeste["nom"], manifeste["version"])
+    finally:
+        con.close()
+
+
+def _a_reentrainer(nom: str, version: str, racine_memoire: Path | None) -> bool:
+    chemin = _base_memoire(racine_memoire)
+    if not chemin.is_file():
+        return False
+    con = base_memoire.ouvrir(chemin, lecture_seule=True)
+    try:
+        return composant_a_reentrainer(con, "modele", nom, version)
+    finally:
+        con.close()
 
 
 def lister(nom: str = NOM_MODELE, racine: Path | None = None) -> list[dict[str, Any]]:
@@ -296,6 +331,8 @@ def activer(
     l'instantané d'évaluation chevauche l'entraînement. La version active d'avant reste pour `revenir`."""
     racine = racine or racine_modeles()
     dossier, manifeste = _version_connue(racine, nom, version)
+    if _a_reentrainer(nom, version, racine_memoire):
+        raise ModeleRefuse(f"{nom} {version} : entraîné sur des données oubliées depuis : à réentraîner, jamais activé")
     rapport = registre.lire_rapport(racine, "modele", nom, version)
     if rapport is None:
         raise ModeleRefuse(f"{nom} {version} : aucun rapport d'évaluation (`wisp modele evaluer` d'abord)")

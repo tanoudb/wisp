@@ -237,6 +237,16 @@ def enregistrer_lignee(
         )
 
 
+def composant_a_reentrainer(con: sqlite3.Connection, type_composant: str, nom: str, version_composant: str) -> bool:
+    """Vrai si ce composant a été entraîné sur un instantané dont `oublier` a retiré des données."""
+    ligne = con.execute(
+        "SELECT 1 FROM lignee WHERE type_composant = ? AND nom = ? AND version_composant = ? "
+        "AND statut = 'a_reentrainer' LIMIT 1",
+        (type_composant, nom, version_composant),
+    ).fetchone()
+    return ligne is not None
+
+
 def oublier(
     con: sqlite3.Connection, hote: str | None = None, mission: str | None = None, racine: Path | None = None
 ) -> BilanOubli:
