@@ -87,8 +87,9 @@ def test_les_resultats_des_decisions_sont_rattaches_avant_l_entrainement(tmp_pat
     racine = tmp_path / "memoire"
     _, decisions = commandes._jeu_d_entrainement("essai", None, racine)
     rattachees = [d for d in decisions if d.resultat is not None]
-    attendues = [d for d in collecte.decisions if d.resultat is not None]
+    attendues = [d for d in collecte.decisions if d.resultat is not None and d.point == "retrait"]
     assert len(rattachees) == len(attendues) > 0
+    assert all(d.point == "retrait" for d in rattachees)  # un rythme réel reste censuré : son délai n'est pas observé
 
 
 def test_un_oubli_signale_les_modeles_a_reentrainer_et_le_chargeur_les_ecarte(instantane, tmp_path) -> None:

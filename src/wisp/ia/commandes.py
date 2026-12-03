@@ -60,17 +60,24 @@ def _charger_instantane(nom: str, racine_memoire: Path | None) -> tuple[list, li
         raise ModeleRefuse(str(erreur)) from None
     if any(e.mission.startswith("sensible") for e in episodes):
         raise ModeleRefuse(f"instantané « {nom} » : une mission sensible n'entre dans aucun jeu d'entraînement")
-    # Les décisions réelles sont journalisées sans résultat : on le rattache depuis les épisodes qui suivent (les
-    # trajectoires trop courtes restent censurées, donc exclues de l'entraînement).
-    return episodes, completer_resultats(decisions, episodes)
+    return episodes, decisions
 
 
 def _jeu_d_entrainement(instantane: str, jour_de_coupure: int | None, racine_memoire: Path | None) -> tuple[list, list]:
+    """Épisodes et décisions d'avant la coupure. Les décisions réelles sont journalisées sans résultat : il se
+    rattache depuis les seuls épisodes **d'avant la coupure** (une trajectoire plus courte que l'horizon reste
+    censurée, donc exclue). Une décision dont la passe continue après la coupure perd son résultat déjà rattaché :
+    il a pu être calculé avec des pages exclues du jeu."""
     episodes, decisions = _charger_instantane(instantane, racine_memoire)
     if jour_de_coupure is not None:
+        apres = {e.passe for e in episodes if jour_de(e) >= jour_de_coupure}
         episodes = [e for e in episodes if jour_de(e) < jour_de_coupure]
-        decisions = [d for d in decisions if jour_de(d) < jour_de_coupure]
-    return episodes, decisions
+        decisions = [
+            dataclasses.replace(d, resultat=None) if d.passe in apres else d
+            for d in decisions
+            if jour_de(d) < jour_de_coupure
+        ]
+    return episodes, completer_resultats(decisions, episodes, delai_connu=False)
 
 
 def _entrainer_modele(episodes: list, decisions: list, graine: int) -> bandit.BanditReference:
