@@ -213,6 +213,13 @@ class BanditReference:
             return {i: 1.0 / len(ISSUES) for i in ISSUES}
         return tete.probas(self.contexte.vectoriser(contexte_de(observation, faits)))
 
+    def predire_echantillon(self, e: EchantillonCran) -> dict[str, float]:
+        """Comme `predire`, sur un échantillon au contexte déjà vectorisé (le cran tenté, ses faits à la date)."""
+        tete = self._cran.get(e.action)
+        if tete is None:
+            return {i: 1.0 / len(ISSUES) for i in ISSUES}
+        return tete.probas(e.contexte)
+
     def _s_reprise(self) -> float:
         return sum(self._duree_s.values()) / len(self._duree_s) if self._duree_s else 0.0
 

@@ -117,6 +117,7 @@ class EchantillonCran:
     observation_contexte: Mapping[str, float | str]
     cout_requetes: int = 1
     cout_ms: int = 0
+    motif: str = "aucun"
 
 
 def recompense_episode(e: Episode) -> float:
@@ -140,7 +141,7 @@ def echantillons_cran(
                 id_episode=e.id, hote=e.hote, type_page=e.type_page, horodatage=e.horodatage, jour=jour_de(e),
                 contexte=contexte.vectoriser(ctx), action=e.action, issue=e.issue, recompense=cout(e),
                 propension=e.propension, distribution=e.distribution, possibles=e.actions_possibles,
-                observation_contexte=ctx, cout_requetes=e.cout_requetes, cout_ms=e.cout_ms,
+                observation_contexte=ctx, cout_requetes=e.cout_requetes, cout_ms=e.cout_ms, motif=e.motif,
             )
         )  # fmt: skip
     return sortie
