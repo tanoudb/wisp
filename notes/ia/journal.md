@@ -465,3 +465,88 @@ de 0/5 à 5/5, niveau 05 de 0/5 à 4/5 (campagne 158). Le second correctif est g
 **Vérifié.** `uv run python -m pytest -q` : 1692 passés en 6 min 27 ; `ruff check` et `ruff format --check` propres ; contrôle des noms interdits vide.
 
 **Non vérifié.** Le banc devant la vraie protection (niveaux 04 à 06, à faire par la coordination). Les cookies `HttpOnly` / `SameSite` ne sont pas conservés par la jarre (la montée les pose sans ces attributs). Les cookies sont versés une seule fois, à la montée : ceux qu'un cran HTTP reçoit après coup n'existent plus (le cran est fermé). Si le niveau 06 échoue encore, l'autre écart restant est l'empreinte TLS (`lier_tls`), non corrigeable côté Wisp (voir l'entrée précédente).
+
+
+## 2026-12-03 (17h48) — Deuxième campagne d'essais réels : immobilier français, escalade `auto`, `--cerveau`, sitemap et LLM local (Antigravity)
+
+**Fait.** Campagne d'essais en conditions réelles sur `master` (`185c9a0`, aucune modification du code), sorties sous `outputs/essais-2026-12-03/` :
+1. **Profilage (`wisp profiler`) de 8 sites réels** (7 réseaux/portails immobiliers français + 1 e-commerce) :
+   - Respect immédiat de `robots.txt` (`ARRET` en 1 requête) sur `orpi.com/recherche/buy` (`Disallow: /recherche/*`), `pap.fr/annonce/vente-appartement-maison` et `century21.fr/annonces/f/achat/`.
+   - Validation réelle de la détection de chaîne TLS incomplète sur `guy-hoquet.com` (`CertificateVerifyError` signalé clairement sans couper la vérification).
+   - Profilage HTTP réussi sur `laforet.com/acheter/rechercher` (1 Mo SSR, 45 sitemaps à 100 % `lastmod`), `fr.foncia.com/acheter` (8 sitemaps dont `achat-annonce.xml` à 11 479 URLs, 100 % `lastmod`, `ld+json`), `iadfrance.fr/annonces/vente` (522 Kio, `ld+json`).
+   - Profilage navigateur (`--navigateur`) sur `bienici.com/recherche/achat/france` : passage de 346 caractères / 2 liens (HTTP) à 43 162 caractères / 89 liens (Chrome) et découverte automatique de l'API JSON interne `/realEstateAds.json`.
+2. **Récolte réelle par API JSON découverte (`bienici-api.yaml`, `reponse: json`, `moteur: auto`)** : 3 pages lues au cran `rapide` (`0` navigateur), **74 annonces immobilières uniques** (prix, prix/m², surface, pièces, chambres, ville, CP, DPE, GES) en **7,1 s**, `0` échec.
+3. **Première validation réelle de l'escalade `auto` (`http` → vrai `Chrome`) et de la mémoire `--cerveau` (`bienici-spa.yaml`)** :
+   - Bras A (état neuf, mémoire vierge, `--sans-cerveau`) : coquille vide détectée en HTTP (`a[href*="/annonce/"]` absent) → montée `rapide → navigateur`, 2 pages rendues (Bordeaux : 28 annonces, Lyon : 28 annonces), `lectures_par_niveau` : `rapide 1, navigateur 2`, **22,0 s**, `0` échec.
+   - Bras B (état de récolte neuf, `--sans-cache`, `--cerveau`) : la mémoire (`cran qui suffit : navigateur`, `crans perdants : rapide`) fait partir directement de `navigateur` (`lectures_par_niveau` : `rapide 0, navigateur 2`, **−33,3 % de requêtes**, **19,6 s**), données extraites **strictement identiques** (28 + 28 annonces). `wisp memoire qualite` : 5 épisodes, 0 défaut, 0 doublon.
+4. **Validation réelle de `moteur: auto` + départ `sitemap:` + `depuis_lastmod: true` (`foncia-sitemap.yaml`)** : lecture du sitemap `fr.foncia.com/achat-annonce.xml` (11 479 adresses, alors qu'un `curl` standard reçoit `403 Forbidden`), extraction `ld+json` de 6 fiches en **18,0 s** (cran `rapide`), puis Passe 2 incrémentale en **0,3 s** (`0` fiche relue, `6` évitées par `lastmod`).
+5. **Validation réelle de `montant: premier` (`afbshop-montant.yaml`)** : **16/16 produits** à prix remisés ou multiples (`259,00 € 309,00 € -16%`, `322,05 € 339,00 € -5% Autres options à partir de 99,00 €`) extraits en nombres exacts (`259.0`, `322.05`).
+6. **Essais réels de l'extraction sans recette écrite à la main (`wisp recette proposer` avec `qwen/qwen3.6-35b-a3b` local + `wisp.sans_recette` avec embeddings Ollama)** sur `laforet.com`, `foncia.com` et `iadfrance.fr`.
+
+**Défauts et limites réels découverts (à traiter).**
+1. `sans_recette.py` : `Recuperateur()` garde `hotes=("127.0.0.1", "localhost")` en dur dans `principal()`, ce qui fait planter `python -m wisp.sans_recette <url>` hors local (`DestinationRefusee`), ainsi que `--help`. En appel Python direct (`hotes=(hote,)`), `sans_recette` extrait pourtant 20 cartes complètes sur `laforet.com` en ~2 s sans LLM.
+2. `recette_llm.py` (`wisp recette proposer`) échoue sur les 3 sites immobiliers testés : (a) sur `laforet.com`, le modèle préfixe les champs relatifs par le tag du conteneur (`article h2` sous `similaires: article.min-w-0`), ce qui vide 7 champs sur 8, et place un ID dynamique (`section#live-...`) dans `requis` ; (b) sur `iadfrance.fr`, le motif d'URL généré `^/annonces/vente(?:/[^/]+)*\??page=\d*$` est rejeté par le contrôle anti-ReDoS de `recettes.py` ; (c) sur `foncia.com/acheter` (page carrefour), aucun lien direct vers `.htm` n'est trouvé.
+3. `profil.py` : en HTTP seul sur un SPA (`bienici.com`, 14,7 Kio, 346 caractères de bannière/pied de page), recommande `HTTP` au lieu de signaler une coquille JS probable ; et sur un `301` interne vers le même hôte (`/achat` → `/acheter`), renvoie `ARRET` au lieu de suivre le saut interne.
+4. `api_json.py` : sur `bienici.com --navigateur`, recommande l'appel des punaises de carte (`realEstateAds-all.json?...&positionOnly=true`, 100 éléments légers) plutôt que l'appel des vraies annonces complètes (`realEstateAds.json`, 26 éléments riches).
+5. `recettes.py` : un champ `format: nombre` combiné à un `motif:` regex qui laisse une espace finale (`"230000 "`) échoue faute de `.strip()` avant conversion numérique.
+6. `sans_recette.py` : sur `iadfrance.fr`, `confiance_faible` rend `None` alors que seuls `surface` et `pieces` sont trouvés (sans `prix`, `ville` ni `url`), ce qui empêche le basculement automatique vers `--llm`.
+
+
+## 2026-12-03 (18h00) — Bancs publics de sécurité (Cloudflare, TLS/JA4, reCAPTCHA v3) et mesure des 4 modes (Antigravity)
+
+**Fait.** Essais réels sur les bancs publics d'évaluation et comparaison des 4 modes d'exécution de Wisp (aucune modification du code ; sites commerciaux tiers sans autorisation non sollicités ; `robots.txt` respecté partout, sorties sous `outputs/essais-2026-12-03/bancs-publics/`) :
+1. **Empreinte réseau TLS / HTTP2 (`tls.peet.ws/api/all`)** :
+   - Cran `rapide` de `auto` (`curl_cffi` + identité locale) : `Chrome/158.0.0.0` macOS, `ja4 = t13d1517h2_8daaf6152771_cb7bf5808d99`, `akamai_fingerprint_hash = 52d84b11737d980aef856699f885ca86`.
+   - Cran `navigateur` (vrai Chrome de Wisp) : même `user_agent`, **même `ja4` (`t13d1517h2_8daaf6152771_cb7bf5808d99`)** et **même `akamai_fingerprint_hash` (`52d84b11737d980aef856699f885ca86`)** (seul `ja3_hash` / `peetprint` varie par mélange d'ordre des extensions TLS de Chrome).
+2. **Score comportemental Google reCAPTCHA v3 réel (`recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php`)** :
+   - Moteur `navigateur` (Chrome natif + comportement humain) : **score `0.9` / `0.9`** (maximum humain).
+3. **Vrai défi Cloudflare (`scrapingcourse.com/cloudflare-challenge`, `robots.txt` permis)** :
+   - En HTTP : `403` + `cf-mitigated: challenge` détecté, montée automatique `rapide → navigateur`.
+   - En Chrome : **le défi Cloudflare est réellement franchi** (page rendue : `« You bypassed the Cloudflare challenge! :D »`), **MAIS** `DriverWisp.navigate()` (`src/wisp/moteur.py:969-985`) renvoie toujours le `status = 403` initial de `page.goto()` d'avant la résolution du défi, ce qui déclenche à tort `ARRÊT : signe d'alerte (statut 403)` dans `sentinelle.py`.
+4. **Mesure des 4 modes et diagnostic de vitesse** :
+   - **Mode 1 — HTTP pleine vitesse (`rythme: libre`)** sur 50 pages de `books.toscrape.com` : **14,0 s** (`3,6 pages/s`, 1 000 aperçus, 0 échec). En comparaison directe, `curl_cffi.requests.AsyncSession` à 16 requêtes concurrentes lit les mêmes 50 pages en **2,53 s (`19,8 pages/s`, 5,5× plus vite)** : Wisp n'a aujourd'hui aucune concurrence HTTP (`concurrence = 1`).
+   - **Mode 2 — Navigateur seul** sur `quotes.toscrape.com/js/` (3 pages) : **19,0 s** (`6,3 s/page`, 30 citations), ralenti systématiquement par `_interaction_post_chargement` (~7,2 s de gestes/pauses par page même hors site hostile).
+   - **Mode 3 — Discret avec identité persistante (`--identite visiteur-discret-1`)** : 3 pages puis reprise de +2 pages (50 citations en 35 s, profil Chrome et cookies conservés, `identite.json` : `etat: ok`, `usure.pages: 5`).
+   - **Mode 4 — Multi-navigateurs synchronisés (`--identites`)** : (a) sur cible distante sans `proxy.json`, le garde-fou anti-corrélation IP refuse avant requête (`elles sortiraient par la même adresse`) ; (b) sur serveur local (`15` pages, `nav-1,nav-2,nav-3`), répartition exacte sans doublon (`3 + 7 + 5 = 15 pages`, 12 annonces, 3 graines distinctes), mais durée totale **113,9 s** à cause de `ATTENTE_FILE_S = 30.0 s` (`src/wisp/gestionnaire.py:67`) quand la file attend les liens de la 1ʳᵉ liste puis à l'extinction, et affichage erroné `durée 0.0 s` dans le résumé final.
+
+
+## 2026-12-03 (18h08) — Profilage passif en lecture seule de 9 sites publics à protections variées (Antigravity)
+
+**Fait.** Exécution de `wisp profiler` en mode HTTP passif uniquement (1 à 4 requêtes GET publiques par site, aucun contournement, aucun clic, aucun nouvel essai après refus, respect strict de `robots.txt`), sorties sous `outputs/essais-2026-12-03/profils-publics/` :
+1. **Sites passant directement en HTTP (`curl_cffi`, statut `200`, `robots.txt` permis)** :
+   - `ewrc-results.com` (Cloudflare `cf-ray`) : `200 OK` (188,3 Kio en 192 ms), index de 136 sitemaps (45 000 adresses au premier fichier). (`www.ewrc-results.com` renvoie `301` vers `ewrc-results.com`.)
+   - `leboncoin.fr` (DataDome + CloudFront) : `200 OK` (514 Kio), bloc `next_data` de 250 Ko recommandé, index de 1 967 sitemaps (50 000 adresses, 100 % `lastmod`).
+   - `vinted.fr` (Cloudflare + DataDome) : `200 OK` (1 695 Kio en 647 ms).
+   - `liberation.fr` (DataDome) : `200 OK` (822 Kio en 232 ms), sitemap 100 % `lastmod`.
+   - `crocs.com` : `200 OK` (960,5 Kio en 834 ms).
+2. **Sites opposant un défi ou blocage au client HTTP sans JS (arrêt immédiat de `profiler` sans insister)** :
+   - `allegro.pl` (DataDome `x-datadome-cid`) : `403` reconnu `defi [datadome] : CAPTCHA DataDome`, recommandation `NAVIGATEUR`.
+   - `casio.com/fr/` (Akamai `x-akamai-transformed`) : `403` reconnu `bloque [akamai] : référence d'erreur Akamai`, recommandation `ARRET`.
+   - `hyatt.com` et `realestate.com.au` (Kasada `x-kpsdk-ct`) : `429` dès la 1ʳᵉ requête (~680 o).
+
+**Trois défauts importants du détecteur et du profileur révélés par ces lectures passives.**
+1. **Kasada classé `limite` au lieu de `defi` / `bloque` (`blocage.py`)** : Kasada répond `429` avec l'en-tête `x-kpsdk-ct` aux clients sans preuve JS dès la 1ʳᵉ requête. `blocage.py` classe tout `429` en `limite`, ce qui empêcherait `escalade.py` de monter au navigateur (il attendrait et réessaierait en HTTP).
+2. **Contradiction `README` / code dans `profil.py` sur `allegro.pl`** : après le `403` (`defi [datadome]`) de la page, `profiler` demande quand même le sitemap (`sitemap-canary.xml → 403`), alors que la doc affirme « après un refus, ni sitemap ni navigateur ».
+3. **`robots.txt` en `403` lu comme « absent : tout est permis » (`hyatt.com`)** : un `403` du WAF sur `/robots.txt` est traité comme un `404` absent au lieu d'alerter que le WAF filtre déjà le lecteur `httpx` de `robots.txt` (d'autant plus important pour la discrétion : `httpx` trahit une pile TLS Python sur `/robots.txt` devant Kasada/Akamai !).
+
+
+## 2026-12-03 (18h14) — Bancs de détection d'agents IA (FCaptcha, QScrape, TryScrapeMe, Catalog108) et 9 plateformes Open Data (Antigravity)
+
+**Fait.** Profilage HTTP et navigateur (`--navigateur`), récolte réelle et vérification des dépôts open source de détection (aucune modification du code ; sorties sous `outputs/essais-2026-12-03/lot-challenges/` et `lot-opendata/`) :
+1. **Bancs de détection et challenges** :
+   - **FCaptcha v1.53.0 (`webdecoy.com/product/fcaptcha-demo/`)** : avec le Chrome natif et la trajectoire souris de `DriverWisp` (`_souris.deplacer_vers`), le widget interactif PoW + signaux comportementaux/environnementaux rend **`✓ Verified!` avec émission du jeton signé**. Dépôt `WebDecoy/FCaptcha` : licence **MIT** (auto-hébergeable par conteneur, traces et raisons de score auditées). `Aero-sentry` et `Predator` sont sous **GPL-3.0** (étude théorique seulement, jamais de reprise de code).
+   - **`qscrape.dev`**, **`scrapingtest.com`**, **`tryscrapeme.com/challenges`**, **`practice.scrapingcentral.com/challenges`** : `200 OK` en HTTP et en Chrome, sitemaps de challenges lus.
+   - **`scrapeme.dev`** : `/robots.txt` répond `503` au lecteur `httpx` → Wisp conclut « inaccessible, rien n'est permis » et s'interdit tout le site.
+2. **Neuf plateformes publiques de données en production** :
+   - **`world.openfoodfacts.org`** : `profiler` détecte `variable:products` (754 Ko, 50 produits) ; récolte réelle `openfoodfacts.yaml` terminée en **0,5 s** en HTTP (`50` produits extraits, `0` navigateur, `0` alerte).
+   - **`pubmed.ncbi.nlm.nih.gov/?term=machine+learning`** : en HTTP, mur reCAPTCHA (`168` caractères) ; en Chrome (`--navigateur`), **franchi automatiquement** (`200 OK`, `15 080` caractères, `87` liens, API JSON `/suggestions/` relevée).
+   - **`wikidata.org`** (`206 Kio`), **`sec.gov/edgar/search/`** (Akamai, `241 Kio` rendu en Chrome), **`data.gouv.fr/datasets`** (`442 Kio` en Chrome), **`ted.europa.eu/fr/search/result`** (`690 Kio` en Chrome) : tous rendus en `200 OK`. `europeana.eu/fr/search` : `Disallow: /*/search` respecté en 1 requête, sitemaps d'entités annoncés (`sitemap-record-index.xml`).
+
+**Nouveaux constats structurels pour l'architecture adaptative de Wisp.**
+1. **API JSON sur sous-domaines écartées (`api_json.py`)** : sur `openalex.org` (13 réponses JSON d'un autre hôte), `ted.europa.eu` (4 réponses), `data.gouv.fr` (2 réponses) et `pubmed` (3 réponses), les appels vers `api.<domaine>` ou `efts.<domaine>` sont ignorés car `api_json.py` exige le même hôte exact au lieu d'accepter les sous-domaines du même site (`*.domaine` de `hotes.py`). Sur `openalex.org`, cela conduit `profiler` à recommander un fichier statique de poids ML (`intent-weights.json`) au lieu de `api.openalex.org`.
+2. **Faux positifs du détecteur `blocage.py` sur des pages rendues valides (`200 OK`)** :
+   - `openalex.org` (en HTTP comme en Chrome rendu à `4 605` caractères / `68` liens) est étiqueté à tort `defi [cloudflare] : page de défi (cloudflare)`.
+   - `ted.europa.eu` rendu en Chrome (`45 246` caractères / `215` liens !) est étiqueté à tort `defi : défi AWS WAF` simplement parce que le script client `awswaf.com` / `AwsWafIntegration` est présent en veille dans le HTML d'une page déjà servie.
+3. **Incohérence de `profil.py` sur `archive.org`** : `signes_js` conclut `écrite par JavaScript probable (194 caractères)`, mais la recommandation finale dit quand même `HTTP — contenu lisible en HTTP`.
+4. **APIs en `POST` JSON non couvertes** : `ted.europa.eu` et `sec.gov` utilisent des requêtes `POST` JSON (ou Akamai sensor `POST 201` sur `sec.gov`) ; les types `reponse: json` de Wisp ne gèrent aujourd'hui que `GET`.
+5. **`/robots.txt` bloqué en `403` sur `wikidata.org` et `sec.gov`** à cause du `User-Agent: python-httpx/...` de `robots_lecteur.py` (ces deux institutions refusent explicitement les User-Agents génériques de bibliothèques Python).
