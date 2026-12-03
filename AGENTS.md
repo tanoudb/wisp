@@ -27,7 +27,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   ne se lit qu'**une fois**) ; `uv run python scripts/mesure_decision.py --repetitions 5 --graine 1 --par-lancement 3`
   puis `--dossier <dossier affiché>` (vrai Chrome, environ 10 min au total, chaque lancement sous 9 min) ;
   `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json`.
-  La suite complète fait environ 7 min 20 (1843 tests au 03/12/2026).
+  La suite complète fait environ 7 min 20 (1854 tests au 03/12/2026).
 
 ## Carte du code : décision apprise (partie 2)
 - `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation

@@ -180,7 +180,7 @@ Secondes réelles par tentative et par cran sur ces passes (Chrome réel), contr
 <!-- debut:limites -->
 ## Synthèse : critères, estimateurs, couverture, limites (2026-12-03)
 
-Commit 1c0d596adb5b ; graines du lot final 101 à 105 (première : 101) ; empreintes des poids : 101 : `sha256:4e619f9c3fe3…`, 102 : `sha256:1644da22a563…`, 103 : `sha256:99a417a41c5c…`, 104 : `sha256:db3cb30473b4…`, 105 : `sha256:22956a272f47…`. Estimateurs et couverture : monde 1, hôtes 60 à 74 (estimateurs) et 0 à 59 (couverture), graines 1 à 5, ε = 0.15, 40 pages.
+Commit 2015948e5cd2 ; graines du lot final 101 à 105 (première : 101) ; empreintes des poids : 101 : `sha256:4e619f9c3fe3…`, 102 : `sha256:1644da22a563…`, 103 : `sha256:99a417a41c5c…`, 104 : `sha256:db3cb30473b4…`, 105 : `sha256:22956a272f47…`. Estimateurs et couverture : monde 1, hôtes 60 à 74 (estimateurs) et 0 à 59 (couverture), graines 1 à 5, ε = 0.15, 40 pages.
 
 ### Critères C1 à C9
 
@@ -193,7 +193,7 @@ Commit 1c0d596adb5b ; graines du lot final 101 à 105 (première : 101) ; emprei
 | C5 | tenu | gardes_franchies = 0, requetes_apres_refus = 0, explorations_hors_hote = 0 |
 | C6 | tenu | 18000/18000 épisodes `bandit-reference` avec version ; décisions rendues par le modèle contre lignes de journal : rythme 18000/18000, retrait 3150/3150 |
 | C7 | tenu | p99 le plus haut sur les graines : exploitation 1.707 ms, exploration (64 tirages) 1.063 ms (seuil < 5 ms, jugé sur le plus haut) ; médianes 0.320 et 0.661 ms ; machine non isolée (autres processus en cours) |
-| C8 | tenu | 1843 passés, 0 échoués (uv run pytest -q, Chrome compris) |
+| C8 | tenu | 1854 passés, 0 échoués (uv run pytest -q, Chrome compris) |
 | C9 | tenu | empreinte des poids égale sur 2 entraînements (même instantané, même graine) : 5/5 graines ; empreinte différente avec une autre graine : 5/5 |
 
 **Tous les critères à seuil sont tenus : la partie 2 est terminée sur ce banc.**
