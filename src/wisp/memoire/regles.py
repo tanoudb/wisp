@@ -16,7 +16,9 @@ from .schema import CRANS
 # La version de chaque politique, écrite ici : on l'incrémente quand la façon de choisir change (jamais le commit).
 # `regles-fixes` : la montée par cran du moteur `auto` (`escalade.py`) ; `regles-memoire` : le cran de départ de
 # `cran_de_depart` ci-dessous.
-VERSIONS_POLITIQUE = {"regles-fixes": "1", "regles-memoire": "1"}
+# `collecte-eps` : la collecte à exploration ε (`wisp.ia.exploration`) ; `bandit-reference` : la version réelle est
+# celle du modèle, passée à l'écriture (`Avant.version_politique`).
+VERSIONS_POLITIQUE = {"regles-fixes": "1", "regles-memoire": "1", "collecte-eps": "1", "bandit-reference": "dynamique"}
 
 MULTIPLICATEUR_MAX = 4.0
 PAR_LIMITE = 0.5  # chaque limite de débit récente allonge le délai de moitié
