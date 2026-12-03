@@ -39,14 +39,15 @@ qui a récolté. Sans eux, elle ne le serait pas.
 |---|---|
 | `politique` | `regles-fixes` (la montée par cran du moteur), ou `regles-memoire` quand les règles de mémoire (`--cerveau`) ont choisi le cran de départ |
 | `version_politique` | la version écrite dans le code de la politique (`memoire/regles.py`, `VERSIONS_POLITIQUE`), jamais le commit ; à incrémenter quand la façon de choisir change |
-| `actions_possibles` | les crans disponibles au moment du choix (jamais de descente : un cran en dessous du niveau atteint n'est pas possible) |
+| `actions_possibles` | les crans disponibles au moment du choix (jamais de descente : un cran en dessous du niveau atteint n'est pas possible ; un cran connu fermé en est exclu) |
 | `propension` | probabilité de l'action choisie, dans ]0, 1] ; `1.0` pour une politique déterministe, ce que sont les deux politiques d'aujourd'hui |
 | `distribution` | probabilité de chaque action possible quand elle est connue (`None` sinon) ; pour une politique déterministe, 1 pour l'action choisie et 0 pour les autres |
 
 `schema.valider` refuse : une action absente de `actions_possibles` ; une propension hors de ]0, 1] ; une distribution
 dont les clés ne sont pas exactement `actions_possibles`, dont la somme s'écarte de 1 de plus de 1e-9, ou dont la
 valeur de l'action choisie diffère de la propension. Le moteur `auto` et le parcours remplissent ces champs à chaque
-tentative (interrompue comprise) ; la base, les instantanés et les deux formats de `exporter` les gardent. La première
+tentative (interrompue comprise) ; l'`action` est le cran **tenté** par la décision : si le cran tiré ne s'ouvre pas et que la
+page est lue par le cran atteint, l'épisode garde l'action tirée (le cran qui a lu est `observation_avant.cran`) ; la base, les instantanés et les deux formats de `exporter` les gardent. La première
 tentative d'une lecture dont le cran de départ a été avancé par les règles de mémoire est `regles-memoire` ; toute
 montée qui suit est `regles-fixes`. `VERSION_SCHEMA` reste 1 : rien n'est encore livré, donc pas de migration (une base
 écrite avant ces champs doit être recréée).

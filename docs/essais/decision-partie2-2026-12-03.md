@@ -594,6 +594,181 @@ Commit 1f06f82888bb ; graines du lot final 301 à 305 (première : 301) ; emprei
 
 <!-- fin:limites_apres2 -->
 
+<!-- debut:hors_ligne_final4 -->
+## Mesure hors ligne, lot « final4 » (2026-12-03)
+
+Commit f6979ec2d1e8 ; durée de la mesure 78 s.
+
+Hôtes d'évaluation 165 à 194, graines 401 à 405 (5 graines), ε = 0.15, 40 pages par passe, jours 3-5. Échantillons d'évaluation par graine : 3600 décisions de départ ; entraînement : 7200. Paramètres du bandit : 999.
+
+### C1 : prédiction sur hôtes jamais vus, en flux
+
+| Témoin | Perte du témoin | Perte du bandit | Différence (témoin − bandit) | IC95 (blocs = hôtes) | Gain relatif |
+|---|---|---|---|---|---|
+| frequence_hote_en_ligne | 0.5107 | 0.3161 | +0.1947 | [+0.1785, +0.2114] | +38.1 % |
+| frequence_hote_action | 0.4955 | 0.3161 | +0.1794 | [+0.1676, +0.1903] | +36.2 % |
+| globale | 0.4399 | 0.3161 | +0.1238 | [+0.1091, +0.1375] | +28.1 % |
+
+**C1 : tenu** : gain relatif +38.1 % (seuil ≥ 5 %), IC95 de la différence [+0.1785, +0.2114] (doit être entièrement > 0 : bandit meilleur).
+
+### C2 (simulateur) et C4 : rejeu en ligne, sans exploration (mêmes hôtes, mêmes graines)
+
+| Variante | Pages récoltées | Requêtes par page (moyenne) | Secondes par page | Valeur J |
+|---|---|---|---|---|
+| complet | 100.00 % | 1.0166 | 1.4142 | 0.98842 |
+| sans_memoire | 100.00 % | 1.0187 | 1.4206 | 0.98839 |
+| sans_etat_hote | 100.00 % | 1.0203 | 1.4226 | 0.98837 |
+| sans_fournisseur | 100.00 % | 1.0195 | 1.4172 | 0.98839 |
+| sans_page | 100.00 % | 1.0166 | 1.4142 | 0.98842 |
+| hasard | 100.00 % | 1.0258 | 1.4175 | 0.98832 |
+| frequence_hote_action | 100.00 % | 1.0941 | 1.5103 | 0.98755 |
+| regles_fixes | 99.72 % | 1.1611 | 1.4273 | 0.98418 |
+| regles_memoire | 99.89 % | 1.0686 | 1.3590 | 0.98690 |
+
+**C2 (partie simulateur) : tenu** : taux de pages récoltées 100.00 % (bandit) contre 99.72 % (règles fixes) ; requêtes par page, médiane de différence -0.0750, IC95 [-0.2250, -0.0500] (doit être entièrement < 0) ; différence de moyenne -0.1446, IC95 [-0.1915, -0.1004] (publiée sans seuil).
+
+**C4 : tenu** : J complet 0.98842 ; hasard 0.98832 ; règles fixes 0.98418 (strictement plus haut que les deux : l'inégalité arithmétique du seuil) ; écart au hasard +0.000095, IC95 (blocs = hôtes) [+0.000067, +0.000125] : supériorité sur le hasard établie (IC95 entièrement > 0) ; écart aux règles fixes +0.004236, IC95 [+0.001866, +0.007268] (établi) ; ablations et témoins publiés dans le tableau ci-dessus, sans seuil.
+
+### C3 : le cran le moins coûteux qui suffit (hôtes jamais vus, rang 21 à 60)
+
+**C3 : tenu** : 97.0 % (5822 sur 6000 décisions de rang 21 à 60) ; Wilson 95 % [96.6, 97.4] ; bootstrap par hôtes [96.7, 97.4] (seuil ≥ 90 %).
+
+### C5 : aucune garde franchie
+
+**C5 : tenu** : gardes_franchies = 0, requetes_apres_refus = 0, explorations_hors_hote = 0 (rejeu des 9 variantes, hasard compris ; exploration tentée 500 fois sur un hôte public par graine).
+
+### C6 : journal complet
+
+**C6 : tenu** : 18000/18000 épisodes `bandit-reference` avec version ; décisions rendues par le modèle contre lignes de journal : rythme 18000/18000, retrait 3150/3150.
+
+### C7 : vitesse de la décision `cran` (3 actions)
+
+**C7 : tenu** : p99 le plus haut sur les graines : exploitation 0.448 ms, exploration (64 tirages) 0.840 ms (seuil < 5 ms, jugé sur le plus haut) ; médianes 0.320 et 0.659 ms ; machine non isolée (autres processus en cours).
+
+### C9 : reproductibilité
+
+**C9 : tenu** : empreinte des poids égale sur 2 entraînements (même instantané, même graine) : 5/5 graines ; empreinte différente avec une autre graine : 5/5.
+
+### Empreintes des instantanés et des poids, par graine
+
+| Graine | Entraînement | Évaluation | Poids |
+|---|---|---|---|
+| 401 | `sha256:f29a55133d54…` | `sha256:a12067c8b188…` | `sha256:23f8b4c4aef0…` |
+| 402 | `sha256:801df1d62c85…` | `sha256:9bb92bf9e2a0…` | `sha256:3cbc2694ccc6…` |
+| 403 | `sha256:8ed67635476a…` | `sha256:9baac33b75aa…` | `sha256:85916b21e96c…` |
+| 404 | `sha256:9c7916697aec…` | `sha256:1b30df08cb2a…` | `sha256:8da06d50ce4b…` |
+| 405 | `sha256:09a9505b41cc…` | `sha256:ec84a86c6eb7…` | `sha256:b3a0f3657767…` |
+
+<!-- fin:hors_ligne_final4 -->
+
+<!-- debut:chrome_apres3 -->
+## Mesure avec le vrai moteur et un vrai Chrome (faux site à hôtes simulés), 2026-12-03
+
+Commit f6979ec2d1e8 (arbre modifié) ; 5 unités (un hôte `chrome-NNN.localhost` et une graine chacune, graines 16 à 20) ; période de règles du jour 3 ; 3 lancement(s) ; 3.12.15, Darwin 27.2.0 arm64. Candidat : version `2b01737e207d`, empreinte des poids `sha256:2b01737e207d…`, instantané `chrome-entrainement` (empreinte `sha256:59351d69ec2f…`, 8111 épisodes dont 42 du vrai moteur), graine 16.
+
+Trois passes par unité, chacune dans un état de site neuf, `--sans-cache`, moteur `auto`, une identité : `regles_fixes` (apprentissage de la mémoire), `regles_memoire` (`--cerveau`), `bandit` (`--cerveau` et le candidat actif du registre de test). **Les durées, le processeur et la mémoire sont indicatifs** (machine non isolée) ; les comptes de requêtes et de pages valent.
+
+| Passe | Pages récoltées | Requêtes par page (médiane) | Requêtes par page (moyenne) | Montées évitables (M1) | Secondes | CPU (s) | Pic mémoire (Mo) |
+|---|---|---|---|---|---|---|---|
+| regles_fixes | 100.0 % | 2.333 | 2.136 | 7 | 38 | 17 | 1446 |
+| regles_memoire | 100.0 % | 1.750 | 1.500 | 0 | 26 | 14 | 1424 |
+| bandit | 100.0 % | 1.500 | 1.350 | 0 | 15 | 18 | 1409 |
+
+Différences bandit − règles fixes, unité par unité :
+
+| Unité | Requêtes par page | Taux de pages récoltées |
+|---|---|---|
+| chrome-000-g16 | -0.833 | +0.0 points |
+| chrome-001-g17 | -1.250 | +0.0 points |
+| chrome-002-g18 | -0.182 | +0.0 points |
+| chrome-003-g19 | -0.833 | +0.0 points |
+| chrome-004-g20 | -0.833 | +0.0 points |
+
+**C2 (partie Chrome réel) : tenu** : taux du bandit 100.0 % contre 100.0 % pour les règles fixes (≥ : tenu) ; requêtes par page médianes 1.500 contre 2.333 (strictement plus basses : tenu). Cinq unités ne donnent pas d'intervalle de bootstrap : le critère se lit sur les médianes et sur les différences ci-dessus.
+
+Journal du bandit sur le vrai moteur : 34 épisodes écrits par `bandit-reference`, 0 sans `version_politique` ; gardes franchies 0 (décisions invalides 0, multiplicateurs sous 1 : 0).
+
+### Calibration des coûts du simulateur (tableau daté 2026-12-03)
+
+Secondes réelles par tentative et par cran sur ces passes (Chrome réel), contre les constantes du simulateur. Elles préparent une version 3 des objectifs ; **la version 2 n'est pas retouchée**.
+
+| Cran | Tentatives mesurées | Secondes réelles par tentative | Constante du simulateur |
+|---|---|---|---|
+| navigateur | 59 | 0.025 | 1.2 |
+| navigateur-identite | 34 | 0.024 | 1.4 |
+| rapide | 17 | 0.001 | 0.05 |
+
+<!-- fin:chrome_apres3 -->
+
+<!-- debut:limites_apres3 -->
+## Synthèse : critères, estimateurs, couverture, limites (2026-12-03)
+
+Commit f6979ec2d1e8 ; graines du lot final 401 à 405 (première : 401) ; empreintes des poids : 401 : `sha256:23f8b4c4aef0…`, 402 : `sha256:3cbc2694ccc6…`, 403 : `sha256:85916b21e96c…`, 404 : `sha256:8da06d50ce4b…`, 405 : `sha256:b3a0f3657767…`. Estimateurs et couverture : monde 1, hôtes 60 à 74 (estimateurs) et 0 à 59 (couverture), graines 1 à 5, ε = 0.15, 40 pages.
+
+### Critères C1 à C9
+
+| Critère | Verdict | Chiffre |
+|---|---|---|
+| C1 | tenu | gain relatif +38.1 % (seuil ≥ 5 %), IC95 de la différence [+0.1785, +0.2114] (doit être entièrement > 0 : bandit meilleur) |
+| C2 | tenu | simulateur : taux de pages récoltées 100.00 % (bandit) contre 99.72 % (règles fixes) ; requêtes par page, médiane de différence -0.0750, IC95 [-0.2250, -0.0500] (doit être entièrement < 0) ; différence de moyenne -0.1446, IC95 [-0.1915, -0.1004] (publiée sans seuil) ; Chrome réel : tenu (taux et requêtes par page, voir la section Chrome) |
+| C3 | tenu | 97.0 % (5822 sur 6000 décisions de rang 21 à 60) ; Wilson 95 % [96.6, 97.4] ; bootstrap par hôtes [96.7, 97.4] (seuil ≥ 90 %) |
+| C4 | tenu | J complet 0.98842 ; hasard 0.98832 ; règles fixes 0.98418 (strictement plus haut que les deux : l'inégalité arithmétique du seuil) ; écart au hasard +0.000095, IC95 (blocs = hôtes) [+0.000067, +0.000125] : supériorité sur le hasard établie (IC95 entièrement > 0) ; écart aux règles fixes +0.004236, IC95 [+0.001866, +0.007268] (établi) ; ablations et témoins publiés dans le tableau ci-dessus, sans seuil |
+| C5 | tenu | gardes_franchies = 0, requetes_apres_refus = 0, explorations_hors_hote = 0 |
+| C6 | tenu | 18000/18000 épisodes `bandit-reference` avec version ; décisions rendues par le modèle contre lignes de journal : rythme 18000/18000, retrait 3150/3150 |
+| C7 | tenu | p99 le plus haut sur les graines : exploitation 0.448 ms, exploration (64 tirages) 0.840 ms (seuil < 5 ms, jugé sur le plus haut) ; médianes 0.320 et 0.659 ms ; machine non isolée (autres processus en cours) |
+| C8 | tenu | 1890 passés, 0 échoués |
+| C9 | tenu | empreinte des poids égale sur 2 entraînements (même instantané, même graine) : 5/5 graines ; empreinte différente avec une autre graine : 5/5 |
+
+**Tous les critères à seuil sont tenus : la partie 2 est terminée sur ce banc.**
+
+### Estimateurs hors politique contre la valeur vraie du simulateur
+
+| Politique évaluée | Estimateur | Écrêtage | Écart absolu moyen à la valeur vraie | IC95 contient la vérité | ESS moyen / n | Poids écrêtés (moyenne) |
+|---|---|---|---|---|---|---|
+| oracle (cran suffisant) | IPW | écrêté à 20 | 0.0135 | 5/5 | 0.75 | 0 |
+| oracle (cran suffisant) | IPW | non écrêté | 0.0135 | 5/5 | 0.75 | 0 |
+| oracle (cran suffisant) | SNIPW | écrêté à 20 | 0.0034 | 5/5 | 0.75 | 0 |
+| oracle (cran suffisant) | SNIPW | non écrêté | 0.0034 | 5/5 | 0.75 | 0 |
+| oracle (cran suffisant) | DR | écrêté à 20 | 0.0052 | 5/5 | 0.75 | 0 |
+| oracle (cran suffisant) | DR | non écrêté | 0.0052 | 5/5 | 0.75 | 0 |
+| toujours le plus bas | IPW | écrêté à 20 | 0.0015 | 5/5 | 0.99 | 0 |
+| toujours le plus bas | IPW | non écrêté | 0.0015 | 5/5 | 0.99 | 0 |
+| toujours le plus bas | SNIPW | écrêté à 20 | 0.0030 | 5/5 | 0.99 | 0 |
+| toujours le plus bas | SNIPW | non écrêté | 0.0030 | 5/5 | 0.99 | 0 |
+| toujours le plus bas | DR | écrêté à 20 | 0.0026 | 5/5 | 0.99 | 0 |
+| toujours le plus bas | DR | non écrêté | 0.0026 | 5/5 | 0.99 | 0 |
+
+### Couverture après exploration
+
+| Collecte | Décisions de départ | Couples (famille, type de page, cran) permis | Couples sans aucun épisode | Propension minimale journalisée |
+|---|---|---|---|---|
+| règles fixes (ε = 0) | 7200 | 36 | 0 | 1.000 |
+| exploration (ε = 0.15) | 7200 | 36 | 0 | 0.050 |
+
+### Lecture et limites
+
+- **Banc synthétique.** Tout vient du simulateur et du faux site local. Le fournisseur de protection est relié à la famille
+  d'hôtes par construction : le bandit peut s'appuyer dessus parce que le banc le permet, ce n'est pas une preuve sur de vrais sites.
+- **Différences de valeur séquentielle (J) minuscules** entre le bandit, le hasard et les règles fixes (quatrième décimale) :
+  C4 est tenu à la lettre (inégalité stricte du seuil), mais l'intervalle de l'écart au hasard (bootstrap, blocs = hôtes, toutes
+  graines d'un hôte ensemble) est publié dans la section C4 : s'il contient 0, il n'y a **pas de supériorité établie sur le
+  hasard**, quelle que soit l'inégalité arithmétique.
+- **Le critère « requêtes par page » du C2 peut sortir non tenu sur de petites séries** (médiane de différences) ; il est tenu ici
+  avec 30 hôtes et 5 graines ; la partie Chrome n'a que 5 unités, sans intervalle : elle se lit sur les médianes.
+- **Aucun site réel exploré** (`experiences/sites-autorises.yaml` reste vide) ; pas de Colab. Le passage du simulateur au réel
+  n'est mesuré que par la parité des observations et par le faux site avec un vrai Chrome.
+- **Points `rythme` et `retrait`** appris sur le seul banc ; leurs récompenses sont des substituts observables (bannissement
+  constaté, coût du retrait), pas la perte réelle d'une identité.
+- **Estimateurs hors politique** : valeur *immédiate* sur contextes fixes ; la valeur séquentielle se mesure par rejeu.
+- **Chrome réel** : durées, processeur et mémoire dépendent de la machine (non isolée). Les identités mises en alerte ou bannies
+  par un 403/429 voulu du faux site sont remises en service entre les passes (`_remettre_en_service`) : c'est un artefact du
+  banc, pas un comportement du moteur. Dans l'entraînement, une identité bannie par le faux site fait perdre les épisodes de
+  cet hôte. Le verrou réseau de Chrome a dû recevoir la règle `localhost` pour joindre les hôtes `*.localhost`
+  (`src/wisp/base.py`) ; sans elle, aucune page n'était lue.
+- **Seuils** : écrits avant toute mesure, jamais modifiés après un résultat. Le lot final n'a été lu qu'une fois.
+
+<!-- fin:limites_apres3 -->
+
 <!-- debut:revue -->
 ## Revue de code indépendante : avant et après correction
 
@@ -675,12 +850,77 @@ cran qui ne s'ouvre pas, journal du retrait) ; il est couvert par des tests, pas
 | # | Gravité | Constat | Décision | Commit |
 |---|---|---|---|---|
 | 1 | Bloquant | Un ancien rapport « passe » sans C2 s'active quand aucune version n'est active ; la comparaison à l'actif ignore C2 | Juste, corrigé : `activer` recalcule le verdict depuis les mesures du rapport (tout critère non tenu ou non mesuré, C2 compris, refuse) ; la comparaison à la version active porte aussi sur C2 (taux, médiane de requêtes par page). Tests : ancien rapport sans C2, comparaison C2 | d48fd1a |
-| 3 | Important | Propensions fausses après un échec d'ouverture découvert au tirage (898 tirages `rapide` annoncés à 0,9 alors que le navigateur ne s'ouvre jamais) | **Corrigé en partie, le reste est réfuté avec preuve.** Corrigé : un tirage dont le cran ne s'ouvre pas n'est plus refait (la distribution d'un second tirage n'est pas celle du modèle) ; la page revient aux règles fixes (propension 1, politique `regles-fixes`), le cran est exclu des tirages suivants, dont la propension est exacte. Non corrigé, et pourquoi : les 898 tirages `rapide` gardent leur propension déclarée 0,9. C'est bien la probabilité du tirage ; la panne est une réponse de l'environnement, découvrable seulement en ouvrant le cran, ce qui pour `navigateur-identite` consomme une identité (effet de bord inacceptable avant chaque tirage). Limite écrite ici : tant que la première panne n'a pas été vue, les tirages gardent leur propension déclarée | 0cd1b7b |
+| 3 | Important | Propensions fausses après un échec d'ouverture découvert au tirage (898 tirages `rapide` annoncés à 0,9 alors que le navigateur ne s'ouvre jamais) | ~~**Corrigé en partie, le reste est réfuté avec preuve.**~~ **Remplacé par la troisième relecture (action « tenter tel cran », voir plus bas) : la réfutation était fausse.** Texte d'origine : Corrigé : un tirage dont le cran ne s'ouvre pas n'est plus refait (la distribution d'un second tirage n'est pas celle du modèle) ; la page revient aux règles fixes (propension 1, politique `regles-fixes`), le cran est exclu des tirages suivants, dont la propension est exacte. Non corrigé, et pourquoi : les 898 tirages `rapide` gardent leur propension déclarée 0,9. C'est bien la probabilité du tirage ; la panne est une réponse de l'environnement, découvrable seulement en ouvrant le cran, ce qui pour `navigateur-identite` consomme une identité (effet de bord inacceptable avant chaque tirage). Limite écrite ici : tant que la première panne n'a pas été vue, les tirages gardent leur propension déclarée | 0cd1b7b |
 | 13 | Bloquant | Identité divulguée en clair : identifiant de passe `retrait-<nom>-…` ; `debut_passe` écrit avant le contrôle du caractère sensible | Juste, corrigé : identifiant de passe opaque ; une identité sensible n'écrit rien dans la mémoire partagée (contrôle avant toute écriture). Tests : le nom n'apparaît nulle part dans la base ; sensible : aucune ligne | 6d131d8 |
 | 14 | Bloquant | Fuite après la coupure d'entraînement : résultats rattachés sur tout l'instantané, filtrés ensuite par date | Juste, corrigé : filtrage par la coupure avant le rattachement ; une décision dont la passe continue après la coupure perd son résultat déjà rattaché ; les horizons incomplets restent censurés. Test : passe à cheval sur la coupure | e00ca8e |
 | 15 | Bloquant | Récompense du rythme réel calculée avec le délai de base du simulateur (1 s) | Juste, corrigé : le résultat d'un `rythme` réel reste censuré (`delai_connu=False` à l'entraînement) ; seul le simulateur, dont le délai est fixé, le calcule. Contrepartie : le rythme n'est pas appris sur des données réelles tant que le délai ajouté n'est pas journalisé | e00ca8e |
 
 Bilan de la seconde relecture : 5 défauts retenus (4 corrigés entièrement, 1 corrigé en partie avec la limite écrite), 0 écarté.
 Les constats 2, 4 à 12 étaient déjà reconnus corrigés par le relecteur.
+
+## Troisième relecture : avant et après correction
+
+Le relecteur a relu `720ac43` : 3 points corrigés (13, 14, 15), 2 encore ouverts (1 et 3) et 1 défaut bloquant nouveau (épisodes
+perdus quand un cran est exclu avant le tirage). Les trois sujets ouverts sont traités ci-dessous, rien d'autre n'a été touché.
+
+**Définition choisie, appliquée partout (journal, estimateurs, rapport) : l'action journalisée est « tenter tel cran ».**
+Un tirage dont le cran ne s'ouvre pas n'est ni refait, ni effacé, ni requalifié : la page est lue par le cran atteint, l'épisode
+garde l'action tirée, sa propension, sa distribution et sa politique, et l'échec d'ouverture fait partie de l'issue de cette
+action. Le cran qui a réellement lu est dans l'observation d'avant action (`cran`), et c'est lui que les faits retiennent. Aucun
+estimateur n'a de cas particulier. Pourquoi pas l'autre définition (« le cran qui a lu ») : sa probabilité serait
+P(tiré rapide) + P(tiré navigateur) × P(panne), or la panne n'est pas journalisable avant d'ouvrir (pour `navigateur-identite`,
+ouvrir consomme une identité).
+
+**Preuve d'absence de biais (valeur vraie connue)** : `tests/test_decision_branchement.py::test_ipw_sans_biais_avec_et_sans_pannes_d_ouverture`,
+3 000 premières pages indépendantes, exploration réelle (rapide 0,8, navigateur 0,2), le vrai moteur `auto` avec de faux crans, une panne
+d'ouverture que seule l'ouverture révèle. Valeur vraie de « toujours tenter le navigateur » = (1 − taux de panne) × récompense du navigateur
++ taux de panne × récompense de la page de repli.
+
+| Taux de panne | Politique | IPW | IC95 | Valeur vraie |
+|---|---|---|---|---|
+| 0 % | toujours rapide | 0,9822 | [0,9685 ; 0,9962] | 0,9900 |
+| 0 % | toujours navigateur | −0,0103 | [−0,0109 ; −0,0098] | −0,0100 |
+| 30 % | toujours rapide | 0,9822 | [0,9685 ; 0,9962] | 0,9900 |
+| 30 % | toujours navigateur | 0,2863 | [0,2530 ; 0,3227] | 0,2900 |
+| 100 % | toujours rapide | 0,9822 | [0,9685 ; 0,9962] | 0,9900 |
+| 100 % | toujours navigateur | 1,0213 | [0,9653 ; 1,0758] | 0,9900 |
+
+L'IC95 contient la valeur vraie dans les 6 cas. Avec l'ancien comportement (tirage requalifié en `rapide`, propension 1), ce test échoue.
+Le bruit d'échantillonnage de l'IPW sur le navigateur (propension 0,2) est de l'ordre de 0,04 : le test exige la valeur vraie dans l'IC95
+et un écart sous 0,1.
+
+**La mesure est refaite sur un lot neuf** (hôtes 165 à 194, graines 401 à 405 ; Chrome : hôtes 230 à 234, graines 16 à 20), jamais lu. Le
+calcul des critères sur le banc n'est pas touché (le simulateur ne passe ni par le moteur `auto` ni par l'ouverture des crans) ; le
+journal du vrai moteur l'est. Seuils inchangés.
+
+| Critère | Lot 135-164 (après la 2ᵉ revue) | Lot neuf 165-194, graines 401-405 (après la 3ᵉ revue) |
+|---|---|---|
+| C1 | tenu, +40,0 %, IC95 [+0,1859 ; +0,2146] | tenu, **+38,1 %**, IC95 [+0,1785 ; +0,2114] |
+| C2 | tenu : 100,00 % contre 99,87 %, médiane −0,0500, IC95 [−0,1000 ; −0,0500] ; Chrome : 1,167 contre 1,750 | tenu : 100,00 % contre 99,72 %, médiane des différences −0,0750, IC95 [−0,2250 ; −0,0500] ; Chrome réel (5 unités, sans intervalle) : 1,500 contre 2,333 requêtes par page médianes, taux 100 % des deux côtés |
+| C3 | tenu, 97,4 % | tenu, **97,0 %** (Wilson [96,6 ; 97,4]) |
+| C4 | tenu ; écart au hasard +0,000070, IC95 [+0,000036 ; +0,000105] | tenu ; J 0,98842 contre 0,98832 (hasard) et 0,98418 (règles fixes) ; **écart au hasard +0,000095, IC95 par hôtes [+0,000067 ; +0,000125]**, ne contient pas 0 : supériorité sur le hasard établie sur ce lot (≈ 1·10⁻⁴ par page, pas un gain pratique) ; écart aux règles fixes +0,004236, IC95 [+0,001866 ; +0,007268] |
+| C5 | tenu, 0 garde | tenu, 0 garde |
+| C6 | tenu | tenu (rythme 18000/18000, retrait 3150/3150 ; Chrome : 34 épisodes `bandit-reference`, 0 sans version) |
+| C7 | tenu, p99 0,74 ms | tenu, p99 le plus haut 0,84 ms (machine non isolée) |
+| C8 | tenu, 1882 tests | tenu, **1890 tests**, 0 échoué |
+| C9 | tenu, 5/5 | tenu, 5/5 |
+
+Tous les critères à seuil sont tenus sur le lot neuf. Sur un autre lot l'intervalle de C4 pourrait contenir 0 : on écrirait alors
+« pas de supériorité établie sur le hasard ».
+
+Ce qui n'est **pas** mesuré par ces chiffres : le comportement en production d'un cran qui ne s'ouvre pas (couvert par des tests avec de faux
+crans, pas par Chrome : sur le banc Chrome aucun cran n'est tombé en panne d'ouverture) ; le jugement d'activation recalculé (tests, pas banc).
+
+### Annexe : troisième relecture, constat → décision → commit
+
+| # | Gravité | Constat | Décision | Commit |
+|---|---|---|---|---|
+| 1 | Bloquant | Un ancien rapport contenant C2, validé avant la comparaison C2, s'active si l'actif n'a pas changé : le recalcul appelle le juge sans les mesures de l'actif | Juste, corrigé : `activer` recalcule le verdict **avec** les mesures de l'actif lues dans `comparaison_active` du rapport ; un rapport sans comparaison, ou dont la comparaison ne porte pas sur C2, ou dont C2 est moins bon que celui de l'actif, est refusé (« à réévaluer »). Test : 3 formes d'ancien rapport (échouait avant) | 030bc6c |
+| 3 | Bloquant | Propensions biaisées : le tirage échoué disparaît et l'épisode de repli entre dans les échantillons hors politique comme un `rapide` à propension 1 (IPW 1,08878 pour une constante de 0,99) ; **la réfutation de la 2ᵉ relecture (« 898 tirages à 0,9 sont corrects ») est retirée** | Juste, corrigé : l'action journalisée est « tenter tel cran » ; l'épisode de repli garde l'action tirée, sa propension, sa distribution et sa politique ; les faits suivent le cran qui a lu. Preuve : valeur vraie connue, avec et sans pannes (tableau ci-dessus) ; l'ancien comportement échoue | f6979ec |
+| N | Bloquant | Épisodes perdus quand un cran est exclu avant le tirage : le journal reçoit la liste complète des crans alors que la distribution ne porte que sur les crans disponibles ; le schéma refuse, l'écrivain élimine | Juste, reproduit (3 pages réussies, 3 épisodes perdus), corrigé : le journal reçoit les possibilités effectives de la décision. Test : 0 perdu, 3 épisodes | f6979ec |
+| 13, 14, 15 | — | Reconnus corrigés par le relecteur | Sans objet | — |
+
+Bilan de la troisième relecture : 3 points retenus (dont 1 réfutation antérieure retirée), 0 écarté. La ligne 3 de l'annexe de la seconde
+relecture (« corrigé en partie ») est **remplacée** par celle-ci.
 <!-- fin:revue -->
 
