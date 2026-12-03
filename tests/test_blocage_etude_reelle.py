@@ -3,7 +3,21 @@ est pas un. Pages écrites à la main d'après le mécanisme observé (aucun con
 
 from __future__ import annotations
 
+import time
+
+import pytest
+from site_factice import SiteFactice
+
+from wisp import DriverWisp
 from wisp.blocage import juger
+from wisp.parcours import MoteurDriver
+
+
+@pytest.fixture
+def site():
+    with SiteFactice() as s:
+        yield s
+
 
 PAGE_PLEINE = (
     "<html><body><main>"
@@ -59,3 +73,39 @@ def test_le_moteur_auto_monte_au_navigateur_sur_un_429_kasada():
 def test_le_vrai_cadre_de_defi_cloudflare_reste_un_defi():
     html = '<html><body><script src="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/x"></script></body></html>'
     assert juger(200, {}, html).etat == "defi"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("interaction", [False, True])
+def test_un_defi_franchi_seul_rend_le_statut_de_la_page_finale_et_non_le_403_du_depart(site, interaction):
+    manque = DriverWisp.manque()
+    if manque:
+        pytest.skip(manque)
+    pilote = DriverWisp(
+        ("127.0.0.1",), {"headless": True, "interaction_post_page": interaction, "resoudre_defis": False}
+    )
+    moteur = MoteurDriver(pilote, "navigateur")
+    try:
+        moteur.ouvrir()
+        reponse = moteur.lire(f"{site.racine}/defi-passe")
+    finally:
+        moteur.fermer()
+    assert reponse.statut == 200
+    assert "arrivée après le défi" in reponse.html
+
+
+@pytest.mark.integration
+def test_un_vrai_refus_ne_fait_rien_attendre(site):
+    manque = DriverWisp.manque()
+    if manque:
+        pytest.skip(manque)
+    pilote = DriverWisp(("127.0.0.1",), {"headless": True, "interaction_post_page": False, "resoudre_defis": False})
+    moteur = MoteurDriver(pilote, "navigateur")
+    try:
+        moteur.ouvrir()
+        debut = time.monotonic()
+        reponse = moteur.lire(f"{site.racine}/profil/refus")
+        duree = time.monotonic() - debut
+    finally:
+        moteur.fermer()
+    assert reponse.statut == 403 and duree < 5
