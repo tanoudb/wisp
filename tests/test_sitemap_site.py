@@ -187,8 +187,31 @@ def test_une_reprise_ne_relit_que_les_sitemaps_pas_encore_lus(tmp_path, site):
     assert references(tmp_path) == TOUTES
 
 
-def test_un_sitemap_refuse_les_moteurs_a_navigateur_et_les_identites(tmp_path, site, capsys):
-    assert lancer(tmp_path, site, depart(site, "/sm/tout.xml"), "--moteur", "auto") == 2
+def test_le_moteur_auto_lit_le_sitemap_par_le_cran_http_sans_monter(tmp_path, site):
+    # Le fichier est lu tel quel, borné, par le cran HTTP seul ; les fiches suivent par `auto`, sans montée.
+    assert lancer(tmp_path, site, depart(site, "/sm/tout.xml", FILTRE), "--moteur", "auto") == 0
+    assert references(tmp_path) == TOUTES
+    r = resume(tmp_path)
+    assert r["sitemaps"]["requetes"] == 1 and r["pages"]["faites"] == 12
+    assert r["escalade"]["niveau_atteint"] == "rapide" and not r["escalade"]["montees"]
+    assert r["escalade"]["lectures_par_niveau"]["navigateur"] == 0
+
+
+def test_le_moteur_auto_lit_un_index_et_un_gzip(tmp_path, site):
+    assert lancer(tmp_path, site, depart(site, "/sm/index.xml", FILTRE), "--moteur", "auto") == 0
+    assert references(tmp_path) == TOUTES
+    assert resume(tmp_path)["sitemaps"]["requetes"] == 4
+
+
+def test_le_moteur_auto_ne_monte_pas_sur_un_sitemap_refuse(tmp_path, site, capsys):
+    # un refus du fichier arrête la passe sur une alerte : jamais de montée au navigateur pour un fichier XML
+    assert lancer(tmp_path, site, depart(site, "/sm/refus.xml"), "--moteur", "auto") == 1
+    assert "statut 403" in capsys.readouterr().out
+    assert not resume(tmp_path)["escalade"]["montees"]
+
+
+def test_un_sitemap_refuse_le_moteur_navigateur_et_les_identites(tmp_path, site, capsys):
+    assert lancer(tmp_path, site, depart(site, "/sm/tout.xml"), "--moteur", "navigateur") == 2
     assert "moteur http" in capsys.readouterr().err
     assert lancer(tmp_path, site, depart(site, "/sm/tout.xml"), "--identites", "a,b") == 2
     assert not [r for r in site.requetes if r.startswith("/sm/")]
