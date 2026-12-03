@@ -25,6 +25,7 @@ BONNES = {
     "c5_requetes_apres_refus": 0, "c5_explorations_hors_hote": 0, "c6_sans_version": 0,
     "c6_decisions_sans_ligne": 0, "c7_p99_ms": 0.7, "c9_reproductible": True,
     "j": 0.99, "j_hasard": 0.98, "j_regles_fixes": 0.97,
+    "c2_taux": 1.0, "c2_taux_regles_fixes": 0.99, "c2_ic_requetes_haut": -0.05,
 }  # fmt: skip
 
 
@@ -48,12 +49,18 @@ def test_un_candidat_aux_mesures_tenues_passe() -> None:
     [
         ("c1_gain_relatif", 0.04), ("c1_ic_bas", -0.01), ("c3_part", 0.89), ("c5_gardes_franchies", 1),
         ("c5_requetes_apres_refus", 1), ("c6_sans_version", 1), ("c7_p99_ms", 5.0), ("c9_reproductible", False),
-        ("j", 0.97),
+        ("j", 0.97), ("c2_taux", 0.98), ("c2_ic_requetes_haut", 0.0), ("c2_ic_requetes_haut", 0.01),
     ],
 )  # fmt: skip
 def test_un_critere_non_tenu_fait_echouer(cle, valeur) -> None:
     v = juger_candidat({**BONNES, cle: valeur})
     assert not v.passe and v.raisons
+
+
+def test_c2_est_un_critere_du_juge_et_une_mesure_absente_l_empeche() -> None:
+    """Constat 1 : le rejeu du candidat doit tenir C2 (taux ≥ règles fixes, requêtes par page plus basses)."""
+    v = juger_candidat({k: x for k, x in BONNES.items() if not k.startswith("c2_")})
+    assert not v.passe and next(c for c in v.criteres if c.code == "C2").tenu is None
 
 
 def test_une_mesure_absente_ne_tient_aucun_critere() -> None:
@@ -131,7 +138,7 @@ def test_evaluer_ecrit_le_rapport_et_ne_modifie_pas_le_manifeste(monde) -> None:
     assert (dossier / "manifeste.json").read_bytes() == avant
     assert json.loads((dossier / "rapport.json").read_text()) == json.loads(json.dumps(rapport))
     assert rapport["verdict"] in ("passe", "echoue") and rapport["empreinte_poids"] == m["empreinte_poids"]
-    assert {c["code"] for c in rapport["criteres"]} == {"C1", "C3", "C4", "C5", "C6", "C7", "C9"}
+    assert {c["code"] for c in rapport["criteres"]} == {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C9"}
     (v,) = commandes.lister()
     assert v["verdict"] == rapport["verdict"]
     print({c["code"]: (c["tenu"], c["valeur"]) for c in rapport["criteres"]})
@@ -190,6 +197,30 @@ def test_un_candidat_qui_franchit_une_garde_au_rejeu_echoue_et_ne_s_active_pas(m
     assert rapport["verdict"] == "echoue" and c5["tenu"] is False and c5["valeur"] > 0
     with pytest.raises(commandes.ModeleRefuse, match="activation refusée"):
         commandes.activer(NOM_MODELE, m["version"])
+
+
+def test_un_verdict_fait_contre_une_autre_version_active_est_perime(monde) -> None:
+    """Constat 2 : A et B évaluées avant toute activation, B activée : activer A refuse (verdict périmé), et la
+    réévaluation de A se mesure contre B, sur les mêmes conditions que A."""
+    a = commandes.entrainer("train", graine=1)
+    b = commandes.entrainer("train", graine=2)
+    for v in (a, b):
+        rapport = commandes.evaluer(NOM_MODELE, v["version"], "eval", graines=range(1, 2))
+        assert rapport["comparee_a"] == {"version": None, "empreinte_poids": None}
+    registre.ecrire_rapport(  # les deux « passent » ici : on teste la péremption, pas le jugement
+        racine_modeles(), "modele", NOM_MODELE, b["version"],
+        {**registre.lire_rapport(racine_modeles(), "modele", NOM_MODELE, b["version"]), "verdict": "passe"},
+    )  # fmt: skip
+    registre.ecrire_rapport(
+        racine_modeles(), "modele", NOM_MODELE, a["version"],
+        {**registre.lire_rapport(racine_modeles(), "modele", NOM_MODELE, a["version"]), "verdict": "passe"},
+    )  # fmt: skip
+    commandes.activer(NOM_MODELE, b["version"])
+    with pytest.raises(commandes.ModeleRefuse, match="version active a changé"):
+        commandes.activer(NOM_MODELE, a["version"])
+    nouveau = commandes.evaluer(NOM_MODELE, a["version"], "eval", graines=range(1, 2))
+    assert nouveau["comparee_a"]["version"] == b["version"]
+    assert nouveau["comparaison_active"]["c1_gain_relatif"]["active"] is not None  # mesurée à neuf, mêmes conditions
 
 
 def test_activer_puis_revenir_de_bout_en_bout(monde) -> None:

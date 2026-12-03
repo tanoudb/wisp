@@ -192,6 +192,25 @@ class ResultatRejeu:
     secondes_par_page: float
     passes: list[Passe] = field(default_factory=list, repr=False)
 
+    def requetes_par_hote(self) -> dict[str, list[float]]:
+        """Requêtes par page de chaque passe, regroupées **par hôte** (le bloc d'un bootstrap)."""
+        sortie: dict[str, list[float]] = defaultdict(list)
+        for p in self.passes:
+            if p.pages:
+                sortie[p.hote].append(p.requetes / p.pages)
+        return dict(sortie)
+
+    def recompense_par_hote(self) -> dict[str, tuple[float, int]]:
+        """Par hôte : (somme des récompenses `cran`, nombre de pages) : la valeur J d'un hôte, toutes passes ensemble."""
+        somme: dict[str, float] = defaultdict(float)
+        pages: dict[str, int] = defaultdict(int)
+        for p in self.passes:
+            pages[p.hote] += p.pages
+            somme[p.hote] += sum(
+                recompense_cran(e.issue or "erreur_reseau", e.cout_requetes, e.cout_ms) for e in p.episodes
+            )
+        return {h: (somme[h], pages[h]) for h in pages}
+
 
 def fenetre_c3(passes: Sequence[Passe]) -> dict[str, tuple[int, int]]:
     """C3 : par hôte, (décisions qui ont pris le cran suffisant permis, décisions comptées) sur les rangs 21 à 60 de
