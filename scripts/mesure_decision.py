@@ -233,13 +233,17 @@ def rendre_section(resultats: dict, unites: list[dict], agr: dict) -> str:
 
 
 # ── L'orchestration (vrai moteur, vrai Chrome) ──────────────────────────────────────────────────────
-def hotes_chrome(premier: int, nombre: int, prefixe: str):
-    from wisp.ia.banc import generer_hotes
+def hotes_chrome(premier: int, nombre: int, prefixe: str, empreinte_gel: str | None = None):
+    """Les hôtes du faux site. Avec `empreinte_gel` : un jeu neuf tiré depuis le gel du modèle, fournisseur indépendant
+    de la famille (consolidation C2) ; sans : le monde d'avant, fournisseur lié à la famille."""
+    from wisp.ia.banc import generer_hotes, generer_hotes_apres_gel
 
-    return [
-        dataclasses.replace(h, nom=f"{prefixe}-{i:03d}.localhost")
-        for i, h in enumerate(generer_hotes(MONDE_CHROME, nombre, premier=premier))
-    ]
+    hotes = (
+        generer_hotes_apres_gel(empreinte_gel, nombre, premier=premier)
+        if empreinte_gel
+        else generer_hotes(MONDE_CHROME, nombre, premier=premier)
+    )
+    return [dataclasses.replace(h, nom=f"{prefixe}-{i:03d}.localhost") for i, h in enumerate(hotes)]
 
 
 def _remettre_en_service(identite: str) -> None:
@@ -351,6 +355,10 @@ def principal(argv: list[str] | None = None) -> int:
         help="indice (monde Chrome) du premier hôte d'unité ; un nouveau lot de mesure prend d'autres hôtes et d'autres graines",
     )  # fmt: skip
     parser.add_argument(
+        "--hotes-apres-gel", type=Path, default=None,
+        help="fichier de gel (mesure_decision_calibre.py geler) : les hôtes mesurés en sont tirés, fournisseur indépendant",
+    )  # fmt: skip
+    parser.add_argument(
         "--section", default="chrome", help="section du rapport où écrire (un autre lot : une autre section)"
     )
     args = parser.parse_args(argv)
@@ -376,6 +384,11 @@ def principal(argv: list[str] | None = None) -> int:
         d_origine = navigateur.options_navigateur
         navigateur.options_navigateur = lambda *a, **k: {**d_origine(*a, **k), "interaction_post_page": False}
     plan = {"repetitions": args.repetitions, "graine": args.graine}
+    gel = (
+        json.loads(args.hotes_apres_gel.read_text(encoding="utf-8"))["empreinte_commune"]
+        if args.hotes_apres_gel
+        else None
+    )
     fichier = base / "conditions.json"
     if fichier.is_file():
         resultats = json.loads(fichier.read_text(encoding="utf-8"))
@@ -393,7 +406,7 @@ def principal(argv: list[str] | None = None) -> int:
         ).stdout.strip()
         resultats = {
             "commit": commit_de_wisp(), "arbre_modifie": bool(arbre), "plan": plan, "premier_hote": args.premier_hote,
-            "date": datetime.now().isoformat(timespec="seconds"), "python": platform.python_version(),
+            "hotes_apres_gel": gel, "date": datetime.now().isoformat(timespec="seconds"), "python": platform.python_version(),
             "systeme": f"{platform.system()} {platform.release()} {platform.machine()}", "lancements": 0,
         }  # fmt: skip
     unites = decouper(**plan)
@@ -416,7 +429,7 @@ def principal(argv: list[str] | None = None) -> int:
             or time.monotonic() - debut_lancement + duree_max_unite > args.duree_max_s
         ):
             break
-        hote = hotes_chrome(args.premier_hote + rang, 1, "chrome")[0]
+        hote = hotes_chrome(args.premier_hote + rang, 1, "chrome", gel)[0]
         hote = dataclasses.replace(hote, nom=f"chrome-{rang:03d}.localhost")
         nom = nom_unite(rang, graine)
         dossier_unite = base / nom
