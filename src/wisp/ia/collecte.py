@@ -26,6 +26,7 @@ from ..memoire.faits import EXPIRATION_J, Faits, _deduire
 from ..memoire.producteur import commit_de_wisp
 from ..memoire.schema import CRANS, VERSION_OBSERVATION, VERSION_SCHEMA, Episode, LigneDecision, Observation
 from .banc import DELAI_DE_BASE_S, TYPES_PAGE, HoteSimule, Simulateur
+from .contexte import champs_faits
 from .decision import ACTIONS_RETRAIT, ACTIONS_RYTHME, Decision, decision_deterministe
 from .exploration import Exploration
 
@@ -74,18 +75,6 @@ def faits_de_l_historique(episodes: Sequence[Episode], hote: str, type_page: str
 
 def _hex16(texte: str) -> str:
     return hashlib.sha256(texte.encode("utf-8")).hexdigest()[:16]
-
-
-def _contexte_faits(faits: Faits | None) -> dict[str, float | str]:
-    if faits is None:
-        return {"cran_qui_suffit": "aucun"}
-    return {
-        "cran_qui_suffit": faits.cran_qui_suffit or "aucun",
-        "crans_perdants": ",".join(sorted(faits.crans_perdants)) or "aucun",
-        "limites_recentes": faits.limites_recentes,
-        "defis_recents": faits.defis_recents,
-        "age_j": round(faits.age_j, 3),
-    }
 
 
 def _proposer(decideur, point, contexte, possibles, faits, permise) -> Decision | None:
@@ -191,7 +180,7 @@ def jouer_passe(
         possibles = tuple(CRANS[niveau:])
         permise = exploration is not None and exploration.permise(hote.nom)
         ctx = contexte_de(type_page)
-        d = _proposer(decideur, "cran", {**ctx, **_contexte_faits(faits_type)}, possibles, faits_type, permise)
+        d = _proposer(decideur, "cran", {**ctx, **champs_faits(faits_type)}, possibles, faits_type, permise)
         if permise:
             if d is None:
                 d = decision_deterministe(
@@ -297,9 +286,7 @@ def jouer_passe(
         if sortie.arret is None:
             ctx = contexte_de(type_page)
             permise = exploration is not None and exploration.permise(hote.nom)
-            d = _proposer(
-                decideur, "rythme", {**ctx, **_contexte_faits(faits_type)}, ACTIONS_RYTHME, faits_type, permise
-            )
+            d = _proposer(decideur, "rythme", {**ctx, **champs_faits(faits_type)}, ACTIONS_RYTHME, faits_type, permise)
             if permise:
                 if d is None:
                     d = decision_deterministe(

@@ -33,6 +33,7 @@ from urllib.parse import urlsplit, urlunsplit
 from .blocage import Verdict, juger
 from .entetes_locaux import entetes_du_chrome_local
 from .gardes import cran_permis, refus_explicite
+from .ia.contexte import champs_faits
 from .ia.decision import Decideur, Decision, decision_deterministe
 from .identite import IdentiteRefusee
 from .memoire.producteur import Producteur
@@ -272,6 +273,7 @@ class MoteurAuto:
                 faits = self._faits_de(adresse)
             except Exception:  # noqa: BLE001 — des faits illisibles : le décideur s'en passe
                 faits = None
+        contexte = {**contexte, **champs_faits(faits)}  # le même vocabulaire qu'à l'entraînement (`ia.contexte`)
         d: Decision | None = None
         if self._decideur is not None:
             try:
