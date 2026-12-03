@@ -30,7 +30,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `commandes` (le groupe `wisp memoire`). Guide : `docs/memoire.md`.
 - `src/wisp/ia/` : métriques (perte log, Brier, ECE, PSI, Wilson, oubli), témoins de fréquence, juge. Aucun modèle
   appris. Objectifs écrits avant mesure : `docs/ia/objectifs-et-metriques.md` (ne se modifie que par une version
-  nouvelle).
+  nouvelle) ; version 2 (partie 2, critères C1 à C9) : `docs/ia/objectifs-et-metriques-v2.md`.
 - `src/wisp/encodeurs/` : contrat `Encodeur`, encodeur `classique`, `registre` versionné. N'importe jamais le moteur.
 - `src/wisp/gardes.py` : refus explicite d'accès (401, 451, motif `bannissement`), hors mémoire et hors modèle.
 - Banc : `tests/site_factice.py`, chemins `/rc/` et `VERITE_CRANS` ; mesure : `scripts/mesure_memoire.py`, résultat
