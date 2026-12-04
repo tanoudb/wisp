@@ -258,6 +258,9 @@ class RegleEnregistrement(_Modele):
     lignes: str | None = None
     similaires: str | None = None
     source_json: SourceJson | None = Field(default=None, alias="json")
+    # Lu à deux niveaux (la liste puis la fiche, même clé) : cette lecture complète l'enregistrement déjà connu au lieu
+    # de le remplacer ; une valeur vide n'efface jamais une valeur lue.
+    fusion: bool = False
 
     @field_validator("collection")
     @classmethod
@@ -957,6 +960,7 @@ class Enregistrement:
     donnees: dict[str, Any]
     relocalises: tuple[str, ...] = ()  # champs `adaptatif` retrouvés par ressemblance : à signaler
     source: Literal["dom", "json"] = "dom"  # où la page a été lue : le DOM, ou un bloc JSON qu'elle embarque
+    fusion: bool = False  # complète l'enregistrement de même clé au lieu de le remplacer (`RegleEnregistrement.fusion`)
 
 
 @dataclass
@@ -1193,7 +1197,7 @@ class _Lecteur:
                 self.alerter(f"enregistrement « {regle.collection} » ignoré : clé « {vides[0]} » sans valeur")
                 continue
             source = "dom" if regle.source_json is None else "json"
-            lus.append(Enregistrement(regle.collection, cle, donnees, tuple(self._relocalises), source))
+            lus.append(Enregistrement(regle.collection, cle, donnees, tuple(self._relocalises), source, regle.fusion))
         return lus
 
     def _portees_json(self, source: SourceJson) -> list[_Portee]:
