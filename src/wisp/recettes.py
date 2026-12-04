@@ -337,8 +337,8 @@ class GarderSi(_Modele):
 
 
 class Suite(_Modele):
-    """Comment une API paginée donne sa suite (type `reponse: json`) : la page suivante est l'adresse de la page lue dont
-    le paramètre `parametre` change. Deux formes :
+    """Comment une API paginée donne sa suite (type `reponse: json`) : la page suivante est l'adresse de la page lue
+    dont le paramètre `parametre` change. Deux formes :
     - un nombre : `premier` (valeur quand l'adresse n'a pas le paramètre) avance de `pas` (1 pour un numéro de page, la
       taille du lot pour un décalage) ; la fin est dite par `tant_que` (chemin d'un drapeau vrai tant qu'il y a une
       suite), `dernier` (chemin du numéro de la dernière page) ou `total` (chemin du nombre total d'éléments), un seul

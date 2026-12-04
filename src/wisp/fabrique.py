@@ -7,7 +7,8 @@ pas fabriquées : `Infabricable` le dit.
 
 Règles :
 - Rien n'est deviné. Un champ qu'on ne trouve pas sous son nom dans la source n'est pas écrit dans la recette ;
-  l'avertissement le dit. Un corps POST n'est jamais inventé. La pagination d'une API n'est pas devinée (étape 5).
+  l'avertissement le dit. Un corps POST n'est jamais inventé. La suite d'une API n'est écrite que si elle a un signe
+  reconnu (`pagination.py`) ET si la page suivante, lue, apporte des éléments neufs.
 - La recette est **relue sur l'échantillon** avant d'être rendue : les pages modèles sont lues par
   `recettes.extraire`, la complétude est jugée avec les seuils du plan. Une recette qui ne relit pas son
   échantillon n'est pas rendue.
@@ -16,6 +17,7 @@ Règles :
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -28,6 +30,7 @@ from parsel import Selector
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
+from .pagination import Suivi, reconnaitre
 from .parcours import Reponse
 from .plan import (
     Etape,
@@ -240,6 +243,53 @@ class _Plan:
     niveaux: dict[str, list[tuple[str, str]]] | None = None
 
 
+def _cles_de_lignes(elements: list[dict[str, Any]]) -> set[str]:
+    return {json.dumps(e, sort_keys=True, ensure_ascii=False, default=str) for e in elements}
+
+
+def _suivre_la_suite(
+    suivi: Suivi,
+    recette_essai: Callable[[dict[str, Any]], Recette],
+    premiere: tuple[str, str],
+    lire: Callable[[str], Reponse],
+    n: list[int],
+    chemin: str,
+    avertissements: list[str],
+) -> list[tuple[str, str]] | None:
+    """Les pages d'API que la règle fait lire (jusqu'à `PAGES_MODELES`), la première comprise ; `None` quand la règle ne
+    tient pas : la page suivante ne se lit pas, n'est pas du JSON, ou répète la page d'avant. Chaque page est lue par
+    `lire` (rythme, périmètre et robots.txt de l'appelant)."""
+    recette = recette_essai([{**suivi.regle, "vers": "api"}])
+    pages = [premiere]
+    vus: set[str] = set()
+    while len(pages) < PAGES_MODELES:
+        adresse, corps = pages[-1]
+        resultat = extraire(recette, corps, adresse, "api")
+        if not resultat.liens:
+            break
+        suivante = resultat.liens[0].adresse
+        if suivante in {a for a, _ in pages}:
+            return None
+        try:
+            reponse = _lire(lire, suivante, n)
+        except Exception as erreur:  # noqa: BLE001 — refus de périmètre ou de robots.txt, réseau : la règle n'est pas prouvée
+            avertissements.append(f"la suite de l'API n'est pas écrite : la page suivante ne se lit pas ({erreur})")
+            return None
+        valeur = _json_de(reponse)
+        if valeur is None:
+            return None
+        try:
+            trouves = [e for e in evaluer(valeur, chemin) if isinstance(e, dict)]
+        except ValueError:
+            return None
+        avant = _cles_de_lignes([e for e in evaluer(json.loads(corps), chemin) if isinstance(e, dict)])
+        if not trouves or _cles_de_lignes(trouves) <= avant:
+            return None  # vide, ou rien de neuf : le paramètre n'est pas la pagination
+        vus |= avant
+        pages.append((reponse.adresse_finale or suivante, reponse.html))
+    return pages
+
+
 def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]) -> _Plan:
     assert etape.adresse is not None
     reponse = _lire(lire, etape.adresse, n)
@@ -249,29 +299,87 @@ def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[
     chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
     avertissements: list[str] = []
     ecrits = _champs_json(elements, champs, avertissements)
-    avertissements.append("une seule page d'API est lue : la pagination n'est pas devinée (étape 5 de la conception)")
     hote_api = urlsplit(etape.adresse).hostname or ""
+
+    page_base: dict[str, Any] = {
+        "url": "^/",
+        "reponse": "json",
+        "enregistrements": [
+            {
+                "collection": collection,
+                "cle": _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500)),
+                "json": {"bloc": "reponse", "elements": chemin},
+                "champs": ecrits,
+            }
+        ],
+    }
+
+    def recette_essai(suivre: list[dict[str, Any]]) -> Recette:
+        page = {**page_base, "suivre": suivre}
+        return lire_texte(
+            yaml.safe_dump(
+                {
+                    "recette": 1, "nom": "essai", "hotes": [hote_api] if hote_api else ["*"],
+                    "depart": [{"url": etape.adresse, "type": "api"}], "pages": {"api": page},
+                },
+                allow_unicode=True,
+            ),
+            "essai de la suite",
+        )  # fmt: skip
+
+    pages = [(reponse.adresse_finale or etape.adresse, reponse.html)]
+    suite: list[dict[str, Any]] = []
+    suivi = reconnaitre(pages[0][0], valeur, len(elements))
+    if suivi is None:
+        avertissements.append(
+            "aucun signe de suite reconnu dans l'API (page, décalage, curseur, adresse suivante) : une seule page "
+            "est lue ; si l'API est paginée, la suite s'écrit à la main dans la recette (docs/recettes.md)"
+        )
+    else:
+        trouvees = _suivre_la_suite(suivi, recette_essai, pages[0], lire, n, chemin, avertissements)
+        if trouvees is None:
+            avertissements.append(
+                f"la suite reconnue ({suivi.raison}) n'a pas pu être vérifiée sur la page suivante : elle n'est pas "
+                "écrite, une seule page est lue"
+            )
+        else:
+            pages, suite = trouvees, [{**suivi.regle, "vers": "api"}]
+            if len(pages) > 1:
+                avertissements.append(f"suite de l'API écrite : {suivi.raison}")
+    lots = [[e for e in evaluer(json.loads(corps), chemin) if isinstance(e, dict)] for _, corps in pages]
+    adresses = [a for a, _ in pages]
+    # Un curseur ou une adresse venue du corps change à chaque page : le motif ne garde que le chemin.
+    generique = suivi is not None and bool(suite) and ("json" in suite[0] or "jeton" in suite[0].get("suite", {}))
+    if generique or len(pages) == 1:
+        motif = (
+            f"^{re.escape(urlsplit(etape.adresse).path)}(?:\\?.*)?$" if generique else motif_d_adresses(adresses[:1])
+        )
+    else:
+        motif = motif_d_adresses(adresses)
+    page: dict[str, Any] = {
+        "url": motif,
+        "reponse": "json",
+        "enregistrements": [
+            {
+                "collection": collection,
+                "cle": _cle_de(
+                    champs, ecrits, _lignes_json([e for lot in lots for e in lot], champs, etape.adresse, 500)
+                ),
+                "json": {"bloc": "reponse", "elements": chemin},
+                "champs": ecrits,
+            }
+        ],
+    }
+    if suite:
+        page["suivre"] = suite
     return _Plan(
         {"url": etape.adresse, "type": "api"},
         [hote_api],
         "api",
-        [etape.adresse],
-        {
-            "api": {
-                "url": motif_d_adresses([etape.adresse]),
-                "reponse": "json",
-                "enregistrements": [
-                    {
-                        "collection": collection,
-                        "cle": _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500)),
-                        "json": {"bloc": "reponse", "elements": chemin},
-                        "champs": ecrits,
-                    }
-                ],
-            }
-        },
+        adresses,
+        {"api": page},
         "http",
-        [(etape.adresse, reponse.html)],
+        pages,
         avertissements,
     )
 
