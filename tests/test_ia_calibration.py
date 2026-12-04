@@ -13,9 +13,11 @@ from wisp.ia.collecte import collecter
 from wisp.memoire.schema import CRANS
 
 DOC = Path(__file__).resolve().parent.parent / "docs" / "essais" / "calibration-simulateur-2026-12-03.md"
-# Empreinte de la collecte (6 hôtes, 3 jours, 25 pages, ε 0,15, graine 1) mesurée AVANT la calibration : l'ancien
-# simulateur doit rester reproductible à l'identique.
-EMPREINTE_ANCIEN_SIMULATEUR = "sha256:b254b395f072b44ed9828998a5662e257933f65decb08dacce9e1d80e062a707"
+# Empreinte de la collecte (6 hôtes, 3 jours, 25 pages, ε 0,15, graine 1) avec les constantes d'AVANT la calibration :
+# l'ancien simulateur doit rester reproductible. Revue de la partie 2 (point 3) : le temps depuis la dernière requête
+# se mesure depuis sa FIN et `defis_hote_passe` compte les défis, comme le produit ; seuls ces signaux du contexte
+# changent (l'empreinte d'avant, `b254b395…`, correspondait aux anciens signaux ; mêmes issues, mêmes coûts).
+EMPREINTE_ANCIEN_SIMULATEUR = "sha256:249f3970cbb53ac0d2c1838d26b23e1ab5758eb5b3af0e103597ca984e217eba"
 
 
 def _hote(regle: str) -> HoteSimule:
