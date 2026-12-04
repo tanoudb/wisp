@@ -1,0 +1,50 @@
+# Le plan de méthodes (`wisp profiler --plan` et `--essayer`)
+
+Étape 2 de la conception (`docs/conception/boucle-produit-2026-12-04.md`, § 3 et § 7) : le profil d'une adresse donne une
+**liste ordonnée de méthodes d'acquisition**, puis un **essai sur échantillon** garde la première qui remplit les champs
+demandés. Code : `src/wisp/plan.py`. Seuils et bornes : `docs/essais/seuils-plan-2026-12-04.json` (on ne les change pas
+après avoir vu un résultat : version nouvelle du fichier).
+
+## Les neuf méthodes
+
+| # | Méthode | Ce que le profil doit avoir vu |
+|---|---|---|
+| M1 | API GET du même hôte | réponse JSON relevée au rendu (`--navigateur`) |
+| M2 | API GET d'un sous-domaine du site | idem, `sous_domaine` |
+| M3 | API POST JSON | requête POST relevée **avec son corps** (rejoué tel quel, jamais inventé) |
+| M4 | JSON embarqué | bloc `ld+json`, `next_data`, `etat:`, `variable:` assez gros |
+| M5 | sitemap comme source d'adresses, puis les fiches | sitemap annoncé, page lisible en HTTP |
+| M6 | HTML servi en HTTP | texte visible suffisant, pas de signe de JavaScript |
+| M7 | HTML rendu par le navigateur | page non lisible en HTTP (coquille, `#root` vide) |
+| M8 | navigateur avec identité | défi vu en HTTP ou au rendu |
+| M9 | liste puis fiches | page lisible en HTTP ; les champs ne sont que dans les fiches |
+
+Ordre : M4 → M1/M2 → M3 → M5 → M6 → M9 → M7 → M8, en sautant ce que le profil exclut. Chaque rang porte sa raison.
+
+## Utiliser
+
+```
+uv run wisp profiler https://exemple.fr/annonces --navigateur --plan --champs titre,prix:nombre,ville,lien:lien
+uv run wisp profiler https://exemple.fr/annonces --navigateur --essayer --champs titre,prix:nombre,ville,lien:lien
+```
+
+- `--champs nom[:type][?]` : type `texte` (défaut), `entier`, `nombre`, `lien`, `duree_ms` ; `?` = champ facultatif.
+- `--plan` : le plan, aucune requête de plus. `--essayer` : joue le plan (3 pages par méthode, 20 éléments d'une API),
+  sous `robots.txt` (une adresse interdite n'est pas demandée), et écrit `outputs/plan/<hôte>/essai.json`.
+- Sans `--navigateur`, M7 est essayée seulement si le profil la propose et que le navigateur existe ; M8 est toujours
+  « impossible » dans la commande (pas de navigateur à identité : l'escalade de la récolte la gère).
+
+## Le jugement
+
+Complétude calculée par `wisp.qualite` : part des enregistrements où le champ est rempli **et du bon type**. Une méthode
+passe si la complétude globale des champs obligatoires est **≥ 90 %** et qu'aucun n'est sous **70 %** (sous 50 % : rejet
+à lui seul). On garde la **première** qui passe ; sinon la meilleure, avec un avertissement. Moins de 5 enregistrements :
+3 pages de plus avant de juger. Coût borné (pages et secondes par méthode et au total) et journalisé.
+
+## Limites connues
+
+- Le HTML se lit par le **nom du champ** (classe, `itemprop`, `data-champ`) ; un site dont les classes ne portent pas les
+  noms demandés donnera une complétude basse, jamais une valeur devinée. Le lexique de `sans_recette` (annonces) n'y est
+  pas branché.
+- M3 : la commande rejoue le POST relevé ; sans corps relevé, pas de M3.
+- Le banc (`tests/banc_methodes.py`) simule ce que Chrome rend et relève : aucun vrai navigateur dans les tests.

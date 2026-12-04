@@ -44,6 +44,9 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `scripts/generations_rapport.py` (écrit `docs/essais/generations-<date>.md`). Réglages de mesure de la collecte : `montee`,
   `redescente`, `oracle` (`ia/collecte.jouer_passe`). La suite complète fait 1936 tests au 03/12/2026 (environ 9 min).
 
+- Plan de méthodes (04/12/2026) : `uv run python -m pytest tests/test_plan_banc.py -q -s` (le taux du banc s'affiche, environ
+  11 s) ; `uv run wisp profiler <url> --navigateur --essayer --champs titre,prix:nombre,lien:lien`.
+
 ## Carte du code : décision apprise (partie 2)
 - `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation
   des lots), `bandit` (tête logistique par cran, têtes linéaires rythme et retrait, Thompson, poids en JSON, NumPy seulement
@@ -83,6 +86,16 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `src/wisp/gardes.py` : refus explicite d'accès (401, 451, motif `bannissement`), hors mémoire et hors modèle.
 - Banc : `tests/site_factice.py`, chemins `/rc/` et `VERITE_CRANS` ; mesure : `scripts/mesure_memoire.py`, résultat
   `docs/essais/memoire-partie1-2026-12-02.md`.
+
+## Carte du code : plan de méthodes (étape 2 de la boucle produit)
+- `src/wisp/plan.py` : `dresser_plan(profil)` (M1 à M9 ordonnées, une raison par rang), `essayer(plan, champs, acces)`
+  (chaque méthode sur un échantillon, complétude de `qualite`, première qui passe le seuil, sinon la meilleure avec un
+  avertissement, coût borné et journalisé), `sous_garde` (robots.txt avant toute adresse), `lire_champs`.
+  Seuils et bornes : `docs/essais/seuils-plan-2026-12-04.json` (jamais dans le code). Guide : `docs/plan.md`.
+- Branchement : `wisp profiler --plan` / `--essayer --champs prix:nombre,ville,lien:lien` (`cli._profiler`) ; journal
+  `outputs/plan/<hôte>/essai.json`. `api_json.ReponseJson.corps_requete` : le corps d'un POST relevé (jamais inventé).
+- Banc : `tests/banc_methodes.py` (21 sites factices locaux, navigateur et observateur factices), `tests/test_plan_banc.py`
+  (affiche le taux de méthode attendue retenue, seuil 90 %), `tests/test_plan.py`, `tests/test_cli_plan.py`.
 
 ## Pièges
 - Chrome ne contourne pas le mandataire bloquant pour `x.localhost` avec la seule règle `*.localhost` : `base.liste_directe`
