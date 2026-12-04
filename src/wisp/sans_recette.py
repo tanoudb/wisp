@@ -471,7 +471,14 @@ def lien_page_suivante(racine: Any, base: str) -> str | None:
         texte = _norm(" ".join(a.itertext()))
         if "next" in (a.get("rel") or "").split() or texte in {"suivant", "suivante", "next", "page suivante"}:
             return urljoin(base, href)
+        if _FLECHE_SUIVANTE.fullmatch("".join(a.itertext()).strip()):
+            return urljoin(base, href)
     return None
+
+
+# Une flèche seule vers l'avant (« > », « › », « » », « → ») : le lien « page suivante » de nombreux sites. Une flèche
+# vers l'arrière (« < ») n'en est jamais un.
+_FLECHE_SUIVANTE = re.compile(r"[>›»→⟩]{1,2}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════

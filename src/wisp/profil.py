@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit
 
-from .api_json import Releve, ReponseJson
+from .api_json import Releve, ReponseJson, decrire
 from .blocage import Verdict, _texte_visible, juger
 from .json_embarque import BlocTrouve, inventaire
 from .parcours import Reponse
@@ -569,6 +569,17 @@ def _reponse_a_donnees(api: ProfilApi | None, champs: tuple[str, ...] = ()) -> R
     return max(portent, key=lambda r: _pertinence(r, champs)) if portent else None
 
 
+def _json_direct(reponse: Reponse | None) -> ReponseJson | None:
+    """La réponse de l'adresse donnée, si c'est du JSON qui porte des données (une liste non vide, réponse réussie)."""
+    if reponse is None or reponse.statut is None or not 200 <= reponse.statut < 300:
+        return None
+    type_contenu = str(reponse.entetes.get("content-type", ""))
+    if "json" not in type_contenu.lower() and reponse.html.lstrip()[:1] not in ("{", "["):
+        return None
+    decrit = decrire(reponse.adresse_finale, "GET", reponse.statut, type_contenu, reponse.html)
+    return decrit if decrit.donnees and decrit.liste else None
+
+
 def profiler(
     adresse: str,
     lire: Lecteur,
@@ -623,6 +634,16 @@ def profiler(
         json_page = lire_json(reponse.html)
         js = signes_js(reponse.html)
     recommandation, raison, bloc = recommander(robots, page, json_page, js)
+
+    direct = _json_direct(reponse) if recommandation != "arret" else None
+    if direct is not None and page is not None and page.verdict not in ("bloque", "limite", "defi"):
+        # L'adresse donnée est elle-même l'appel de données : pas de page à lire, ni de sitemap, ni de navigateur.
+        forme = f"{direct.forme}, {direct.elements} éléments à {direct.liste}"
+        raison = f"l'adresse répond directement du JSON ({forme}, {direct.octets} octets)"
+        return Profil(
+            adresse, robots, page, json_page, js, None, "api", raison, None, None, requetes,
+            ProfilApi(au_chargement=(direct,)), adresse, direct.liste,
+        )  # fmt: skip
 
     refus = recommandation == "arret" or (page is not None and page.verdict in ("bloque", "limite"))
     sitemap: ProfilSitemap | None = None
