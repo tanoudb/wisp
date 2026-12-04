@@ -88,6 +88,7 @@ class Repere:
     lien: bool = False
     adresse_page: bool = False
     exemples: tuple[str, ...] = ()
+    ou: str = ""  # liste puis fiches : l'endroit où le champ est lu (« liste » ou « fiche »)
 
     def detail(self) -> str | dict[str, Any]:
         """Le champ de recette (`docs/recettes.md`, « Désigner un champ »)."""
@@ -116,7 +117,8 @@ class Repere:
             if not self.adresse_page
             else "adresse de la page"
         )
-        return f"« {self.champ} » lu par {cible} (confiance {self.score:.2f} : {self.raison})"
+        endroit = f" [lu dans la {self.ou}]" if self.ou else ""
+        return f"« {self.champ} » lu par {cible} (confiance {self.score:.2f} : {self.raison}){endroit}"
 
 
 @dataclass(frozen=True)
@@ -377,6 +379,7 @@ class _Note:
     raison: str
     source: _Source
     repere: dict[str, Any]
+    accord: float = 0.0  # fiche : part des pages dont le `<title>` reprend la valeur (départage deux titres aussi sûrs)
 
 
 def _sources_utiles(el: Any) -> list[str | None]:
@@ -666,6 +669,67 @@ def _note_en_mots(
     return notes
 
 
+# ── Le libellé : « UPC » dans une cellule, la valeur dans la cellule d'à côté ───────────────────────────
+
+LIBELLE_MAX = 40  # un libellé est court : un paragraphe qui contient le mot n'en est pas un
+FORCE_LIBELLE = 0.8  # un libellé vaut un peu moins qu'une classe (0,85) et qu'un `itemprop` (1,0)
+
+
+def _libelle_de(el: Any, ind: _Indices) -> str | None:
+    """Le texte de `el` s'il est le libellé du champ (court, un mot du champ dedans, aucun mot « contre »)."""
+    texte = _texte(el).strip(" :")
+    if not texte or len(texte) > LIBELLE_MAX or '"' in texte or "\\" in texte:
+        return None
+    mots = jetons(texte)
+    if not mots or len(mots) > 3 or any(j in ind.contre for j in mots):
+        return None
+    return texte if any(j in ind.forts for j in mots) else None
+
+
+def _valeur_du_libelle(el: Any) -> tuple[Any, Any] | None:
+    """(l'ancre du sélecteur, l'élément valeur) : le frère suivant du libellé (`<th>UPC</th><td>…</td>`), sinon le frère
+    suivant de son parent quand il l'enveloppe seul (`<div><h2>Description</h2></div><p>…</p>`)."""
+    suivant = el.getnext()
+    if suivant is not None and isinstance(suivant.tag, str):
+        return el, suivant
+    parent = el.getparent()
+    if parent is not None and len([c for c in parent if isinstance(c.tag, str)]) == 1:
+        suivant = parent.getnext()
+        if suivant is not None and isinstance(suivant.tag, str):
+            return parent, suivant
+    return None
+
+
+def _selecteur_de_libelle(ancre: Any, valeur: Any, texte: str) -> str:
+    if ancre.get("id") and re.fullmatch(r"-?[A-Za-z_][\w-]*", ancre.get("id")):
+        debut = f"#{ancre.get('id')}"
+    else:
+        debut = ancre.tag + "".join(f".{c}" for c in _classes(ancre)[:2]) + f':contains("{texte}")'
+    return f"{debut} + {valeur.tag}"
+
+
+def _sources_par_libelle(ind: _Indices, css_blocs: list[Selector], elements: list[Any]) -> list[tuple[str, _Source]]:
+    """Les valeurs désignées par un libellé du champ : le sélecteur (libellé puis valeur voisine) est relu dans chaque
+    bloc de l'échantillon ; une source qui ne lit rien nulle part est écartée."""
+    sources: list[tuple[str, _Source]] = []
+    vus: set[str] = set()
+    for el in elements:
+        texte = _libelle_de(el, ind)
+        place = _valeur_du_libelle(el) if texte else None
+        if texte is None or place is None:
+            continue
+        ancre, valeur = place
+        sel = _selecteur_de_libelle(ancre, valeur, texte)
+        if sel in vus:
+            continue
+        vus.add(sel)
+        valeurs, _ = _lire_source(css_blocs, sel, None, False)
+        if any(valeurs):
+            ordre = elements.index(valeur) if valeur in elements else 0
+            sources.append((f"libellé « {texte} »", _Source(valeur, None, sel, valeurs, ordre, False, [])))
+    return sources
+
+
 def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -> dict[str, Repere | Vide]:
     """Pour chaque champ demandé, le repère trouvé ou `Vide` avec la raison. `blocs` : les blocs répétés d'une page
     (`blocs_repetes`), ou, avec `fiche=True`, la racine de quelques fiches de même forme (un « bloc » par fiche)."""
@@ -682,7 +746,11 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
     elements = [
         e
         for e in premier.iter()
-        if isinstance(e.tag, str) and e is not premier and e.tag not in EXCLUS and not _masque(e)
+        if isinstance(e.tag, str)
+        and e is not premier
+        and e.tag not in EXCLUS
+        and not _masque(e)
+        and not (fiche and any(a.tag in ("nav", "footer") for a in e.iterancestors()))  # le menu n'est pas la fiche
     ]
     selecteurs: dict[int, str | None] = {}
     sources_par_cle: dict[tuple[int, str | None, bool], _Source] = {}
@@ -741,10 +809,35 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                 note = _noter(champ, concept, src, hint, contre, origine, premier)
                 if note is not None:
                     notes.append(note)
+        if not plusieurs:
+            for origine, src in _sources_par_libelle(ind, css_blocs, elements):
+                note = _noter(champ, concept, src, FORCE_LIBELLE, False, origine, premier)
+                if note is not None:
+                    notes.append(note)
         if champ.nom == "note" or (concept and concept.nom == "note"):
             notes += _note_en_mots(champ, echantillon, css_blocs, retenues, ind)
+        if fiche and champ.nom in _SANS_AMBIGUITE_DE_TITRE:
+            titres = [_titre_de_page(b) for b in echantillon]
+            for n in notes:
+                n.accord = _accord_avec_le_titre(n.source.valeurs, titres)
         resultat[champ.nom] = _choisir(champ, notes, fiche)
     return resultat
+
+
+def _titre_de_page(corps: Any) -> str:
+    """Ce que la page annonce comme titre (`<title>`, `og:title`), en minuscules et sans espaces en trop."""
+    racine = corps.getroottree().getroot()
+    morceaux = [" ".join(t.itertext()) for t in racine.iter("title")]
+    morceaux += [m.get("content") or "" for m in racine.iter("meta") if m.get("property") == "og:title"]
+    return " ".join(" ".join(morceaux).lower().split())
+
+
+def _accord_avec_le_titre(valeurs: list[str], titres: list[str]) -> float:
+    if not valeurs:
+        return 0.0
+    return sum(len(v) >= 3 and " ".join(v.lower().split()) in t for v, t in zip(valeurs, titres, strict=True)) / len(
+        valeurs
+    )
 
 
 def _noter(
@@ -784,8 +877,9 @@ def _noter(
 def _choisir(champ: SpecChamp, notes: list[_Note], fiche: bool) -> Repere | Vide:
     if not notes:
         return Vide(champ.nom, "aucun élément de la page ne ressemble à ce champ (type, nom de classe, place)")
-    # À score égal (au centième) : le plus profond (la valeur, pas son conteneur), puis le premier du document.
-    notes.sort(key=lambda n: (-round(n.score, 2), -len(list(n.source.el.iterancestors())), n.source.ordre))
+    # À score égal (au centième) : celui que le `<title>` de la page reprend (fiche), puis le plus profond (la valeur,
+    # pas son conteneur), puis le premier du document.
+    notes.sort(key=lambda n: (-round(n.score, 2), -n.accord, -len(list(n.source.el.iterancestors())), n.source.ordre))
     meilleure = notes[0]
     sel = meilleure.source
     if meilleure.score < SEUIL_CONFIANCE:
