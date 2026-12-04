@@ -167,21 +167,25 @@ def _candidats_de_blocs(racine: Any) -> list[list[Any]]:
     return groupes
 
 
-def _note_de_groupe(groupe: list[Any]) -> tuple[float, float]:
+CONTENU_MIN = (
+    2  # champs de texte qu'un bloc répété porte au moins (1 : un témoignage n'est qu'un texte, `blocs_pour_champs`)
+)
+
+
+def _note_de_groupe(groupe: list[Any], contenu_min: int = CONTENU_MIN) -> tuple[float, float]:
     """(score, contenu total) : le nombre de blocs fois leur contenu moyen, pondéré par l'homogénéité."""
     contenus = [_contenu(g) for g in groupe[:8]]
     moyenne = fmean(contenus)
-    if moyenne < 2:
+    if moyenne < contenu_min:
         return 0.0, 0.0
     mediane = median(contenus)
     homogene = sum(0.5 * mediane <= c <= 1.5 * mediane for c in contenus) / len(contenus)
     return len(groupe) * moyenne * homogene, len(groupe) * moyenne
 
 
-def blocs_repetes(racine: Any) -> list[Any]:
-    """Les blocs répétés de la page, dans l'ordre du document : le groupe qui porte le plus de contenu ; quand ses
-    blocs en contiennent d'autres, aussi nombreux et qui gardent l'essentiel du contenu, le plus fin (la ligne de
-    trois pays n'est pas le pays)."""
+def _groupes_notes(racine: Any, contenu_min: int) -> list[tuple[float, float, list[Any]]]:
+    """Les groupes de blocs candidats avec leur (score, contenu total), du meilleur au moins bon ; ceux sans score sont
+    écartés."""
     notes: list[tuple[float, float, list[Any]]] = []
     vus: set[tuple[int, ...]] = set()
     for groupe in _candidats_de_blocs(racine):
@@ -189,12 +193,20 @@ def blocs_repetes(racine: Any) -> list[Any]:
         if cle in vus:
             continue
         vus.add(cle)
-        score, total = _note_de_groupe(groupe)
+        score, total = _note_de_groupe(groupe, contenu_min)
         if score > 0:
             notes.append((score, total, groupe))
+    notes.sort(key=lambda n: -n[0])
+    return notes
+
+
+def blocs_repetes(racine: Any) -> list[Any]:
+    """Les blocs répétés de la page, dans l'ordre du document : le groupe qui porte le plus de contenu ; quand ses
+    blocs en contiennent d'autres, aussi nombreux et qui gardent l'essentiel du contenu, le plus fin (la ligne de
+    trois pays n'est pas le pays)."""
+    notes = _groupes_notes(racine, CONTENU_MIN)
     if not notes:
         return []
-    notes.sort(key=lambda n: -n[0])
     score, total, meilleur = notes[0]
     changement = True
     while changement:
@@ -208,6 +220,47 @@ def blocs_repetes(racine: Any) -> list[Any]:
                 meilleur, total, changement = autre, total_b, True
                 break
     return sorted(meilleur, key=lambda e: next(i for i, x in enumerate(racine.iter()) if x is e))
+
+
+Signature = tuple[str, str]  # (balise, attribut class) du premier bloc d'un groupe
+
+
+def _signature(bloc: Any) -> Signature:
+    return bloc.tag, bloc.get("class") or ""
+
+
+def blocs_pour_champs(racine: Any, champs: list[SpecChamp]) -> tuple[list[Any], Signature | None]:
+    """(blocs, signature) : les blocs répétés de la page. Un bloc à un seul texte (un témoignage, un titre) est écarté
+    par le plancher de contenu ordinaire (2) quand un autre groupe de la page porte plus de contenu : si les champs
+    demandés ne se lisent pas dans les blocs ordinaires, les groupes à un seul texte sont essayés par score décroissant, et le
+    premier qui donne davantage de champs est gardé. Sa `signature` sert à retrouver le même groupe dans les pages
+    suivantes (`blocs_comme`) ; `None` : les blocs ordinaires, relus par `blocs_repetes` partout."""
+    blocs = blocs_repetes(racine)
+
+    def lus(groupe: list[Any]) -> int:
+        return sum(isinstance(r, Repere) for r in reperer(groupe, champs).values()) if groupe else 0
+
+    avant = lus(blocs)
+    if not champs or avant >= len(champs):
+        return blocs, None
+    meilleur, signature, a_battre = blocs, None, avant
+    for score, _total, groupe in _groupes_notes(racine, 1)[:6]:
+        if score <= 0 or list(map(id, groupe)) == list(map(id, blocs)):
+            continue
+        nb = lus(groupe)
+        if nb > a_battre:
+            meilleur, signature, a_battre = groupe, _signature(groupe[0]), nb
+        if a_battre >= len(champs):
+            break
+    return meilleur, signature
+
+
+def blocs_comme(racine: Any, signature: Signature | None) -> list[Any]:
+    """Les blocs de `racine` qui ont la forme de `signature` (le plus nombreux), ou `blocs_repetes` sans signature."""
+    if signature is None:
+        return blocs_repetes(racine)
+    memes = [g for _s, _t, g in _groupes_notes(racine, 1) if _signature(g[0]) == signature]
+    return max(memes, key=len) if memes else []
 
 
 # ── Les sélecteurs ──────────────────────────────────────────────────────────────────────────────────
@@ -933,13 +986,13 @@ def lignes_de_pages(
     `fiche=True` : ce sont des fiches, une ligne par page. Rend (lignes, repères, fiche)."""
     if not pages:
         return [], {c.nom: Vide(c.nom, "aucune page lue") for c in champs}, bool(fiche)
-    premiers = [] if fiche else blocs_repetes(pages[0][0])
+    premiers, signature = ([], None) if fiche else blocs_pour_champs(pages[0][0], champs)
     fiche = not premiers
     modeles = [corps_de(r) for r, _ in pages] if fiche else premiers
     reperes = reperer(modeles, champs, fiche=fiche)
     lignes: list[dict[str, Any]] = []
     for racine, base in pages:
-        blocs = [corps_de(racine)] if fiche else blocs_repetes(racine)
+        blocs = [corps_de(racine)] if fiche else blocs_comme(racine, signature)
         lignes += [{nom: lire_bloc(b, repere, base) for nom, repere in reperes.items()} for b in blocs]
     return lignes, reperes, fiche
 
