@@ -1,0 +1,763 @@
+"""Du profil d'un site au plan de méthodes (étape 2 de la conception, § 3).
+
+Deux temps, sans état et sans accès réseau propre (l'accès est celui de l'appelant : `Acces`) :
+
+1. `dresser_plan(profil)` : la liste **ordonnée** des méthodes d'acquisition possibles (M1 à M9), chacune avec la raison
+   de son rang. Du moins cher au plus cher, en sautant ce que le profil exclut : M4 → M1/M2 → M3 → M5 → M6 → M9 → M7
+   → M8. Un plan vide : le profil a dit d'arrêter (robots.txt, refus, redirection).
+2. `essayer(plan, champs, acces)` : chaque méthode, dans l'ordre, sur un petit échantillon. La complétude (module
+   `qualite`) juge : on garde la **première** méthode qui atteint le seuil ; sinon la meilleure, avec un avertissement.
+   Le coût de l'essai est borné (pages, secondes) et écrit dans le journal.
+
+Les seuils et les bornes sont lus dans `docs/essais/seuils-plan-<date>.json`, jamais écrits ici : on ne les change pas
+après avoir vu un résultat, on écrit une version nouvelle du fichier.
+
+Jamais de valeur inventée : un champ qu'une méthode ne sait pas lire reste vide (et pèse sur sa complétude). Un corps de
+requête POST n'est rejoué que tel que le navigateur l'a relevé.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import unicodedata
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+from urllib.parse import urljoin, urlsplit
+
+from parsel import Selector
+
+from .json_embarque import evaluer, lire_bloc
+from .parcours import Reponse
+from .profil import Profil, _bloc_utile, _pertinence
+from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
+from .sans_recette import lien_page_suivante, liens_des_blocs, trouver_blocs
+from .sitemap import Lecture, lire_sitemap
+
+
+class Methode(StrEnum):
+    M1 = "M1"
+    M2 = "M2"
+    M3 = "M3"
+    M4 = "M4"
+    M5 = "M5"
+    M6 = "M6"
+    M7 = "M7"
+    M8 = "M8"
+    M9 = "M9"
+
+
+LIBELLES: dict[Methode, str] = {
+    Methode.M1: "API GET du même hôte",
+    Methode.M2: "API GET d'un sous-domaine du site",
+    Methode.M3: "API POST JSON (corps relevé)",
+    Methode.M4: "JSON embarqué dans la page",
+    Methode.M5: "sitemap comme source d'adresses, puis les fiches",
+    Methode.M6: "HTML servi en HTTP",
+    Methode.M7: "HTML rendu par le navigateur",
+    Methode.M8: "navigateur avec identité",
+    Methode.M9: "liste puis fiches (HTML, deux niveaux)",
+}
+
+
+@dataclass(frozen=True)
+class Etape:
+    """Un rang du plan : la méthode, pourquoi ici, et ce qu'il faut pour la jouer (appel, chemin de liste, bloc…)."""
+
+    rang: int
+    methode: Methode
+    raison: str
+    adresse: str | None = None  # l'appel API, le sitemap, ou la page de départ
+    liste: str | None = None  # chemin des éléments dans une réponse JSON (`results[*]`)
+    corps: str | None = None  # POST : le corps relevé
+    bloc: str | None = None  # M4 : la désignation du bloc JSON
+
+
+# ── Seuils ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+def charger_seuils(chemin: Path | str | None = None) -> dict[str, Any]:
+    """Le fichier donné, sinon le plus récent `seuils-plan-<date>.json` de `docs/essais`."""
+    if chemin is None:
+        fichiers = sorted(DOSSIER_SEUILS.glob("seuils-plan-*.json"))
+        if not fichiers:
+            raise FileNotFoundError(f"aucun fichier seuils-plan-<date>.json dans {DOSSIER_SEUILS}")
+        chemin = fichiers[-1]
+    return json.loads(Path(chemin).read_text(encoding="utf-8"))
+
+
+# ── Champs demandés ─────────────────────────────────────────────────────────────────────────────────
+
+_TYPES = ("texte", "entier", "nombre", "lien", "duree_ms")
+
+
+def lire_champs(texte: str) -> list[SpecChamp]:
+    """`prix:nombre,ville,lien:lien,note:nombre?` : nom, type facultatif (texte par défaut), `?` pour un champ
+    facultatif. Lève `ValueError` avec la raison."""
+    champs: list[SpecChamp] = []
+    for brut in (morceau.strip() for morceau in texte.split(",")):
+        if not brut:
+            continue
+        obligatoire = not brut.endswith("?")
+        nom, _, type_ = brut.rstrip("?").partition(":")
+        type_ = type_ or "texte"
+        if not re.fullmatch(r"[\w-]{1,60}", nom):
+            raise ValueError(f"nom de champ simple attendu (prix, surface…), reçu « {nom} »")
+        if type_ not in _TYPES:
+            raise ValueError(f"type de champ inconnu « {type_} » (attendu : {', '.join(_TYPES)})")
+        champs.append(SpecChamp(nom, type_, obligatoire))  # type: ignore[arg-type]
+    if not champs:
+        raise ValueError("aucun champ demandé")
+    return champs
+
+
+# ═══ 1. Le plan ═══════════════════════════════════════════════════════════════════════════════════════
+
+
+def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
+    """La liste ordonnée des méthodes que le profil permet, avec la raison de chaque rang. Aucune requête."""
+    if profil.recommandation == "arret" or profil.page is None:
+        return []
+    plan: list[Etape] = []
+
+    def ajouter(methode: Methode, raison: str, **reste: Any) -> None:
+        plan.append(Etape(len(plan) + 1, methode, raison, **reste))
+
+    bloc = _bloc_utile(profil.json.blocs)
+    if bloc is not None:
+        ajouter(
+            Methode.M4,
+            f"la page porte un bloc JSON {bloc.bloc} ({bloc.forme}, {bloc.taille} caractères) : des champs propres, "
+            "sans lire une page de plus",
+            adresse=profil.adresse,
+            bloc=bloc.bloc,
+        )
+
+    reponses = [r for r in (*profil.api.au_chargement, *profil.api.apres_clic) if r.donnees] if profil.api else []
+    gets = [r for r in reponses if r.methode.upper() == "GET"]
+    for r in sorted(gets, key=lambda r: _pertinence(r, champs), reverse=True)[:2]:
+        forme = f"{r.elements} éléments à {r.liste}" if r.liste else r.forme
+        if r.sous_domaine:
+            ajouter(
+                Methode.M2,
+                f"la page appelle l'API d'un sous-domaine du site : {r.adresse} ({forme})",
+                adresse=r.adresse,
+                liste=r.liste,
+            )
+        else:
+            ajouter(
+                Methode.M1,
+                f"la page appelle une API du même hôte : {r.adresse} ({forme})",
+                adresse=r.adresse,
+                liste=r.liste,
+            )
+    posts = [r for r in reponses if r.methode.upper() == "POST" and r.corps_requete]
+    for r in sorted(posts, key=lambda r: _pertinence(r, champs), reverse=True)[:1]:
+        ajouter(
+            Methode.M3,
+            f"la page appelle une API en POST : {r.adresse} ; le corps relevé est rejoué tel quel, jamais inventé",
+            adresse=r.adresse,
+            liste=r.liste,
+            corps=r.corps_requete,
+        )
+
+    js, page = profil.js, profil.page
+    lisible = page.verdict == "ok" and js is not None and not js.probable and js.racine_vide is None
+    if lisible and profil.sitemap is not None and (profil.sitemap.adresses or profil.sitemap.locs):
+        nombre = profil.sitemap.adresses or profil.sitemap.locs
+        ajouter(
+            Methode.M5,
+            f"un sitemap annonce {nombre} adresses : la source d'adresses la plus économe pour revenir",
+            adresse=profil.sitemap.adresse,
+        )
+    if lisible:
+        ajouter(
+            Methode.M6,
+            f"le texte est lisible en HTTP ({js.texte_visible} caractères visibles) : pas de navigateur nécessaire",  # type: ignore[union-attr]
+            adresse=profil.adresse,
+        )
+        ajouter(
+            Methode.M9,
+            "si les champs ne sont que dans les fiches : la liste donne les liens, puis chaque fiche est lue",
+            adresse=profil.adresse,
+        )
+    defi_navigateur = profil.comparaison is not None and profil.comparaison.verdict_navigateur == "defi"
+    if not lisible and not defi_navigateur:
+        ajouter(
+            Methode.M7,
+            f"la page n'est pas lisible en HTTP ({profil.raison}) : le navigateur la rend",
+            adresse=profil.adresse,
+        )
+    if page.verdict == "defi" or defi_navigateur:
+        ajouter(
+            Methode.M8,
+            "la page est un défi : seul le navigateur avec identité peut la lire (l'escalade existante décide de "
+            "la montée ; jamais de nouvelle résolution de défi)",
+            adresse=profil.adresse,
+        )
+    return plan
+
+
+def texte_du_plan(plan: list[Etape]) -> str:
+    if not plan:
+        return "Plan : aucune méthode (le profil dit d'arrêter)"
+    return "\n".join(
+        ["Plan de méthodes (du moins cher au plus cher) :"]
+        + [f"  {e.rang}. {e.methode} {LIBELLES[e.methode]} — {e.raison}" for e in plan]
+    )
+
+
+# ═══ 2. L'essai sur échantillon ═══════════════════════════════════════════════════════════════════════
+
+
+@dataclass(frozen=True)
+class Acces:
+    """Ce que l'essai peut demander au réseau (rythme, périmètre, robots.txt : ceux de l'appelant). Une méthode dont
+    l'accès manque n'est pas essayée, et le journal le dit."""
+
+    http: Callable[[str], Reponse]
+    post: Callable[[str, str], Reponse] | None = None
+    rendu: Callable[[str], Reponse] | None = None
+    rendu_identite: Callable[[str], Reponse] | None = None
+
+
+def sous_garde(acces: Acces, permis: Callable[[str], bool]) -> Acces:
+    """Le même accès, mais chaque adresse passe d'abord par `permis` (robots.txt) : refusée, elle lève `PermissionError`
+    avant toute requête. L'essai lit des adresses que le profil n'a pas lues (fiches, sitemap, API) : il ne les lit
+    qu'avec la permission du site."""
+
+    def gardee(appel: Callable[..., Reponse] | None) -> Callable[..., Reponse] | None:
+        if appel is None:
+            return None
+
+        def garde(adresse: str, *reste: str) -> Reponse:
+            if not permis(adresse):
+                raise PermissionError(f"robots.txt interdit {adresse}")
+            return appel(adresse, *reste)
+
+        return garde
+
+    return Acces(
+        gardee(acces.http),  # type: ignore[arg-type]
+        gardee(acces.post),
+        gardee(acces.rendu),
+        gardee(acces.rendu_identite),
+    )
+
+
+class BorneAtteinte(Exception):
+    def __init__(self, portee: str, message: str) -> None:
+        super().__init__(message)
+        self.portee = portee  # « méthode » ou « essai »
+
+
+class _Mesure:
+    """Les accès, comptés et bornés. Une adresse déjà lue pendant l'essai n'est pas relue (ni recomptée)."""
+
+    def __init__(self, acces: Acces, bornes: dict[str, Any], horloge: Callable[[], float]) -> None:
+        self._acces, self._bornes, self._horloge = acces, bornes, horloge
+        self.pages_total, self.debut_total = 0, horloge()
+        self.pages, self.debut = 0, horloge()
+        self._memoire: dict[tuple[str, str, str], Reponse] = {}
+
+    def commencer(self) -> None:
+        self.pages, self.debut = 0, self._horloge()
+
+    def secondes(self) -> float:
+        return self._horloge() - self.debut
+
+    def _appel(self, genre: str, adresse: str, corps: str, appel: Callable[[], Reponse]) -> Reponse:
+        cle = (genre, adresse, corps)
+        if cle in self._memoire:
+            return self._memoire[cle]
+        if (
+            self.pages_total >= self._bornes["pages_total"]
+            or self._horloge() - self.debut_total >= self._bornes["secondes_total"]
+        ):
+            raise BorneAtteinte("essai", "borne de l'essai atteinte (pages ou secondes au total)")
+        if self.pages >= self._bornes["pages_par_methode"] or self.secondes() >= self._bornes["secondes_par_methode"]:
+            raise BorneAtteinte("méthode", "borne de la méthode atteinte (pages ou secondes)")
+        self.pages += 1
+        self.pages_total += 1
+        reponse = appel()
+        self._memoire[cle] = reponse
+        return reponse
+
+    def http(self, adresse: str) -> Reponse:
+        return self._appel("http", adresse, "", lambda: self._acces.http(adresse))
+
+    def post(self, adresse: str, corps: str) -> Reponse:
+        assert self._acces.post is not None
+        return self._appel("post", adresse, corps, lambda: self._acces.post(adresse, corps))  # type: ignore[misc]
+
+    def rendu(self, adresse: str) -> Reponse:
+        assert self._acces.rendu is not None
+        return self._appel("rendu", adresse, "", lambda: self._acces.rendu(adresse))  # type: ignore[misc]
+
+    def rendu_identite(self, adresse: str) -> Reponse:
+        assert self._acces.rendu_identite is not None
+        return self._appel("identite", adresse, "", lambda: self._acces.rendu_identite(adresse))  # type: ignore[misc]
+
+
+@dataclass
+class ResultatMethode:
+    rang: int
+    methode: Methode
+    statut: str  # retenue | rejetée | non essayée | impossible | échec
+    motif: str = ""
+    enregistrements: int = 0
+    completude: float | None = None
+    par_champ: dict[str, float] = field(default_factory=dict)
+    pages: int = 0
+    secondes: float = 0.0
+
+
+@dataclass
+class Essai:
+    resultats: list[ResultatMethode]
+    retenue: Methode | None
+    avertissement: str | None
+    pages: int
+    secondes: float
+    seuils: str
+    enregistrements: list[dict[str, Any]] = field(default_factory=list)  # ceux de l'échantillon de la méthode retenue
+
+    def journal(self) -> list[str]:
+        """Une ligne par méthode : le résultat, la complétude par champ, le coût (pages, secondes)."""
+        lignes = []
+        for r in self.resultats:
+            champs = "  ".join(f"{nom} {part:.0%}" for nom, part in r.par_champ.items())
+            cout = f"{r.pages} page{'s' if r.pages > 1 else ''}, {r.secondes:.2f} s"
+            if r.statut in ("retenue", "rejetée", "échec"):
+                lignes.append(
+                    f"{r.rang}. {r.methode} {LIBELLES[r.methode]} : {r.statut}"
+                    f"{f' ({r.motif})' if r.motif else ''} — {r.enregistrements} enregistrements, {champs} — {cout}"
+                )
+            else:
+                lignes.append(f"{r.rang}. {r.methode} {LIBELLES[r.methode]} : {r.statut} ({r.motif})")
+        lignes.append(f"Essai : {self.pages} pages, {self.secondes:.2f} s au total")
+        if self.avertissement:
+            lignes.append(f"AVERTISSEMENT : {self.avertissement}")
+        return lignes
+
+    def en_dict(self) -> dict[str, Any]:
+        return {
+            "retenue": self.retenue.value if self.retenue else None,
+            "avertissement": self.avertissement,
+            "pages": self.pages,
+            "secondes": round(self.secondes, 3),
+            "seuils": self.seuils,
+            "methodes": [
+                {**r.__dict__, "methode": r.methode.value, "secondes": round(r.secondes, 3)} for r in self.resultats
+            ],
+        }
+
+
+# ── Lecture des champs ──────────────────────────────────────────────────────────────────────────────
+
+_SYNONYMES_LIEN = {"lien", "url", "href", "link", "permalien", "adresse"}
+_RE_NOMBRE = re.compile(r"-?\d[\d\s  .,]*")
+
+
+def _norm(texte: str) -> str:
+    sans = unicodedata.normalize("NFKD", texte).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", sans.lower())
+
+
+def _lire_nombre(texte: str, type_: str) -> int | float | None:
+    """`12 500 €` → 12500 ; `1 234,5` → 1234.5 ; `1.234` → 1234 (convention de `docs/recettes.md`). Illisible :
+    None, jamais une valeur devinée."""
+    trouve = _RE_NOMBRE.search(texte)
+    if not trouve:
+        return None
+    brut = re.sub(r"[\s  ]", "", trouve.group()).rstrip(".,")
+    if "," in brut:
+        brut = brut.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"-?\d{1,3}(\.\d{3})+", brut):
+        brut = brut.replace(".", "")
+    try:
+        valeur = float(brut)
+    except ValueError:
+        return None
+    return int(valeur) if valeur.is_integer() else valeur
+
+
+def _typer(valeur: Any, champ: SpecChamp) -> Any:
+    if champ.type in ("entier", "nombre", "duree_ms") and isinstance(valeur, str):
+        nombre = _lire_nombre(valeur, champ.type)
+        return nombre if nombre is not None else valeur
+    return valeur
+
+
+def _cle_json(champ: SpecChamp, cles: Any) -> str | None:
+    cible = _norm(champ.nom)
+    for cle in cles:
+        if _norm(str(cle)) == cible:
+            return str(cle)
+    if champ.type == "lien" or cible in _SYNONYMES_LIEN:
+        for cle in cles:
+            if _norm(str(cle)) in _SYNONYMES_LIEN:
+                return str(cle)
+    return None
+
+
+def _lignes_json(elements: list[Any], champs: list[SpecChamp], base: str, maximum: int) -> list[dict[str, Any]]:
+    lignes = []
+    for element in elements[:maximum]:
+        if not isinstance(element, dict):
+            continue
+        ligne: dict[str, Any] = {}
+        for champ in champs:
+            cle = _cle_json(champ, element.keys())
+            valeur = element.get(cle) if cle is not None else None
+            if champ.type == "lien" and isinstance(valeur, str) and valeur.strip():
+                valeur = urljoin(base, valeur.strip())
+            ligne[champ.nom] = _typer(valeur, champ)
+        lignes.append(ligne)
+    return lignes
+
+
+def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str, Any]]]:
+    if profondeur > 6:
+        return
+    if isinstance(valeur, list):
+        if any(isinstance(e, dict) for e in valeur):
+            yield [e for e in valeur if isinstance(e, dict)]
+        for e in valeur[:3]:
+            yield from _listes_de_dicts(e, profondeur + 1)
+    elif isinstance(valeur, dict):
+        for v in valeur.values():
+            yield from _listes_de_dicts(v, profondeur + 1)
+
+
+def _meilleure_liste(valeur: Any, champs: list[SpecChamp]) -> list[Any]:
+    """La liste d'objets du JSON qui porte le plus de champs demandés (puis la plus longue)."""
+    meilleure: list[Any] = []
+    score_max = (0, 0)
+    for liste in _listes_de_dicts(valeur):
+        cles = {k for e in liste[:3] for k in e}
+        score = (sum(_cle_json(c, cles) is not None for c in champs), len(liste))
+        if score[0] and score > score_max:
+            meilleure, score_max = liste, score
+    return meilleure
+
+
+def _json_de(reponse: Reponse) -> Any:
+    if reponse.statut is None or not 200 <= reponse.statut < 300:
+        return None
+    try:
+        return json.loads(reponse.html)
+    except ValueError:
+        return None
+
+
+def _element_html(noeud: Any, champ: SpecChamp) -> Any | None:
+    cible = _norm(champ.nom)
+    for el in noeud.iter():
+        if not isinstance(el.tag, str) or el is noeud:
+            continue
+        noms = [
+            *(el.get("class") or "").split(),
+            el.get("itemprop") or "",
+            el.get("data-champ") or "",
+            el.get("data-field") or "",
+        ]
+        if any(n and _norm(n) == cible for n in noms):
+            return el
+    return None
+
+
+def _texte(el: Any) -> str:
+    return " ".join("".join(el.itertext()).split())
+
+
+def _premier_lien(noeud: Any, base: str) -> str | None:
+    for el in noeud.iter("a"):
+        href = (el.get("href") or "").strip()
+        if href and not href.startswith(("#", "javascript:", "mailto:")):
+            return urljoin(base, href)
+    return None
+
+
+def _champs_html(noeud: Any, champs: list[SpecChamp], base: str, *, fiche: bool) -> dict[str, Any]:
+    """Un enregistrement lu dans un noeud : l'élément qui porte le nom du champ (classe, `itemprop`, `data-champ`).
+    Un lien sans élément nommé : le premier lien du bloc ; sur une fiche entière, l'adresse de la page elle-même."""
+    ligne: dict[str, Any] = {}
+    for champ in champs:
+        el = _element_html(noeud, champ)
+        valeur: Any = None
+        if champ.type == "lien":
+            if el is not None:
+                href = (el.get("href") or "").strip() or _premier_lien(el, base) or ""
+                valeur = urljoin(base, href) if href else None
+            else:
+                valeur = (
+                    base
+                    if fiche
+                    else (_premier_lien(noeud, base) if noeud.tag != "a" else urljoin(base, noeud.get("href") or ""))
+                )
+        elif el is not None:
+            texte = _texte(el)
+            valeur = _typer(texte, champ) if texte else None
+        ligne[champ.nom] = valeur
+    return ligne
+
+
+def _meme_hote(adresse: str, base: str) -> bool:
+    return (urlsplit(adresse).hostname or "") == (urlsplit(base).hostname or "")
+
+
+def _racine(reponse: Reponse) -> Any | None:
+    if reponse.statut is None or not 200 <= reponse.statut < 300 or not reponse.html.strip():
+        return None
+    return Selector(text=reponse.html).root
+
+
+def _lire_pages_liste(
+    lire: Callable[[str], Reponse], depart: str, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
+) -> None:
+    """Les `n` premières pages d'une liste (suivant le lien « page suivante » du même hôte)."""
+    courante: str | None = depart
+    vues: set[str] = set()
+    while courante and courante not in vues and len(vues) < n:
+        vues.add(courante)
+        reponse = lire(courante)
+        racine = _racine(reponse)
+        if racine is None:
+            return
+        base = reponse.adresse_finale or courante
+        blocs = trouver_blocs(racine)
+        if blocs:
+            sortie.extend(_champs_html(b, champs, base, fiche=False) for b in blocs)
+        else:
+            sortie.append(_champs_html(racine, champs, base, fiche=True))
+        suivante = lien_page_suivante(racine, base)
+        courante = suivante if suivante and _meme_hote(suivante, depart) else None
+
+
+def _lire_fiches(
+    lire: Callable[[str], Reponse], adresses: list[str], champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
+) -> None:
+    for adresse in adresses[:n]:
+        reponse = lire(adresse)
+        racine = _racine(reponse)
+        if racine is not None:
+            sortie.append(_champs_html(racine, champs, reponse.adresse_finale or adresse, fiche=True))
+
+
+# ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
+
+
+def _api(
+    etape: Etape, mesure: _Mesure, champs: list[SpecChamp], seuils: dict[str, Any], sortie: list[dict[str, Any]]
+) -> None:
+    assert etape.adresse is not None
+    reponse = (
+        mesure.post(etape.adresse, etape.corps or "") if etape.methode is Methode.M3 else mesure.http(etape.adresse)
+    )
+    valeur = _json_de(reponse)
+    if valeur is None:
+        return
+    elements: list[Any] = []
+    if etape.liste:
+        try:
+            elements = evaluer(valeur, etape.liste)
+        except ValueError:
+            elements = []
+    if not elements:
+        elements = _meilleure_liste(valeur, champs)
+    sortie.extend(_lignes_json(elements, champs, etape.adresse, seuils["echantillon"]["elements_api"]))
+
+
+def _json_embarque(
+    etape: Etape, mesure: _Mesure, champs: list[SpecChamp], seuils: dict[str, Any], sortie: list[dict[str, Any]]
+) -> None:
+    assert etape.adresse is not None and etape.bloc is not None
+    reponse = mesure.http(etape.adresse)
+    if reponse.statut is None or not 200 <= reponse.statut < 300:
+        return
+    lecture = lire_bloc(reponse.html, etape.bloc)
+    if lecture.trouve:
+        sortie.extend(
+            _lignes_json(
+                _meilleure_liste(lecture.valeur, champs), champs, etape.adresse, seuils["echantillon"]["elements_api"]
+            )
+        )
+
+
+def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]) -> None:
+    assert etape.adresse is not None
+    hote = urlsplit(etape.adresse).hostname or ""
+
+    def lecteur(adresse: str) -> Lecture:
+        reponse = mesure.http(adresse)
+        return Lecture(reponse.statut, reponse.html.encode("utf-8"))
+
+    lu = lire_sitemap(etape.adresse, lecteur, {hote}, fichiers_max=2, adresses_max=200, adresses_total_max=200)
+    adresses = [e.adresse for e in lu.entrees if _meme_hote(e.adresse, etape.adresse)]
+    _lire_fiches(mesure.http, adresses, champs, n, sortie)
+
+
+def _liste_puis_fiches(
+    etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
+) -> None:
+    assert etape.adresse is not None
+    reponse = mesure.http(etape.adresse)
+    racine = _racine(reponse)
+    if racine is None:
+        return
+    blocs = trouver_blocs(racine)
+    liens = [a for a in liens_des_blocs(blocs, reponse.adresse_finale or etape.adresse) if _meme_hote(a, etape.adresse)]
+    _lire_fiches(mesure.http, liens, champs, n, sortie)
+
+
+def _jouer(
+    etape: Etape,
+    mesure: _Mesure,
+    acces: Acces,
+    champs: list[SpecChamp],
+    seuils: dict[str, Any],
+    n: int,
+    sortie: list[dict[str, Any]],
+) -> None:
+    m = etape.methode
+    assert etape.adresse is not None
+    if m in (Methode.M1, Methode.M2, Methode.M3):
+        _api(etape, mesure, champs, seuils, sortie)
+    elif m is Methode.M4:
+        _json_embarque(etape, mesure, champs, seuils, sortie)
+    elif m is Methode.M5:
+        _sitemap(etape, mesure, champs, n, sortie)
+    elif m is Methode.M6:
+        _lire_pages_liste(mesure.http, etape.adresse, champs, n, sortie)
+    elif m is Methode.M7:
+        _lire_pages_liste(mesure.rendu, etape.adresse, champs, n, sortie)
+    elif m is Methode.M8:
+        _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie)
+    elif m is Methode.M9:
+        _liste_puis_fiches(etape, mesure, champs, n, sortie)
+
+
+_PAR_PAGES = (Methode.M5, Methode.M6, Methode.M7, Methode.M8, Methode.M9)
+
+
+def _manque(etape: Etape, acces: Acces) -> str | None:
+    if etape.methode is Methode.M3 and acces.post is None:
+        return "le rejeu d'une requête POST n'est pas branché ici"
+    if etape.methode is Methode.M7 and acces.rendu is None:
+        return "pas de navigateur disponible"
+    if etape.methode is Methode.M8 and acces.rendu_identite is None:
+        return "pas de navigateur à identité disponible"
+    return None
+
+
+def _juger(
+    lignes: list[dict[str, Any]], champs: list[SpecChamp], seuils: dict[str, Any]
+) -> tuple[float, dict[str, float], str | None]:
+    """(complétude globale, par champ, motif de rejet ou None si la méthode passe le seuil)."""
+    c = seuils["completude"]
+    par_champ = completude_par_champ(lignes, champs)
+    globale = completude_globale(lignes, champs)
+    obligatoires = [champ for champ in champs if champ.obligatoire]
+    pire = min(((par_champ[champ.nom], champ.nom) for champ in obligatoires), default=(0.0, ""))
+    if not lignes:
+        return globale, par_champ, "aucun enregistrement lu"
+    if pire[0] < c["obligatoire_rejet"]:
+        return globale, par_champ, f"{pire[1]} {pire[0]:.0%} : champ trop vide"
+    if pire[0] < c["obligatoire_min"]:
+        return globale, par_champ, f"{pire[1]} {pire[0]:.0%} sous {c['obligatoire_min']:.0%}"
+    if globale < c["globale_min"]:
+        return globale, par_champ, f"complétude {globale:.0%} sous {c['globale_min']:.0%}"
+    return globale, par_champ, None
+
+
+def essayer(
+    plan: list[Etape],
+    champs: list[SpecChamp],
+    acces: Acces,
+    *,
+    seuils: dict[str, Any] | None = None,
+    horloge: Callable[[], float] = time.perf_counter,
+) -> Essai:
+    """Joue le plan dans l'ordre, sur un échantillon. S'arrête à la première méthode qui passe le seuil ; sinon garde la
+    meilleure (la moins chère à égalité) avec un avertissement. Un échantillon de moins de `enregistrements_min`
+    enregistrements est élargi de `pages_en_plus` pages avant de juger (méthodes par pages seulement)."""
+    seuils = seuils if seuils is not None else charger_seuils()
+    ech = seuils["echantillon"]
+    mesure = _Mesure(acces, seuils["bornes"], horloge)
+    resultats: list[ResultatMethode] = []
+    retenue: ResultatMethode | None = None
+    meilleure: tuple[float, ResultatMethode, list[dict[str, Any]]] | None = None
+    gardes: dict[Methode, list[dict[str, Any]]] = {}
+    arret_essai = ""
+    for etape in plan:
+        resultat = ResultatMethode(etape.rang, etape.methode, "non essayée")
+        resultats.append(resultat)
+        if retenue is not None:
+            resultat.motif = f"la méthode {retenue.rang} suffit"
+            continue
+        if arret_essai:
+            resultat.motif = arret_essai
+            continue
+        manque = _manque(etape, acces)
+        if manque:
+            resultat.statut, resultat.motif = "impossible", manque
+            continue
+        mesure.commencer()
+        lignes: list[dict[str, Any]] = []
+        motif_borne = ""
+        try:
+            _jouer(etape, mesure, acces, champs, seuils, ech["pages"], lignes)
+            if etape.methode in _PAR_PAGES and len(lignes) < ech["enregistrements_min"]:
+                lignes = []
+                _jouer(etape, mesure, acces, champs, seuils, ech["pages"] + ech["pages_en_plus"], lignes)
+        except BorneAtteinte as borne:
+            motif_borne = str(borne)
+            if borne.portee == "essai":
+                arret_essai = "borne de l'essai atteinte"
+        except Exception as erreur:  # noqa: BLE001 — une méthode qui échoue ne casse pas l'essai : son motif est dit
+            resultat.statut, resultat.motif = "échec", f"{type(erreur).__name__}: {str(erreur)[:100]}"
+        resultat.pages, resultat.secondes = mesure.pages, mesure.secondes()
+        if motif_borne and mesure.pages == 0:  # la borne a refusé la toute première page : rien n'a été essayé
+            resultat.statut, resultat.motif = "non essayée", motif_borne
+            continue
+        if resultat.statut == "échec":
+            resultat.par_champ = completude_par_champ([], champs)
+            resultat.completude = 0.0
+            continue
+        globale, par_champ, rejet = _juger(lignes, champs, seuils)
+        resultat.enregistrements, resultat.completude, resultat.par_champ = len(lignes), globale, par_champ
+        resultat.statut = "rejetée" if rejet else "retenue"
+        resultat.motif = "; ".join(m for m in (rejet or "", motif_borne) if m)
+        gardes[etape.methode] = lignes
+        if rejet is None:
+            retenue = resultat
+        elif meilleure is None or globale > meilleure[0]:
+            meilleure = (globale, resultat, lignes)
+    avertissement = None
+    choisie = retenue
+    lignes_choisies = gardes.get(retenue.methode, []) if retenue else []
+    if retenue is None:
+        if meilleure is not None and meilleure[0] > 0:
+            choisie, lignes_choisies = meilleure[1], meilleure[2]
+            choisie.statut = "retenue"
+            choisie.motif = f"meilleure sans atteindre le seuil ({choisie.motif})"
+            avertissement = (
+                f"aucune méthode n'atteint le seuil : {choisie.methode} gardée avec {choisie.completude:.0%} de "
+                "complétude ; les champs manquants resteront vides"
+            )
+        else:
+            avertissement = "aucune méthode n'a donné d'enregistrement : rien à récolter avec ce plan"
+    return Essai(
+        resultats,
+        choisie.methode if choisie else None,
+        avertissement,
+        mesure.pages_total,
+        horloge() - mesure.debut_total,
+        str(seuils.get("version", "")),
+        lignes_choisies,
+    )
