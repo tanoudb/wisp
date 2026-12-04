@@ -89,9 +89,9 @@ def test_page_vide_ecrite_par_javascript_recommande_le_navigateur(site):
     assert profil.json.blocs == () and profil.page.verdict == "vide"
 
 
-def test_page_de_defi_recommande_le_navigateur(site):
+def test_page_de_defi_recommande_l_arret(site):
     profil = profil_de(site, "/profil/defi")
-    assert profil.recommandation == "navigateur" and profil.page.verdict == "defi"
+    assert profil.recommandation == "arret" and profil.page.verdict == "defi"
     assert profil.page.fournisseur_verdict == "cloudflare"
     assert "défi" in profil.raison
 
