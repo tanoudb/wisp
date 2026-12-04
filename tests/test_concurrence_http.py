@@ -158,3 +158,78 @@ def test_un_429_divise_par_deux_le_nombre_de_requetes_en_meme_temps(tmp_path):
     reprise = max(i for i, a in enumerate(adresses_lues) if a == moteur.limite_sur)  # la relecture après le 429
     apres = moteur.appels[reprise + 1 :]  # la relecture elle-même peut croiser les lectures du premier lot
     assert len(apres) >= 5 and all(n <= 2 for _, n in apres)
+
+
+# ── Un refus reçu arrête les lectures anticipées suivantes (relecture, point 1) ─────────────────────────────────
+
+
+class MoteurRefusImmediat:
+    """Faux moteur http : la toute première requête reçoit tout de suite un refus (`statut`), les suivantes un 200."""
+
+    nom = "factice"
+    accepte_post = False
+    lecture_parallele = True
+
+    def __init__(self, statut: int, entetes: dict[str, str]) -> None:
+        self._verrou = threading.Lock()
+        self._statut, self._entetes = statut, entetes
+        self.appels: list[str] = []
+
+    def ouvrir(self) -> None:
+        pass
+
+    def fermer(self) -> None:
+        pass
+
+    def relire(self):
+        return None
+
+    def description(self) -> dict:
+        return {"nom": self.nom}
+
+    def lire(self, adresse: str, conditionnel=None) -> Reponse:
+        if adresse.endswith("/robots.txt"):
+            return Reponse(404, adresse, "", 1.0)
+        with self._verrou:
+            premiere = not self.appels
+            self.appels.append(adresse)
+        if premiere:
+            return Reponse(self._statut, adresse, "", 1.0, entetes=self._entetes)
+        return Reponse(200, adresse, "<html><body><p>ok</p></body></html>", 10.0)
+
+
+@pytest.mark.parametrize(
+    ("statut", "entetes"), [(429, {"Retry-After": "120"}), (401, {})], ids=["429-retry-after", "401-refus-explicite"]
+)
+def test_un_refus_recu_arrete_l_envoi_des_requetes_suivantes_du_lot(tmp_path, statut, entetes):
+    adresses = ", ".join(f"{{url: 'http://exemple.test/a/{i}', type: p}}" for i in range(1, 13))
+    texte = _BASE.replace("depart: [{url: 'http://exemple.test/a/1', type: p}]", f"depart: [{adresses}]")
+    texte += "concurrence: 4\n"
+    moteur = MoteurRefusImmediat(statut, entetes)
+    sommeils: list[float] = []
+
+    def dormir(duree: float) -> None:
+        sommeils.append(duree)
+        time.sleep(0.05)
+
+    avant_les_requetes: list[int] = []  # combien de sommeils avaient eu lieu à chaque requête
+    lire = moteur.lire
+
+    def lire_notee(adresse, conditionnel=None):
+        avant_les_requetes.append(len(sommeils))  # relevé AVANT l'envoi
+        return lire(adresse, conditionnel)
+
+    moteur.lire = lire_notee  # type: ignore[method-assign]
+    parcours = Parcours(
+        lire_texte(texte), texte, "essai.yaml", moteur, tmp_path / "recolte", Options(ignorer_robots=True),
+        ecran=lambda _m: None, dormir=dormir, alea=random.Random(3),
+    )  # fmt: skip
+    parcours.lancer()
+    # le refus est reçu pendant que le parcours attend le départ de la requête suivante : plus rien ne part tant que
+    # l'interdiction dure (401 : l'hôte est arrêté ; 429 : la suite ne vient qu'après l'attente de Retry-After)
+    if statut == 401:
+        assert moteur.appels == ["http://exemple.test/a/1"]
+    else:
+        assert moteur.appels[0] == "http://exemple.test/a/1"
+        for adresse, deja in zip(moteur.appels[1:], avant_les_requetes[1:], strict=True):
+            assert any(s >= 100 for s in sommeils[avant_les_requetes[0] : deja]), adresse

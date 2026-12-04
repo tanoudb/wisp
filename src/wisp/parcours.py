@@ -18,6 +18,7 @@ import logging
 import os
 import random
 import re
+import threading
 import time
 import uuid
 import zlib
@@ -437,6 +438,14 @@ def mode_sensible_de_la_reprise(gardees: Mapping[str, Any], demande: str | None)
 SIGNE_REFUS_EXPLICITE = "refus_explicite"
 
 
+def _est_un_refus(reponse: Reponse) -> bool:
+    """Une réponse qui interdit d'envoyer d'autres requêtes avant examen : limite de débit, refus explicite d'accès,
+    verdict `limite` ou `bloque`."""
+    if reponse.statut in STATUTS_LIMITE or refus_explicite(reponse.statut, reponse.entetes, reponse.html):
+        return True
+    return juger(reponse.statut, reponse.entetes, reponse.html).etat in ("limite", "bloque")
+
+
 def _alerte_refus_explicite(adresse: str, reponse: Reponse) -> Alerte | None:
     """L'alerte d'un refus explicite d'accès (`gardes.refus_explicite`), qui arrête l'hôte pour la passe, ou None. Son
     motif est le code du refus : `bannissement` vaut bannissement de l'identité (`verdict_identite`)."""
@@ -529,7 +538,10 @@ class Parcours:
         # (par adresse) et le fil de lecture. `_largeur` est le plafond de pages lues ensemble : divisé par deux à un
         # 429 ou 503 (une rafale de refus compte pour un seul, `_epoque`), jamais remonté, retenu par la mémoire.
         self._lot: deque[Page] = deque()
-        self._prelues: dict[str, Future[Reponse]] = {}
+        self._prelues: dict[str, Future[Reponse | None]] = {}
+        # Barrière : posée par le fil de lecture dès qu'un refus (429, 503, 401, 403 de refus, verdict limite ou bloque)
+        # est REÇU ; aucune lecture anticipée ne part tant que le fil principal ne l'a pas examiné et levée.
+        self._refus_recu = threading.Event()
         self._fils: ThreadPoolExecutor | None = None
         self._largeur = 1
         self._largeur_depart = 1  # le plafond du début de passe (le `N` de la recette, ou le niveau sûr retenu)
@@ -1936,16 +1948,29 @@ class Parcours:
             crawl_delay = robots.crawl_delay
         self._ralentir_selon_les_faits(page.adresse)
         self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
+        if self._refus_recu.is_set():
+            return  # un refus est arrivé pendant l'attente : la page sera lue plus tard, après examen du refus
         if self._fils is None:
             self._fils = ThreadPoolExecutor(max_workers=self._largeur, thread_name_prefix="wisp-lecture")
         self._epoques[page.adresse] = self._epoque
-        self._prelues[page.adresse] = self._fils.submit(self.moteur.lire, page.adresse)
+        self._prelues[page.adresse] = self._fils.submit(self._lire_en_avance, page.adresse)
+
+    def _lire_en_avance(self, adresse: str) -> Reponse | None:
+        """Dans le fil de lecture : ne part pas si un refus a été reçu (rend None : la page sera lue normalement) ; pose
+        la barrière dès qu'une réponse est un refus, sans attendre que le fil principal l'examine."""
+        if self._refus_recu.is_set():
+            return None
+        reponse = self.moteur.lire(adresse)
+        if _est_un_refus(reponse):
+            self._refus_recu.set()
+        return reponse
 
     def _rendre_le_lot(self) -> None:
         """Fin de boucle : les pages prises en avance et non lues repartent en file ; les lectures en route sont
         attendues (le moteur se ferme après)."""
         for futur in self._prelues.values():
             futur.cancel()
+        self._refus_recu.clear()
         if self._fils is not None:
             self._fils.shutdown(wait=True)
             self._fils = None
@@ -3029,8 +3054,9 @@ class Parcours:
                 self._epoque_de_la_lecture = (
                     self._epoques.pop(adresse, self._epoque) if prelue is not None else self._epoque
                 )
-                if prelue is not None:  # lecture lancée en avance (concurrence) : seule sa première tentative
-                    reponse = prelue.result()
+                reponse = prelue.result() if prelue is not None else None  # lancée en avance (concurrence)
+                if reponse is not None:
+                    pass  # seule sa première tentative ; une lecture qui n'est pas partie (None) se fait ci-dessous
                 elif corps_post is not None:
                     reponse = self.moteur.lire(adresse, corps_post=corps_post)
                 elif borne is not None:
@@ -3055,6 +3081,8 @@ class Parcours:
                     penalite = self.moteur.derniere_penalite  # le moteur `auto` a déjà noté chacune de ses requêtes
                 else:
                     penalite = self._noter_debit(hote, reponse, memoire, avant)
+                if self._refus_recu.is_set() and _est_un_refus(reponse):
+                    self._refus_recu.clear()  # refus examiné (débit noté) : la barrière des lectures anticipées tombe
                 if limites < NOUVEAUX_ESSAIS and self._reprendre_apres_limite(reponse, penalite):
                     limites += 1
                     self._cadence.debit.attendre(hote, self._dormir)
