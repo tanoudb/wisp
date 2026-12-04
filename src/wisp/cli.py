@@ -30,6 +30,7 @@ import shlex
 import sys
 import uuid
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -62,7 +63,10 @@ from .parcours import (
     pages_faites,
     proxy_masque_de,
 )
-from .profil import profiler, signes_js
+from .plan import Acces, dresser_plan, lire_champs, sous_garde, texte_du_plan
+from .plan import essayer as essayer_plan
+from .profil import AGENT as AGENT_PROFIL
+from .profil import chemin_et_requete, profiler, signes_js
 from .profil import texte as profil_texte
 from .proxy_identite import ProxyInvalide
 from .rapide import MoteurRapide
@@ -243,7 +247,20 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
         _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
         return USAGE
-    champs = tuple(c.strip() for c in (args.champs or "").split(",") if c.strip())
+    demande = [c.strip() for c in (args.champs or "").split(",") if c.strip()]
+    if args.essayer and not demande:
+        _err("Refus : --essayer demande --champs (les champs à retrouver : prix:nombre,ville,lien:lien)")
+        return USAGE
+    if args.essayer and not args.plan:
+        args.plan = True
+    specs = None
+    if args.plan:  # `nom:type` et `nom?` n'ont de sens qu'avec le plan ; sans lui, noms simples seulement (comme avant)
+        try:
+            specs = lire_champs(args.champs) if demande else None
+        except ValueError as erreur:
+            _err(f"Refus : --champs : {erreur}")
+            return USAGE
+    champs = tuple(s.nom for s in specs) if specs else tuple(demande)
     if any(not re.fullmatch(r"[\w-]{1,60}", c) for c in champs):
         _err("Refus : --champs attend des noms de champs simples séparés par des virgules (prix,surface,ville)")
         return USAGE
@@ -272,17 +289,53 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                 lecteur_robots=lecteur,
                 champs=champs,
             )
+            plan = dresser_plan(profil, champs) if args.plan else None
+            essai = None
+            if args.essayer and plan:  # l'essai lit des pages en plus : seulement sur demande, sous garde robots.txt
+                origine = f"{morceaux.scheme}://{morceaux.netloc}"
+                regles = lecteur.lire(origine).robots(AGENT_PROFIL)
+                acces = Acces(
+                    http=http.lire,
+                    post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
+                    rendu=navigateur.lire if navigateur is not None else None,
+                )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
+                essai = essayer_plan(plan, specs, sous_garde(acces, lambda url: regles.permis(chemin_et_requete(url))))  # type: ignore[arg-type]
         finally:
             if navigateur is not None:
                 navigateur.fermer()
     finally:
         http.fermer()
+    journal = _ecrire_journal_essai(essai, morceaux.hostname or "site") if essai is not None else None
     if args.json:
-        print(json.dumps(profil.en_dict(), ensure_ascii=True, indent=2))  # ASCII : un texte hostile ne sort jamais brut
+        sortie = profil.en_dict()
+        if plan is not None:
+            sortie["plan"] = [asdict(e) for e in plan]
+        if essai is not None:
+            sortie["essai"] = essai.en_dict()
+        print(
+            json.dumps(sortie, ensure_ascii=True, indent=2, default=str)
+        )  # ASCII : un texte hostile ne sort jamais brut
     else:
         for ligne in profil_texte(profil).splitlines():  # `nettoyer` : une ligne à la fois (texte venu du site)
             print(nettoyer(ligne))
+        if plan is not None:
+            for ligne in texte_du_plan(plan).splitlines():
+                print(nettoyer(ligne))
+        if essai is not None:
+            print("Essai sur échantillon :")
+            for ligne in essai.journal():
+                print(nettoyer(f"  {ligne}"))
+            print(f"  Méthode retenue : {essai.retenue or 'aucune'} — journal : {journal}")
     return OK
+
+
+def _ecrire_journal_essai(essai: Any, hote: str) -> Path:
+    """Le journal de l'essai (méthodes, complétude, pages, secondes) : `outputs/plan/<hôte>/essai.json`."""
+    dossier = RACINE / "outputs" / "plan" / re.sub(r"[^\w.-]", "_", hote)
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = dossier / "essai.json"
+    chemin.write_text(json.dumps(essai.en_dict(), ensure_ascii=True, indent=2), encoding="utf-8")
+    return chemin
 
 
 def executer(args: argparse.Namespace, reglages: Reglages) -> int:
@@ -1789,6 +1842,19 @@ def construire_parser() -> argparse.ArgumentParser:
         metavar="CHAMP,CHAMP",
         help="avec --navigateur : les champs que la récolte attend (prix,surface,ville…) ; quand la page appelle "
         "plusieurs API, la recommandation va à celle qui en porte le plus (puis à la plus riche, pas à la plus grosse)",
+    )
+    profil.add_argument(
+        "--plan",
+        action="store_true",
+        help="ajouter le plan de méthodes d'acquisition (M1 à M9, du moins cher au plus cher, avec la raison de chaque "
+        "rang) ; aucune requête de plus. `--champs prix:nombre,ville,lien:lien` donne les types (`?` : facultatif)",
+    )
+    profil.add_argument(
+        "--essayer",
+        action="store_true",
+        help="essayer chaque méthode du plan sur un échantillon (quelques pages, bornées) et garder la première dont "
+        "la complétude atteint le seuil ; demande --champs ; lit des pages de plus, sous robots.txt ; journal dans "
+        "outputs/plan/<hôte>/essai.json. Le POST n'est rejoué que tel que le navigateur l'a relevé",
     )
     _ajouter_lecture_robots(profil)
     _ajouter_sensible(profil)
