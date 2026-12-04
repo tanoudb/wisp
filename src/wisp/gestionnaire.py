@@ -66,6 +66,7 @@ ATTENTE_VERROU_S = 5.0  # un autre processus peut tenir ce verrou une fraction d
 # une autre identité porte encore le nom de la première. Chrome ignore ce fichier.
 MARQUEUR_PROFIL = ".identite-recolte.json"
 ATTENTE_FILE_S = 30.0  # rien à prendre (les autres tiennent les dernières pages) : plafond de l'attente de la file
+PAUSE_IDENTITE_PRISE_S = 5.0  # l'identité est tenue par un autre processus : pause entre deux essais (verrou à libérer)
 PAS_REVEIL_S = 0.5  # l'attente de la file regarde l'événement (et la demande d'arrêt) à ce rythme
 PAS_ARRET_S = 5.0  # une attente longue (écart, alerte) regarde la demande d'arrêt à ce rythme
 # Fin d'une identité dans une récolte partagée, et code de sortie de son processus.
@@ -597,7 +598,10 @@ def vie_d_une_identite(
             except IdentiteRefusee as refus:  # l'état relu au tour suivant décide ; prise ailleurs : on réessaie
                 ecran(f"identité {nom} : {refus}")
                 if (lire_etat(nom) or {}).get("etat", "ok") == "ok":
-                    patienter_la_file()
+                    # Tenue par un autre processus : l'événement « file disponible » ne dit rien de la libération du
+                    # verrou, et la file contient peut-être des pages (`reveil` vrai) : pause bornée, jamais un
+                    # nouvel essai immédiat.
+                    patienter(min(PAUSE_IDENTITE_PRISE_S, attente_file_s))
                 continue
             if bilan.statut == "interrompue":
                 return "interrompue"

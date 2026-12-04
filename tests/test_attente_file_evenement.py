@@ -84,6 +84,26 @@ def test_sans_reveil_fourni_le_comportement_reste_l_attente_au_plafond():
     assert fin == "fini" and visites[1] - visites[0] >= ATTENTE_FILE_S
 
 
+def test_une_identite_verrouillee_par_un_autre_processus_attend_sa_liberation_sans_boucle_a_vide():
+    """Relecture, point 6 : la file contient des pages (`reveil` toujours vrai) mais l'identité est tenue ailleurs :
+    chaque refus est suivi d'une pause bornée, jamais d'un nouvel essai immédiat."""
+    horloge = Horloge()
+    essais: list[float] = []
+
+    def visiter(_pages, _alea):
+        essais.append(horloge.dormi)
+        if len(essais) <= 3:
+            raise ident.IdentiteRefusee("identité 'ident-a' utilisée par un autre processus")
+        return bilan("finie", 5, fini=True)
+
+    fin = vie_d_une_identite(
+        "ident-a", 1, visiter, RYTHME, horloge=horloge, dormir=horloge.dormir, seuil_usure=None, reveil=lambda: True
+    )
+    assert fin == "fini" and len(essais) == 4
+    pauses = [apres - avant for avant, apres in zip(essais, essais[1:], strict=False)]
+    assert all(1.0 <= p <= ATTENTE_FILE_S + 1 for p in pauses), pauses  # une vraie pause, bornée
+
+
 # ── L'événement lu dans l'état partagé ──────────────────────────────────────────────────────────
 
 
