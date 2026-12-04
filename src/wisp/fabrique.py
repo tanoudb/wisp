@@ -1,0 +1,491 @@
+"""La recette fabriquée (étape 3 de la conception, § 2, point 5) : du plan retenu par l'essai à une recette YAML.
+
+`fabriquer(etape, champs, …)` prend la méthode retenue par `plan.essayer` (M1, M2 : API ; M4 : JSON embarqué ;
+M5 : sitemap puis fiches ; M6 : HTML servi) et écrit une recette **au format de `docs/recettes.md`**, relisible,
+validée par `recettes.lire_texte`. Les autres méthodes (M3, M7, M8, M9) ne sont pas fabriquées à cette étape :
+`Infabricable` le dit.
+
+Règles :
+- Rien n'est deviné. Un champ qu'on ne trouve pas sous son nom dans la source n'est pas écrit dans la recette ;
+  l'avertissement le dit. Un corps POST n'est jamais inventé. La pagination d'une API n'est pas devinée (étape 5).
+- La recette est **relue sur l'échantillon** avant d'être rendue : les pages modèles sont lues par
+  `recettes.extraire`, la complétude est jugée avec les seuils du plan. Une recette qui ne relit pas son
+  échantillon n'est pas rendue.
+- Les lectures de pages passent par `lire`, l'accès de l'appelant (rythme, périmètre, robots.txt déjà posés).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit
+
+import yaml
+from parsel import Selector
+
+from .hotes import hotes_du_site
+from .json_embarque import evaluer, lire_bloc
+from .parcours import Reponse
+from .plan import (
+    Etape,
+    Methode,
+    _cle_json,
+    _json_de,
+    _juger,
+    _meilleure_liste,
+    _meme_hote,
+    _norm,
+    _racine,
+    charger_seuils,
+)
+from .qualite import SpecChamp
+from .recettes import Recette, RecetteInvalide, extraire, lire_texte
+from .recettes import chemin_et_parametres as _chemin_et_parametres
+from .sans_recette import lien_page_suivante, trouver_blocs
+from .sitemap import Lecture, lire_sitemap
+
+FABRIQUEES = (Methode.M1, Methode.M2, Methode.M4, Methode.M5, Methode.M6)
+PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
+_RE_CLASSE = re.compile(r"[A-Za-z_][\w-]*")
+_MOTIFS = {
+    Methode.M3: "l'API en POST rejoue un corps relevé : la fabrique ne l'écrit pas encore (étape 5 de la conception)",
+    Methode.M7: "la page demande le navigateur : la recette de page rendue n'est pas fabriquée à cette étape",
+    Methode.M8: "la page demande le navigateur à identité : la recette n'est pas fabriquée à cette étape",
+    Methode.M9: "les champs sont dans les fiches liées depuis la liste : la recette à deux niveaux n'est pas fabriquée",
+}
+
+
+class Infabricable(Exception):
+    """La recette ne peut pas être écrite (ou ne relit pas son échantillon) : la raison est dite, rien n'est inventé."""
+
+
+@dataclass
+class Fabrication:
+    methode: Methode
+    recette: Recette
+    texte: str  # le YAML, relisible
+    avertissements: list[str] = field(default_factory=list)
+    pages_lues: int = 0
+    completude: float = 0.0
+    par_champ: dict[str, float] = field(default_factory=dict)
+
+
+# ── Outils communs ──────────────────────────────────────────────────────────────────────────────────
+
+
+def motif_d_adresses(adresses: list[str]) -> str:
+    """Le motif `url` d'un type de page : le chemin et les paramètres vus, chaque suite de chiffres devenue `\\d+`."""
+    formes: list[str] = []
+    for adresse in adresses:
+        cible = _chemin_et_parametres(adresse)
+        forme = "".join(r"\d+" if morceau.isdigit() else re.escape(morceau) for morceau in re.split(r"(\d+)", cible))
+        if forme not in formes:
+            formes.append(forme)
+    return f"^{formes[0]}$" if len(formes) == 1 else f"^(?:{'|'.join(formes)})$"
+
+
+def _format(champ: SpecChamp) -> dict[str, str]:
+    return {"format": champ.type} if champ.type in ("entier", "nombre", "duree_ms") else {}
+
+
+def _lire(lire: Callable[[str], Reponse], adresse: str, compte: list[int]) -> Reponse:
+    compte[0] += 1
+    return lire(adresse)
+
+
+def _chemins_de_listes(
+    valeur: Any, chemin: str = "", profondeur: int = 0
+) -> Iterator[tuple[str, list[dict[str, Any]]]]:
+    """Les listes d'objets d'un JSON avec leur chemin de recette (`results[*]`, `[*]`, `[*].itemListElement[*]`).
+    Même parcours que `plan._meilleure_liste`, mais le chemin est gardé."""
+    if profondeur > 6:
+        return
+    if isinstance(valeur, list):
+        elements = f"{chemin}[*]"
+        dicts = [e for e in valeur if isinstance(e, dict)]
+        if dicts:
+            yield elements, dicts
+        for e in valeur[:3]:
+            yield from _chemins_de_listes(e, elements, profondeur + 1)
+    elif isinstance(valeur, dict):
+        for cle, v in valeur.items():
+            if isinstance(cle, str) and re.fullmatch(r"[^.\[\]\s]+", cle):
+                yield from _chemins_de_listes(v, f"{chemin}.{cle}" if chemin else cle, profondeur + 1)
+
+
+def _chemin_de_la_liste(valeur: Any, champs: list[SpecChamp], voulu: str | None) -> tuple[str, list[dict[str, Any]]]:
+    """Le chemin des éléments : celui que le profil a relevé s'il donne des éléments, sinon la liste qui porte le
+    plus de champs demandés (le critère de l'essai)."""
+    if voulu:
+        try:
+            trouves = evaluer(valeur, voulu)
+        except ValueError:
+            trouves = []
+        dicts = [e for e in trouves if isinstance(e, dict)]
+        if dicts:
+            return voulu, dicts
+    meilleure = _meilleure_liste(valeur, champs)
+    for chemin, liste in _chemins_de_listes(valeur):
+        if liste == [e for e in meilleure if isinstance(e, dict)]:
+            return chemin, liste
+    raise Infabricable("aucune liste d'objets dans la réponse JSON : rien à lire")
+
+
+def _champs_json(elements: list[dict[str, Any]], champs: list[SpecChamp], avertissements: list[str]) -> dict[str, Any]:
+    cles = {k for e in elements[:3] for k in e}
+    ecrits: dict[str, Any] = {}
+    for champ in champs:
+        cle = _cle_json(champ, cles)
+        if cle is None or not re.fullmatch(r"[^.\[\]\s]+", cle):
+            avertissements.append(f"champ « {champ.nom} » : aucune clé de ce nom dans le JSON, non lu")
+            continue
+        detail: dict[str, Any] = {"json": cle, **_format(champ)}
+        if champ.type == "lien":
+            detail["lien"] = True
+        ecrits[champ.nom] = detail
+    return ecrits
+
+
+def _selecteur_nomme(noeud: Any, champ: SpecChamp) -> tuple[Any, str] | None:
+    """L'élément du noeud qui porte le nom du champ (classe, `itemprop`, `data-champ`, `data-field`) et le sélecteur CSS
+    qui le désigne. Même règle de nom que l'essai (`plan._element_html`)."""
+    cible = _norm(champ.nom)
+    for el in noeud.iter():
+        if not isinstance(el.tag, str) or el is noeud:
+            continue
+        for classe in (el.get("class") or "").split():
+            if _norm(classe) == cible and _RE_CLASSE.fullmatch(classe):
+                return el, f".{classe}"
+        for attribut in ("itemprop", "data-champ", "data-field"):
+            valeur = el.get(attribut) or ""
+            if valeur and _norm(valeur) == cible and _RE_CLASSE.fullmatch(valeur):
+                return el, f'[{attribut}="{valeur}"]'
+    return None
+
+
+def _champs_html(noeud: Any, champs: list[SpecChamp], *, fiche: bool, avertissements: list[str]) -> dict[str, Any]:
+    ecrits: dict[str, Any] = {}
+    for champ in champs:
+        trouve = _selecteur_nomme(noeud, champ)
+        if champ.type == "lien":
+            if trouve is not None:
+                el, selecteur = trouve
+                if el.tag != "a" and el.get("href") is None:
+                    selecteur = f"{selecteur} a"
+                ecrits[champ.nom] = {"css": selecteur, "attribut": "href", "lien": True}
+            elif fiche:
+                ecrits[champ.nom] = {"adresse_page": True}
+            elif noeud.tag != "a" and any(a.get("href") for a in noeud.iter("a")):
+                ecrits[champ.nom] = {"css": "a", "attribut": "href", "lien": True}
+            else:
+                avertissements.append(f"champ « {champ.nom} » : aucun lien lisible dans le bloc, non lu")
+            continue
+        if trouve is None:
+            avertissements.append(f"champ « {champ.nom} » : aucun élément nommé « {champ.nom} » dans la page, non lu")
+            continue
+        selecteur = trouve[1]
+        ecrits[champ.nom] = {"css": selecteur, **_format(champ)} if champ.type != "texte" else selecteur
+    return ecrits
+
+
+def _selecteur_du_bloc(blocs: list[Any]) -> str:
+    """Le sélecteur du premier bloc : sa balise et les classes que tous les blocs ont en commun (`similaires`
+    retrouve les sœurs de même forme, même sans classe)."""
+    premier = blocs[0]
+    classes = set((premier.get("class") or "").split())
+    for bloc in blocs[1:]:
+        classes &= set((bloc.get("class") or "").split())
+    ok = sorted(c for c in classes if _RE_CLASSE.fullmatch(c))
+    return premier.tag + "".join(f".{c}" for c in ok)
+
+
+def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any]) -> list[str]:
+    """La clé de l'enregistrement : le lien s'il est lu, sinon les champs obligatoires lus (l'empreinte des champs)."""
+    if "lien" in ecrits and any(c.nom == "lien" and c.type == "lien" for c in champs):
+        return ["lien"]
+    obligatoires = [c.nom for c in champs if c.obligatoire and c.nom in ecrits]
+    return obligatoires or list(ecrits)
+
+
+# ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class _Plan:
+    """Ce que chaque méthode prépare : le nom du type de page, ses pages modèles, et les morceaux de recette."""
+
+    depart: dict[str, Any]
+    hotes: list[str]
+    type_page: str
+    adresses_modeles: list[str]
+    pages: dict[str, dict[str, Any]]
+    moteur: str
+    modeles: list[tuple[str, str]]  # (adresse, corps) lus pour relire la recette
+    avertissements: list[str] = field(default_factory=list)
+
+
+def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]) -> _Plan:
+    assert etape.adresse is not None
+    reponse = _lire(lire, etape.adresse, n)
+    valeur = _json_de(reponse)
+    if valeur is None:
+        raise Infabricable(f"l'API {etape.adresse} ne répond plus en JSON")
+    chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
+    avertissements: list[str] = []
+    ecrits = _champs_json(elements, champs, avertissements)
+    avertissements.append("une seule page d'API est lue : la pagination n'est pas devinée (étape 5 de la conception)")
+    hote_api = urlsplit(etape.adresse).hostname or ""
+    return _Plan(
+        {"url": etape.adresse, "type": "api"},
+        [hote_api],
+        "api",
+        [etape.adresse],
+        {
+            "api": {
+                "url": motif_d_adresses([etape.adresse]),
+                "reponse": "json",
+                "enregistrements": [
+                    {
+                        "collection": collection,
+                        "cle": _cle_de(champs, ecrits),
+                        "json": {"bloc": "reponse", "elements": chemin},
+                        "champs": ecrits,
+                    }
+                ],
+            }
+        },
+        "http",
+        [(etape.adresse, reponse.html)],
+        avertissements,
+    )
+
+
+def _json_embarque(
+    etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
+) -> _Plan:
+    assert etape.adresse is not None and etape.bloc is not None
+    reponse = _lire(lire, etape.adresse, n)
+    if reponse.statut is None or not 200 <= reponse.statut < 300:
+        raise Infabricable(f"la page {etape.adresse} ne répond plus (statut {reponse.statut})")
+    lecture = lire_bloc(reponse.html, etape.bloc)
+    if not lecture.trouve:
+        raise Infabricable(f"le bloc JSON « {etape.bloc} » n'est plus dans la page")
+    chemin, elements = _chemin_de_la_liste(lecture.valeur, champs, None)
+    avertissements: list[str] = []
+    ecrits = _champs_json(elements, champs, avertissements)
+    return _Plan(
+        {"url": etape.adresse, "type": "liste"},
+        hotes_du_site(etape.adresse),
+        "liste",
+        [etape.adresse],
+        {
+            "liste": {
+                "url": motif_d_adresses([etape.adresse]),
+                "enregistrements": [
+                    {
+                        "collection": collection,
+                        "cle": _cle_de(champs, ecrits),
+                        "json": {"bloc": etape.bloc, "elements": chemin},
+                        "champs": ecrits,
+                    }
+                ],
+            }
+        },
+        "auto",
+        [(etape.adresse, reponse.html)],
+        avertissements,
+    )
+
+
+def _page_de_fiche(
+    adresses: list[str], champs: list[SpecChamp], collection: str, racines: list[Any], avertissements: list[str]
+) -> dict[str, Any]:
+    ecrits = _champs_html(racines[0], champs, fiche=True, avertissements=avertissements)
+    return {
+        "url": motif_d_adresses(adresses),
+        "enregistrements": [{"collection": collection, "cle": _cle_de(champs, ecrits), "champs": ecrits}],
+    }
+
+
+def _sitemap(
+    etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
+) -> _Plan:
+    assert etape.adresse is not None
+    hote = urlsplit(etape.adresse).hostname or ""
+
+    def lecteur(adresse: str) -> Lecture:
+        r = _lire(lire, adresse, n)
+        return Lecture(r.statut, r.html.encode("utf-8"))
+
+    lu = lire_sitemap(etape.adresse, lecteur, {hote}, fichiers_max=2, adresses_max=200, adresses_total_max=200)
+    adresses = [e.adresse for e in lu.entrees if _meme_hote(e.adresse, etape.adresse)][:PAGES_MODELES]
+    modeles: list[tuple[str, str]] = []
+    racines = []
+    for adresse in adresses:
+        reponse = _lire(lire, adresse, n)
+        racine = _racine(reponse)
+        if racine is not None:
+            racines.append(racine)
+            modeles.append((reponse.adresse_finale or adresse, reponse.html))
+    if not racines:
+        raise Infabricable("aucune fiche du sitemap ne se lit : rien pour trouver les champs")
+    avertissements: list[str] = []
+    return _Plan(
+        {"sitemap": etape.adresse, "type": "fiche"},
+        hotes_du_site(etape.adresse),
+        "fiche",
+        [a for a, _ in modeles],
+        {"fiche": _page_de_fiche([a for a, _ in modeles], champs, collection, racines, avertissements)},
+        "auto",
+        modeles,
+        avertissements,
+    )
+
+
+def _html(
+    etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
+) -> _Plan:
+    assert etape.adresse is not None
+    courante: str | None = etape.adresse
+    vues: list[str] = []
+    modeles: list[tuple[str, str]] = []
+    racines = []
+    while courante and courante not in vues and len(vues) < PAGES_MODELES:
+        vues.append(courante)
+        reponse = _lire(lire, courante, n)
+        racine = _racine(reponse)
+        if racine is None:
+            break
+        base = reponse.adresse_finale or courante
+        racines.append(racine)
+        modeles.append((base, reponse.html))
+        suivante = lien_page_suivante(racine, base)
+        courante = suivante if suivante and _meme_hote(suivante, etape.adresse) else None
+    if not racines:
+        raise Infabricable(f"la page {etape.adresse} ne se lit plus")
+    avertissements: list[str] = []
+    blocs = trouver_blocs(racines[0])
+    adresses = [a for a, _ in modeles]
+    if not blocs:  # une page seule : un enregistrement par page
+        return _Plan(
+            {"url": etape.adresse, "type": "liste"},
+            hotes_du_site(etape.adresse),
+            "liste",
+            adresses,
+            {"liste": _page_de_fiche(adresses, champs, collection, racines, avertissements)},
+            "auto",
+            modeles,
+            avertissements,
+        )
+    selecteur = _selecteur_du_bloc(blocs)
+    if len(Selector(text=modeles[0][1]).css(selecteur)) < 1:
+        raise Infabricable(f"le sélecteur de bloc « {selecteur} » ne retrouve pas les blocs de la page")
+    ecrits = _champs_html(blocs[0], champs, fiche=False, avertissements=avertissements)
+    page: dict[str, Any] = {
+        "url": motif_d_adresses(adresses),
+        "enregistrements": [
+            {"collection": collection, "cle": _cle_de(champs, ecrits), "similaires": selecteur, "champs": ecrits}
+        ],
+    }
+    suivre = _regle_page_suivante(racines[0], modeles[0][0], avertissements)
+    if suivre:
+        page["suivre"] = [{"liens": suivre, "vers": "liste"}]
+    return _Plan(
+        {"url": etape.adresse, "type": "liste"},
+        hotes_du_site(etape.adresse),
+        "liste",
+        adresses,
+        {"liste": page},
+        "auto",
+        modeles,
+        avertissements,
+    )
+
+
+def _regle_page_suivante(racine: Any, base: str, avertissements: list[str]) -> str | None:
+    """Le sélecteur du lien « page suivante » (celui que l'essai a suivi), s'il y en a un lisible."""
+    suivante = lien_page_suivante(racine, base)
+    if suivante is None:
+        return None
+    for a in racine.iter("a"):
+        if (a.get("href") or "") and lien_page_suivante(_Seul(a), base) == suivante:
+            if "next" in (a.get("rel") or "").split():
+                return 'a[rel~="next"]'
+            classes = [c for c in (a.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
+            if classes:
+                return "a." + ".".join(classes)
+    avertissements.append(
+        "le lien « page suivante » n'a ni rel=next ni classe : les pages suivantes ne sont pas suivies"
+    )
+    return None
+
+
+class _Seul:
+    """Un lien seul, avec l'interface dont `lien_page_suivante` a besoin (`iter("a")`)."""
+
+    def __init__(self, a: Any) -> None:
+        self._a = a
+
+    def iter(self, _balise: str) -> Iterator[Any]:
+        yield self._a
+
+
+# ── La fabrique ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def fabriquer(
+    etape: Etape,
+    champs: list[SpecChamp],
+    *,
+    adresse: str,
+    nom: str,
+    collection: str,
+    autorisation: str,
+    lire: Callable[[str], Reponse],
+    seuils: dict[str, Any] | None = None,
+) -> Fabrication:
+    """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison."""
+    if etape.methode not in FABRIQUEES:
+        raise Infabricable(_MOTIFS.get(etape.methode, f"la méthode {etape.methode} n'est pas fabriquée"))
+    seuils = seuils if seuils is not None else charger_seuils()
+    n = [0]
+    m = etape.methode
+    if m in (Methode.M1, Methode.M2):
+        preparation = _api(etape, champs, collection, lire, n)
+    elif m is Methode.M4:
+        preparation = _json_embarque(etape, champs, collection, lire, n)
+    elif m is Methode.M5:
+        preparation = _sitemap(etape, champs, collection, lire, n)
+    else:
+        preparation = _html(etape, champs, collection, lire, n)
+    hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
+    brute = {
+        "recette": 1,
+        "nom": nom,
+        "autorisation": autorisation,
+        "moteur": preparation.moteur,
+        "hotes": hotes,
+        "depart": [preparation.depart],
+        "pages": preparation.pages,
+    }
+    entete = (
+        f"# Recette fabriquée par Wisp pour {adresse}\n"
+        f"# Méthode retenue : {m} — {etape.raison}\n"
+        "# À relire si tu veux ; rien à remplir. Format : docs/recettes.md.\n"
+    )
+    texte = entete + yaml.safe_dump(brute, allow_unicode=True, sort_keys=False, width=110)
+    try:
+        recette = lire_texte(texte, f"recette fabriquée ({nom})")
+    except RecetteInvalide as erreur:
+        raise Infabricable(f"la recette écrite est refusée par le contrôle de format : {erreur}") from erreur
+    lignes: list[dict[str, Any]] = []
+    for adresse_modele, corps in preparation.modeles:
+        resultat = extraire(recette, corps, adresse_modele, preparation.type_page)
+        lignes += [e.donnees for e in resultat.enregistrements]
+    globale, par_champ, rejet = _juger(lignes, champs, seuils)
+    if rejet is not None:
+        raise Infabricable(f"la recette ne relit pas son échantillon ({len(lignes)} lignes) : {rejet}")
+    avertissements = list(preparation.avertissements)
+    return Fabrication(m, recette, texte, avertissements, n[0], globale, par_champ)
