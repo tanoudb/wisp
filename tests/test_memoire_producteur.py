@@ -327,3 +327,54 @@ def test_juger_et_producteur_meme_verdict_sur_un_refus():
     verdict = juger(reponse.statut, reponse.entetes, reponse.html)
     p.apres(p.avant("http://exemple.test/a", "rapide"), verdict, reponse)
     assert (c.episodes[0].issue, c.episodes[0].motif) == ("bloque", "statut_4xx")
+
+
+# ── Les lectures POST du moteur `auto` sont notées (relecture, point 7) ─────────────────────────────────────────
+
+
+class ProducteurEspion:
+    """Un faux producteur : garde chaque appel que le moteur lui fait."""
+
+    def __init__(self):
+        self.appels: list[tuple[str, object]] = []
+
+    def instant(self):
+        return 0.0
+
+    def avant(self, adresse, cran, **reste):
+        self.appels.append(("avant", (adresse, cran, tuple(reste.get("possibles", ())))))
+        return object()
+
+    def apres(self, avant, verdict, reponse):
+        self.appels.append(("apres", None if verdict is None else verdict.etat))
+
+    def interrompue(self, avant):
+        self.appels.append(("interrompue", None))
+
+
+class CranPost(Cran):
+    def lire(self, adresse, conditionnel=None, *, corps_post=None):
+        self.lectures.append(adresse)
+        if isinstance(self.reponses[0], Exception):
+            raise self.reponses[0]
+        statut, html = self.reponses[0]
+        return Reponse(statut, adresse, html, 5.0, None, {})
+
+
+def test_une_lecture_post_du_moteur_auto_est_notee_dans_la_memoire_des_tentatives():
+    espion = ProducteurEspion()
+    moteur = auto(CranPost("rapide", [(200, '{"hits": [1]}')]), Cran("navigateur", [(200, BONNE)]))
+    moteur.brancher_memoire(espion)
+    moteur.ouvrir()
+    moteur.lire("http://exemple.test/api", corps_post={"q": "x"})
+    assert espion.appels == [("avant", ("http://exemple.test/api", "rapide", ("rapide",))), ("apres", "ok")]
+
+
+def test_une_lecture_post_en_echec_est_notee_aussi_et_l_erreur_remonte():
+    espion = ProducteurEspion()
+    moteur = auto(CranPost("rapide", [ConnectionError("réseau coupé")]), Cran("navigateur", [(200, BONNE)]))
+    moteur.brancher_memoire(espion)
+    moteur.ouvrir()
+    with pytest.raises(ConnectionError):
+        moteur.lire("http://exemple.test/api", corps_post={"q": "x"})
+    assert [a for a, _ in espion.appels] == ["avant", "apres"] and espion.appels[1][1] is None

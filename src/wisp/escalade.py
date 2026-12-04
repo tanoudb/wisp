@@ -148,12 +148,29 @@ class MoteurAuto:
         hote = (urlsplit(adresse).hostname or "").lower()
         if self._debit is not None:
             self._debit.attendre(hote, self._dormir)
-        reponse = cran.lire(adresse, corps_post=corps_post)
+        # Le parcours délègue l'enregistrement au moteur (`note_sa_memoire`) : la tentative est notée ici, réussite ou
+        # échec, comme pour un sitemap (`lire_borne`). Les appels de la mémoire ne lèvent jamais.
+        memoire = self._memoire
+        avant = memoire.avant(adresse, nom, possibles=[nom]) if memoire is not None else None
+        try:
+            reponse = cran.lire(adresse, corps_post=corps_post)
+        except (DestinationRefusee, IdentiteRefusee, RefusParcours):
+            raise  # aucune requête n'est partie : rien à noter
+        except Exception:
+            if memoire is not None:
+                memoire.apres(avant, None, None)  # panne réseau
+            raise
+        except BaseException:
+            if memoire is not None:
+                memoire.interrompue(avant)  # Ctrl-C pendant la requête : tentative sans issue
+            raise
         try:
             json_attendu = self._json_de(adresse)
         except Exception:  # noqa: BLE001 — pas de contenu attendu connu : seuls les signes de structure jugent
             json_attendu = None
         verdict = juger(reponse.statut, reponse.entetes, reponse.html, contenu_json=json_attendu)
+        if memoire is not None:
+            memoire.apres(avant, verdict, reponse)
         if self._debit is not None:
             self.derniere_penalite = self._debit.noter(
                 hote, reponse.statut, reponse.entetes, reponse.duree_ms / 1000, verdict.etat
