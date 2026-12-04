@@ -218,6 +218,7 @@ class MoteurDriver:
     def lire(self, adresse: str) -> Reponse:
         self.driver.verifier(adresse)
         navigation = self.driver.navigate(adresse)
+        self._apres_navigation(adresse, navigation)
         etat_page = getattr(self.driver, "etat_page", None)
         entetes = dict(etat_page()[2]) if etat_page is not None else {}
         html = self._corps_de_page(entetes)
@@ -234,6 +235,10 @@ class MoteurDriver:
             ressources_demandees=demandees,
             ressources_refusees=refusees,
         )
+
+    def _apres_navigation(self, adresse: str, navigation: Any) -> None:
+        """Crochet : ce que le moteur fait de la page chargée avant de la lire (rien ici ; le moteur `navigateur` y joue
+        le `chargement` de la recette)."""
 
     def _corps_de_page(self, entetes: dict[str, str]) -> str:
         """Le texte de la page : son DOM rendu, sauf pour une réponse JSON, que le navigateur enveloppe dans du HTML
@@ -3229,6 +3234,9 @@ class Parcours:
         bilan_escalade = getattr(self.moteur, "bilan_escalade", None)
         if bilan_escalade is not None:  # moteur `auto` : le cran atteint, les montées et leur motif
             resume["escalade"] = bilan_escalade()
+        chargements = getattr(self.moteur, "chargements", None)
+        if chargements:  # moteur `navigateur` : ce que le défilement ou le bouton « voir plus » a chargé, page par page
+            resume["chargements"] = list(chargements)
         if self._plan is not None:
             resume["lecture_humaine"] = {
                 "relectures": len(self._relectures),

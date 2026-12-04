@@ -566,6 +566,76 @@ pages:
             "next": (self.racine + suivante if absolu else suivante) if debut + PAR_PAGE_API < len(toutes) else None,
         }
 
+    TOTAL_PAR_LOTS = 45  # éléments des pages `/defil` et `/plus`, rendus 10 par 10
+
+    def page_par_lots(self, chemin: str, options: dict[str, list[str]]) -> tuple[str, str]:
+        """`/defil` : défilement infini ; `/plus` : bouton « Voir plus » ; `/defil/lot?debut=N` : le lot suivant, en
+        HTML (aucune API lisible : la page appelle un fragment). Le HTML servi n'a que les 10 premiers éléments."""
+        if chemin == "/defil/lot":
+            debut = int((options.get("debut") or ["0"])[0] or 0)
+            return "text/html; charset=utf-8", "".join(
+                f'<div class="el"><span class="text">Élément {i}</span><small class="author">Auteur {i}</small></div>'
+                for i in range(debut + 1, min(debut + 10, self.TOTAL_PAR_LOTS) + 1)
+            )
+        premiers = "".join(
+            f'<div class="el"><span class="text">Élément {i}</span><small class="author">Auteur {i}</small></div>'
+            for i in range(1, 11)
+        )
+        charger = (
+            "async function suite(){ const n = document.querySelectorAll('.el').length;"
+            f" if (n >= {self.TOTAL_PAR_LOTS} || window.__occupe) return; window.__occupe = true;"
+            " const r = await fetch('/defil/lot?debut=' + n); const h = await r.text();"
+            " document.getElementById('liste').insertAdjacentHTML('beforeend', h); window.__occupe = false; }"
+        )
+        if chemin == "/defil":
+            geste = (
+                "window.addEventListener('scroll', () => { if (window.innerHeight + window.scrollY >="
+                " document.body.offsetHeight - 200) suite(); });"
+            )
+            bouton = ""
+        else:
+            geste = (
+                "document.getElementById('plus').addEventListener('click', async () => { await suite();"
+                f" if (document.querySelectorAll('.el').length >= {self.TOTAL_PAR_LOTS})"
+                " document.getElementById('plus').remove(); });"
+            )
+            bouton = '<button id="plus" class="plus">Voir plus</button>'
+        page = (
+            "<html><head><title>Lots</title><style>.el{height:140px}</style></head>"
+            f'<body><div id="liste">{premiers}</div>'
+            f"{bouton}<script>{charger}{geste}</script></body></html>"
+        )
+        return "text/html; charset=utf-8", page
+
+    @staticmethod
+    def api_lots(options: dict[str, list[str]]) -> dict[str, Any]:
+        """`/api/lots` : dix éléments rendus par lots de 4, chaque `mode` donnant la suite à sa façon (`page` et
+        `has_next`, `decalage` avec `offset`, `limit` et `total`, `jeton` avec `curseur` et `suivant`, `dernier` avec
+        `pages`) ; `vide_suivi` rend des lots vides avec `has_next` vrai, `toujours` la même page sans fin."""
+
+        def valeur(nom: str, defaut: int) -> int:
+            return int((options.get(nom) or [str(defaut)])[0] or defaut)
+
+        mode = (options.get("mode") or ["page"])[0]
+        tous = [{"id": i} for i in range(1, 11)]
+        taille = 4
+        if mode == "decalage":
+            debut, taille = valeur("offset", 0), valeur("limit", 4)
+            return {"items": tous[debut : debut + taille], "total": len(tous)}
+        if mode == "jeton":
+            debut = int(((options.get("curseur") or ["t0"])[0])[1:])
+            fin = debut + taille
+            return {"items": tous[debut:fin], "suivant": f"t{fin}" if fin < len(tous) else None}
+        debut = (valeur("page", 1) - 1) * taille
+        if mode == "toujours":
+            return {"items": tous[:taille], "has_next": True}
+        if mode == "dernier":
+            return {"items": tous[debut : debut + taille], "pages": -(-len(tous) // taille)}
+        return {
+            "items": tous[debut : debut + taille],
+            "has_next": True if mode == "vide_suivi" else debut + taille < len(tous),
+        }
+
     def page_spa(self, nom: str) -> str | None:
         """`chargement` : la page appelle l'API dès son chargement (et un autre hôte, s'il y en a un : `api_externe`) ;
         `clic` : elle ne l'appelle qu'au clic sur `#charger` ; `rien` : aucun appel de données ; `refus` : deux appels
@@ -602,6 +672,8 @@ pages:
         if chemin == "/api/citations":
             donnees = self.api_citations(int((options.get("page") or ["1"])[0] or 1), "absolu" in options)
             return (200, "application/json", json.dumps(donnees)) if donnees else (404, "application/json", "{}")
+        if chemin == "/api/lots":
+            return 200, "application/json", json.dumps(self.api_lots(options))
         if chemin == "/api/cartes":  # 100 éléments légers : de quoi placer des punaises sur une carte
             return (
                 200,
@@ -862,6 +934,8 @@ pages:
             if "passe=oui" in cookie:
                 return 302, "text/html; charset=utf-8", "", {"Location": "/defi-redirige-arrivee"}
             return 403, "text/html; charset=utf-8", PAGE_ATTENTE_DEFI, {"cf-mitigated": "challenge"}
+        if morceaux.path in ("/defil", "/plus", "/defil/lot"):
+            return 200, *self.page_par_lots(morceaux.path, parse_qs(morceaux.query))
         if morceaux.path.startswith("/profil/"):
             profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
             if profil is None:

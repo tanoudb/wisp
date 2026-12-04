@@ -1,0 +1,40 @@
+# Recette d'essai réel, écrite à la main : l'API de quotes.toscrape.com/scroll, lue lot par lot (référence du banc des
+# sites réels pour la page à défilement et pour l'API directe).
+#   uv run wisp recolte lancer exemples/quotes-toscrape-api.yaml
+# La page `/scroll` appelle `/api/quotes?page=N` (10 citations par lot, `has_next` vrai jusqu'au lot 10). Cette recette
+# ne s'appuie sur aucune détection de Wisp : les 10 adresses sont écrites en départs, pour que la référence reste
+# juste même si la pagination automatique se trompe. Pour la suite écrite par la clé `suite`, voir
+# `docs/recettes.md` ; pour la page rendue avec défilement, `exemples/quotes-toscrape-scroll.yaml`.
+
+recette: 1
+nom: quotes-toscrape-api
+autorisation: "toscrape.com : sites bac à sable publiés pour l'entraînement au scraping"
+moteur: http
+hotes: [quotes.toscrape.com]
+depart:
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=1', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=2', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=3', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=4', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=5', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=6', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=7', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=8', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=9', type: api}
+  - {url: 'https://quotes.toscrape.com/api/quotes?page=10', type: api}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+
+pages:
+  api:
+    url: '^/api/quotes\?page=\d+$'
+    reponse: json
+    enregistrements:
+      - collection: citations
+        cle: texte
+        json: {bloc: "reponse", elements: "quotes[*]"}
+        champs:
+          texte: {json: "text"}
+          auteur: {json: "author.name"}
+          etiquettes: {json: "tags[*]", tous: true}

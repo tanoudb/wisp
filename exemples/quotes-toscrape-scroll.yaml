@@ -1,9 +1,11 @@
-# Recette d'essai réel : quotes.toscrape.com/scroll, la liste à défilement infini, lue rendue par Chrome (la référence du
-# banc des sites réels pour M7).
+# Recette d'essai réel : quotes.toscrape.com/scroll, la liste à défilement infini, lue rendue par Chrome avec le
+# défilement (`chargement`), tous les lots.
 #   uv run wisp recolte lancer exemples/quotes-toscrape-scroll.yaml
-# Le HTML servi est une coquille (« Loading… ») : les citations sont écrites par un JavaScript qui appelle `/api/quotes`,
-# un lot de 10 à l'ouverture, puis un lot de plus à chaque défilement. Cette recette lit le lot de l'ouverture : elle ne
-# défile pas (le moteur ne fait pas de défilement de chargement).
+# Le HTML servi est une coquille (« Loading… ») : un JavaScript appelle `/api/quotes`, un lot de 10 à l'ouverture, puis un
+# lot de plus à chaque défilement (100 citations en tout). `chargement: {defiler: true}` fait défiler la page jusqu'à ce
+# qu'aucune citation nouvelle n'arrive. C'est la voie de secours : quand l'API se lit (c'est le cas ici), la commande
+# préfère la recette `reponse: json` avec `suite` (plus rapide, plus exacte) ; la référence du banc est
+# `exemples/quotes-toscrape-api.yaml`.
 
 recette: 1
 nom: quotes-toscrape-scroll
@@ -20,6 +22,7 @@ pages:
   liste:
     url: '^/scroll$'
     requis: ".quote"
+    chargement: {defiler: true, lots_max: 30}
     enregistrements:
       - collection: citations
         similaires: ".quote"

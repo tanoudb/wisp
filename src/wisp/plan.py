@@ -239,6 +239,8 @@ class Acces:
     post: Callable[[str, str], Reponse] | None = None
     rendu: Callable[[str], Reponse] | None = None
     rendu_identite: Callable[[str], Reponse] | None = None
+    # La page rendue après un chargement par lots (défilement, bouton) : (adresse, `chargement` de recette) → page
+    rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None
 
 
 def lectures_gardees_en_memoire(lire: Callable[[str], Reponse]) -> Callable[[str], Reponse]:
@@ -279,6 +281,7 @@ def sous_garde(acces: Acces, permis: Callable[[str], bool]) -> Acces:
         gardee(acces.post),
         gardee(acces.rendu),
         gardee(acces.rendu_identite),
+        gardee(acces.rendu_charge),
     )
 
 
