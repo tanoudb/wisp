@@ -148,6 +148,20 @@ def test_redirection_vers_un_autre_hote_refusee_rien_n_est_permis(tmp_path):
     assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]  # l'autre hôte n'a jamais été demandé
 
 
+def test_redirection_vers_un_autre_hote_du_perimetre_refusee(tmp_path):
+    """Le périmètre `*.exemple.test` admet les deux hôtes, mais la redirection ne sort jamais de l'hôte initial."""
+    serveur = Serveur(
+        {
+            f"{ORIGINE}/robots.txt": (301, "", {"location": "http://api.exemple.test/robots.txt"}),
+            "http://api.exemple.test/robots.txt": (200, "User-agent: *\nAllow: /\n"),
+        }
+    )
+    lec, _ = lecteur(tmp_path, serveur, hotes=["exemple.test", "*.exemple.test"])
+    lu = lec.lire(ORIGINE)
+    assert lu.statut is None and lu.robots("wisp").etat == "inaccessible"
+    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]  # l'autre hôte n'a jamais été demandé
+
+
 def test_trop_de_redirections(tmp_path):
     serveur = Serveur({f"{ORIGINE}/robots.txt": (302, "", {"location": f"{ORIGINE}/robots.txt"})})
     lec, _ = lecteur(tmp_path, serveur)
