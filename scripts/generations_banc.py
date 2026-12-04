@@ -79,6 +79,13 @@ class Fixe:
         return decision_deterministe("cran", self._cran, possibles, {}, politique=self.nom, version_politique="1")
 
 
+def faire_hasard(g: int) -> Hasard:
+    """Le témoin « hasard » = la génération de la ligne de commande (`--generation hasard`) : le cran et le rythme sont
+    tirés au hasard ; le retrait d'identité ne l'est pas (il n'existe qu'en récolte partagée, que le produit refuse
+    avec l'exploration) : les règles fixes s'y appliquent."""
+    return Hasard(g, points=("cran", "rythme"))
+
+
 def faire_oracle():
     """Le départ qui rapporte le plus (valeur sans bruit, `valeur_depart`), à égalité le moins cher."""
     cal = charger()
@@ -98,7 +105,7 @@ def politiques(m: dict[str, BanditReference], g: int, monde: str) -> dict[str, t
         "auto-regles": (RegleFixe(), {}),
         "auto-memoire": (RegleMemoire(), {}),
         "auto-bandit": (m["complet"], {}),
-        "hasard": (Hasard(g), {}),
+        "hasard": (faire_hasard(g), {}),
         "oracle": (None, {"oracle": faire_oracle()}),
     }
     # Diagnostics ajoutés après la première lecture (hors protocole) : où le bandit gagne-t-il, sur le cran ou ailleurs ?
