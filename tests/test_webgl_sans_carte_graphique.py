@@ -25,6 +25,7 @@ OPTIONS_NATIVES = {"headless": False, "channel": "chrome", "identite_native": Tr
 def _identites(tmp_path, monkeypatch):
     monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
     monkeypatch.delenv("WISP_PROXY", raising=False)
+    monkeypatch.delenv("WISP_FENETRE_POSITION", raising=False)  # réglage du poste, pas du test
 
 
 def _pilote(options: dict):
