@@ -63,8 +63,8 @@ _FACULTATIF = re.compile(
     r"\b(?:facultatif|optionnel|si possible|eventuellement|éventuellement)\b",
     re.IGNORECASE,
 )
-# Un article est suivi d'un espace (« des notes »), ou collé par une apostrophe (« l'adresse ») : jamais le début d'un mot
-# (« description » ne devient pas « cription », ni « marque » « rque »).
+# Un article est suivi d'un espace (« des notes »), ou collé par une apostrophe (« l'adresse ») : jamais le début d'un
+# mot (« description » ne devient pas « cription », ni « marque » « rque »).
 _ARTICLE = re.compile(r"^(?:(?:le|la|les|un|une|des|du|de la|mon|ma|mes)\s+|(?:l|d|de l)['’]\s*)", re.IGNORECASE)
 _SEPARATEUR = re.compile(r"\s*(?:,|;|\bet\b|\bainsi que\b)\s*", re.IGNORECASE)
 
