@@ -574,10 +574,13 @@ pages:
         if chemin == "/defil/lot":
             debut = int((options.get("debut") or ["0"])[0] or 0)
             return "text/html; charset=utf-8", "".join(
-                f'<div class="el"><span class="t">Élément {i}</span></div>'
+                f'<div class="el"><span class="text">Élément {i}</span><small class="author">Auteur {i}</small></div>'
                 for i in range(debut + 1, min(debut + 10, self.TOTAL_PAR_LOTS) + 1)
             )
-        premiers = "".join(f'<div class="el"><span class="t">Élément {i}</span></div>' for i in range(1, 11))
+        premiers = "".join(
+            f'<div class="el"><span class="text">Élément {i}</span><small class="author">Auteur {i}</small></div>'
+            for i in range(1, 11)
+        )
         charger = (
             "async function suite(){ const n = document.querySelectorAll('.el').length;"
             f" if (n >= {self.TOTAL_PAR_LOTS} || window.__occupe) return; window.__occupe = true;"

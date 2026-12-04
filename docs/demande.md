@@ -100,14 +100,17 @@ une liste dont les liens sont lus dans un autre attribut que `href` n'est pas su
 
 Quand le profil dit que la page n'est pas lisible en HTTP, l'essai la lit rendue (`--navigateur`) avec le même repérage et
 la recette utilise `moteur: navigateur` (`requis` : le bloc répété, pour reconnaître une page où le JavaScript n'est pas
-passé). **Limite, dite à l'écran et dans la recette** : Wisp ne clique pas pendant une récolte et ne défile pas pour
-charger la suite. Un bouton « Load More » / « voir plus » ou un défilement infini n'est donc pas suivi : seul le lot de
-l'ouverture est lu, sauf s'il y a un lien « page suivante ». Un site dont la page appelle une API ou porte un bloc JSON
-passe avant (M4, M1, M2 : moins chers) ; M7 n'est retenue que si rien de cela ne donne les champs.
+passé). Une liste qui arrive par lots est lue en entier : si la page rendue n'a pas de lien « page suivante », la
+fabrique essaie le bouton « voir plus » reconnu, puis le défilement (3 lots d'essai), et écrit `chargement` dans la recette
+quand des éléments de plus arrivent (voir « Défilement infini et bouton « voir plus » » dans `docs/recettes.md`) ; sinon elle
+dit que seule la page rendue est lue. Un site dont la page appelle une API ou porte un bloc JSON passe avant (M4, M1, M2 :
+moins chers), et la suite d'une API paginée (page, décalage, curseur) est reconnue, vérifiée sur la page suivante puis
+écrite (`suite`, « Pagination d'une API » dans `docs/recettes.md`) ; M7 n'est retenue que si rien de cela ne donne les
+champs.
 
 Règles de la fabrique : un champ que la source ne donne pas **n'est pas écrit** (avertissement et commentaire
-`# Repérage : « champ » non lu : <raison>` dans la recette) ; un corps POST n'est jamais inventé ; la pagination d'une API
-n'est pas devinée (étape 5) ; la recette est relue sur ses pages modèles avec les seuils du plan, et n'est pas rendue si elle
+`# Repérage : « champ » non lu : <raison>` dans la recette) ; un corps POST n'est jamais inventé ; la suite d'une API n'est écrite
+que vérifiée sur la page suivante ; la recette est relue sur ses pages modèles avec les seuils du plan, et n'est pas rendue si elle
 ne les passe pas. Les pages modèles coûtent quelques requêtes de plus (`pages lues pour écrire`).
 
 ## Le repérage des champs (HTML et JSON), sans que la page porte le nom du champ
