@@ -47,13 +47,16 @@ _CADRE_CLOUDFLARE = re.compile(
 # nomme le service, ou la balise de mesure `/cdn-cgi/challenge-platform/…` des pages ordinaires de Cloudflare, ne
 # comptent pas.
 _CAPTCHAS = (
+    # Turnstile : le widget (classe posée, rendu explicite, cadre), jamais le seul script `turnstile/v0/api.js`, que
+    # des pages ordinaires chargent sans afficher de widget (passif).
+    ("turnstile", re.compile(r"class\s*=\s*[\"'][^\"']*\bcf-turnstile\b", re.IGNORECASE)),
+    ("turnstile", re.compile(r"\bturnstile\s*\.\s*render\s*\(", re.IGNORECASE)),
     (
         "turnstile",
         re.compile(
-            r"<script\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*challenges\.cloudflare\.com/turnstile", re.IGNORECASE
+            r"<iframe\b[^>]{0,1000}\bsrc\s*=\s*[\"'][^\"']*challenges\.cloudflare\.com/turnstile", re.IGNORECASE
         ),
     ),
-    ("turnstile", re.compile(r"class\s*=\s*[\"'][^\"']*\bcf-turnstile\b", re.IGNORECASE)),
     (
         "recaptcha",
         re.compile(
