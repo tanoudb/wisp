@@ -63,7 +63,7 @@ from .parcours import (
     pages_faites,
     proxy_masque_de,
 )
-from .plan import Acces, dresser_plan, lire_champs, sous_garde, texte_du_plan
+from .plan import Acces, dresser_plan, lectures_gardees_en_memoire, lire_champs, sous_garde, texte_du_plan
 from .plan import essayer as essayer_plan
 from .profil import AGENT as AGENT_PROFIL
 from .profil import chemin_et_requete, profiler, signes_js
@@ -71,10 +71,11 @@ from .profil import texte as profil_texte
 from .proxy_identite import ProxyInvalide
 from .rapide import MoteurRapide
 from .recette_llm import MODELE_DEFAUT, POINT_DEFAUT, ClientOpenAI, ErreurLLM, PointRefuse, RecetteLLMEchec, proposer
-from .recettes import Recette, RecetteInvalide, _est_local, lire_texte
+from .recettes import NOMS_DE_RYTHME, Recette, RecetteInvalide, _est_local, lire_texte
 from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
 from .reglages import RACINE, Reglages, charger
 from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
+from .rythme import RYTHME_PAR_DEFAUT
 
 MOTEURS = ("http", "navigateur", "auto")
 NOM_SENSIBLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -380,13 +381,14 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
             if navigateur is not None:
                 navigateur.ouvrir()
             try:
+                lire_http = lectures_gardees_en_memoire(http.lire)  # une page lue au profil n'est pas relue à l'essai
                 acces = Acces(
-                    http=http.lire,
+                    http=lire_http,
                     post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
                     rendu=navigateur.lire if navigateur is not None else None,
                 )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
                 yield boucle.Services(
-                    http=http.lire,
+                    http=lire_http,
                     acces=sous_garde(acces, permis),
                     rendu=navigateur.lire if navigateur is not None else None,
                     observateur=navigateur,
@@ -416,6 +418,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         pages_max=args.pages_max,
         sites=sites,
         reparer=args.reparer,
+        rythme=args.rythme,
     )
     interactif = sys.stdin.isatty() and not args.oui
     return boucle.lancer(
@@ -2303,6 +2306,14 @@ def construire_parser_demande() -> argparse.ArgumentParser:
     parser.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues")
     parser.add_argument(
         "--sortie", metavar="DOSSIER", help="dossier de la recette et de la récolte (défaut : outputs/boucle/<nom>)"
+    )
+    parser.add_argument(
+        "--rythme",
+        choices=[n for n in NOMS_DE_RYTHME if n != "libre"],
+        default=RYTHME_PAR_DEFAUT,
+        help="le rythme de la récolte (défaut : %(default)s) : `prudent` (plusieurs secondes entre deux pages, pour un "
+        "site tiers fragile), `normal` (une demi-seconde, ralentit seul sur 429, 503 ou temps de réponse qui monte), "
+        "`rapide` (le plus court). Le Crawl-delay de robots.txt passe toujours avant. Sans objet sur un hôte local",
     )
     parser.add_argument(
         "--reparer",
