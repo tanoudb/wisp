@@ -67,6 +67,7 @@ Chaque entrée de `pages` porte le nom du type (minuscules, chiffres, `_`) et :
 | `requis` | Sélecteur CSS qui doit se trouver dans une vraie page de ce type. Absent : page « anormale ». Il sert aussi au détecteur de blocage du moteur `auto` : une page sans lui peut être une coquille vide. Pour un type dont les enregistrements se lisent en JSON, le bloc JSON vaut contenu attendu (voir « Enregistrements lus en JSON ») : n'y mettre `requis` que si ce sélecteur est vraiment dans la page reçue, car une page sans lui est « anormale ». |
 | `enregistrements` | Les enregistrements à lire dans la page (voir plus bas). |
 | `suivre` | Les liens à suivre (voir plus bas). |
+| `chargement` | Défilement infini ou bouton « voir plus » d'une page rendue : le navigateur défile ou clique jusqu'à ce qu'aucun élément nouveau n'arrive. Voir « Défilement infini et bouton « voir plus » ». |
 | `revisiter` | `toujours`, `jamais` ou `7j` : quand relire une page déjà lue pendant une passe suivante. Par défaut `toujours` si le type a des `suivre` (une liste change), `jamais` sinon. |
 | `attendre` | Sélecteur CSS accepté par la recette, **mais pas branché** : rien n'attend encore cet élément. |
 
@@ -269,6 +270,49 @@ pages:
   le POST reste au cran HTTP et ne monte pas (un navigateur ne rejoue pas un POST) ; une redirection d'un POST n'est
   pas suivie ; corps de 20 000 caractères au plus ; `robots.txt`, périmètre et rythme s'appliquent comme à toute page.
 
+### Pagination d'une API (`suite`)
+
+Une API livre sa liste par lots. Une règle `suivre` peut dire comment elle donne la suite, avec `suite` (à la place de
+`liens` et de `json`, un seul des trois) : la page suivante est l'**adresse de la page lue dont un paramètre change**.
+
+```yaml
+suivre:
+  - {suite: {parametre: page, tant_que: has_next}, vers: api}                       # numéro de page et drapeau de fin
+  - {suite: {parametre: page, dernier: meta.total_pages}, vers: api}                 # jusqu'au numéro de la dernière page
+  - {suite: {parametre: offset, premier: 0, pas: 20, total: total}, vers: api}       # décalage, par lots de 20
+  - {suite: {parametre: pageToken, jeton: nextPageToken}, vers: api}                 # curseur donné par le corps
+```
+
+| Clé de `suite` | Rôle |
+|---|---|
+| `parametre` | Le paramètre de l'adresse qui change (`page`, `offset`, `cursor`…). S'il n'y est pas, il est ajouté. Les autres paramètres sont gardés. |
+| `premier` | Sa valeur quand l'adresse ne le porte pas (1 par défaut ; 0 pour un décalage). |
+| `pas` | De combien il avance (1 pour un numéro de page ; la taille du lot pour un décalage). |
+| `tant_que` | Chemin d'un drapeau (`has_next`, `meta.hasMore`) : la suite continue tant qu'il est vrai (absent, nul, faux ou 0 : fin). |
+| `dernier` | Chemin du numéro de la dernière page : la suite s'arrête au-delà. |
+| `total` | Chemin du nombre total d'éléments : la suite s'arrête quand le décalage l'atteint. |
+| `jeton` | Chemin d'un curseur dans le corps : sa valeur devient celle du paramètre ; absent, nul ou vide, c'est la fin. Ne va pas avec `pas`, `dernier` ni `total`. |
+
+Un seul signe de fin parmi `tant_que`, `dernier` et `total` ; sans aucun, la suite s'arrête au premier lot vide. Un `next`
+qui est déjà une adresse se lit plus simplement avec `json: "next"`.
+
+**Garde-fous, jamais de boucle sans fin.** (1) Une page **sans enregistrement** n'ouvre pas de suite, même si le drapeau
+dit encore « oui » (lots vides). (2) Au plus **1 000 pages** par règle (`PAGES_SUITE_MAX` : le paramètre n'avance pas de
+plus de 1 000 pas). (3) `--pages-max` et `bornes.pages_max` bornent comme pour toute page. (4) Un enregistrement déjà
+lu (même `cle`) n'est jamais compté deux fois : une API qui rend toujours la même page ne gonfle pas le résultat. Le
+rythme, `robots.txt` et le périmètre s'appliquent à chaque page d'API, comme à toute page. Un paramètre qui n'est pas un
+nombre (pour un numéro ou un décalage) est une alerte et la fin de la suite.
+
+**Limites.** Le paramètre est dans l'adresse (GET) ; une pagination par le corps d'un POST ne s'écrit pas (un type par
+page ou une recette par corps). `tant_que`, `dernier`, `total` et `jeton` lisent la réponse JSON de la page courante,
+jamais ses en-têtes (`Link:`).
+
+**Écrite par la commande.** `wisp "<demande>" <adresse>` reconnaît ces formes (`pagination.py`) : une adresse suivante dans
+le corps (`next`, `links.next`, `_links.next.href`), un curseur (`nextPageToken`, `nextCursor`, `endCursor`), un décalage
+(`offset`, `skip`, `start`, avec `limit`, `rows`, `size`), un numéro de page (`page`, `p`, `pg`…) et le signe de fin
+(`has_next`, `hasMore`, `total_pages`, `total`…). La règle n'est écrite qu'après avoir lu la page suivante et constaté
+qu'elle apporte des éléments neufs ; sinon la commande le dit et lit une seule page.
+
 Exemple réel : [`exemples/oscars-scrapethissite.yaml`](../exemples/oscars-scrapethissite.yaml) (six adresses de départ,
 une par année, pas de pagination).
 
@@ -342,6 +386,50 @@ identités (`--identites`).
 
 Exemple réel : [`exemples/web-scraping-dev-sitemap.yaml`](../exemples/web-scraping-dev-sitemap.yaml) ; essai daté :
 [`docs/essais/sitemap-2026-12-01.md`](essais/sitemap-2026-12-01.md).
+
+## Défilement infini et bouton « voir plus »
+
+Une page rendue par Chrome (`moteur: navigateur`) qui charge sa liste par lots lit d'abord le lot de l'ouverture. Le
+`chargement` du type de page demande au navigateur d'aller plus loin **avant** de lire la page :
+
+```yaml
+moteur: navigateur
+pages:
+  liste:
+    url: '^/scroll$'
+    requis: ".quote"
+    chargement: {defiler: true}                 # défilement infini
+    # chargement: {cliquer: "button#load-more"} # ou bouton « voir plus »
+    enregistrements: [...]
+```
+
+| Clé de `chargement` | Rôle |
+|---|---|
+| `defiler` | `true` : défile vers le bas de la page, par gestes humains, à chaque lot. |
+| `cliquer` | Sélecteur CSS du bouton « voir plus » : cliqué à chaque lot tant qu'il est là, visible et actif. Un seul des deux : `defiler` ou `cliquer`. |
+| `element` | Le sélecteur des éléments comptés pour savoir si un lot est arrivé (par défaut le `requis` du type ; l'un des deux est obligatoire). |
+| `lots_max` | Lots de plus que celui de l'ouverture (1 à 1 000, 100 par défaut). |
+| `secondes_max` | Durée totale du chargement d'une page (5 à 900, 120 par défaut). |
+
+La boucle (`chargement.py`) : un geste (défiler ou cliquer), puis elle attend que le nombre d'éléments augmente (6 s au
+plus par lot), une courte pause de lecteur, et recommence. Elle s'arrête quand **deux gestes de suite n'apportent rien**
+(« plus d'élément nouveau »), quand le bouton n'est plus là, ou aux bornes `lots_max` et `secondes_max` ; la lecture se fait
+alors avec ce qui est chargé. `resume.json` (clé `chargements`) dit, par page : lots, éléments avant et après, raison de
+l'arrêt, durée. Rien n'est joué sur une page refusée (statut hors 2xx), ni sans aucun élément (page vide ou défi) ; un défi
+n'est jamais cliqué.
+
+**Règles du format.** `chargement` demande `moteur: navigateur` (refusé avec `http` ou `auto`), une page HTML (pas
+`reponse: json`) et un sélecteur à compter (`element` ou `requis`).
+
+**Limites.** Une liste « virtualisée » (le site retire de la page les éléments sortis de l'écran) n'est pas comptée
+entièrement : seuls ceux présents à la fin sont lus. Les appels que la page fait elle-même en défilant sont ceux de la
+page : leur rythme est celui des lots (pause de lecteur entre deux), `robots.txt` et le périmètre ont été contrôlés pour la
+page, pas appel par appel. Un site dont l'API se lit directement (`reponse: json` et `suite`) est plus rapide et plus
+exact : la commande préfère l'API quand le profil la voit.
+
+**Écrit par la commande.** Pour une page rendue sans lien « page suivante », la fabrique essaie, dans l'ordre, le bouton
+« voir plus » reconnu (`load more`, `voir plus`, `show more`…) puis le défilement, sur 3 lots d'essai. Elle n'écrit le
+`chargement` que si des éléments de plus arrivent ; sinon elle dit que ni l'un ni l'autre n'a apporté d'éléments.
 
 ## Liens à suivre
 

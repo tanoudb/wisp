@@ -25,6 +25,10 @@ PAGES = {
     "quotes-js.html": "https://quotes.toscrape.com/js/",
     "web-scraping-dev-produits.html": "https://web-scraping.dev/products",
     "web-scraping-dev-fiche.html": "https://web-scraping.dev/product/1",
+    "quotes-api-page1.json": "https://quotes.toscrape.com/api/quotes?page=1",
+    "quotes-api-page10.json": "https://quotes.toscrape.com/api/quotes?page=10",
+    "web-scraping-dev-avis.html": "https://web-scraping.dev/reviews",
+    "web-scraping-dev-temoignages.html": "https://web-scraping.dev/testimonials",
 }
 
 
