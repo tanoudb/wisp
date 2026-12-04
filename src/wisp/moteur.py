@@ -923,6 +923,9 @@ class DriverWisp(Driver):
             cible = self._page.locator(selecteur).first
             if cible.count() == 0 or not cible.is_visible() or not cible.is_enabled():
                 return False
+            # Dans la fenêtre d'abord : le geste de la souris vers un bouton à des milliers de pixels de l'écran (liste
+            # longue) n'en finit pas.
+            cible.scroll_into_view_if_needed(timeout=5_000)
             self.cliquer_une_fois(selecteur)
         except Exception:  # noqa: BLE001 — défi (ValueError), élément disparu entre-temps : plus de bouton
             return False

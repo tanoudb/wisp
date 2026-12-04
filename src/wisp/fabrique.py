@@ -398,26 +398,40 @@ def _json_embarque(
     chemin, elements = _chemin_de_la_liste(lecture.valeur, champs, None)
     avertissements: list[str] = []
     ecrits = _champs_json(elements, champs, avertissements)
+    # Le lien « page suivante » de la page HTML qui porte le bloc : les pages suivantes sont lues par le même bloc.
+    base = reponse.adresse_finale or etape.adresse
+    racine = _racine(reponse)
+    suivre = _regle_page_suivante(racine, base, avertissements) if racine is not None else None
+    adresses = [etape.adresse]
+    modeles = [(etape.adresse, reponse.html)]
+    if suivre:
+        suivante = lien_page_suivante(racine, base)
+        if suivante and _meme_hote(suivante, etape.adresse) and suivante != etape.adresse:
+            suite = _lire(lire, suivante, n)
+            if suite.statut is not None and 200 <= suite.statut < 300 and lire_bloc(suite.html, etape.bloc).trouve:
+                adresses.append(suivante)
+                modeles.append((suivante, suite.html))
+    page: dict[str, Any] = {
+        "url": motif_d_adresses(adresses),
+        "enregistrements": [
+            {
+                "collection": collection,
+                "cle": _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500)),
+                "json": {"bloc": etape.bloc, "elements": chemin},
+                "champs": ecrits,
+            }
+        ],
+    }
+    if suivre and len(adresses) > 1:
+        page["suivre"] = [{"liens": suivre, "vers": "liste"}]
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
         hotes_du_site(etape.adresse),
         "liste",
-        [etape.adresse],
-        {
-            "liste": {
-                "url": motif_d_adresses([etape.adresse]),
-                "enregistrements": [
-                    {
-                        "collection": collection,
-                        "cle": _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500)),
-                        "json": {"bloc": etape.bloc, "elements": chemin},
-                        "champs": ecrits,
-                    }
-                ],
-            }
-        },
+        adresses,
+        {"liste": page},
         "auto",
-        [(etape.adresse, reponse.html)],
+        modeles,
         avertissements,
     )
 

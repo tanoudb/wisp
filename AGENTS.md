@@ -122,9 +122,18 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   recette a deux types de page et `fusion: true` (`recettes.RegleEnregistrement`, `etat._ecrire_enregistrement`) : la fiche complète
   la ligne de la liste, le vide n'efface rien. Le repérage lit aussi un champ de fiche par son **libellé** (`<th>UPC</th><td>…`,
   `reperage._sources_par_libelle`) ; à confiance égale, le titre d'une fiche est celui que son `<title>` reprend.
-- M7 : `fabrique._html(navigateur=True)` (moteur `navigateur`, `requis`) ; **limite** : ni clic ni défilement de chargement pendant
-  une récolte (bouton « Load More », défilement infini : dit dans la recette et à l'écran). Banc : `tests/test_fabrique_rendu.py`
+- M7 : `fabrique._html(navigateur=True)` (moteur `navigateur`, `requis`). Le chargement par lots (bouton « voir plus », défilement
+  infini) est écrit dans la recette (`chargement`, `recettes.Chargement`) quand l'essai de 3 lots fait arriver des éléments
+  (`fabrique._chargement_prouve`, bouton d'abord) ; il est joué par `src/wisp/chargement.py` (`charger_la_suite`, borné par
+  `lots_max` et `secondes_max`) via `navigateur.MoteurNavigateur._apres_navigation` et les gestes de `moteur.DriverWisp`
+  (`compter`, `defiler_vers_le_bas`, `cliquer`). Banc : `tests/test_fabrique_rendu.py`, `tests/test_chargement_chrome.py`
   (vrai Chrome, `integration`).
+- Pagination d'une API (M1, M2) : `recettes.Suite` (règle `suivre: suite`, numéro de page, décalage, URL suivante ou jeton) ;
+  `src/wisp/pagination.py` (`reconnaitre`) la reconnaît sur la réponse et `fabrique._suivre_la_suite` lit la page suivante pour la
+  vérifier avant de l'écrire. Plafond `PAGES_SUITE_MAX` ; `--pages-max` borne aussi. Tests : `tests/test_pagination_*.py`,
+  `tests/test_fabrique_pagination.py`. Format et limites : `docs/recettes.md`.
+- Références du banc indépendantes de Wisp : `scripts/references_banc.py` (httpx + parsel → `docs/essais/references/*.jsonl`),
+  pour les sites qui exigent des en-têtes ou un POST GraphQL qu'une recette ne sait pas envoyer.
 - `src/wisp/autorisations.py` : le registre des cibles de la commande (`autorisations.yaml`, absent du dépôt, `WISP_AUTORISATIONS`).
 - Sites réels : `scripts/banc_sites_reels.py` (sites d'entraînement dont M9 et M7, une passe chacun, rapport `docs/essais/sites-reels-<date>.md`),
   pages enregistrées pour les tests dans `tests/pages_reelles/` (`scripts/enregistrer_pages_reelles.py`),
