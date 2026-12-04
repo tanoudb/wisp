@@ -771,3 +771,9 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 (8) Déjà corrigé sur master : test ajouté (défi 202 de plus de 16 Ko) dans `tests/test_blocage_structure.py`, il passe.
 **Décisions.** Barrière et non verrou : des requêtes réellement simultanées (délai de rythme nul) ne peuvent pas se connaître ; la garantie vaut pour toute requête qui n'est pas encore partie quand le refus est reçu (cas `rythme` par défaut, où le délai sépare les départs). Point 5 : un Turnstile à rendu explicite sans classe est reconnu par `turnstile.render(`.
 **Reste / non vérifié.** Un Turnstile chargé dynamiquement sans aucune de ces marques, sur une page courte, n'est plus reconnu par ce motif (les signatures faibles de page courte jugent encore). Point 1 sans vrai site. Point 4 : un seul scénario Chrome.
+
+## 2026-12-04 — Conception de la boucle produit (Claudette, branche `conception-boucle`)
+
+**Fait.** Document de conception seul : `docs/conception/boucle-produit-2026-12-04.md` (état existant par étape, parcours de la commande, 9 méthodes et critère de complétude, auto-réparation, contrôle de qualité, protocole de mesure, 9 étapes, 11 questions). Aucun changement de `src/` ni de `tests/`.
+**Décisions.** La boucle fabrique une recette et réutilise la récolte existante ; les gardes passent avant ; les 9 méthodes sont ma lecture de l'étude (à confirmer) ; seuils posés comme hypothèses, à geler avant mesure.
+**Reste.** Réponses du client au § 8 ; rien n'est construit.
