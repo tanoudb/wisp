@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, urlunsplit
 
 import yaml
 from parsel import Selector
@@ -52,6 +52,8 @@ _HOTES_LOCAUX = {"127.0.0.1", "localhost", "::1", "[::1]"}
 # `(a|a)*`…) peut encore être lent, même sur 10 000 caractères : c'est à l'auteur de la recette de l'éviter.
 BORNE_TEXTE = 10_000
 LIENS_JSON_MAX = 10_000  # liens retenus par page dans une réponse JSON (les suivants sont ignorés, avec une alerte)
+PAGES_SUITE_MAX = 1000  # pages qu'une `suite` (pagination d'une API) suit au plus : le plafond de sûreté
+_RE_PARAMETRE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-\[\]]*$")
 _RE_IMBRIQUE = re.compile(r"[+*]\??\)\s*(?:[+*]|\{)")
 
 
@@ -334,12 +336,67 @@ class GarderSi(_Modele):
         return None if valeur is None else _css_valide(valeur)
 
 
+class Suite(_Modele):
+    """Comment une API paginée donne sa suite (type `reponse: json`) : la page suivante est l'adresse de la page lue dont
+    le paramètre `parametre` change. Deux formes :
+    - un nombre : `premier` (valeur quand l'adresse n'a pas le paramètre) avance de `pas` (1 pour un numéro de page, la
+      taille du lot pour un décalage) ; la fin est dite par `tant_que` (chemin d'un drapeau vrai tant qu'il y a une
+      suite), `dernier` (chemin du numéro de la dernière page) ou `total` (chemin du nombre total d'éléments), un seul
+      des trois ; sans eux, la suite s'arrête au premier lot vide ;
+    - un curseur : `jeton` (chemin de la valeur que le corps donne) devient la valeur du paramètre ; absent, nul ou
+      vide, c'est la fin.
+    Dans tous les cas, une page sans enregistrement n'ouvre pas de suite, et `PAGES_SUITE_MAX` pages au plus."""
+
+    parametre: str
+    premier: int = 1
+    pas: int = 1
+    tant_que: str | None = None
+    dernier: str | None = None
+    total: str | None = None
+    jeton: str | None = None
+
+    @field_validator("parametre")
+    @classmethod
+    def parametre_lisible(cls, valeur: str) -> str:
+        if not _RE_PARAMETRE.match(valeur):
+            raise ValueError("parametre : un nom de paramètre d'adresse (lettres, chiffres, _ - . [ ])")
+        return valeur
+
+    @field_validator("pas")
+    @classmethod
+    def pas_positif(cls, valeur: int) -> int:
+        if valeur < 1:
+            raise ValueError("pas : au moins 1")
+        return valeur
+
+    @field_validator("tant_que", "dernier", "total", "jeton")
+    @classmethod
+    def chemins_lisibles(cls, valeur: str | None, info: Any) -> str | None:
+        if valeur is not None:
+            try:
+                analyser_chemin(valeur)
+            except ValueError as erreur:
+                raise ValueError(f"{info.field_name} : {erreur}") from erreur
+        return valeur
+
+    @model_validator(mode="after")
+    def coherente(self) -> Suite:
+        fins = [n for n in ("tant_que", "dernier", "total") if getattr(self, n) is not None]
+        if len(fins) > 1:
+            raise ValueError(f"{' et '.join(fins)} : un seul signe de fin (tant_que, dernier ou total)")
+        if self.jeton is not None and ((fins and fins != ["tant_que"]) or "pas" in self.model_fields_set):
+            raise ValueError("jeton : un curseur ne se combine pas avec pas, dernier ni total")
+        return self
+
+
 class RegleSuivre(_Modele):
-    """Un lien à suivre : `liens` (sélecteur CSS, page HTML) ou `json` (chemin de l'adresse dans la réponse JSON d'un
-    type `reponse: json` ; `json` est pris par pydantic, d'où `chemin_json`). L'un ou l'autre, pas les deux."""
+    """Un lien à suivre : `liens` (sélecteur CSS, page HTML), `json` (chemin de l'adresse dans la réponse JSON d'un
+    type `reponse: json` ; `json` est pris par pydantic, d'où `chemin_json`) ou `suite` (la pagination d'une API : voir
+    `Suite`). Un seul des trois."""
 
     liens: str | None = None
     chemin_json: str | None = Field(default=None, alias="json")
+    suite: Suite | None = None
     vers: str
     garder_si: GarderSi | None = None
 
@@ -365,12 +422,13 @@ class RegleSuivre(_Modele):
 
     @model_validator(mode="after")
     def liens_ou_json(self) -> RegleSuivre:
-        if self.liens is not None and self.chemin_json is not None:
-            raise ValueError("liens (page HTML) ou json (réponse JSON), pas les deux")
-        if self.liens is None and self.chemin_json is None:
-            raise ValueError("liens (sélecteur CSS) ou json (chemin dans la réponse JSON) attendu")
-        if self.chemin_json is not None and self.garder_si is not None:
-            raise ValueError("garder_si ne se combine pas avec json : il lit le texte d'un lien d'une page HTML")
+        donnes = [n for n, v in (("liens", self.liens), ("json", self.chemin_json), ("suite", self.suite)) if v]
+        if len(donnes) > 1:
+            raise ValueError(f"{' et '.join(donnes)} : un seul des trois (liens, json ou suite), pas les deux")
+        if not donnes:
+            raise ValueError("liens (sélecteur CSS), json (chemin dans la réponse JSON) ou suite (pagination) attendu")
+        if self.liens is None and self.garder_si is not None:
+            raise ValueError("garder_si ne se combine pas avec json ni suite : il lit le texte d'un lien HTML")
         return self
 
 
@@ -774,6 +832,14 @@ def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
                     plein=True,
                 )
             )
+        if not json_ and regle.suite is not None:
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "suivre", i, "suite"),
+                    "suite lit la pagination d'une API dans sa réponse JSON : ce type de page demande reponse: json",
+                    plein=True,
+                )
+            )
     return fautes
 
 
@@ -1169,6 +1235,7 @@ class _Lecteur:
         self.hors_site = 0
         self.hors_site_hotes: Counter[str] = Counter()
         self._relocalises: list[str] = []
+        self.nb_enregistrements = 0  # lus sur cette page : une page vide n'ouvre pas de suite (`Suite`)
 
     def noter_hors_site(self, adresse: str) -> None:
         """Un lien vers un hôte hors de `hotes` : écarté, compté (au total, et par hôte)."""
@@ -1432,7 +1499,64 @@ class _Lecteur:
                 liens.append(Lien(adresse, regle.vers, ""))
         return liens
 
+    def liens_suite(self, regle: RegleSuivre) -> list[Lien]:
+        """La page suivante d'une API paginée : l'adresse de cette page, avec le paramètre de la `suite` avancé (un
+        nombre) ou remplacé (un curseur). Aucune suite sur une page sans enregistrement, à la fin que dit la réponse,
+        ni au-delà de `PAGES_SUITE_MAX` pages."""
+        suite = regle.suite
+        assert suite is not None
+        if not self.nb_enregistrements:
+            return []
+        corps = lire_bloc(self.html, BLOC_REPONSE)
+        if not corps.trouve:
+            return []
+
+        def valeur(chemin: str) -> Any:
+            trouvees = evaluer(corps.valeur, chemin)
+            return trouvees[0] if trouvees else None
+
+        morceaux = urlsplit(self.adresse)
+        parametres = parse_qsl(morceaux.query, keep_blank_values=True)
+        if suite.tant_que is not None and not valeur(suite.tant_que):
+            return []
+        if suite.jeton is not None:
+            jeton = valeur(suite.jeton)
+            if isinstance(jeton, bool) or not isinstance(jeton, str | int) or not str(jeton).strip():
+                return []
+            nouveau = str(jeton)
+        else:
+            lu = next((v for k, v in parametres if k == suite.parametre), None)
+            try:
+                actuel = suite.premier if lu is None else int(lu)
+            except ValueError:
+                self.alerter(f"suite : « {suite.parametre} » vaut « {lu} », pas un nombre : fin de la suite")
+                return []
+            suivant = actuel + suite.pas
+            if suivant - suite.premier > PAGES_SUITE_MAX * suite.pas:
+                self.alerter(f"suite : plafond de {PAGES_SUITE_MAX} pages atteint")
+                return []
+            if suite.dernier is not None:
+                derniere = valeur(suite.dernier)
+                if isinstance(derniere, bool) or not isinstance(derniere, int | float) or suivant > derniere:
+                    return []
+            if suite.total is not None:
+                total = valeur(suite.total)
+                if isinstance(total, bool) or not isinstance(total, int | float) or suivant - suite.premier >= total:
+                    return []
+            nouveau = str(suivant)
+        if any(k == suite.parametre for k, _ in parametres):
+            parametres = [(k, nouveau if k == suite.parametre else v) for k, v in parametres]
+        else:
+            parametres.append((suite.parametre, nouveau))
+        adresse = urlunsplit(morceaux._replace(query=urlencode(parametres), fragment=""))
+        if not correspond(urlsplit(adresse).hostname or "", self.recette.hotes):
+            self.noter_hors_site(adresse)
+            return []
+        return [Lien(adresse, regle.vers, "")]
+
     def liens(self, regle: RegleSuivre, variables: Mapping[str, str]) -> list[Lien]:
+        if regle.suite is not None:
+            return self.liens_suite(regle)
         if regle.chemin_json is not None:
             return self.liens_json(regle)
         assert regle.liens is not None  # une règle a liens ou json (RegleSuivre.liens_ou_json)
@@ -1520,6 +1644,7 @@ def extraire(
 
     for regle in page.enregistrements:
         resultat.enregistrements += lecteur.enregistrements(regle)
+    lecteur.nb_enregistrements = len(resultat.enregistrements)
     for regle in page.suivre:
         resultat.liens += lecteur.liens(regle, valeurs)
     resultat.alertes += lecteur.alertes
