@@ -5,15 +5,15 @@ commande). Sites : ceux de `exemples/`, publiés pour s'entraîner à la récolt
 
 ## Résultat
 
-**5 site(s) sur 6** atteignent complétude ≥ 90% et exactitude ≥ 95% (critère : au moins 4 sur 6) : **critère tenu**.
+**6 site(s) sur 6** atteignent complétude ≥ 90% et exactitude ≥ 95% (critère : au moins 4 sur 6) : **critère tenu**.
 
 | Site | Méthode | Lignes | Complétude | Exactitude | Rappel | Temps (commande) | Pages | Verdict |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| books-toscrape | M6 | 60 | 100,0% | 100,0% | 100,0% (20/20) | 18.8 s | 3 | tenu |
-| quotes-toscrape | M6 | 20 | 100,0% | 100,0% | 100,0% (20/20) | 10.9 s | 2 | tenu |
-| pays-scrapethissite | M6 | 230 | 100,0% | 100,0% | 92,0% (230/250) | 2.9 s | ? | tenu |
-| web-scraping-dev | M6 | 5 | 100,0% | 100,0% | 62,5% (5/8) | 5.0 s | 1 | tenu |
-| oscars-scrapethissite | — | 0 | 0,0% | — | 0,0% (0/0) | 0.5 s | ? | arrêt : Arrêt : aucune méthode n'a donné d'enregistrement : rien à récolter avec ce plan |
+| books-toscrape | M6 | 60 | 100,0% | 100,0% | 100,0% (20/20) | 14.5 s | 3 | tenu |
+| quotes-toscrape | M6 | 20 | 100,0% | 100,0% | 100,0% (20/20) | 17.9 s | 2 | tenu |
+| pays-scrapethissite | M6 | 250 | 99,8% | 100,0% | 100,0% (250/250) | 2.8 s | ? | tenu |
+| web-scraping-dev | M6 | 10 | 100,0% | 100,0% | 100,0% (8/8) | 11.3 s | 2 | tenu |
+| oscars-scrapethissite | M1 | 16 | 100,0% | 100,0% | 100,0% (16/16) | 0.8 s | ? | tenu |
 | quotes-toscrape-js | M4 | 10 | 100,0% | 100,0% | 100,0% (10/10) | 1.0 s | ? | tenu |
 
 Définitions (écrites avant la mesure) : complétude = valeurs remplies sur les champs de la demande ; exactitude = parmi
@@ -26,8 +26,8 @@ référence que la commande a aussi lues. « Pages » : pages lues par la récol
 
 - Adresse : `https://books.toscrape.com/`
 - Demande : « titre, prix, note et lien de chaque livre »
-- Référence : `exemples/books-toscrape.yaml` (`--pages-max 21`, 20 lignes, 27.4 s)
-- Commande : `--pages-max 3`, code de sortie 0, 60 lignes, 18.8 s
+- Référence : `exemples/books-toscrape.yaml` (`--pages-max 21`, 20 lignes, 24.2 s)
+- Commande : `--pages-max 3`, code de sortie 0, 60 lignes, 14.5 s
 - Champs remplis : titre 60/60, prix 60/60, note 60/60, lien 60/60
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
 - Remarque : liste de 20 livres par page ; la référence lit la fiche de chaque livre
@@ -36,8 +36,8 @@ référence que la commande a aussi lues. « Pages » : pages lues par la récol
 
 - Adresse : `https://quotes.toscrape.com/`
 - Demande : « texte, auteur et étiquettes de chaque citation »
-- Référence : `exemples/quotes-toscrape.yaml` (`--pages-max 2`, 20 lignes, 0.7 s)
-- Commande : `--pages-max 2`, code de sortie 0, 20 lignes, 10.9 s
+- Référence : `exemples/quotes-toscrape.yaml` (`--pages-max 2`, 20 lignes, 1.0 s)
+- Commande : `--pages-max 2`, code de sortie 0, 20 lignes, 17.9 s
 - Champs remplis : texte 20/20, auteur 20/20, etiquettes 20/20
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
 
@@ -45,9 +45,9 @@ référence que la commande a aussi lues. « Pages » : pages lues par la récol
 
 - Adresse : `https://www.scrapethissite.com/pages/simple/`
 - Demande : « nom, capitale, population et superficie de chaque pays »
-- Référence : `exemples/pays-scrapethissite.yaml` (`--pages-max 1`, 250 lignes, 0.9 s)
-- Commande : `--pages-max 1`, code de sortie 0, 230 lignes, 2.9 s
-- Champs remplis : nom 230/230, capitale 230/230, population 230/230, surface 230/230
+- Référence : `exemples/pays-scrapethissite.yaml` (`--pages-max 1`, 250 lignes, 0.8 s)
+- Commande : `--pages-max 1`, code de sortie 0, 250 lignes, 2.8 s
+- Champs remplis : nom 250/250, capitale 250/250, population 250/250, surface 248/250
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
 - Remarque : 250 pays sur une page
 
@@ -55,9 +55,9 @@ référence que la commande a aussi lues. « Pages » : pages lues par la récol
 
 - Adresse : `https://web-scraping.dev/products`
 - Demande : « titre, prix, lien et image de chaque produit »
-- Référence : `exemples/web-scraping-dev-sitemap.yaml` (`--pages-max 8`, 8 lignes, 17.7 s)
-- Commande : `--pages-max 2`, code de sortie 0, 5 lignes, 5.0 s
-- Champs remplis : titre 5/5, prix 5/5, lien 5/5, image 5/5
+- Référence : `exemples/web-scraping-dev-sitemap.yaml` (`--pages-max 8`, 8 lignes, 17.2 s)
+- Commande : `--pages-max 2`, code de sortie 0, 10 lignes, 11.3 s
+- Champs remplis : titre 10/10, prix 10/10, lien 10/10, image 10/10
 - Champs sans équivalent dans la référence (hors exactitude) : prix, image
 - Remarque : la référence lit les fiches du sitemap (ld+json), la commande la liste HTML
 
@@ -65,12 +65,11 @@ référence que la commande a aussi lues. « Pages » : pages lues par la récol
 
 - Adresse : `https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2015`
 - Demande : « titre, nominations et année de chaque film »
-- Référence : `exemples/oscars-scrapethissite.yaml` (`--pages-max 1`, 0 lignes, 0.4 s)
-- Commande : `--pages-max 1`, code de sortie 1, 0 lignes, 0.5 s
-- Champs remplis : —
+- Référence : `exemples/oscars-scrapethissite.yaml` (`--pages-max 1`, 16 lignes, 0.3 s)
+- Commande : `--pages-max 1`, code de sortie 0, 16 lignes, 0.8 s
+- Champs remplis : titre 16/16, nominations 16/16, annee 16/16
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
 - Remarque : l'appel JSON de la page des Oscars (année 2015), adresse donnée à la commande
-- Arrêt de la commande : Arrêt : aucune méthode n'a donné d'enregistrement : rien à récolter avec ce plan
 
 ### quotes-toscrape-js
 
