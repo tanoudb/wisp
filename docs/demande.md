@@ -12,7 +12,7 @@ uv run wisp "titre, prix et lien" https://exemple.fr/annonces --essai
 
 | Étape | Ce qui se passe | Code |
 |---|---|---|
-| 0. Garde | l'hôte est local, ou au registre `experiences/sites-autorises.yaml`, ou `--autorisation « … »` ; puis `robots.txt` doit permettre l'adresse. **Avant toute page** | `boucle.verifier_cible` |
+| 0. Garde | l'hôte est local, ou au registre `autorisations.yaml`, ou `--autorisation « … »` ; puis `robots.txt` doit permettre l'adresse. **Avant toute page** | `boucle.verifier_cible` |
 | 1. Demande | la phrase devient des champs : nom, type, obligatoire ou non | `demande.comprendre` |
 | 2. Profil, plan, essai | le profil du site, la liste ordonnée des méthodes M1 à M9, l'essai sur échantillon (étape 2, `docs/plan.md`) | `plan` |
 | 3. Recette | la recette de la méthode retenue, relue sur l'échantillon, écrite dans `<sortie>/recette.yaml` | `fabrique.fabriquer` |
@@ -56,9 +56,10 @@ s'arrête (jamais de valeur devinée). Les pages modèles coûtent quelques requ
 
 ## Le registre des cibles
 
-`experiences/sites-autorises.yaml` (liste vide au départ) : une ligne par hôte, `hote` et `autorisation` (le texte de l'accord,
-sa date, sa référence). Le texte est repris dans la recette. Ce fichier sert aussi de liste d'hôtes d'exploration : un hôte
-ajouté pour récolter est donc aussi permis à `--exploration` (qui reste une option explicite).
+`autorisations.yaml` à la racine (emplacement réglable par `WISP_AUTORISATIONS` ; **absent du dépôt**, un fichier absent ou
+vide = aucun hôte) : une ligne par hôte, `hote` et `autorisation` (le texte de l'accord, sa date, sa référence). Le texte est
+repris dans la recette. Ce registre est **à part** de `experiences/sites-autorises.yaml` (hôtes où l'exploration est permise,
+qui reste vide) : être autorisé à récolter ne donne aucun droit d'explorer. Code : `wisp.autorisations`.
 
 Sans ligne pour l'hôte : `--autorisation « … »` (pour cette commande seulement, rien n'est enregistré), ou, avec un terminal
 et sans `--oui`, la commande pose **une** question (le texte de l'accord). Avec `--oui` ou sans terminal : arrêt.
