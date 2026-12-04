@@ -314,7 +314,7 @@ def recommander(
         cible = f" vers {page.location}" if page.location else ""
         return "arret", f"redirection (statut {page.statut}){cible} : profiler l'adresse d'arrivée", None
     if page.verdict == "defi":
-        return "navigateur", f"page de défi ({page.motif}) : seul un navigateur la franchit", None
+        return "arret", f"page de défi ({page.motif}) : Wisp ne franchit jamais un défi, il s'arrête", None
     if page.verdict in ("bloque", "limite"):
         return "arret", f"{page.verdict} : {page.motif}", None
     if not 200 <= page.statut < 300:
@@ -630,7 +630,9 @@ def profiler(
 
     json_page = ProfilJson()
     js: SignesJs | None = None
-    if reponse is not None and reponse.statut is not None and 200 <= reponse.statut < 300:
+    # Les blocs JSON d'une page de défi ou de refus ne sont pas des données.
+    refusee = page is not None and page.verdict in ("defi", "bloque", "limite")
+    if reponse is not None and reponse.statut is not None and 200 <= reponse.statut < 300 and not refusee:
         json_page = lire_json(reponse.html)
         js = signes_js(reponse.html)
     recommandation, raison, bloc = recommander(robots, page, json_page, js)

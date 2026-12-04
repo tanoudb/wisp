@@ -36,6 +36,11 @@ def jouer_cas(fabrique) -> tuple[str, str, Essai, list[str], list[tuple[str, str
             reseau.fermer()
 
 
+def obtenue(essai: Essai, plan: list[str]) -> str | None:
+    """La méthode retenue ; « ARRET » quand le plan est vide (le profil a dit d'arrêter : page de défi ou de refus)."""
+    return "ARRET" if not plan else essai.retenue
+
+
 @pytest.fixture(scope="module")
 def resultats():
     """Tout le banc, une fois, avec une garde : aucune connexion hors de la boucle locale."""
@@ -54,9 +59,9 @@ def resultats():
 
 def test_chaque_cas_du_banc_retient_la_methode_attendue(resultats):
     ecarts = [
-        f"{nom} : attendue {attendue}, retenue {essai.retenue}, plan {plan}\n  " + "\n  ".join(essai.journal())
+        f"{nom} : attendue {attendue}, retenue {obtenue(essai, plan)}, plan {plan}\n  " + "\n  ".join(essai.journal())
         for nom, attendue, essai, plan, _ in resultats.values()
-        if essai.retenue != attendue
+        if obtenue(essai, plan) != attendue
     ]
     assert not ecarts, "\n".join(ecarts)
 
@@ -67,7 +72,7 @@ def test_taux_de_methode_attendue_retenue(resultats, capsys):
     tous = list(resultats.values())
 
     def taux(lot):
-        bons = sum(1 for _, attendue, essai, _, _ in lot if essai.retenue == attendue)
+        bons = sum(1 for _, attendue, essai, plan, _ in lot if obtenue(essai, plan) == attendue)
         return bons, len(lot), bons / len(lot)
 
     b1, n1, t1 = taux(base)
@@ -76,20 +81,24 @@ def test_taux_de_methode_attendue_retenue(resultats, capsys):
         print(f"\nBANC DES MÉTHODES : M1 à M8 {b1}/{n1} = {t1:.1%} ; avec M9 et les pièges {b2}/{n2} = {t2:.1%}")
         for nom, attendue, essai, plan, _ in resultats.values():
             print(
-                f"  {nom:38s} attendue {attendue}  retenue {essai.retenue}  plan {'>'.join(plan)}  {essai.pages} pages"
+                f"  {nom:38s} attendue {attendue}  retenue {obtenue(essai, plan)}  "
+                f"plan {'>'.join(plan)}  {essai.pages} pages"
             )
     assert t1 >= 0.90 and t2 >= 0.90
 
 
 def test_chaque_methode_de_m1_a_m9_est_couverte_par_le_banc(resultats):
-    assert {attendue for _, attendue, *_ in resultats.values()} >= {m.value for m in Methode if m is not Methode.M9} | {
-        "M9"
+    """M8 n'est plus un résultat du banc : une page de défi s'arrête (« ARRET »)."""
+    assert {attendue for _, attendue, *_ in resultats.values()} >= {m.value for m in Methode if m is not Methode.M8} | {
+        "ARRET"
     }
 
 
 def test_la_completude_vient_du_module_de_qualite(resultats):
     """Chaque méthode essayée porte une complétude par champ ; celle de la retenue passe le seuil."""
-    for nom, _, essai, _, _ in resultats.values():
+    for nom, attendue, essai, _, _ in resultats.values():
+        if attendue == "ARRET":
+            continue
         retenue = next(r for r in essai.resultats if r.statut == "retenue")
         assert retenue.completude is not None and retenue.completude >= 0.9, nom
         assert set(retenue.par_champ) == set(NOMS_CHAMPS), nom
@@ -105,7 +114,10 @@ def test_aucune_methode_plus_chere_n_est_essayee_apres_la_premiere_qui_passe(res
 
 
 def test_le_cout_de_l_essai_est_journalise_et_borne(resultats):
-    for nom, _, essai, _, _ in resultats.values():
+    for nom, attendue, essai, _, _ in resultats.values():
+        if attendue == "ARRET":
+            assert essai.pages == 0, nom
+            continue
         assert 1 <= essai.pages <= 40, nom
         assert any("pages" in ligne or "page," in ligne or "page" in ligne for ligne in essai.journal()), nom
         assert essai.journal()[-1].startswith("Essai : "), nom

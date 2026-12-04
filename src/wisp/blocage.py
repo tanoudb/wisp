@@ -29,6 +29,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from parsel import Selector
 
@@ -138,6 +139,60 @@ SIGNATURES: tuple[_Signature, ...] = (
         True,
     ),
 )
+
+
+class TableMarqueurs(NamedTuple):
+    """Les marqueurs de pages de défi ou de refus des grands fournisseurs, datés : `fortes` valent seuls (un balisage
+    qu'une page ordinaire ne porte jamais) ; `faibles` (le script d'amorce que des pages ordinaires posent aussi) ne
+    comptent que sur une page courte, en erreur ou sans son contenu attendu. Chaque ligne : (fournisseur, motif,
+    expression lue dans le balisage). Un indice rend toujours « défi » ; sur un 404 ou un 410, le motif dit « refus
+    possible » : un refus déguisé en page d'erreur, jamais affirmé."""
+
+    date: str
+    fortes: tuple[tuple[str, str, re.Pattern[str]], ...]
+    faibles: tuple[tuple[str, str, re.Pattern[str]], ...]
+
+
+MARQUEURS_DEFI = TableMarqueurs(
+    date="2026-12-04",
+    fortes=(
+        ("cloudflare", "défi Cloudflare (__blnChallengeStore)", _re(r"__blnChallengeStore", 0)),
+        ("cloudflare", "défi Cloudflare (checkChallengeParams)", _re(r"checkChallengeParams", 0)),
+        ("cloudflare", "défi Cloudflare (_cf_chl_opt)", _re(r"_cf_chl_opt\b", 0)),
+        ("cloudflare", "défi Cloudflare (jeton cf-chl)", _re(r"\bcf[-_]chl[-_][a-z]")),
+        (
+            "cloudflare",
+            "page « Just a moment » de Cloudflare",
+            _re(r"<title>\s*Just\s+a\s+moment\.{0,3}\s*</title>"),
+        ),
+        ("amazon", "page « Robot Check » d'Amazon", _re(r"<title>\s*Robot\s+Check\s*</title>")),
+        ("amazon", "formulaire de CAPTCHA d'Amazon (/errors/validateCaptcha)", _re(r"/errors/validateCaptcha")),
+    ),
+    faibles=(
+        ("cloudflare", "script de mesure Cloudflare (__CF$cv$params)", _re(r"__CF\$cv\$params", 0)),
+        (
+            "cloudflare",
+            "script de défi Cloudflare (/cdn-cgi/challenge-platform/)",
+            _re(r"/cdn-cgi/challenge-platform/"),
+        ),
+        ("datadome", "script DataDome (dd.js)", _re(r"datadome\.co/[^\s\"'<>]{0,100}dd\.js|/dd\.js\b")),
+        ("datadome", "cookie DataDome (datadome=)", _re(r"\bdatadome\s*=")),
+        ("perimeterx", "amorce PerimeterX (_pxAppId)", _re(r"_pxAppId", 0)),
+        ("imperva", "cookie de session Imperva (incap_ses)", _re(r"incap_ses")),
+        ("imperva", "ressource Incapsula (_Incapsula_Resource)", _re(r"_Incapsula_Resource")),
+    ),
+)
+STATUTS_PAGE_ABSENTE = frozenset({404, 410})
+
+
+def _marqueur(table: Iterable[tuple[str, str, re.Pattern[str]]], balisage: str, statut: int | None) -> Verdict | None:
+    for fournisseur, motif, expression in table:
+        if expression.search(balisage):
+            if statut in STATUTS_PAGE_ABSENTE:
+                return Verdict("defi", f"refus possible, déguisé en page d'erreur : {motif}", fournisseur)
+            return Verdict("defi", motif, fournisseur)
+    return None
+
 
 # Signatures trop répandues sur des pages ordinaires de sites protégés (le script d'amorce est posé partout) :
 # elles ne comptent que sur une page courte ou en erreur, ou quand le contenu attendu est absent. Le script d'AWS WAF
@@ -506,7 +561,11 @@ def _juger(
         borne = tete + " " + queue
         balisage = tete + " " + corps[FENETRE_ANALYSE:-FENETRE_ANALYSE] + " " + queue
     texte = _html.unescape(balisage) if "&" in balisage else balisage
-    verdict = _signature(SIGNATURES, balisage, texte) or _signatures_de_balises(balisage)
+    verdict = (
+        _signature(SIGNATURES, balisage, texte)
+        or _marqueur(MARQUEURS_DEFI.fortes, balisage, statut)
+        or _signatures_de_balises(balisage)
+    )
     if verdict is not None:
         return verdict
     if _defi_awswaf_de_structure(corps):
@@ -540,6 +599,10 @@ def _juger(
     for fournisseur, etat, motif, expression, _ in FAIBLES:
         if ((courte and not page_attendue) or en_erreur or sans_contenu_attendu) and expression.search(balisage):
             return Verdict(etat, motif, fournisseur)
+    if (courte and not page_attendue) or en_erreur or sans_contenu_attendu:
+        verdict = _marqueur(MARQUEURS_DEFI.faibles, balisage, statut)
+        if verdict is not None:
+            return verdict
 
     # Couche 3, mots génériques : sur une page en erreur, courte, ou dont le titre les porte.
     mot = _mot_generique(texte, borne, len(visible), taille, en_erreur)
