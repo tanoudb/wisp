@@ -506,7 +506,8 @@ def _meme_hote(adresse: str, base: str) -> bool:
 def _racine(reponse: Reponse) -> Any | None:
     if reponse.statut is None or not 200 <= reponse.statut < 300 or not reponse.html.strip():
         return None
-    return Selector(text=reponse.html).root
+    racine = Selector(text=reponse.html).root
+    return racine if hasattr(racine, "iter") else None  # une réponse JSON n'est pas une page HTML
 
 
 def _lire_pages_liste(
