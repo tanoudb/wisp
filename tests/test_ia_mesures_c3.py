@@ -103,8 +103,11 @@ def test_bootstrap_par_hotes_est_deterministe_et_encadre_la_valeur():
     assert c.ecart_somme(a, a, "x") == (0.0, 0.0, 0.0)
 
 
-def test_les_poids_du_gel_se_reproduisent():
-    """Le gel est commité avant la mesure : réentraîner une graine donne exactement les empreintes écrites."""
+def test_les_poids_du_gel_se_reproduisent(monkeypatch):
+    """Le gel est commité avant la mesure : réentraîner une graine donne exactement les empreintes écrites. Le gel
+    date d'avant la revue de la partie 2 (point 3, signaux du simulateur alignés sur le produit) : il se reproduit avec
+    les signaux d'alors ; une mesure refaite écrira son propre gel."""
+    monkeypatch.setattr("wisp.ia.collecte.SIGNAUX_DU_PRODUIT", False)
     gel = c.lire_gel()
     modeles = c.entrainer_tous(c.Donnees.faire(601))
     assert c.empreintes(modeles) == gel["poids"]["601"]

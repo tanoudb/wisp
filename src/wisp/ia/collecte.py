@@ -31,6 +31,10 @@ from .contexte import champs_faits
 from .decision import ACTIONS_RETRAIT, ACTIONS_RYTHME, Decision, decision_deterministe
 from .exploration import Exploration
 
+# Les signaux du contexte sont ceux du produit (`Producteur.observation`) : défis comptés, temps depuis la FIN de la
+# requête précédente. `False` rend les signaux d'avant la revue de la partie 2 (point 3) ; réservé aux tests qui
+# vérifient des empreintes figées avant ce correctif (gel C3), jamais à une mesure.
+SIGNAUX_DU_PRODUIT = True
 PAGES_PAR_VISITE = 5
 USURE_PAGES = 40  # la règle fixe de retrait : une identité qui a lu autant de pages est retirée
 DEBUT_EPOQUE = 1_764_000_000
@@ -118,9 +122,10 @@ def jouer_passe(
     n_identite = 0
     identite = f"id-{jour}-0"
     pages_identite = 0
-    stats_hote = {"pages": 0, "refus": 0, "limites": 0}
-    recentes: list[float] = []
-    derniere: float | None = None
+    stats_hote = {"pages": 0, "defis": 0, "refus": 0, "limites": 0}
+    recentes: list[float] = []  # les FINS de requête, comme `Producteur` (débit récent)
+    derniere: float | None = None  # la FIN de la requête précédente (comme `Producteur`)
+    debut_precedent: float | None = None  # son début : l'écart journalisé va de début à début
     mult = 1.0
     sequences: dict[str, int] = {}
     fournisseur_vu = "aucun"
@@ -135,7 +140,7 @@ def jouer_passe(
             "cran": cran,
             "numero_tentative": tentative,
             "pages_hote_passe": stats_hote["pages"],
-            "defis_hote_passe": 0,
+            "defis_hote_passe": stats_hote["defis"],
             "refus_hote_passe": stats_hote["refus"],
             "limites_hote_passe": stats_hote["limites"],
             "secondes_depuis_derniere": 0.0 if derniere is None else round(max(0.0, t - derniere), 3),
@@ -233,11 +238,13 @@ def jouer_passe(
                 sortie.requetes_apres_refus += 1
             fournisseur_vu = sim.fournisseur_observe(hote.nom)
             stats_hote["pages"] += 1
+            stats_hote["defis"] += resultat.issue == "defi" and SIGNAUX_DU_PRODUIT
             stats_hote["refus"] += resultat.issue == "bloque"
             stats_hote["limites"] += resultat.issue == "limite"
-            recentes.append(t)
-            ecart = None if derniere is None else round(max(0.0, t - derniere), 3)
-            derniere = t
+            fin = t + resultat.cout_ms / 1000 if SIGNAUX_DU_PRODUIT else t
+            recentes.append(fin)
+            ecart = None if debut_precedent is None else round(max(0.0, t - debut_precedent), 3)
+            debut_precedent, derniere = t, fin
             alias = _hex16(f"{hote.nom}:{identite}")
             sequences[alias] = sequences.get(alias, 0) + 1
             horodatage = DEBUT_EPOQUE + t
