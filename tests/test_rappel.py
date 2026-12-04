@@ -59,6 +59,36 @@ def test_de_grands_pays_ne_sont_pas_des_valeurs_douteuses():
     assert len(c.retenues[d.collection]) == 250
 
 
+def test_un_lien_page_suivante_ecrit_avec_une_fleche_est_suivi():
+    from parsel import Selector
+
+    from wisp.sans_recette import lien_page_suivante
+
+    html = (PAGES / "web-scraping-dev-produits.html").read_text(encoding="utf-8")
+    base = "https://web-scraping.dev/products"
+    assert lien_page_suivante(Selector(text=html).root, base) == "https://web-scraping.dev/products?page=2"
+    # un retour en arrière (« < ») n'est jamais la page suivante
+    arriere = '<div><a href="/p?page=1">&lt;</a><a href="/p?page=3">&raquo;</a></div>'
+    assert lien_page_suivante(Selector(text=arriere).root, "https://x.test/p?page=2") == "https://x.test/p?page=3"
+    assert lien_page_suivante(Selector(text='<a href="/p?page=1">&lt;</a>').root, "https://x.test/p?page=2") is None
+
+
+def test_la_recette_des_produits_suit_les_pages():
+    html = (PAGES / "web-scraping-dev-produits.html").read_text(encoding="utf-8")
+    d = comprendre("titre, prix, lien et image de chaque produit")
+    base = "https://web-scraping.dev/products"
+    fab = fabriquer(
+        Etape(1, Methode.M6, "x", adresse=base),
+        d.champs,
+        adresse=base,
+        nom="produits",
+        collection=d.collection,
+        autorisation="test",
+        lire=lambda adresse: Reponse(200, adresse, html, 1.0),
+    )
+    assert fab.recette.pages["liste"].suivre, "la pagination n'est pas écrite dans la recette"
+
+
 def test_une_surface_isolee_hors_plage_reste_douteuse():
     spec = SpecCollection(champs=[SpecChamp("ref"), SpecChamp("surface_m2", "entier")], cle=("ref",))
     lignes = [{"ref": f"R{i}", "surface_m2": 40 + i % 20} for i in range(100)]
