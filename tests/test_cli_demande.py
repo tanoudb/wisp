@@ -163,3 +163,19 @@ def test_l_aide_de_la_commande_principale_cite_la_demande(capsys):
         cli.main(["--help"])
     aide = capsys.readouterr().out
     assert 'wisp "<demande>" <adresse>' in aide
+
+
+def test_la_liste_des_groupes_est_celle_du_parser():
+    """Un premier mot qui n'est pas un groupe est une demande : la liste doit suivre le parser."""
+    parser = cli.construire_parser()
+    action = next(a for a in parser._actions if getattr(a, "choices", None) and "profiler" in a.choices)
+    assert set(cli.GROUPES) == set(action.choices)
+
+
+def test_le_journal_de_la_commande_dit_la_methode_le_verdict_et_le_temps(tmp_path):
+    with Serveur(lambda r: html_ssr(r, 1)) as serveur:
+        assert cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path)]) == 0
+    journal = json.loads((tmp_path / "essai.json").read_text(encoding="utf-8"))
+    assert journal["methode"] == "M6" and journal["verdict"] == "ACCEPTÉ" and journal["lignes"] == 12
+    assert journal["secondes"] >= journal["secondes_recolte"] >= 0
+    assert journal["champs"] == "titre,prix:nombre,ville,lien:lien"

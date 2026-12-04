@@ -6,7 +6,9 @@ Le résultat chiffré s'affiche : `uv run python -m pytest tests/test_boucle_ban
 from __future__ import annotations
 
 import contextlib
+import json
 import socket
+import statistics
 
 import pytest
 from banc_methodes import CHAMPS, Reseau, Serveur
@@ -54,6 +56,7 @@ def jouer(fabrique, dossier):
             return {
                 "cas": cas,
                 "code": code,
+                "secondes": json.loads((dossier / "commande" / "essai.json").read_text(encoding="utf-8"))["secondes"],
                 "commande": _lignes(dossier / "commande"),
                 "reference": recolter(reference, dossier / "sortie-reference"),
             }
@@ -86,7 +89,11 @@ def test_la_commande_donne_la_sortie_de_la_recette_humaine(banc, capsys):
     with capsys.disabled():
         print(f"\nBANC DE LA COMMANDE : sortie identique à la recette humaine {len(bons)}/{len(banc)} = {taux:.0%}")
         for nom, r in banc.items():
-            print(f"  {nom:30s} {r['cas'].attendue}  {len(r['commande']):3d} lignes  code {r['code']}")
+            print(
+                f"  {nom:30s} {r['cas'].attendue}  {len(r['commande']):3d} lignes  code {r['code']}"
+                f"  commande {r['secondes']:.2f} s"
+            )
+        print(f"  temps de commande : médiane {statistics.median(r['secondes'] for r in banc.values()):.2f} s")
     ecarts = {
         nom: f"code {banc[nom]['code']}, {len(banc[nom]['commande'])} lignes contre {len(banc[nom]['reference'])}"
         for nom in set(banc) - set(bons)
