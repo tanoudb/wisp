@@ -362,8 +362,8 @@ def html_rendu(racine: str, pages: int) -> Cas:
 
 def html_identite(racine: str, avec_navigateur: bool) -> Cas:
     return Cas(
-        f"html_identite_{'profil_rendu' if avec_navigateur else 'profil_http'}",
-        "M8",
+        f"html_defi_{'profil_rendu' if avec_navigateur else 'profil_http'}",
+        "ARRET",
         {("GET", "/"): (200, "text/html", DEFI)},
         rendu={"/": DEFI},
         rendu_identite={"/": page_cartes(range(1, 13))},
