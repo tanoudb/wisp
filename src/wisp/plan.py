@@ -241,6 +241,23 @@ class Acces:
     rendu_identite: Callable[[str], Reponse] | None = None
 
 
+def lectures_gardees_en_memoire(lire: Callable[[str], Reponse]) -> Callable[[str], Reponse]:
+    """La même lecture, mais une adresse déjà lue avec succès (200) pendant la commande n'est pas redemandée au site :
+    le profil, l'essai de chaque méthode et la fabrique de la recette relisent les mêmes pages. Rien n'est gardé
+    après la commande (la récolte lit ses pages elle-même) ; une réponse d'erreur n'est jamais gardée."""
+    lues: dict[str, Reponse] = {}
+
+    def memoire(adresse: str) -> Reponse:
+        if adresse in lues:
+            return lues[adresse]
+        reponse = lire(adresse)
+        if reponse.statut == 200:
+            lues[adresse] = reponse
+        return reponse
+
+    return memoire
+
+
 def sous_garde(acces: Acces, permis: Callable[[str], bool]) -> Acces:
     """Le même accès, mais chaque adresse passe d'abord par `permis` (robots.txt) : refusée, elle lève `PermissionError`
     avant toute requête. L'essai lit des adresses que le profil n'a pas lues (fiches, sitemap, API) : il ne les lit

@@ -56,6 +56,7 @@ _RE_IMBRIQUE = re.compile(r"[+*]\??\)\s*(?:[+*]|\{)")
 
 
 CONCURRENCE_MAX = 8  # pages lues en parallèle au plus (`concurrence`)
+NOMS_DE_RYTHME = ("libre", "prudent", "normal", "rapide")  # les rythmes nommés (`rythme.RYTHMES_NOMMES` + libre)
 CLES_RYTHME = frozenset({"delai_s", "pages_par_heure_max", "pause_longue"})  # le détail d'un `rythme` (rythme.py)
 
 
@@ -602,7 +603,7 @@ class Recette(_Modele):
     depart: list[Depart]
     variables: dict[str, str] = {}
     parametres_ignores: list[str] = []
-    rythme: str | dict[str, Any] | None = None  # `libre`, `prudent` ou le détail : lu par le parcours (étape 2)
+    rythme: str | dict[str, Any] | None = None  # `libre`, `prudent`, `normal`, `rapide` ou le détail (rythme.py)
     # `humaine` (défaut) : pages lues à la façon d'un visiteur (`lecture.py`). `reduite` : durées de page courtes, à
     # choisir quand le profil du site ne montre aucune protection ; jamais décidé par Wisp.
     flanerie: Literal["humaine", "reduite"] = "humaine"
@@ -677,8 +678,8 @@ class Recette(_Modele):
     @field_validator("rythme")
     @classmethod
     def rythme_lisible(cls, valeur: Any) -> Any:
-        if isinstance(valeur, str) and valeur not in ("libre", "prudent"):
-            raise ValueError("rythme : libre, prudent, ou le détail sous forme de tableau")
+        if isinstance(valeur, str) and valeur not in NOMS_DE_RYTHME:
+            raise ValueError(f"rythme : {', '.join(NOMS_DE_RYTHME)}, ou le détail sous forme de tableau")
         if isinstance(valeur, dict):
             if "comportement" in valeur:  # acceptée puis ignorée jusqu'ici : le moteur navigateur n'a pas ce réglage
                 raise ValueError(
