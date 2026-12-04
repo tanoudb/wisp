@@ -340,7 +340,9 @@ class LecteurRobots:
                             verifier_url(courante, self.hotes_autorises)
                         except DestinationRefusee as erreur:
                             return lecture(None, erreur=f"redirection refusée : {erreur}")
-                        if not correspond(urlsplit(courante).hostname or "", self.hotes):
+                        # Égalité avec l'hôte initial (schéma et port peuvent changer : http vers https), jamais une
+                        # simple appartenance au périmètre : `exemple.test` ne passe pas à `api.exemple.test`.
+                        if (urlsplit(courante).hostname or "").lower() != (urlsplit(origine).hostname or "").lower():
                             return lecture(None, erreur="redirection vers un autre hôte")
                         continue
                     return lecture(statut, texte)
