@@ -108,7 +108,9 @@ uv run wisp modele revenir                                          # reprend la
 | Synthèse (critères, estimateurs, couverture, limites) | `uv run python scripts/mesure_decision_synthese.py --tests "<N> passés, 0 échoués" --chrome <dossier>/resultats.json` | environ 1 min |
 
 Protocole : entraînement sur les hôtes 0 à 59 (jours 0 à 2), validation sur 60 à 74 (graines 1 à 5), essai final sur 75 à 104
-(graines 101 à 105). Le lot final refuse une seconde lecture (`--refaire` pour le dire explicitement). Chaque script écrit
+(graines 101 à 105). Le lot final refuse une seconde lecture (`--refaire` pour le dire explicitement) : le registre
+versionné `docs/essais/lots-lus.json` reconnaît le lot par son nom et par ses hôtes et graines, quels que soient le jour et
+le dossier de sortie. Chaque script écrit
 sa section du rapport, jamais retouchée à la main. Aucun réseau hors 127.0.0.1 et `*.localhost`.
 
 ## Limites

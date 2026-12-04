@@ -34,7 +34,7 @@ from wisp.ia.jeux import echantillons_cran  # noqa: E402
 from wisp.memoire.producteur import commit_de_wisp  # noqa: E402
 from wisp.memoire.schema import CRANS  # noqa: E402
 
-DATE = "2026-12-03"
+DATE = c.DATE  # `WISP_DATE_MESURE` : une mesure refaite écrit dans de nouveaux fichiers (voir `_c3_commun`)
 GRAINES = tuple(range(701, 709))
 HOTES_TEST = (1000, 60)  # (premier, nombre)
 ETIQUETTE_ENTRAINEMENT = "entrainement-c5"
