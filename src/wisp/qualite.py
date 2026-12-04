@@ -24,12 +24,15 @@ import statistics
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 from .export import FORMAT_CSV, neutraliser
-from .hotes import normaliser
+from .hotes import correspond, normaliser
 from .perimetre import ILLIMITE
+
+if TYPE_CHECKING:
+    from .recettes import Recette
 
 TypeChamp = Literal["texte", "entier", "nombre", "lien", "duree_ms"]
 ACCEPTE = "ACCEPTÉ"
@@ -205,7 +208,8 @@ def _dans_le_perimetre(adresse: str, hotes: tuple[str, ...]) -> bool:
     if ILLIMITE in {h.strip() for h in hotes}:
         return True
     hote = normaliser(urlsplit(adresse.strip()).hostname or "")
-    return any(hote == (m := normaliser(h)) or hote.endswith("." + m) for h in hotes if h)
+    # un hôte déclaré couvre aussi ses sous-domaines ; `*.domaine` couvre ceux-ci (hotes.correspond)
+    return correspond(hote, hotes) or any(hote.endswith("." + normaliser(h)) for h in hotes if h and h[0] != "*")
 
 
 def _cle_de(ligne: dict[str, Any], spec: SpecCollection) -> tuple[Any, ...] | None:
@@ -262,10 +266,20 @@ def _controler_collection(
         if cle is not None:
             vues.add(cle)
         gardees.append(i)
+    # En dessous de `lignes_minimum_pour_bloquer`, un taux ne prouve rien : le contrôle signale mais ne bloque pas.
+    mini_blocage = seuils.get("mise_en_oeuvre", {}).get("lignes_minimum_pour_bloquer", 0)
+
+    def bloquer(message: str, effectif: int) -> None:
+        if effectif >= mini_blocage:
+            sortie.bloquants.append(message)
+        else:
+            sortie.alertes.append(f"{message} (seulement {effectif} lignes : trop peu pour bloquer)")
+
     if n_lu and chiffres["doublons"] / n_lu > seuils["doublons"]["bloque_au_dessus"]:
-        sortie.bloquants.append(
+        bloquer(
             f"{nom} : {chiffres['doublons']} doublon(s) sur {n_lu} lignes ({chiffres['doublons'] / n_lu:.1%}) : "
-            f"plus de {seuils['doublons']['bloque_au_dessus']:.0%}"
+            f"plus de {seuils['doublons']['bloque_au_dessus']:.0%}",
+            n_lu,
         )
 
     # 2. Adresses : un lien relatif ou hors périmètre écarte la ligne.
@@ -341,9 +355,10 @@ def _controler_collection(
             if champ.obligatoire:
                 seuil = seuils["obligatoire_vide"]
                 if part > seuil["bloque_au_dessus"]:
-                    sortie.bloquants.append(
+                    bloquer(
                         f"{nom}.{champ.nom} : champ obligatoire vide sur {vides} ligne(s) sur {n} ({part:.1%}) : "
-                        f"plus de {seuil['bloque_au_dessus']:.0%}"
+                        f"plus de {seuil['bloque_au_dessus']:.0%}",
+                        n,
                     )
                 elif part >= seuil["alerte_des"]:
                     sortie.alertes.append(
@@ -405,7 +420,35 @@ def controler(
     return sortie
 
 
+def specs_de_recette(recette: Recette) -> dict[str, SpecCollection]:
+    """Ce que la recette demande, par collection. La recette ne distingue pas encore obligatoire et optionnel : tous
+    ses champs sont obligatoires (comme dans la conception, « tous obligatoires »). Un champ `lien: true` est une
+    adresse ; `entier`, `nombre` et `duree_ms` gardent leur type ; le reste est du texte."""
+    specs: dict[str, SpecCollection] = {}
+    for page in recette.pages.values():
+        for regle in page.enregistrements:
+            champs = [
+                SpecChamp(nom, "lien" if c.lien else c.format if c.format != "texte" else "texte")
+                for nom, c in regle.champs.items()
+            ]
+            specs[regle.collection] = SpecCollection(champs, tuple(regle.cle))
+    return specs
+
+
 # --- Rapport -------------------------------------------------------------------------------------
+
+
+def volumes_precedents(racine: Path, passe: int) -> dict[str, int]:
+    """Lignes lues par collection à la dernière passe contrôlée (`passe-NNN/resume.json`, clé `qualite`) ; vide s'il
+    n'y en a pas. L'état est cumulé d'une passe à l'autre : on compare le même total."""
+    for numero in range(passe - 1, 0, -1):
+        chemin = racine / f"passe-{numero:03d}" / "resume.json"
+        try:
+            collections = json.loads(chemin.read_text(encoding="utf-8"))["qualite"]["collections"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        return {nom: c["lignes"] for nom, c in collections.items() if isinstance(c, dict) and "lignes" in c}
+    return {}
 
 
 def _ecrire_atomique(chemin: Path, contenu: str, encodage: str) -> None:
@@ -477,5 +520,6 @@ def ecrire_rapport(controle: Controle, dossier: Path, nom: str, passe: int) -> l
 
 __all__ = [
     "ACCEPTE", "AVERTISSEMENTS", "BLOQUE", "Controle", "MiseDeCote", "SpecChamp", "SpecCollection",
-    "charger_seuils", "completude_globale", "completude_par_champ", "controler", "ecrire_rapport",
+    "charger_seuils", "completude_globale", "completude_par_champ", "controler", "ecrire_rapport", "specs_de_recette",
+    "volumes_precedents",
 ]  # fmt: skip

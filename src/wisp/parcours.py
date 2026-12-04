@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit
 
+from . import qualite
 from .base import Driver
 from .blocage import contenu_attendu_present, juger
 from .etat import Etat, Page, canonique
@@ -2051,7 +2052,7 @@ class Parcours:
             f"{en_cours} en cours"
         )
         if statut == "terminee":
-            resume["fichiers"] = ecrire_exports(etat, dossier_passe, passe)
+            resume["fichiers"] = self._exporter(etat, dossier_passe, passe, resume)
             resume["csv"] = FORMAT_CSV
             self._ecrire_sorties(dossier_passe, resume)
             c = etat.compteurs(passe)
@@ -3108,7 +3109,7 @@ class Parcours:
         duree = self._horloge() - self._debut
         dossier_passe = self.dossier / f"passe-{passe:03d}"
         resume = self._resume(etat, passe, statut, arret)
-        resume["fichiers"] = ecrire_exports(etat, dossier_passe, passe)
+        resume["fichiers"] = self._exporter(etat, dossier_passe, passe, resume)
         resume["csv"] = FORMAT_CSV
         self._ecrire_sorties(dossier_passe, resume)
         par_type = ", ".join(f"{n} {t}" for t, n in etat.faites_par_type(passe).items())
@@ -3262,6 +3263,28 @@ class Parcours:
             "nouveautes": sum(1 for n in nouveautes if n["_changement"] == "nouveau"),
             "modifies": sum(1 for n in nouveautes if n["_changement"] == "modifie"),
         }
+
+    def _exporter(self, etat: Etat, dossier_passe: Path, passe: int, resume: dict[str, Any]) -> list[str]:
+        """Contrôle de qualité (`qualite.py`) puis exports. `rapport.md` et `qualite.csv` sont toujours écrits. Verdict
+        BLOQUÉ : les fichiers de données ne sont pas écrits (elles restent dans l'état, reprenables). Sinon, les lignes
+        retenues (doublons retirés, valeurs douteuses mises de côté) sont écrites. `resume["qualite"]` : le verdict et
+        les chiffres."""
+        specs = qualite.specs_de_recette(self.recette)
+        collections = {nom: etat.enregistrements(nom) for nom in etat.collections() if nom in specs}
+        controle = qualite.controler(
+            collections,
+            specs,
+            hotes=tuple(self.recette.hotes),
+            precedent=qualite.volumes_precedents(self.dossier, passe),
+        )
+        resume["qualite"] = controle.resume()
+        fichiers = qualite.ecrire_rapport(controle, dossier_passe, self.recette.nom, passe)
+        if controle.verdict == qualite.BLOQUE:
+            self._ecran(f"Qualité : BLOQUÉ, données non écrites ({'; '.join(controle.bloquants)}). Voir rapport.md.")
+            return sorted(fichiers)
+        if controle.alertes:
+            self._ecran(f"Qualité : {controle.verdict} ({len(controle.alertes)} avertissement(s)). Voir rapport.md.")
+        return sorted(fichiers + ecrire_exports(etat, dossier_passe, passe, controle.retenues))
 
     def _ecrire_sorties(self, dossier_passe: Path, resume: Mapping[str, Any]) -> None:
         dossier_passe.mkdir(parents=True, exist_ok=True)

@@ -17,6 +17,7 @@
   "mise_en_oeuvre": {
     "note": "Ajouts du code, pas des seuils du tableau : en dessous de ces effectifs le contrôle ne peut pas juger, il se tait.",
     "valeurs_minimum_pour_iqr": 4,
-    "lignes_minimum_pour_texte_identique": 10
+    "lignes_minimum_pour_texte_identique": 10,
+    "lignes_minimum_pour_bloquer": 10
   }
 }
