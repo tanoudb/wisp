@@ -24,7 +24,7 @@ import uuid
 import zlib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -1843,13 +1843,28 @@ class Parcours:
         if self._reservee is not None:
             page, self._reservee = self._reservee, None
             return page
-        if not self._lot and self._largeur > 1:
-            self._remplir_lot(restant)
+        if self._largeur > 1:
+            self._remplir_lot(
+                restant
+            )  # fenêtre glissante : complétée à chaque page prise, pas seulement quand elle est vide
         if self._lot:
-            return self._lot.popleft()
+            return self._prochaine_du_lot()
         if self._largeur > 1:
             return None  # la file est vide
         return self._etat.prochaine(self._passe, identite=self._identite_partage)
+
+    def _prochaine_du_lot(self) -> Page:
+        """La page du lot dont la lecture est finie (la plus ancienne d'abord) ; si aucune ne l'est, on attend
+        la première qui finit. Une lecture lente (une page qui traîne, une connexion à refaire) ne retient donc jamais
+        les autres pages du lot. Une page dont aucune lecture n'est partie est prise telle quelle (lue plus tard, comme
+        sans concurrence)."""
+        while True:
+            for i, page in enumerate(self._lot):
+                futur = self._prelues.get(page.adresse)
+                if futur is None or futur.done():
+                    del self._lot[i]
+                    return page
+            wait([self._prelues[p.adresse] for p in self._lot], return_when=FIRST_COMPLETED)
 
     # ── Concurrence (`concurrence` de la recette) ───────────────────────
     def _largeur_voulue(self) -> int:
@@ -1926,11 +1941,19 @@ class Parcours:
             pass
 
     def _remplir_lot(self, restant: int | None) -> None:
-        """Prend jusqu'à `_largeur` pages et lance la lecture de chacune. Le départ de chaque requête passe par la
-        cadence de la recette (délai, plafond par heure, attente d'un 429) : la concurrence recouvre les durées de
-        réponse, elle n'accélère jamais le rythme que la recette fixe."""
-        place = self._largeur if restant is None else min(self._largeur, restant)
-        for _ in range(max(place, 1)):
+        """Complète le lot jusqu'à `_largeur` pages en lecture et lance la lecture de chacune des nouvelles. Une place
+        libérée est reprise tout de suite : une lecture lente ne retient pas les autres (un lot qui attendrait sa plus
+        lente avant le suivant rendrait le quart du débit du réseau). Le départ de chaque requête passe par la cadence
+        de la recette (délai, plafond par heure, attente d'un 429) : la concurrence recouvre les durées de réponse, elle
+        n'accélère jamais le rythme que la recette fixe. `restant` : pages encore permises par la limite, celles du
+        lot déjà comptées."""
+        en_cours = len(self._lot)
+        place = self._largeur - en_cours
+        if restant is not None:
+            place = min(place, restant - en_cours)
+        if not self._lot:
+            place = max(place, 1)
+        for _ in range(place):
             page = self._etat.prochaine(self._passe)
             if page is None:
                 break
