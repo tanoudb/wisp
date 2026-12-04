@@ -181,8 +181,13 @@ def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any]) -> list[str]:
     """La clé de l'enregistrement : le lien s'il est lu, sinon les champs obligatoires lus (l'empreinte des champs)."""
     if "lien" in ecrits and any(c.nom == "lien" and c.type == "lien" for c in champs):
         return ["lien"]
-    obligatoires = [c.nom for c in champs if c.obligatoire and c.nom in ecrits]
-    return obligatoires or list(ecrits)
+
+    def unique(nom: str) -> bool:  # une liste (`tous`) ne peut pas servir de clé
+        detail = ecrits[nom]
+        return not (isinstance(detail, dict) and detail.get("tous"))
+
+    obligatoires = [c.nom for c in champs if c.obligatoire and c.nom in ecrits and unique(c.nom)]
+    return obligatoires or [n for n in ecrits if unique(n)] or list(ecrits)
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
