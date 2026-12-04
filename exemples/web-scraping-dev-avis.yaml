@@ -1,9 +1,10 @@
-# Recette d'essai réel : web-scraping.dev/reviews, les avis écrits par JavaScript, lus rendus par Chrome (référence du banc
-# des sites réels pour M7).
+# Recette d'essai réel : web-scraping.dev/reviews, les avis écrits par JavaScript, lus rendus par Chrome, bouton « Load More »
+# cliqué jusqu'au dernier lot (96 avis, 20 par lot).
 #   uv run wisp recolte lancer exemples/web-scraping-dev-avis.yaml
 # web-scraping.dev est un site publié par Scrapfly pour s'entraîner au scraping. Le HTML servi ne contient aucun avis : un
-# JavaScript les demande à l'API GraphQL du site (en POST) et les écrit dans la page. Un bouton « Load More » en charge
-# d'autres ; cette recette lit le lot affiché à l'ouverture (elle ne clique pas, le moteur n'a pas de clic de récolte).
+# JavaScript les demande à l'API GraphQL du site (en POST) et les écrit dans la page. `chargement: {cliquer: …}` clique
+# le bouton tant qu'il est là. La référence du banc (`scripts/references_banc.py`) lit le même POST lot par lot, hors de
+# Wisp.
 
 recette: 1
 nom: web-scraping-dev-avis
@@ -20,6 +21,7 @@ pages:
   liste:
     url: '^/reviews$'
     requis: '[data-testid="review"]'
+    chargement: {cliquer: "button#page-load-more", lots_max: 30}
     enregistrements:
       - collection: avis
         similaires: '[data-testid="review"]'
