@@ -26,9 +26,22 @@ class Rythme:
     pages_par_heure_max: int | None = None
     pause_minutes: tuple[float, float] | None = None  # durée d'une pause longue
     pause_toutes_les: tuple[int, int] | None = None  # une pause longue toutes les n à m pages
+    # Rythme adaptatif : le délai tiré est multiplié par le facteur de l'hôte (`DebitHote`), qui monte sur un 429,
+    # un 503, un refus ou un temps de réponse qui grimpe, et redescend à chaque succès. Faux : le délai tiré tel quel.
+    adaptatif: bool = False
+    # Au plus ce nombre de départs de requête par seconde et par hôte (jamais plus vite, quel que soit le facteur).
+    plafond_par_seconde: float | None = None
 
 
 PRUDENT = Rythme((3, 8, 30), 300, (2, 5), (40, 80))
+# Rythmes nommés (`rythme: normal` dans une recette, `--rythme` de la commande). `normal` : celui de la commande
+# `wisp "<demande>" <adresse>` ; il respecte toujours le `Crawl-delay` du robots.txt et ralentit seul au moindre
+# signe du site.
+NORMAL = Rythme((0.2, 0.5, 1.5), adaptatif=True, plafond_par_seconde=4.0)
+RAPIDE = Rythme((0.05, 0.15, 0.6), adaptatif=True, plafond_par_seconde=10.0)
+RYTHMES_NOMMES: dict[str, Rythme] = {"prudent": PRUDENT, "normal": NORMAL, "rapide": RAPIDE}
+NOMS_DE_RYTHME = ("libre", *RYTHMES_NOMMES)
+RYTHME_PAR_DEFAUT = "normal"
 _CLES = CLES_RYTHME
 
 
@@ -55,8 +68,8 @@ def rythme_de(recette: Recette) -> Rythme:
         return Rythme() if all(_est_local(h) for h in recette.hotes) else PRUDENT
     if brut == "libre":
         return Rythme()
-    if brut == "prudent":
-        return PRUDENT
+    if isinstance(brut, str) and brut in RYTHMES_NOMMES:
+        return RYTHMES_NOMMES[brut]
     assert isinstance(brut, dict)
     inconnues = sorted(set(brut) - _CLES)
     if inconnues:
@@ -98,6 +111,12 @@ RETRY_AFTER_MAX_S = 86400.0  # un `Retry-After` au-delà d'un jour n'est pas une
 GIGUE_MAX = 0.25  # fraction ajoutée à l'attente, jamais retirée
 STATUTS_LIMITE = frozenset({429, 503})
 LISSAGE_LATENCE = 0.3
+FACTEUR_MIN = 0.5  # un hôte qui répond bien : jusqu'à moitié moins de délai
+FACTEUR_MAX = 8.0  # un hôte qui peine : jusqu'à huit fois plus
+FACTEUR_MONTEE = 2.0  # blocage (429, 503, refus)
+FACTEUR_LATENCE = 1.5  # temps de réponse qui monte
+FACTEUR_DESCENTE = 0.85  # chaque succès
+LATENCE_QUI_MONTE = 2.0  # une réponse deux fois plus lente que la moyenne glissante (et d'au moins une demi-seconde)
 
 
 def lire_retry_after(valeur: str | None, maintenant: float | None = None) -> float | None:
@@ -152,6 +171,7 @@ class EtatHote:
     echeance: float = 0.0  # instant (horloge monotone) avant lequel aucune requête ne part
     ecart_s: float = 0.0  # espacement de prudence après un blocage ; il se résorbe à chaque succès
     derniere_fin: float | None = None
+    facteur: float = 1.0  # multiplicateur du délai d'un rythme adaptatif : entre FACTEUR_MIN et FACTEUR_MAX
 
 
 class Penalite(NamedTuple):
@@ -219,6 +239,12 @@ class DebitHote:
         e = self.etat(hote)
         maintenant = self._horloge()
         e.derniere_fin = maintenant
+        lente = (
+            duree_s is not None
+            and e.latence_s is not None
+            and duree_s > 0.5
+            and duree_s > LATENCE_QUI_MONTE * e.latence_s
+        )
         if duree_s is not None:
             e.latence_s = duree_s if e.latence_s is None else e.latence_s + LISSAGE_LATENCE * (duree_s - e.latence_s)
         etat_verdict = getattr(verdict, "etat", verdict)
@@ -226,6 +252,7 @@ class DebitHote:
             brut = next((str(v) for k, v in (entetes or {}).items() if str(k).lower() == "retry-after"), None)
             retry_after = lire_retry_after(brut, self._murale())
             attente = delai_backoff(e.blocages, retry_after, self.base_s, self.plafond_s, self._alea)
+            e.facteur = min(FACTEUR_MAX, e.facteur * FACTEUR_MONTEE)
             e.blocages += 1
             e.blocages_total += 1
             e.retry_after_s = retry_after
@@ -236,7 +263,17 @@ class DebitHote:
             e.blocages = 0
             e.retry_after_s = None
             e.ecart_s = 0.0 if e.ecart_s < self.base_s / 8 else e.ecart_s / 2
+            e.facteur = (
+                min(FACTEUR_MAX, e.facteur * FACTEUR_LATENCE)
+                if lente
+                else max(FACTEUR_MIN, e.facteur * FACTEUR_DESCENTE)
+            )
         return None
+
+    def facteur(self, hote: str) -> float:
+        """Le multiplicateur de délai appris pour cet hôte (1 tant qu'il n'a rien répondu)."""
+        e = self._hotes.get(hote.lower())
+        return 1.0 if e is None else e.facteur
 
     def bilan(self) -> dict[str, dict[str, Any]]:
         """L'état de chaque hôte, pour le compte rendu de la passe."""
@@ -247,6 +284,7 @@ class DebitHote:
                 "retry_after_s": e.retry_after_s,
                 "latence_ms": None if e.latence_s is None else round(e.latence_s * 1000, 1),
                 "ecart_s": round(e.ecart_s, 2),
+                "facteur_delai": round(e.facteur, 2),
             }
             for hote, e in sorted(self._hotes.items())
         }
@@ -289,7 +327,12 @@ class Cadence:
         maintenant = self._horloge()
         attente = 0.0
         if self._debut_precedent is not None:
-            delai = max(self._tirer_delai(), crawl_delay or 0.0)
+            delai = self._tirer_delai()
+            if self.rythme.adaptatif and hote is not None:
+                delai *= self.debit.facteur(hote)
+            if self.rythme.plafond_par_seconde:
+                delai = max(delai, 1 / self.rythme.plafond_par_seconde)
+            delai = max(delai, crawl_delay or 0.0)
             if self.multiplicateur > 1.0:
                 delai *= self.multiplicateur
             attente = max(0.0, delai - (maintenant - self._debut_precedent))
