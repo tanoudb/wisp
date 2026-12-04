@@ -9,10 +9,11 @@ type: note
 Ce qui attend Ethan.
 
 ## Étape 3 : la commande `wisp "<demande>" <adresse>` (2026-12-04)
-1. **Un seul registre pour deux droits.** La garde de la commande lit `experiences/sites-autorises.yaml`, qui sert déjà à
-   dire où l'exploration (`--exploration`) est permise. Un hôte ajouté pour récolter devient donc aussi un hôte d'exploration
-   (qui reste une option explicite). Recommandation : garder un seul fichier pour l'instant (comme le § 6 de la conception) et
-   ajouter une clé `exploration: oui` seulement quand on ouvrira l'exploration sur un site réel.
+1. ~~**Un seul registre pour deux droits.**~~ **Réglée (04/12, décision de la coordination)** : deux registres. La garde de
+   `wisp "<demande>"` lit `autorisations.yaml` (emplacement réglable par `WISP_AUTORISATIONS`, absent du dépôt, absent ou vide =
+   aucun hôte) ; `experiences/sites-autorises.yaml` ne sert plus qu'à l'exploration et reste vide. Être autorisé à récolter ne
+   donne donc aucun droit d'explorer. `--autorisation « … »` reste. Code : `wisp.autorisations` ; test :
+   `tests/test_autorisations.py` (le registre des expériences ne donne pas le droit de récolter).
 2. **Le vocabulaire de la demande** (`demande._VOCABULAIRE`) : prix, loyer, surface, ville, lien, titre, nom, description,
    référence, pièces, chambres, note ; ambigus : adresse, taille, numéro. Recommandation : le relire avec une vraie demande de
    client et ajouter les mots qui manquent, un par un (un mot inconnu devient un champ texte et est dit, rien n'est faux).
