@@ -52,6 +52,7 @@ _HOTES_LOCAUX = {"127.0.0.1", "localhost", "::1", "[::1]"}
 # `(a|a)*`…) peut encore être lent, même sur 10 000 caractères : c'est à l'auteur de la recette de l'éviter.
 BORNE_TEXTE = 10_000
 LIENS_JSON_MAX = 10_000  # liens retenus par page dans une réponse JSON (les suivants sont ignorés, avec une alerte)
+LOTS_MAX, SECONDES_MIN, SECONDES_MAX = 1000, 5, 900  # bornes permises d'un `chargement`
 PAGES_SUITE_MAX = 1000  # pages qu'une `suite` (pagination d'une API) suit au plus : le plafond de sûreté
 _RE_PARAMETRE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-\[\]]*$")
 _RE_IMBRIQUE = re.compile(r"[+*]\??\)\s*(?:[+*]|\{)")
@@ -449,12 +450,51 @@ class PostJson(_Modele):
         return valeur
 
 
+class Chargement(_Modele):
+    """Une page rendue qui charge sa liste par lots : le navigateur défile (`defiler: true`) ou clique un bouton
+    (`cliquer: "sélecteur"`) jusqu'à ce qu'aucun élément nouveau n'arrive (`chargement.py`), avant que la page soit lue.
+    `element` : le sélecteur des éléments comptés (par défaut `requis` du type de page) ; `lots_max` et `secondes_max` :
+    les bornes (au-delà, la lecture se fait avec ce qui est chargé, et le compte rendu le dit)."""
+
+    defiler: Literal[True] | None = None
+    cliquer: str | None = None
+    element: str | None = None
+    lots_max: int = 100
+    secondes_max: int = 120
+
+    @field_validator("cliquer", "element")
+    @classmethod
+    def selecteur_lisible(cls, valeur: str | None) -> str | None:
+        return None if valeur is None else _css_valide(valeur)
+
+    @field_validator("lots_max")
+    @classmethod
+    def lots_dans_la_plage(cls, valeur: int) -> int:
+        if not 1 <= valeur <= LOTS_MAX:
+            raise ValueError(f"lots_max : entre 1 et {LOTS_MAX}")
+        return valeur
+
+    @field_validator("secondes_max")
+    @classmethod
+    def secondes_dans_la_plage(cls, valeur: int) -> int:
+        if not SECONDES_MIN <= valeur <= SECONDES_MAX:
+            raise ValueError(f"secondes_max : entre {SECONDES_MIN} et {SECONDES_MAX}")
+        return valeur
+
+    @model_validator(mode="after")
+    def un_geste(self) -> Chargement:
+        if (self.defiler is None) == (self.cliquer is None):
+            raise ValueError("defiler: true ou cliquer: « sélecteur du bouton » : un seul des deux")
+        return self
+
+
 class TypePage(_Modele):
     url: str
     reponse: Literal["html", "json"] = "html"  # `json` : le corps de la réponse est du JSON (une API), pas une page
     post: PostJson | None = None  # une API en POST JSON : le corps de la requête, écrit ici
     requis: str | None = None
     attendre: str | None = None
+    chargement: Chargement | None = None  # défilement infini ou bouton « voir plus » (page rendue)
     revisiter: str | None = None
     enregistrements: list[RegleEnregistrement] = []
     suivre: list[RegleSuivre] = []
@@ -876,6 +916,25 @@ def _controles_croises(recette: Recette) -> list[_Faute]:
             fautes.append(_Faute(("bornes", "par_type", type_page), "type de page absent de pages"))
     for nom, page in recette.pages.items():
         fautes += _controles_reponse(nom, page)
+        if page.chargement is not None:
+            if page.reponse == "json":
+                fautes.append(
+                    _Faute(("pages", nom, "chargement"), "chargement n'a pas de sens avec reponse: json (pas de page)")
+                )
+            elif recette.moteur != "navigateur":
+                fautes.append(
+                    _Faute(
+                        ("pages", nom, "chargement"),
+                        "chargement demande le moteur navigateur (il défile ou clique dans une vraie page)",
+                    )
+                )
+            if page.chargement.element is None and page.requis is None:
+                fautes.append(
+                    _Faute(
+                        ("pages", nom, "chargement", "element"),
+                        "chargement a besoin de element (le sélecteur des éléments à compter) ou de requis sur le type",
+                    )
+                )
         if page.post is not None and recette.moteur == "navigateur":
             fautes.append(
                 _Faute(
