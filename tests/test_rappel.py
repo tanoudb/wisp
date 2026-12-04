@@ -89,6 +89,17 @@ def test_la_recette_des_produits_suit_les_pages():
     assert fab.recette.pages["liste"].suivre, "la pagination n'est pas écrite dans la recette"
 
 
+def test_la_recette_des_oscars_passe_le_controle_de_qualite():
+    exemple = recettes.lire(Path(__file__).parent.parent / "exemples" / "oscars-scrapethissite.yaml")
+    corps = (PAGES / "oscars-annee.json").read_text(encoding="utf-8")
+    adresse = "https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2015"
+    resultat = recettes.extraire(exemple, corps, adresse, "annee")
+    lignes = [dict(e.donnees) for e in resultat.enregistrements]
+    assert len(lignes) == 16 and sum(bool(ligne["meilleur_film"]) for ligne in lignes) == 1
+    c = qualite.controler({"films": lignes}, qualite.specs_de_recette(exemple), hotes=("scrapethissite.com",))
+    assert c.verdict != qualite.BLOQUE and len(c.retenues["films"]) == 16
+
+
 def test_une_surface_isolee_hors_plage_reste_douteuse():
     spec = SpecCollection(champs=[SpecChamp("ref"), SpecChamp("surface_m2", "entier")], cle=("ref",))
     lignes = [{"ref": f"R{i}", "surface_m2": 40 + i % 20} for i in range(100)]

@@ -36,5 +36,7 @@ pages:
           titre: {json: "title"}
           nominations: {json: "nominations", format: entier}
           recompenses: {json: "awards", format: entier}
-          # présent (vrai) seulement pour le film primé de l'année ; absent pour les autres
-          meilleur_film: {json: "best_picture"}
+          # La clé n'existe que pour le film primé de l'année. Le contrôle de qualité tient tout champ de la recette pour
+          # obligatoire : lu comme une valeur, le champ serait vide presque partout et bloquerait la récolte. Lu comme
+          # « la clé existe » (`present`), il vaut vrai pour le film primé et faux pour les autres : jamais vide.
+          meilleur_film: {json: "best_picture", present: true}
