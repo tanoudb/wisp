@@ -31,19 +31,19 @@ from .parcours import Reponse
 from .plan import (
     Etape,
     Methode,
-    _cle_json,
     _json_de,
     _juger,
     _meilleure_liste,
     _meme_hote,
-    _norm,
     _racine,
     charger_seuils,
+    chemin_json,
 )
 from .qualite import SpecChamp
 from .recettes import Recette, RecetteInvalide, extraire, lire_texte
 from .recettes import chemin_et_parametres as _chemin_et_parametres
-from .sans_recette import lien_page_suivante, trouver_blocs
+from .reperage import Repere, Vide, blocs_repetes, corps_de, reperer
+from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
 FABRIQUEES = (Methode.M1, Methode.M2, Methode.M4, Methode.M5, Methode.M6)
@@ -70,6 +70,7 @@ class Fabrication:
     pages_lues: int = 0
     completude: float = 0.0
     par_champ: dict[str, float] = field(default_factory=dict)
+    reperes: dict[str, Repere | Vide] = field(default_factory=dict)  # champs HTML : confiance et raison de chacun
 
 
 # ── Outils communs ──────────────────────────────────────────────────────────────────────────────────
@@ -134,59 +135,34 @@ def _chemin_de_la_liste(valeur: Any, champs: list[SpecChamp], voulu: str | None)
 
 
 def _champs_json(elements: list[dict[str, Any]], champs: list[SpecChamp], avertissements: list[str]) -> dict[str, Any]:
-    cles = {k for e in elements[:3] for k in e}
     ecrits: dict[str, Any] = {}
     for champ in champs:
-        cle = _cle_json(champ, cles)
-        if cle is None or not re.fullmatch(r"[^.\[\]\s]+", cle):
+        trouve = next((c for e in elements[:3] if (c := chemin_json(champ, e)) is not None), None)
+        if trouve is None or not re.fullmatch(r"[^\s]+", trouve[0]):
             avertissements.append(f"champ « {champ.nom} » : aucune clé de ce nom dans le JSON, non lu")
             continue
-        detail: dict[str, Any] = {"json": cle, **_format(champ)}
+        chemin, tous = trouve
+        detail: dict[str, Any] = {"json": chemin, **_format(champ)}
+        if tous:
+            detail["tous"] = True
         if champ.type == "lien":
             detail["lien"] = True
         ecrits[champ.nom] = detail
     return ecrits
 
 
-def _selecteur_nomme(noeud: Any, champ: SpecChamp) -> tuple[Any, str] | None:
-    """L'élément du noeud qui porte le nom du champ (classe, `itemprop`, `data-champ`, `data-field`) et le sélecteur CSS
-    qui le désigne. Même règle de nom que l'essai (`plan._element_html`)."""
-    cible = _norm(champ.nom)
-    for el in noeud.iter():
-        if not isinstance(el.tag, str) or el is noeud:
-            continue
-        for classe in (el.get("class") or "").split():
-            if _norm(classe) == cible and _RE_CLASSE.fullmatch(classe):
-                return el, f".{classe}"
-        for attribut in ("itemprop", "data-champ", "data-field"):
-            valeur = el.get(attribut) or ""
-            if valeur and _norm(valeur) == cible and _RE_CLASSE.fullmatch(valeur):
-                return el, f'[{attribut}="{valeur}"]'
-    return None
-
-
-def _champs_html(noeud: Any, champs: list[SpecChamp], *, fiche: bool, avertissements: list[str]) -> dict[str, Any]:
+def _champs_html(
+    reperes: dict[str, Repere | Vide], champs: list[SpecChamp], avertissements: list[str]
+) -> dict[str, Any]:
+    """Les champs de la recette : ceux que le repérage a trouvés (`reperage.reperer`). Un champ qu'il laisse vide
+    n'est pas écrit : l'avertissement dit pourquoi (rien n'est deviné)."""
     ecrits: dict[str, Any] = {}
     for champ in champs:
-        trouve = _selecteur_nomme(noeud, champ)
-        if champ.type == "lien":
-            if trouve is not None:
-                el, selecteur = trouve
-                if el.tag != "a" and el.get("href") is None:
-                    selecteur = f"{selecteur} a"
-                ecrits[champ.nom] = {"css": selecteur, "attribut": "href", "lien": True}
-            elif fiche:
-                ecrits[champ.nom] = {"adresse_page": True}
-            elif noeud.tag != "a" and any(a.get("href") for a in noeud.iter("a")):
-                ecrits[champ.nom] = {"css": "a", "attribut": "href", "lien": True}
-            else:
-                avertissements.append(f"champ « {champ.nom} » : aucun lien lisible dans le bloc, non lu")
-            continue
-        if trouve is None:
-            avertissements.append(f"champ « {champ.nom} » : aucun élément nommé « {champ.nom} » dans la page, non lu")
-            continue
-        selecteur = trouve[1]
-        ecrits[champ.nom] = {"css": selecteur, **_format(champ)} if champ.type != "texte" else selecteur
+        repere = reperes[champ.nom]
+        if isinstance(repere, Vide):
+            avertissements.append(f"champ « {champ.nom} » : non lu, {repere.raison}")
+        else:
+            ecrits[champ.nom] = repere.detail()
     return ecrits
 
 
@@ -205,8 +181,13 @@ def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any]) -> list[str]:
     """La clé de l'enregistrement : le lien s'il est lu, sinon les champs obligatoires lus (l'empreinte des champs)."""
     if "lien" in ecrits and any(c.nom == "lien" and c.type == "lien" for c in champs):
         return ["lien"]
-    obligatoires = [c.nom for c in champs if c.obligatoire and c.nom in ecrits]
-    return obligatoires or list(ecrits)
+
+    def unique(nom: str) -> bool:  # une liste (`tous`) ne peut pas servir de clé
+        detail = ecrits[nom]
+        return not (isinstance(detail, dict) and detail.get("tous"))
+
+    obligatoires = [c.nom for c in champs if c.obligatoire and c.nom in ecrits and unique(c.nom)]
+    return obligatoires or [n for n in ecrits if unique(n)] or list(ecrits)
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
@@ -224,6 +205,7 @@ class _Plan:
     moteur: str
     modeles: list[tuple[str, str]]  # (adresse, corps) lus pour relire la recette
     avertissements: list[str] = field(default_factory=list)
+    reperes: dict[str, Repere | Vide] = field(default_factory=dict)  # les champs HTML trouvés, avec leur confiance
 
 
 def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]) -> _Plan:
@@ -301,12 +283,15 @@ def _json_embarque(
 
 def _page_de_fiche(
     adresses: list[str], champs: list[SpecChamp], collection: str, racines: list[Any], avertissements: list[str]
-) -> dict[str, Any]:
-    ecrits = _champs_html(racines[0], champs, fiche=True, avertissements=avertissements)
-    return {
+) -> tuple[dict[str, Any], dict[str, Repere | Vide]]:
+    """Le type de page d'une fiche (un enregistrement par page) : champs cherchés sur toutes les pages modèles."""
+    reperes = reperer([corps_de(r) for r in racines], champs, fiche=True)
+    ecrits = _champs_html(reperes, champs, avertissements)
+    page = {
         "url": motif_d_adresses(adresses),
         "enregistrements": [{"collection": collection, "cle": _cle_de(champs, ecrits), "champs": ecrits}],
     }
+    return page, reperes
 
 
 def _sitemap(
@@ -332,15 +317,17 @@ def _sitemap(
     if not racines:
         raise Infabricable("aucune fiche du sitemap ne se lit : rien pour trouver les champs")
     avertissements: list[str] = []
+    page, reperes = _page_de_fiche([a for a, _ in modeles], champs, collection, racines, avertissements)
     return _Plan(
         {"sitemap": etape.adresse, "type": "fiche"},
         hotes_du_site(etape.adresse),
         "fiche",
         [a for a, _ in modeles],
-        {"fiche": _page_de_fiche([a for a, _ in modeles], champs, collection, racines, avertissements)},
+        {"fiche": page},
         "auto",
         modeles,
         avertissements,
+        reperes,
     )
 
 
@@ -366,23 +353,26 @@ def _html(
     if not racines:
         raise Infabricable(f"la page {etape.adresse} ne se lit plus")
     avertissements: list[str] = []
-    blocs = trouver_blocs(racines[0])
+    blocs = blocs_repetes(racines[0])
     adresses = [a for a, _ in modeles]
     if not blocs:  # une page seule : un enregistrement par page
+        page_seule, reperes = _page_de_fiche(adresses, champs, collection, racines, avertissements)
         return _Plan(
             {"url": etape.adresse, "type": "liste"},
             hotes_du_site(etape.adresse),
             "liste",
             adresses,
-            {"liste": _page_de_fiche(adresses, champs, collection, racines, avertissements)},
+            {"liste": page_seule},
             "auto",
             modeles,
             avertissements,
+            reperes,
         )
     selecteur = _selecteur_du_bloc(blocs)
     if len(Selector(text=modeles[0][1]).css(selecteur)) < 1:
         raise Infabricable(f"le sélecteur de bloc « {selecteur} » ne retrouve pas les blocs de la page")
-    ecrits = _champs_html(blocs[0], champs, fiche=False, avertissements=avertissements)
+    reperes = reperer(blocs, champs)
+    ecrits = _champs_html(reperes, champs, avertissements)
     page: dict[str, Any] = {
         "url": motif_d_adresses(adresses),
         "enregistrements": [
@@ -401,6 +391,7 @@ def _html(
         "auto",
         modeles,
         avertissements,
+        reperes,
     )
 
 
@@ -416,6 +407,14 @@ def _regle_page_suivante(racine: Any, base: str, avertissements: list[str]) -> s
             classes = [c for c in (a.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
             if classes:
                 return "a." + ".".join(classes)
+            parent = a.getparent()  # `<li class="next"><a href=…>` : la classe est sur l'élément qui enveloppe le lien
+            classes = (
+                [c for c in (parent.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
+                if parent is not None
+                else []
+            )
+            if classes:
+                return f"{parent.tag}." + ".".join(classes) + " a"
     avertissements.append(
         "le lien « page suivante » n'a ni rel=next ni classe : les pages suivantes ne sont pas suivies"
     )
@@ -475,6 +474,8 @@ def fabriquer(
         f"# Méthode retenue : {m} — {etape.raison}\n"
         "# À relire si tu veux ; rien à remplir. Format : docs/recettes.md.\n"
     )
+    for repere in preparation.reperes.values():  # chaque champ HTML : où, avec quelle confiance, pourquoi
+        entete += f"# Repérage : {repere.decrire()}\n"
     texte = entete + yaml.safe_dump(brute, allow_unicode=True, sort_keys=False, width=110)
     try:
         recette = lire_texte(texte, f"recette fabriquée ({nom})")
@@ -488,4 +489,4 @@ def fabriquer(
     if rejet is not None:
         raise Infabricable(f"la recette ne relit pas son échantillon ({len(lignes)} lignes) : {rejet}")
     avertissements = list(preparation.avertissements)
-    return Fabrication(m, recette, texte, avertissements, n[0], globale, par_champ)
+    return Fabrication(m, recette, texte, avertissements, n[0], globale, par_champ, preparation.reperes)
