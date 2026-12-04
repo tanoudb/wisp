@@ -63,14 +63,16 @@ class Hasard:
 
     nom, version = "hasard", "1"
 
-    def __init__(self, graine: int = 0) -> None:
+    def __init__(self, graine: int = 0, points: Sequence[str] | None = None) -> None:
+        """`points` : les points où il tire (défaut : tous) ; ailleurs il ne décide rien (règles fixes)."""
         self._rng = random.Random(f"hasard:{graine}")
+        self._points = None if points is None else tuple(points)
 
     def decider(
         self, point: str, contexte: Mapping[str, float | str], possibles: Sequence, faits: Faits | None = None,
         *, exploration_permise: bool = False,
     ) -> Decision | None:  # fmt: skip
-        if not possibles:
+        if not possibles or (self._points is not None and point not in self._points):
             return None
         action = self._rng.choice(list(possibles))
         n = len(possibles)
