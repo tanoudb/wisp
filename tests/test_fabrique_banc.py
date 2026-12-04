@@ -203,7 +203,7 @@ def test_m9_ecrit_deux_niveaux_la_liste_donne_les_liens_et_la_page_suivante(banc
 
 
 def test_m9_chaque_champ_est_pris_la_ou_il_est_le_plus_sur(banc):
-    """La ville n'est que dans la liste, le prix que dans la fiche : la recette lit les deux, rassemblées par le lien."""
+    """La ville n'est que dans la liste, le prix que dans la fiche : les deux sont rassemblés par le lien."""
     r = banc["liste_fiches_paginee"]
     recette = lire_texte(r["fabrication"].texte, "x")
     liste, fiche = recette.pages["liste"].enregistrements[0], recette.pages["fiche"].enregistrements[0]
