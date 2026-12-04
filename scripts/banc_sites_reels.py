@@ -316,7 +316,9 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str) -> str:
 def main(argv: list[str]) -> int:
     date = datetime.date.today().isoformat()
     voulus = [s for s in SITES if not argv or any(a in s.nom for a in argv)]
-    sortie = RACINE / "outputs" / "sites-reels" / date
+    # Un dossier neuf par lancement : sinon la récolte reprend la passe d'un lancement précédent (code 2) et le banc
+    # relirait d'anciennes données.
+    sortie = RACINE / "outputs" / "sites-reels" / f"{date}-{datetime.datetime.now():%H%M%S}"
     mesures: list[Mesure] = []
     for i, site in enumerate(voulus):
         if i:
