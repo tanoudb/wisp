@@ -399,10 +399,12 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         finally:
             http.fermer()
 
-    def recolter(chemin: Path, sortie: Path, pages_max: int | None) -> int:
+    def recolter(chemin: Path, sortie: Path, pages_max: int | None, tout_refaire: bool = False) -> int:
         ligne = ["recolte", "lancer", str(chemin), "--sortie", str(sortie)]
         if pages_max is not None:
             ligne += ["--pages-max", str(pages_max)]
+        if tout_refaire:
+            ligne += ["--tout-refaire"]
         return executer(construire_parser().parse_args(ligne), reglages)
 
     options = boucle.Options(
@@ -413,6 +415,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         nom=nom,
         pages_max=args.pages_max,
         sites=sites,
+        reparer=args.reparer,
     )
     interactif = sys.stdin.isatty() and not args.oui
     return boucle.lancer(
@@ -2300,6 +2303,13 @@ def construire_parser_demande() -> argparse.ArgumentParser:
     parser.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues")
     parser.add_argument(
         "--sortie", metavar="DOSSIER", help="dossier de la recette et de la récolte (défaut : outputs/boucle/<nom>)"
+    )
+    parser.add_argument(
+        "--reparer",
+        action="store_true",
+        help="reprendre la recette déjà écrite dans la sortie (avec ses signatures) ; si la récolte la montre cassée "
+        "(champ qui se vide, valeurs d'une autre forme, volume qui chute), relocaliser les champs, ou refaire "
+        "l'essai du plan ; l'ancienne recette est gardée (recette.vN.yaml), aucune valeur n'est devinée",
     )
     return parser
 

@@ -133,6 +133,24 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `tests/test_boucle_banc.py` (commande entière), `tests/test_cli_demande.py` (vrai moteur, faux site), `tests/test_boucle.py`
   (garde), `tests/test_demande.py`. Les sorties se comparent sans `_vu_le` (heure de lecture : seule valeur qui change).
 
+## Carte du code : auto-réparation (étape 6 de la boucle produit)
+- `src/wisp/reparation.py` : `memoriser` / `actualiser` (la **signature** de chaque champ : forme des valeurs, place, balise, voisinage,
+  clé JSON, complétude ; `signatures.json` à côté de la recette), `detecter` (complétude qui perd 20 points, forme des valeurs,
+  volume de moitié ou moins → `Casse`), `reparer` (relit un échantillon d'aujourd'hui, relocalise chaque champ cassé par sa
+  signature, score 0 à 1, accepté à 0,75 et sans rival à 0,05 près ; revoit blocs, page suivante, liens des fiches, motifs
+  d'adresses ; refait l'essai du plan par `refaire` quand le départ ne se lit plus ; relit la recette sur l'échantillon ;
+  `Irreparable`, `SansCasse`), `ecrire_version` (`recette.vN.yaml` gardée, `reparations.json`). Poids et seuils écrits avant
+  la mesure. Un champ non retrouvé est **retiré de la recette et dit**, jamais deviné. Guide : `docs/reparation.md`.
+- Branchement : `wisp "<demande>" <adresse> --reparer` (`boucle._reprendre`, `Options.reparer`) : échantillon relu **avant**
+  la récolte, récolte `--tout-refaire`, contrôle de qualité comparé aux signatures après (une seule réparation, jamais de
+  boucle) ; un arrêt de la sentinelle (`arret` du résumé) n'est pas une casse. `fabrique.Fabrication.modeles` : les pages
+  qui ont servi à écrire la recette (la source des signatures). `boucle._produire` : profil, plan, essai, fabrique (partagé
+  avec la réparation d'une méthode entière).
+- Banc : `tests/banc_perturbations.py` (les faux sites du banc des méthodes, perturbés entre deux récoltes : classes
+  renommées, champ déplacé, clé JSON, liste JSON, API, pagination, valeurs neuves, champ supprimé), `tests/test_reparation_banc.py`
+  (`uv run python -m pytest tests/test_reparation_banc.py -q -s`, environ 15 s : champs retrouvés et exactitude),
+  `tests/test_reparation.py`, `tests/test_cli_reparation.py`. Rapport : `docs/essais/reparation-2026-12-04.md`.
+
 ## Pièges
 - Chrome ne contourne pas le mandataire bloquant pour `x.localhost` avec la seule règle `*.localhost` : `base.liste_directe`
   ajoute `localhost` (sans quoi `ERR_PROXY_CONNECTION_FAILED`, aucune page lue sur les hôtes simulés).

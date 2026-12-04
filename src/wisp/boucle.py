@@ -26,13 +26,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import reparation
 from .demande import Demande, comprendre
 from .fabrique import Fabrication, Infabricable, fabriquer
 from .hotes import normaliser
 from .parcours import Reponse, nettoyer
-from .plan import Acces, Essai, dresser_plan, essayer
+from .plan import Acces, Essai, Methode, dresser_plan, essayer
 from .profil import Profil, chemin_et_requete, profiler
-from .recettes import _est_local
+from .recettes import _est_local, lire_texte
 from .robots_lecteur import LecteurRobots
 
 OK, ALERTE, USAGE = 0, 1, 2
@@ -105,7 +106,8 @@ class Services:
     lecteur_robots: LecteurRobots | None = None
 
 
-Recolter = Callable[[Path, Path, int | None], int]  # (recette, dossier de sortie, pages max) → code de sortie
+# (recette, dossier de sortie, pages max, `tout_refaire` : repartir de zéro, pour `--reparer`) → code de sortie
+Recolter = Callable[..., int]
 
 
 @dataclass
@@ -118,6 +120,7 @@ class Options:
     pages_max: int | None = None
     seuils: dict[str, Any] | None = None
     sites: Mapping[str, str] = field(default_factory=dict)
+    reparer: bool = False  # reprendre la recette déjà écrite dans la sortie ; si elle casse, la réparer (étape 6)
 
 
 def _dire(texte: str) -> None:
@@ -207,39 +210,15 @@ def lancer(
 
     nom = options.nom or nom_de_recette(adresse)
     options.sortie.mkdir(parents=True, exist_ok=True)
+    if options.reparer:
+        code = _reprendre(demande, adresse, cible, nom, options, ouvrir, recolter, debut, horloge)
+        if code is not None:
+            return code
     with ouvrir() as services:
-        profil = profiler(
-            adresse,
-            services.http,
-            services.rendu,
-            observateur=services.observateur,
-            lire_borne=services.lire_borne,
-            lecteur_robots=services.lecteur_robots,
-            champs=tuple(c.nom for c in demande.champs),
-        )
-        plan = dresser_plan(profil, tuple(c.nom for c in demande.champs))
-        _dire(f"[3/6] Profil       {_ligne_de_profil(profil)}")
-        if not plan:
-            return _arreter(f"le profil dit d'arrêter ({profil.raison}) : aucune méthode à essayer")
-        essai = essayer(plan, demande.champs, services.acces, seuils=options.seuils)
-        fabrication: Fabrication | None = None
-        motif = _motif_d_arret(essai)
-        if motif is None:
-            try:
-                etape = next(e for e in plan if e.methode == essai.retenue)
-                fabrication = fabriquer(
-                    etape,
-                    demande.champs,
-                    adresse=adresse,
-                    nom=nom,
-                    collection=demande.collection,
-                    autorisation=cible.autorisation,
-                    lire=services.acces.http,
-                    rendu=services.acces.rendu,
-                    seuils=options.seuils,
-                )
-            except Infabricable as erreur:
-                motif = str(erreur)
+        produit = _produire(services, demande, adresse, cible, nom, options)
+    if produit.essai is None:
+        return _arreter(produit.motif or "aucune méthode à essayer")
+    essai, fabrication, motif = produit.essai, produit.fabrication, produit.motif
     _dire(f"[4/6] Méthodes     essai sur échantillon : {essai.pages} pages, {essai.secondes:.2f} s")
     for ligne in essai.journal()[:-1]:
         _dire(f"   {ligne}")
@@ -265,6 +244,211 @@ def lancer(
     code = recolter(recette, options.sortie, options.pages_max)
     recolte_s = horloge() - t0
     return _fin(demande, fabrication, code, options, journal, base, essai, debut, recolte_s, horloge)
+
+
+@dataclass
+class _Produit:
+    """Ce que l'essai du plan rend : l'essai (None si le profil dit d'arrêter), la recette ou le motif d'arrêt."""
+
+    essai: Essai | None
+    fabrication: Fabrication | None
+    motif: str | None
+
+
+def _produire(
+    services: Services,
+    demande: Demande,
+    adresse: str,
+    cible: Cible,
+    nom: str,
+    options: Options,
+    *,
+    annoncer: bool = True,
+) -> _Produit:
+    """Du profil à la recette fabriquée : le profil, le plan de méthodes, l'essai sur échantillon, la fabrique. Sert
+    à la première fabrication et, avec `--reparer`, à la réparation d'une méthode entière."""
+    profil = profiler(
+        adresse,
+        services.http,
+        services.rendu,
+        observateur=services.observateur,
+        lire_borne=services.lire_borne,
+        lecteur_robots=services.lecteur_robots,
+        champs=tuple(c.nom for c in demande.champs),
+    )
+    plan = dresser_plan(profil, tuple(c.nom for c in demande.champs))
+    if annoncer:
+        _dire(f"[3/6] Profil       {_ligne_de_profil(profil)}")
+    if not plan:
+        return _Produit(None, None, f"le profil dit d'arrêter ({profil.raison}) : aucune méthode à essayer")
+    essai = essayer(plan, demande.champs, services.acces, seuils=options.seuils)
+    fabrication: Fabrication | None = None
+    motif = _motif_d_arret(essai)
+    if motif is None:
+        try:
+            etape = next(e for e in plan if e.methode == essai.retenue)
+            fabrication = fabriquer(
+                etape,
+                demande.champs,
+                adresse=adresse,
+                nom=nom,
+                collection=demande.collection,
+                autorisation=cible.autorisation,
+                lire=services.acces.http,
+                rendu=services.acces.rendu,
+                seuils=options.seuils,
+            )
+        except Infabricable as erreur:
+            motif = str(erreur)
+    return _Produit(essai, fabrication, motif)
+
+
+def _arret_externe(resume: Mapping[str, Any]) -> str | None:
+    """Un défi, un refus ou une limite n'est pas une casse de la recette : la sentinelle a arrêté la passe (`arret` du
+    résumé, avec son signe) et c'est elle, avec l'escalade, qui répond."""
+    arret = resume.get("arret")
+    if isinstance(arret, dict) and arret:
+        return str(arret.get("signe") or "alerte de la sentinelle")
+    return None
+
+
+def _reprendre(
+    demande: Demande,
+    adresse: str,
+    cible: Cible,
+    nom: str,
+    options: Options,
+    ouvrir: Callable[[], AbstractContextManager[Services]],
+    recolter: Recolter,
+    debut: float,
+    horloge: Callable[[], float],
+) -> int | None:
+    """`--reparer` : la recette déjà écrite dans la sortie est reprise. Avant toute récolte, l'échantillon d'aujourd'hui
+    (2 ou 3 pages) est relu avec elle : si un champ se vide, change de forme ou ne se trouve plus, si la page suivante
+    ou les fiches ne se suivent plus, les champs sont relocalisés par leur signature (ou la méthode refaite), l'ancienne
+    recette est gardée, et la récolte part avec la nouvelle : une recette cassée ne récolte pas. Après la récolte, le
+    contrôle de qualité (complétude, forme des valeurs, volume) est comparé aux signatures : une casse que l'échantillon
+    ne montrait pas est réparée une fois, puis la récolte reprend. Rend None quand il n'y a rien à reprendre (la
+    commande fabrique alors la recette comme d'habitude), sinon le code de sortie."""
+    recette = options.sortie / "recette.yaml"
+    signatures = reparation.lire(options.sortie)
+    if not recette.is_file() or signatures is None:
+        _dire("[3/6] Réparation   pas de recette avec ses signatures dans la sortie : la recette est fabriquée à neuf")
+        return None
+    ancien = recette.read_text(encoding="utf-8")
+    base = {
+        "demande": demande.texte(),
+        "champs": demande.en_texte_de_champs(),
+        "adresse": adresse,
+        "cible": cible.origine,
+    }
+    journal = options.sortie / "essai.json"
+    methode = Methode(signatures.methode) if signatures.methode else Methode.M6
+    _dire(
+        f"[3/6] Recette      {recette} reprise (version {signatures.version}) : l'échantillon est relu avant la récolte"
+    )
+
+    def reparer_une_fois(courant: str, sigs: reparation.Signatures, raison: str | None) -> reparation.Reparation | None:
+        """La réparation écrite (None si la recette relit l'échantillon comme avant). `Irreparable` passe."""
+        with ouvrir() as services:
+
+            def refaire() -> Fabrication:
+                produit = _produire(services, demande, adresse, cible, nom, options, annoncer=False)
+                if produit.fabrication is None:
+                    raise Infabricable(produit.motif or "aucune méthode ne donne la recette")
+                return produit.fabrication
+
+            try:
+                rep = reparation.reparer(
+                    courant,
+                    sigs,
+                    demande.champs,
+                    lire=services.acces.http,
+                    rendu=services.acces.rendu,
+                    refaire=refaire,
+                    raison=raison,
+                )
+            except reparation.SansCasse:
+                return None
+        version = reparation.ecrire_version(options.sortie, courant, rep, rep.signatures or sigs)
+        _dire(
+            f"[4/6] Recette      version {version} écrite dans {recette} ; l'ancienne est gardée "
+            f"({options.sortie / f'recette.v{version - 1}.yaml'}) ; raison : {rep.raison}"
+        )
+        for ligne in rep.lignes():
+            _dire(f"                   réparation : {ligne}")
+        if rep.a_verifier or rep.non_retrouves:
+            _dire(
+                "                   attention : des champs ne sont pas lus (valeurs mises de côté, rien n'est deviné)"
+            )
+        return rep
+
+    try:
+        rep = reparer_une_fois(ancien, signatures, None)
+    except reparation.Irreparable as erreur:
+        _dire(f"[4/6] Recette      non réparée : {erreur}")
+        return _arreter(
+            f"réparation impossible : {erreur}. La recette {recette} est gardée telle quelle, rien n'est récolté"
+        )
+    reparations: list[dict[str, Any]] = []
+    if rep is None:
+        _dire("[4/6] Réparation   l'échantillon se lit comme à la dernière récolte : rien à réparer avant la récolte")
+    else:
+        signatures = rep.signatures or signatures
+        methode = Methode(rep.methode_refaite) if rep.methode_refaite else methode
+    t0 = horloge()
+    code = recolter(recette, options.sortie, options.pages_max, tout_refaire=True)
+    resume = _resume_de(options.sortie)
+    externe = _arret_externe(resume) if code != OK else None
+    if externe:
+        return _arreter(
+            f"la récolte s'arrête sur « {externe} » : ce n'est pas une casse de la recette, rien n'est réparé"
+        )
+    lignes = _lignes_de(options.sortie, demande.collection)
+    casse = reparation.detecter(signatures, resume.get("qualite") or {}, lignes or None)
+    if not casse.vide:
+        if rep is None:  # l'échantillon ne le montrait pas : une seule réparation, sur ce que la qualité a vu
+            _dire(f"[5/6] Réparation   la récolte est cassée : {casse.raison()}")
+            courant = recette.read_text(encoding="utf-8")
+            try:
+                rep = reparer_une_fois(courant, signatures, casse.raison())
+            except reparation.Irreparable as erreur:
+                _dire(f"[5/6] Recette      non réparée : {erreur}")
+                return _arreter(f"réparation impossible : {erreur}. La recette {recette} est gardée telle quelle")
+            if rep is not None:
+                signatures = rep.signatures or signatures
+                methode = Methode(rep.methode_refaite) if rep.methode_refaite else methode
+                code = recolter(recette, options.sortie, options.pages_max, tout_refaire=True)
+            else:
+                _dire(
+                    "[5/6] Réparation   la recette relit l'échantillon comme avant : la casse vient du site "
+                    f"({casse.raison()})"
+                )
+        else:
+            _dire(
+                f"[5/6] Réparation   après réparation, la récolte reste cassée : {casse.raison()} "
+                "(pas de nouvel essai en boucle)"
+            )
+    texte = recette.read_text(encoding="utf-8")
+    if (options.sortie / reparation.FICHIER_JOURNAL).is_file():
+        reparations = (
+            json.loads((options.sortie / reparation.FICHIER_JOURNAL).read_text(encoding="utf-8"))[-1:] if rep else []
+        )
+    fabrication = Fabrication(methode, lire_texte(texte, "recette reprise"), texte)
+    return _fin(
+        demande,
+        fabrication,
+        code,
+        options,
+        journal,
+        base,
+        None,
+        debut,
+        horloge() - t0,
+        horloge,
+        signatures if rep is not None or casse.vide else None,
+        reparations,
+    )
 
 
 def _ligne_de_profil(profil: Profil) -> str:
@@ -324,10 +508,12 @@ def _fin(
     options: Options,
     journal: Path,
     base: dict[str, Any],
-    essai: Essai,
+    essai: Essai | None,
     debut: float,
     recolte_s: float,
     horloge: Callable[[], float],
+    signatures: reparation.Signatures | None = None,
+    reparations: list[dict[str, Any]] | None = None,
 ) -> int:
     resume = _resume_de(options.sortie)
     qualite = resume.get("qualite") or {}
@@ -348,15 +534,31 @@ def _fin(
         options.sortie / "essai.json",
         {
             **base,
-            "essai": essai.en_dict(),
+            "essai": essai.en_dict() if essai is not None else None,
             "methode": fabrication.methode.value,
             "avertissements": fabrication.avertissements,
+            **({"reparations": reparations} if reparations else {}),
             "verdict": verdict,
             "lignes": len(lignes),
             "secondes": round(total, 2),
             "secondes_recolte": round(recolte_s, 2),
         },
     )
+    if verdict != "BLOQUÉ" and lignes:  # une récolte réussie : on garde de quoi reconnaître chaque champ (étape 6)
+        if signatures is not None:
+            memoire: reparation.Signatures | None = reparation.actualiser(signatures, lignes)
+        elif fabrication.modeles:
+            memoire = reparation.memoriser(
+                fabrication.texte,
+                fabrication.modeles,
+                lignes,
+                methode=fabrication.methode.value,
+                collection=demande.collection,
+            )
+        else:
+            memoire = None
+        if memoire is not None:
+            reparation.ecrire(options.sortie, memoire)
     if verdict == "BLOQUÉ":
         return ALERTE
     return code
