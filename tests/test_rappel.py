@@ -100,6 +100,47 @@ def test_la_recette_des_oscars_passe_le_controle_de_qualite():
     assert c.verdict != qualite.BLOQUE and len(c.retenues["films"]) == 16
 
 
+ADRESSE_OSCARS = "https://exemple.test/oscars?ajax=true&year=2015"
+
+
+def _profil_de_json(tmp_path, corps: str, statut: int = 200, type_contenu: str = "application/json"):
+    import httpx
+
+    from wisp.profil import profiler
+    from wisp.robots_lecteur import LecteurRobots
+
+    def robots(requete):
+        return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+
+    def lire(adresse: str) -> Reponse:
+        return Reponse(statut, adresse, corps, 5.0, entetes={"content-type": type_contenu})
+
+    lecteur = LecteurRobots(["exemple.test"], dossier=tmp_path / "c", transport=httpx.MockTransport(robots))
+    return profiler(ADRESSE_OSCARS, lire, lecteur_robots=lecteur, champs=("titre", "nominations", "annee"))
+
+
+def test_une_adresse_qui_repond_du_json_est_profilee_comme_une_api(tmp_path):
+    from wisp.plan import dresser_plan
+
+    profil = _profil_de_json(tmp_path, (PAGES / "oscars-annee.json").read_text(encoding="utf-8"))
+    assert profil.recommandation == "api"
+    assert profil.api_adresse == ADRESSE_OSCARS and profil.api_liste == "[*]"
+    plan = dresser_plan(profil, ("titre", "nominations", "annee"))
+    assert plan[0].methode is Methode.M1 and plan[0].adresse == ADRESSE_OSCARS and plan[0].liste == "[*]"
+    assert "directement" in plan[0].raison
+
+
+def test_une_page_html_n_est_pas_prise_pour_une_api(tmp_path):
+    corps = "<html><body><p>" + "texte " * 200 + "</p></body></html>"
+    profil = _profil_de_json(tmp_path, corps, type_contenu="text/html")
+    assert profil.recommandation != "api" and profil.api is None
+
+
+def test_un_json_sans_liste_ou_en_erreur_n_est_pas_une_api(tmp_path):
+    assert _profil_de_json(tmp_path, '{"ok": true, "version": "1.2"}').recommandation != "api"
+    assert _profil_de_json(tmp_path, '{"erreur": "interdit"}', statut=403).recommandation != "api"
+
+
 def test_une_surface_isolee_hors_plage_reste_douteuse():
     spec = SpecCollection(champs=[SpecChamp("ref"), SpecChamp("surface_m2", "entier")], cle=("ref",))
     lignes = [{"ref": f"R{i}", "surface_m2": 40 + i % 20} for i in range(100)]
