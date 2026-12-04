@@ -154,6 +154,12 @@ CONCEPTS: dict[str, Concept] = {
             ("created", "updated", "ago", "modifie", "mise"),
         ),
         Concept(
+            "annee",
+            "entier",
+            ("annee", "year", "jahr", "ano"),
+            ("year", "annee", "jahr", "ano"),
+        ),
+        Concept(
             "note",
             "nombre",
             ("note", "evaluation", "notation", "rating", "score", "etoiles", "stars", "bewertung", "valoracion"),

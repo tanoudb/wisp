@@ -31,13 +31,13 @@ from .parcours import Reponse
 from .plan import (
     Etape,
     Methode,
-    _cle_json,
     _json_de,
     _juger,
     _meilleure_liste,
     _meme_hote,
     _racine,
     charger_seuils,
+    chemin_json,
 )
 from .qualite import SpecChamp
 from .recettes import Recette, RecetteInvalide, extraire, lire_texte
@@ -135,14 +135,16 @@ def _chemin_de_la_liste(valeur: Any, champs: list[SpecChamp], voulu: str | None)
 
 
 def _champs_json(elements: list[dict[str, Any]], champs: list[SpecChamp], avertissements: list[str]) -> dict[str, Any]:
-    cles = {k for e in elements[:3] for k in e}
     ecrits: dict[str, Any] = {}
     for champ in champs:
-        cle = _cle_json(champ, cles)
-        if cle is None or not re.fullmatch(r"[^.\[\]\s]+", cle):
+        trouve = next((c for e in elements[:3] if (c := chemin_json(champ, e)) is not None), None)
+        if trouve is None or not re.fullmatch(r"[^\s]+", trouve[0]):
             avertissements.append(f"champ « {champ.nom} » : aucune clé de ce nom dans le JSON, non lu")
             continue
-        detail: dict[str, Any] = {"json": cle, **_format(champ)}
+        chemin, tous = trouve
+        detail: dict[str, Any] = {"json": chemin, **_format(champ)}
+        if tous:
+            detail["tous"] = True
         if champ.type == "lien":
             detail["lien"] = True
         ecrits[champ.nom] = detail

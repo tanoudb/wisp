@@ -32,6 +32,7 @@ from urllib.parse import urljoin, urlsplit
 from parsel import Selector
 
 from .json_embarque import evaluer, lire_bloc
+from .lexique import CONCEPTS, jeton, jetons
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
@@ -403,18 +404,60 @@ def _cle_json(champ: SpecChamp, cles: Any) -> str | None:
         for cle in cles:
             if _norm(str(cle)) in _SYNONYMES_LIEN:
                 return str(cle)
+    concept = CONCEPTS.get(champ.nom)  # le mot de l'autre langue (`text` pour `texte`) : s'il n'y en a qu'une, sûre
+    if concept is not None:
+        voulus = {jeton(i) for i in concept.indices}
+        trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle)))]
+        if len(trouvees) == 1:
+            return trouvees[0]
     return None
+
+
+_SOUS_CLES = ("name", "nom", "title", "titre", "label", "value")  # l'objet qui porte le texte (`author.name`)
+
+
+def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
+    """Le chemin du champ dans un élément JSON (`prix`, `author.name`, `tags[*]`), et s'il rend une liste.
+    Rien n'est deviné : la clé vient du nom du champ ou de son synonyme ; un objet n'est lu que par une sous-clé de
+    texte connue, une liste que pour un champ qui en attend une (étiquettes)."""
+    cle = _cle_json(champ, element.keys())
+    if cle is None:
+        return None
+    valeur = element[cle]
+    concept = CONCEPTS.get(champ.nom)
+    if isinstance(valeur, dict):
+        sous = [
+            s for s in _SOUS_CLES if isinstance(valeur.get(s), (str, int, float)) and not isinstance(valeur[s], bool)
+        ]
+        return (f"{cle}.{sous[0]}", False) if sous and re.fullmatch(r"[^.\[\]\s]+", cle) else None
+    if isinstance(valeur, list):
+        if concept is not None and concept.plusieurs and all(isinstance(v, (str, int, float)) for v in valeur):
+            return f"{cle}[*]", True
+        return None
+    return cle, False
 
 
 def _lignes_json(elements: list[Any], champs: list[SpecChamp], base: str, maximum: int) -> list[dict[str, Any]]:
     lignes = []
-    for element in elements[:maximum]:
-        if not isinstance(element, dict):
-            continue
+    chemins: dict[str, tuple[str, bool] | None] = {}
+    dicts = [e for e in elements[:maximum] if isinstance(e, dict)]
+    for champ in champs:
+        chemins[champ.nom] = next((c for e in dicts[:3] if (c := chemin_json(champ, e)) is not None), None)
+    for element in dicts:
         ligne: dict[str, Any] = {}
         for champ in champs:
-            cle = _cle_json(champ, element.keys())
-            valeur = element.get(cle) if cle is not None else None
+            chemin = chemins[champ.nom]
+            if chemin is None:
+                ligne[champ.nom] = None
+                continue
+            try:
+                trouvees = evaluer(element, chemin[0])
+            except ValueError:
+                trouvees = []
+            if chemin[1]:
+                ligne[champ.nom] = [str(v) for v in trouvees] or None
+                continue
+            valeur = trouvees[0] if trouvees else None
             if champ.type == "lien" and isinstance(valeur, str) and valeur.strip():
                 valeur = urljoin(base, valeur.strip())
             ligne[champ.nom] = _typer(valeur, champ)
