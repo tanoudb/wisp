@@ -332,6 +332,14 @@ def _controler_collection(
         valeurs = [copies[i][champ.nom] for i in restantes if not _vide(copies[i].get(champ.nom))]
         if len(valeurs) < minimum:
             continue
+        if sum(_hors_plage(v, plage) for v in valeurs) > len(valeurs) / 2:
+            # La plage dit ce qui est normal pour ce champ (des mètres carrés de logement) : quand la plupart des
+            # valeurs la dépassent (des kilomètres carrés de pays), c'est le champ qui n'est pas celui-là, pas les
+            # lignes qui sont fausses. Rien n'est mis de côté ; l'alerte le dit.
+            sortie.alertes.append(
+                f"{nom}.{champ.nom} : plus de la moitié des valeurs hors de la plage de bon sens : plage non appliquée"
+            )
+            continue
         q1, _, q3 = statistics.quantiles(valeurs, n=4, method="inclusive")
         bas, haut = q1 - cfg["facteur_iqr"] * (q3 - q1), q3 + cfg["facteur_iqr"] * (q3 - q1)
         for i in restantes:
