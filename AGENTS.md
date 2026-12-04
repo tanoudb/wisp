@@ -105,7 +105,8 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `src/wisp/demande.py` : `comprendre(texte)` → `Demande` (champs typés, `ambigus` jamais devinés, `inconnus` dits, collection) ;
   vocabulaire et règles, aucun modèle de langue.
 - `src/wisp/fabrique.py` : `fabriquer(etape, champs, …)` → `Fabrication` (recette YAML relisible, relue sur l'échantillon par
-  `recettes.extraire` et les seuils du plan) pour M1, M2, M4, M5, M6 ; `Infabricable` pour les autres (M3, M7, M8, M9).
+  `recettes.extraire` et les seuils du plan) pour M1, M2, M4, M5, M6, M7 (page rendue par Chrome, `moteur: navigateur`) et M9 (liste puis fiches, `liste_fiches`) ;
+  `Infabricable` pour les autres (M3, M8).
 - `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt, avant toute page) et `lancer` (la commande
   entière, avec `Services`, `permis`, `recolter` donnés : le même code tourne sur le vrai moteur et sur le banc).
 - Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé
@@ -116,8 +117,16 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `Vide` (raison dite, jamais de valeur devinée), `lire_bloc`, `lignes_de_pages` (utilisé par l'essai de `plan`) ;
   `SEUIL_CONFIANCE` = 0,60. `plan.chemin_json` : le chemin d'un champ dans du JSON (synonyme d'une autre langue, `author.name`).
   Guide : `docs/demande.md` (« Le repérage des champs »).
+- `src/wisp/liste_fiches.py` (M9) : `blocs_et_lien` (les liens des fiches sont ceux des blocs répétés), `repartir` (chaque champ
+  pris dans la liste ou dans la fiche, là où le repérage est le plus sûr ; à égalité la fiche), `lignes`, `motif_de_fiches`. La
+  recette a deux types de page et `fusion: true` (`recettes.RegleEnregistrement`, `etat._ecrire_enregistrement`) : la fiche complète
+  la ligne de la liste, le vide n'efface rien. Le repérage lit aussi un champ de fiche par son **libellé** (`<th>UPC</th><td>…`,
+  `reperage._sources_par_libelle`) ; à confiance égale, le titre d'une fiche est celui que son `<title>` reprend.
+- M7 : `fabrique._html(navigateur=True)` (moteur `navigateur`, `requis`) ; **limite** : ni clic ni défilement de chargement pendant
+  une récolte (bouton « Load More », défilement infini : dit dans la recette et à l'écran). Banc : `tests/test_fabrique_rendu.py`
+  (vrai Chrome, `integration`).
 - `src/wisp/autorisations.py` : le registre des cibles de la commande (`autorisations.yaml`, absent du dépôt, `WISP_AUTORISATIONS`).
-- Sites réels : `scripts/banc_sites_reels.py` (6 sites d'entraînement, une passe chacun, rapport `docs/essais/sites-reels-<date>.md`),
+- Sites réels : `scripts/banc_sites_reels.py` (sites d'entraînement dont M9 et M7, une passe chacun, rapport `docs/essais/sites-reels-<date>.md`),
   pages enregistrées pour les tests dans `tests/pages_reelles/` (`scripts/enregistrer_pages_reelles.py`),
   `tests/test_reperage.py`, `tests/test_reperage_json.py`.
 - Banc : `tests/banc_recettes.py` (recettes de référence **écrites à la main**), `tests/test_fabrique_banc.py` (fabrique seule),
