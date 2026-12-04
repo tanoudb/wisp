@@ -1,9 +1,9 @@
 """La recette fabriquée (étape 3 de la conception, § 2, point 5) : du plan retenu par l'essai à une recette YAML.
 
 `fabriquer(etape, champs, …)` prend la méthode retenue par `plan.essayer` (M1, M2 : API ; M4 : JSON embarqué ;
-M5 : sitemap puis fiches ; M6 : HTML servi) et écrit une recette **au format de `docs/recettes.md`**, relisible,
-validée par `recettes.lire_texte`. Les autres méthodes (M3, M7, M8, M9) ne sont pas fabriquées à cette étape :
-`Infabricable` le dit.
+M5 : sitemap puis fiches ; M6 : HTML servi ; M7 : page rendue par Chrome ; M9 : liste puis fiches) et écrit une recette
+**au format de `docs/recettes.md`**, relisible, validée par `recettes.lire_texte`. Les autres méthodes (M3, M8) ne sont
+pas fabriquées : `Infabricable` le dit.
 
 Règles :
 - Rien n'est deviné. Un champ qu'on ne trouve pas sous son nom dans la source n'est pas écrit dans la recette ;
@@ -20,13 +20,14 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 import yaml
 from parsel import Selector
 
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
+from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
 from .parcours import Reponse
 from .plan import (
     Etape,
@@ -48,14 +49,12 @@ from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
-FABRIQUEES = (Methode.M1, Methode.M2, Methode.M4, Methode.M5, Methode.M6)
+FABRIQUEES = (Methode.M1, Methode.M2, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M9)
 PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
 _RE_CLASSE = re.compile(r"[A-Za-z_][\w-]*")
 _MOTIFS = {
     Methode.M3: "l'API en POST rejoue un corps relevé : la fabrique ne l'écrit pas encore (étape 5 de la conception)",
-    Methode.M7: "la page demande le navigateur : la recette de page rendue n'est pas fabriquée à cette étape",
     Methode.M8: "la page demande le navigateur à identité : la recette n'est pas fabriquée à cette étape",
-    Methode.M9: "les champs sont dans les fiches liées depuis la liste : la recette à deux niveaux n'est pas fabriquée",
 }
 
 
@@ -233,6 +232,9 @@ class _Plan:
     modeles: list[tuple[str, str]]  # (adresse, corps) lus pour relire la recette
     avertissements: list[str] = field(default_factory=list)
     reperes: dict[str, Repere | Vide] = field(default_factory=dict)  # les champs HTML trouvés, avec leur confiance
+    # Liste puis fiches : les pages modèles de chaque type (type de page → [(adresse, corps)]) ; la recette est relue
+    # sur les deux, les lignes rassemblées par la clé.
+    niveaux: dict[str, list[tuple[str, str]]] | None = None
 
 
 def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]) -> _Plan:
@@ -366,10 +368,37 @@ def _sitemap(
     )
 
 
+_PLUS = {"load more", "voir plus", "show more", "plus de resultats", "charger plus", "afficher plus", "see more"}
+
+
+def _limite_du_rendu(racine: Any) -> str:
+    """Ce que la lecture d'une page rendue ne fait pas : suivre un défilement infini ou un bouton « voir plus ». Dit,
+    jamais deviné : la recette ne lit que la page rendue au chargement (et les liens « page suivante »)."""
+    for bouton in racine.iter("a", "button"):
+        texte = " ".join("".join(bouton.itertext()).split())
+        if texte.lower() in _PLUS:
+            return (
+                f"un bouton « {texte} » charge la suite de la liste : Wisp ne clique pas pendant une récolte, "
+                "seule la première page rendue est lue (limite)"
+            )
+    return (
+        "aucun lien « page suivante » dans la page rendue : seule cette page est lue ; un défilement infini ou un "
+        "bouton « voir plus » n'est pas suivi (Wisp ne défile pas et ne clique pas pendant une récolte : limite)"
+    )
+
+
 def _html(
-    etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
+    etape: Etape,
+    champs: list[SpecChamp],
+    collection: str,
+    lire: Callable[[str], Reponse],
+    n: list[int],
+    *,
+    navigateur: bool = False,
 ) -> _Plan:
+    """M6 (HTML servi) ou, avec `navigateur`, M7 (la page est lue rendue par Chrome : moteur `navigateur`, `requis`)."""
     assert etape.adresse is not None
+    moteur = "navigateur" if navigateur else "auto"
     courante: str | None = etape.adresse
     vues: list[str] = []
     modeles: list[tuple[str, str]] = []
@@ -398,7 +427,7 @@ def _html(
             "liste",
             adresses,
             {"liste": page_seule},
-            "auto",
+            moteur,
             modeles,
             avertissements,
             reperes,
@@ -424,17 +453,136 @@ def _html(
     suivre = _regle_page_suivante(racines[0], modeles[0][0], avertissements)
     if suivre:
         page["suivre"] = [{"liens": suivre, "vers": "liste"}]
+    elif navigateur:
+        avertissements.append(_limite_du_rendu(racines[0]))
+    if navigateur:  # la page n'est lue qu'une fois le JavaScript passé : sans ses blocs, ce n'est pas la bonne page
+        page = {"url": page["url"], "requis": selecteur, **{k: v for k, v in page.items() if k != "url"}}
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
         hotes_du_site(etape.adresse),
         "liste",
         adresses,
         {"liste": page},
-        "auto",
+        moteur,
         modeles,
         avertissements,
         reperes,
     )
+
+
+def _liste_puis_fiches(
+    etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
+) -> _Plan:
+    """M9 : la liste donne les liens des fiches (blocs répétés) et la page suivante ; chaque champ est lu où il est le
+    plus sûr, dans la liste ou dans la fiche ; les deux lectures d'un même enregistrement se rassemblent par le lien."""
+    assert etape.adresse is not None
+    courante: str | None = etape.adresse
+    vues: list[str] = []
+    listes: list[tuple[str, str]] = []
+    racines = []
+    while courante and courante not in vues and len(vues) < PAGES_MODELES:
+        vues.append(courante)
+        reponse = _lire(lire, courante, n)
+        racine = _racine(reponse)
+        if racine is None:
+            break
+        base = reponse.adresse_finale or courante
+        racines.append(racine)
+        listes.append((base, reponse.html))
+        suivante = lien_page_suivante(racine, base)
+        courante = suivante if suivante and _meme_hote(suivante, etape.adresse) else None
+    if not racines:
+        raise Infabricable(f"la page {etape.adresse} ne se lit plus")
+    base = listes[0][0]
+    blocs, lien = blocs_et_lien(racines[0])
+    if lien is None:
+        raise Infabricable(
+            "la liste ne porte pas de blocs répétés avec un lien propre à chacun : pas de fiche à suivre"
+        )
+    if lien.attribut not in (None, "href"):
+        raise Infabricable(f"le lien des fiches est lu dans « {lien.attribut} », pas dans href : il n'est pas suivi")
+    selecteur = _selecteur_du_bloc(blocs)
+    page_liste = Selector(text=listes[0][1])
+    adresses = adresses_de_fiches(blocs, lien, base)
+    liens_css = f"{selecteur} {lien.css}"
+    vus = [urldefrag(urljoin(base, a.attrib.get("href", "")))[0] for a in page_liste.css(liens_css)]
+    if len(page_liste.css(selecteur)) != len(blocs) or list(dict.fromkeys(vus)) != adresses:
+        raise Infabricable(
+            f"le sélecteur « {liens_css} » ne retrouve pas les liens de fiches des blocs : recette infidèle"
+        )
+    modeles_fiches: list[tuple[str, str]] = []
+    racines_fiches = []
+    for adresse in [a for a in adresses if _meme_hote(a, etape.adresse)][:PAGES_MODELES]:
+        reponse = _lire(lire, adresse, n)
+        racine = _racine(reponse)
+        if racine is not None:
+            racines_fiches.append(racine)
+            modeles_fiches.append((reponse.adresse_finale or adresse, reponse.html))
+    if not racines_fiches:
+        raise Infabricable("aucune fiche de la liste ne se lit : rien pour trouver les champs")
+    deux = repartir(champs, blocs, lien, racines_fiches)
+    avertissements: list[str] = []
+    de_la_liste: dict[str, Any] = {"lien": lien.detail()}
+    de_la_fiche: dict[str, Any] = {"lien": {"adresse_page": True}}
+    reperes: dict[str, Repere | Vide] = {}
+    for champ in champs:
+        repere = deux.repere(champ.nom)
+        reperes[champ.nom] = repere
+        if isinstance(repere, Vide):
+            avertissements.append(f"champ « {champ.nom} » : non lu, {repere.raison}")
+        elif champ.nom != "lien":
+            (de_la_liste if deux.ou[champ.nom] == "liste" else de_la_fiche)[champ.nom] = repere.detail()
+    fusion = len(de_la_liste) > 1  # des champs lus dans la liste : ils complètent la fiche de même lien
+    pages: dict[str, dict[str, Any]] = {}
+    pages["liste"] = {
+        "url": motif_d_adresses([a for a, _ in listes]),
+        "suivre": [{"liens": liens_css, "vers": "fiche"}],
+    }
+    if fusion:
+        pages["liste"]["enregistrements"] = [
+            {
+                "collection": collection,
+                "cle": ["lien"],
+                "fusion": True,
+                "similaires": selecteur,
+                "champs": de_la_liste,
+            }
+        ]
+    suivre = _regle_page_suivante(racines[0], base, avertissements)
+    if suivre:
+        pages["liste"]["suivre"].append({"liens": suivre, "vers": "liste"})
+    pages["fiche"] = {
+        "url": motif_de_fiches([a for a, _ in modeles_fiches]),
+        "enregistrements": [
+            {"collection": collection, "cle": ["lien"], **({"fusion": True} if fusion else {}), "champs": de_la_fiche}
+        ],
+    }
+    return _Plan(
+        {"url": etape.adresse, "type": "liste"},
+        hotes_du_site(etape.adresse),
+        "liste",
+        [a for a, _ in listes],
+        pages,
+        "auto",
+        listes + modeles_fiches,
+        avertissements,
+        reperes,
+        {"liste": listes, "fiche": modeles_fiches},
+    )
+
+
+def _lignes_deux_niveaux(recette: Recette, niveaux: dict[str, list[tuple[str, str]]]) -> list[dict[str, Any]]:
+    """Les lignes que la recette rend sur ses pages modèles : une par fiche lue, les valeurs de la liste et de la fiche
+    rassemblées par la clé (comme la récolte le fait avec `fusion`) ; un champ vide n'efface pas un champ lu."""
+    rassembles: dict[Any, dict[str, Any]] = {}
+    fiches: list[Any] = []
+    for type_page, pages in niveaux.items():
+        for adresse, corps in pages:
+            for e in extraire(recette, corps, adresse, type_page).enregistrements:
+                rassembles.setdefault(e.cle, {}).update({k: v for k, v in e.donnees.items() if _rempli(v)})
+                if type_page == "fiche":
+                    fiches.append(e.cle)
+    return [rassembles[cle] for cle in dict.fromkeys(fiches)]
 
 
 def _regle_page_suivante(racine: Any, base: str, avertissements: list[str]) -> str | None:
@@ -489,6 +637,7 @@ def fabriquer(
     collection: str,
     autorisation: str,
     lire: Callable[[str], Reponse],
+    rendu: Callable[[str], Reponse] | None = None,
     seuils: dict[str, Any] | None = None,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison."""
@@ -497,12 +646,19 @@ def fabriquer(
     seuils = seuils if seuils is not None else charger_seuils()
     n = [0]
     m = etape.methode
+    if m is Methode.M7 and rendu is None:
+        raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
     if m in (Methode.M1, Methode.M2):
         preparation = _api(etape, champs, collection, lire, n)
     elif m is Methode.M4:
         preparation = _json_embarque(etape, champs, collection, lire, n)
     elif m is Methode.M5:
         preparation = _sitemap(etape, champs, collection, lire, n)
+    elif m is Methode.M9:
+        preparation = _liste_puis_fiches(etape, champs, collection, lire, n)
+    elif m is Methode.M7:
+        assert rendu is not None
+        preparation = _html(etape, champs, collection, rendu, n, navigateur=True)
     else:
         preparation = _html(etape, champs, collection, lire, n)
     hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
@@ -528,9 +684,12 @@ def fabriquer(
     except RecetteInvalide as erreur:
         raise Infabricable(f"la recette écrite est refusée par le contrôle de format : {erreur}") from erreur
     lignes: list[dict[str, Any]] = []
-    for adresse_modele, corps in preparation.modeles:
-        resultat = extraire(recette, corps, adresse_modele, preparation.type_page)
-        lignes += [e.donnees for e in resultat.enregistrements]
+    if preparation.niveaux is not None:
+        lignes = _lignes_deux_niveaux(recette, preparation.niveaux)
+    else:
+        for adresse_modele, corps in preparation.modeles:
+            resultat = extraire(recette, corps, adresse_modele, preparation.type_page)
+            lignes += [e.donnees for e in resultat.enregistrements]
     globale, par_champ, rejet = _juger(lignes, champs, seuils)
     if rejet is not None:
         raise Infabricable(f"la recette ne relit pas son échantillon ({len(lignes)} lignes) : {rejet}")

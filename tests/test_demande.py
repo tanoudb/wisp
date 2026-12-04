@@ -111,3 +111,17 @@ def test_l_affichage_dit_les_types():
     d = comprendre("prix, ville, lien")
     texte = d.texte()
     assert "prix (nombre)" in texte and "lien (adresse)" in texte and "tous obligatoires" in texte
+
+
+@pytest.mark.parametrize(
+    ("mot", "nom"),
+    [("description", "description"), ("marque", "marque"), ("durée", "duree"), ("montant", "prix"), ("unité", "unite")],
+)
+def test_un_mot_qui_commence_comme_un_article_n_est_pas_coupe(mot, nom):
+    """« description » commence par « des », « marque » par « ma », « durée » par « du » : seul un article suivi d'un
+    espace (ou d'une apostrophe : « l'adresse ») est absorbé, jamais le début d'un mot."""
+    assert [c.nom for c in comprendre(f"titre, {mot}").champs][1] == nom
+
+
+def test_les_articles_collés_par_une_apostrophe_sont_encore_absorbes():
+    assert [c.nom for c in comprendre("l'adresse web, le prix, des notes").champs] == ["lien", "prix", "notes"]

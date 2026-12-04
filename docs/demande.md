@@ -50,8 +50,41 @@ Codes de sortie : `0` fait, `1` arrêt (aucune méthode ne donne les champs, mé
 | M4 (JSON embarqué) | `json: {bloc: <next_data, ld+json…>, elements: <chemin>}` |
 | M5 (sitemap) | départ `sitemap:`, un type `fiche`, un enregistrement par fiche |
 | M6 (HTML servi) | blocs répétés (`similaires`), liens « page suivante » suivis |
+| M7 (page rendue par Chrome) | comme M6, avec `moteur: navigateur` et `requis` (le bloc répété) ; demande `--navigateur` |
+| M9 (liste puis fiches) | deux types de page, `liste` et `fiche` (voir « Liste puis fiches ») |
 
-M3 (POST), M7, M8 et M9 **ne sont pas fabriquées** à cette étape : la commande s'arrête et dit pourquoi.
+M3 (POST) et M8 (navigateur à identité) **ne sont pas fabriquées** : la commande s'arrête et dit pourquoi. M7 sans
+`--navigateur` s'arrête aussi, et le dit (« ajoute --navigateur »).
+
+### Liste puis fiches (M9)
+
+Code : `src/wisp/liste_fiches.py` (partagé par l'essai et la recette), `fabrique._liste_puis_fiches`.
+
+1. Les liens des fiches sont ceux des **blocs répétés** de la liste (`reperage`, champ `lien`) ; le sélecteur des liens est
+   relu sur la page et doit retrouver exactement les adresses des blocs (sinon la commande s'arrête : recette infidèle).
+   L'adresse des fiches est écrite en motif (`^/catalogue/[^/]+/index\.html$` : un nom qui change devient `[^/]+`, une
+   suite de chiffres `\d+`). Trois fiches au plus sont ouvertes pour l'échantillon.
+2. Chaque champ demandé est cherché **dans les blocs de la liste et dans les fiches** (le même repérage) et pris là où la
+   confiance est la plus haute ; à égalité, dans la fiche. L'endroit est écrit dans la recette et à l'écran
+   (`[lu dans la liste]`, `[lu dans la fiche]`). Un champ introuvable aux deux endroits reste vide, la raison est dite.
+3. La recette a un type `liste` (les liens des fiches, la page suivante, et les champs pris dans la liste) et un type `fiche`.
+   Les deux écrivent dans la même collection avec la clé `lien` et `fusion: true` : la fiche **complète** la ligne de la
+   liste au lieu de la remplacer, et une valeur vide n'efface jamais une valeur lue (`docs/recettes.md`). Quand toute la
+   demande est dans la fiche, la liste ne porte que les liens (pas de `fusion`). Le champ `lien` est toujours écrit : c'est la
+   clé qui rassemble les deux lectures.
+4. À l'essai (`plan.essayer`), M9 est essayée après M6 : elle ne l'est que si la liste seule ne donne pas les champs.
+
+Limites dites : le lien d'une fiche qui redirige ailleurs (clé de la liste ≠ adresse de la fiche) donnerait deux lignes ;
+une liste dont les liens sont lus dans un autre attribut que `href` n'est pas suivie.
+
+### Page rendue par Chrome (M7)
+
+Quand le profil dit que la page n'est pas lisible en HTTP, l'essai la lit rendue (`--navigateur`) avec le même repérage et
+la recette utilise `moteur: navigateur` (`requis` : le bloc répété, pour reconnaître une page où le JavaScript n'est pas
+passé). **Limite, dite à l'écran et dans la recette** : Wisp ne clique pas pendant une récolte et ne défile pas pour
+charger la suite. Un bouton « Load More » / « voir plus » ou un défilement infini n'est donc pas suivi : seul le lot de
+l'ouverture est lu, sauf s'il y a un lien « page suivante ». Un site dont la page appelle une API ou porte un bloc JSON
+passe avant (M4, M1, M2 : moins chers) ; M7 n'est retenue que si rien de cela ne donne les champs.
 
 Règles de la fabrique : un champ que la source ne donne pas **n'est pas écrit** (avertissement et commentaire
 `# Repérage : « champ » non lu : <raison>` dans la recette) ; un corps POST n'est jamais inventé ; la pagination d'une API
@@ -90,7 +123,9 @@ sites d'entraînement de `exemples/` (books, quotes, scrapethissite pays et Osca
 recette écrite à la main donne la sortie de référence, `wisp "<demande en langage simple>" <adresse>` donne la sienne, et les
 deux sont comparées champ par champ (clé d'appariement par site). Rapport : `docs/essais/sites-reels-AAAA-MM-JJ.md` (complétude,
 exactitude, rappel, méthode, temps, pages). Ces sites sont les **seules adresses extérieures permises**. Critère : complétude
-≥ 90 % et exactitude ≥ 95 % sur au moins 4 sites sur 6. Les pages utilisées par les tests unitaires (aucun réseau) sont dans
+≥ 90 %, exactitude ≥ 95 % et rappel ≥ 95 % (un site qui passe les trois est « tenu »). Sites de la liste puis des fiches (M9) et de
+la page rendue (M7) : books (UPC, stock, description), web-scraping.dev (produits puis fiche), les avis de web-scraping.dev et
+quotes.toscrape.com/scroll. Les pages utilisées par les tests unitaires (aucun réseau) sont dans
 `tests/pages_reelles/` (`scripts/enregistrer_pages_reelles.py` les renouvelle, robots.txt respecté).
 
 ## Le registre des cibles

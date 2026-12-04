@@ -15,7 +15,7 @@ from banc_methodes import FABRIQUES, Cas, Serveur
 
 from wisp import cli
 
-METHODES_FABRIQUEES = ("M1", "M2", "M4", "M5", "M6")
+METHODES_FABRIQUEES = ("M1", "M2", "M4", "M5", "M6", "M9")
 DEMANDE = "titre, prix, ville et lien de chaque annonce"
 
 CHAMPS_JSON = """          titre: {json: titre}
@@ -31,8 +31,13 @@ CHAMPS_FICHE = """          titre: ".titre"
 
 
 def cas_fabriques() -> list:
-    """Les fabriques du banc dont la méthode attendue est fabriquée à l'étape 3 (pas les pièges, pas M3, M7, M8, M9)."""
+    """Les fabriques du banc dont la méthode attendue est fabriquée en HTTP (pas les pièges, pas M3, M7, M8)."""
     return [f for f in FABRIQUES if _attendue(f) in METHODES_FABRIQUEES and not _nom(f).startswith("piege_")]
+
+
+def cas_rendus() -> list:
+    """Les fabriques dont la page est écrite par JavaScript (M7) : leur récolte demande un vrai Chrome."""
+    return [f for f in FABRIQUES if _attendue(f) == "M7" and _nom(f).startswith("html_js_")]
 
 
 def _cas(fabrique) -> Cas:
@@ -133,9 +138,88 @@ pages:
 """
 
 
+def _liste_puis_fiches(cas: Cas, racine: str) -> str:
+    """La recette qu'une personne écrirait : les liens des fiches, la page suivante, puis les champs de la fiche (et,
+    quand la fiche n'a pas la ville, celle de la liste, qui complète la fiche de même lien)."""
+    plusieurs = "paginee" in cas.nom
+    motif = r"^/(?:annonces/\d+)?$" if plusieurs else "^/$"
+    suivre = "\n      - {liens: 'a[rel=next]', vers: liste}" if plusieurs else ""
+    liste = ""
+    champs_fiche = CHAMPS_FICHE
+    fusion = ""
+    if plusieurs:
+        fusion = "        fusion: true\n"
+        liste = """    enregistrements:
+      - collection: annonces
+        cle: lien
+        fusion: true
+        similaires: "article.annonce"
+        champs:
+          lien: {css: "a.lien", attribut: href, lien: true}
+          ville: ".ville"
+"""
+        champs_fiche = """          titre: ".titre"
+          prix: {css: ".prix", format: nombre}
+          lien: {adresse_page: true}
+"""
+    return f"""recette: 1
+nom: reference
+autorisation: banc local
+moteur: http
+hotes: [127.0.0.1]
+depart: [{{url: '{racine}/', type: liste}}]
+pages:
+  liste:
+    url: '{motif}'
+    suivre:
+      - {{liens: 'article.annonce a.lien', vers: fiche}}{suivre}
+{liste}  fiche:
+    url: '^/fiche/\\d+$'
+    enregistrements:
+      - collection: annonces
+        cle: lien
+{fusion}        champs:
+{champs_fiche}"""
+
+
+def _rendu(cas: Cas, racine: str) -> str:
+    """La recette d'une page écrite par JavaScript : le navigateur, un bloc par annonce, la page suivante."""
+    plusieurs = cas.nom.endswith("3p")
+    motif = r"^/(?:p\d+)?$" if plusieurs else "^/$"
+    suivre = "\n    suivre:\n      - {liens: 'a[rel=next]', vers: liste}" if plusieurs else ""
+    return f"""recette: 1
+nom: reference
+autorisation: banc local
+moteur: navigateur
+hotes: [127.0.0.1]
+depart: [{{url: '{racine}/', type: liste}}]
+pages:
+  liste:
+    url: '{motif}'
+    requis: "article.annonce"{suivre}
+    enregistrements:
+      - collection: annonces
+        cle: lien
+        similaires: "article.annonce"
+        champs:
+          titre: ".titre"
+          prix: {{css: ".prix", format: nombre}}
+          ville: ".ville"
+          lien: {{css: "a.lien", attribut: href, lien: true}}
+"""
+
+
 def recette_de_reference(cas: Cas, racine: str) -> str:
     """Le texte de la recette qu'une personne écrirait pour ce site factice."""
-    return {"M1": _api, "M2": _api, "M4": _json_embarque, "M5": _sitemap, "M6": _html}[cas.attendue](cas, racine)
+    return {
+        "M1": _api,
+        "M2": _api,
+        "M4": _json_embarque,
+        "M5": _sitemap,
+        "M6": _html,
+        "M7": _rendu,
+        "M9": _liste_puis_fiches,
+    }[cas.attendue](cas, racine)
 
 
 def recolter(chemin_recette: Path, sortie: Path) -> list[dict]:
@@ -158,4 +242,12 @@ def lignes_du_fichier(fichier: Path) -> list[dict]:
     return sorted(lignes, key=lambda ligne: ligne["lien"])
 
 
-__all__ = ["DEMANDE", "METHODES_FABRIQUEES", "Serveur", "cas_fabriques", "recette_de_reference", "recolter"]
+__all__ = [
+    "DEMANDE",
+    "METHODES_FABRIQUEES",
+    "Serveur",
+    "cas_fabriques",
+    "cas_rendus",
+    "recette_de_reference",
+    "recolter",
+]

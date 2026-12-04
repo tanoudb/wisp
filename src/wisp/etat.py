@@ -628,12 +628,16 @@ class Etat:
         return empilement
 
     def _ecrire_enregistrement(self, page: Page, e: Enregistrement, quand: str) -> None:
-        donnees = _json(e.donnees)
-        empreinte = hashlib.sha256(json.dumps(e.donnees, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         cle = _json(list(e.cle))
         ancien = self._cx.execute(
             "SELECT donnees, empreinte FROM enregistrements WHERE collection = ? AND cle = ?", (e.collection, cle)
         ).fetchone()
+        valeurs = e.donnees
+        if e.fusion and ancien is not None:  # la fiche complète la liste (et inversement) : le vide n'efface rien
+            lues = {k: v for k, v in e.donnees.items() if v not in (None, "", [])}
+            valeurs = {**json.loads(ancien["donnees"]), **lues}
+        donnees = _json(valeurs)
+        empreinte = hashlib.sha256(json.dumps(valeurs, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if ancien is not None and ancien["empreinte"] != empreinte:  # le contenu a changé : on garde l'ancien
             self._cx.execute(
                 "INSERT OR IGNORE INTO changements (passe, collection, cle, avant, empreinte_avant)"

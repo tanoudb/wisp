@@ -1,0 +1,29 @@
+# Recette d'essai réel : web-scraping.dev/reviews, les avis écrits par JavaScript, lus rendus par Chrome (référence du banc
+# des sites réels pour M7).
+#   uv run wisp recolte lancer exemples/web-scraping-dev-avis.yaml
+# web-scraping.dev est un site publié par Scrapfly pour s'entraîner au scraping. Le HTML servi ne contient aucun avis : un
+# JavaScript les demande à l'API GraphQL du site (en POST) et les écrit dans la page. Un bouton « Load More » en charge
+# d'autres ; cette recette lit le lot affiché à l'ouverture (elle ne clique pas, le moteur n'a pas de clic de récolte).
+
+recette: 1
+nom: web-scraping-dev-avis
+autorisation: "web-scraping.dev est un site publié pour l'entraînement au scraping ; robots.txt respecté"
+moteur: navigateur
+hotes: [web-scraping.dev]
+depart:
+  - {url: 'https://web-scraping.dev/reviews', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+
+pages:
+  liste:
+    url: '^/reviews$'
+    requis: '[data-testid="review"]'
+    enregistrements:
+      - collection: avis
+        similaires: '[data-testid="review"]'
+        cle: [texte, date]
+        champs:
+          texte: '[data-testid="review-text"]'
+          date: '[data-testid="review-date"]'

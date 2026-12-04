@@ -17,7 +17,8 @@ Définitions (écrites avant toute mesure) :
   équivalent dans la référence, part de celles qui sont égales à la référence ;
 - **rappel** : part des lignes de la référence que la commande a aussi lues.
 Un champ sans équivalent dans la référence (« non comparable ») compte dans la complétude, pas dans l'exactitude.
-Le critère de fin : complétude ≥ 90 % et exactitude ≥ 95 % sur au moins 4 sites sur 6.
+Le critère de fin : complétude ≥ 90 %, exactitude ≥ 95 % et rappel ≥ 95 % (un site qui passe les trois est « tenu »).
+Les cas de la liste puis des fiches (M9) et de la page rendue par Chrome (M7) ont les mêmes seuils.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from typing import Any
 RACINE = Path(__file__).resolve().parent.parent
 AUTORISATION = "site bac à sable publié pour l'entraînement au scraping (banc des sites d'entraînement)"
 PAUSE_ENTRE_SITES_S = 3.0
-SEUIL_COMPLETUDE, SEUIL_EXACTITUDE, SITES_MIN = 0.90, 0.95, 4
+SEUIL_COMPLETUDE, SEUIL_EXACTITUDE, SEUIL_RAPPEL = 0.90, 0.95, 0.95
 
 
 @dataclass
@@ -52,6 +53,7 @@ class Site:
     pages_commande: int
     pages_reference: int
     remarque: str = ""
+    options: tuple[str, ...] = ()  # options de la commande (`--navigateur` pour une page rendue par JavaScript)
 
 
 SITES = [
@@ -108,6 +110,64 @@ SITES = [
         "la référence lit les fiches du sitemap (ld+json), la commande la liste HTML",
     ),
     Site(
+        "books-toscrape-fiches",
+        "https://books.toscrape.com/",
+        "titre, prix, upc, stock et description de chaque livre",
+        "livres",
+        "books-toscrape-fiches.yaml",
+        "livres",
+        ("lien", "lien"),
+        {"titre": "titre", "prix": "prix", "reference": "reference", "stock": "stock", "description": "description"},
+        21,
+        21,
+        "M9 : la liste ne donne que les liens ; UPC, stock et description sont dans la fiche (libellés, pas de classe). "
+        "Le stock est comparé tel que la page l'écrit (« In stock (22 available) »), la demande ne disant pas un nombre",
+    ),
+    Site(
+        "web-scraping-dev-produits",
+        "https://web-scraping.dev/products",
+        "titre, prix, marque et description de chaque produit",
+        "produits",
+        "web-scraping-dev-produits.yaml",
+        "produits",
+        ("lien", "lien"),
+        # Comme pour la liste seule : le prix de la liste (24,99) n'est pas celui de la fiche (9,99, « from 12,99 ») ; la
+        # fiche a deux prix aussi sûrs l'un que l'autre, la commande ne choisit pas et prend celui de la liste.
+        {"titre": "titre", "prix": None, "marque": "marque", "description": "description"},
+        12,
+        12,
+        "M9 : la marque est une ligne du tableau des caractéristiques (libellé « brand »)",
+    ),
+    Site(
+        "web-scraping-dev-avis",
+        "https://web-scraping.dev/reviews",
+        "texte et date de chaque avis",
+        "avis",
+        "web-scraping-dev-avis.yaml",
+        "avis",
+        ("texte", "texte"),
+        {"texte": "texte", "date": "date"},
+        1,
+        1,
+        "M7 : le HTML servi n'a aucun avis (un JavaScript les écrit) ; le lot de l'ouverture est lu, le bouton « Load More » "
+        "n'est pas cliqué (limite dite par la commande)",
+        ("--navigateur",),
+    ),
+    Site(
+        "quotes-toscrape-scroll",
+        "https://quotes.toscrape.com/scroll",
+        "texte, auteur et étiquettes de chaque citation",
+        "citations",
+        "quotes-toscrape-scroll.yaml",
+        "citations",
+        ("texte", "texte"),
+        {"texte": "texte", "auteur": "auteur", "etiquettes": "etiquettes"},
+        1,
+        1,
+        "page à défilement infini écrite par JavaScript : le lot de l'ouverture (10 citations), sans défiler",
+        ("--navigateur",),
+    ),
+    Site(
         "oscars-scrapethissite",
         "https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2015",
         "titre, nominations et année de chaque film",
@@ -156,7 +216,10 @@ class Mesure:
 
     def reussi(self) -> bool:
         return (
-            self.exactitude is not None and self.completude >= SEUIL_COMPLETUDE and self.exactitude >= SEUIL_EXACTITUDE
+            self.exactitude is not None
+            and self.completude >= SEUIL_COMPLETUDE
+            and self.exactitude >= SEUIL_EXACTITUDE
+            and self.rappel >= SEUIL_RAPPEL
         )
 
 
@@ -234,7 +297,7 @@ def mesurer(site: Site, dossier: Path) -> Mesure:
     with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
         code = cli.main(
             [site.demande, site.adresse, "--sortie", str(dossier / "commande"), "--pages-max", str(site.pages_commande),
-             "--autorisation", AUTORISATION]
+             "--autorisation", AUTORISATION, *site.options]
         )  # fmt: skip
     secondes = time.perf_counter() - debut
     sortie = tampon.getvalue()
@@ -269,9 +332,9 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str) -> str:
         "",
         "## Résultat",
         "",
-        f"**{len(reussis)} site(s) sur {len(mesures)}** atteignent complétude ≥ {SEUIL_COMPLETUDE:.0%} et exactitude ≥ "
-        f"{SEUIL_EXACTITUDE:.0%} (critère : au moins {SITES_MIN} sur 6) : "
-        f"{'**critère tenu**' if len(reussis) >= SITES_MIN else '**critère non tenu**'}.",
+        f"**{len(reussis)} site(s) sur {len(mesures)}** atteignent complétude ≥ {SEUIL_COMPLETUDE:.0%}, exactitude ≥ "
+        f"{SEUIL_EXACTITUDE:.0%} et rappel ≥ {SEUIL_RAPPEL:.0%} (critère : tous) : "
+        f"{'**critère tenu**' if len(reussis) == len(mesures) else '**critère non tenu**'}.",
         "",
         "| Site | Méthode | Lignes | Complétude | Exactitude | Rappel | Temps (commande) | Pages | Verdict |",
         "|---|---|---:|---:|---:|---:|---:|---:|---|",
@@ -338,7 +401,7 @@ def main(argv: list[str]) -> int:
     (sortie / "mesures.json").write_text(
         json.dumps([m.__dict__ for m in mesures], ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
-    return 0 if sum(m.reussi() for m in mesures) >= SITES_MIN else 1
+    return 0 if all(m.reussi() for m in mesures) else 1
 
 
 if __name__ == "__main__":
