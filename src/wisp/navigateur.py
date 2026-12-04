@@ -34,8 +34,8 @@ from typing import Any
 from .api_json import Releve
 from .chargement import charger_la_suite
 from .moteur import DriverWisp
-from .parcours import MoteurDriver, RefusParcours, type_de_page
-from .recettes import Recette, _est_local
+from .parcours import MoteurDriver, RefusParcours, Reponse, type_de_page
+from .recettes import Chargement, Recette, _est_local
 from .reglages import Reglages
 
 NOM = "navigateur"
@@ -77,6 +77,7 @@ class MoteurNavigateur(MoteurDriver):
         super().__init__(driver, NOM)
         self.recette = recette  # ses `chargement` (défilement, bouton « voir plus ») sont joués après chaque navigation
         self.chargements: list[dict[str, Any]] = []  # ce que chacun a fait, pour le compte rendu
+        self._chargement_demande: Chargement | None = None  # celui d'un essai de la fabrique (`lire_charge`)
         self.hotes_recette = tuple(hotes_recette)
         self._empecher_veille = empecher_veille
         self._veille: subprocess.Popen[bytes] | None = None
@@ -150,21 +151,33 @@ class MoteurNavigateur(MoteurDriver):
             self._veille.terminate()
             self._veille = None
 
+    def lire_charge(self, adresse: str, chargement: dict[str, Any]) -> Reponse:
+        """La page rendue après le chargement demandé (`{defiler: true}` ou `{cliquer: "…"}`, avec `element` et
+        `lots_max`) : l'essai de la fabrique prouve ainsi qu'un défilement ou un bouton apporte des éléments, avant
+        d'écrire la recette."""
+        self._chargement_demande = Chargement(**chargement)
+        try:
+            return self.lire(adresse)
+        finally:
+            self._chargement_demande = None
+
     def _apres_navigation(self, adresse: str, navigation: Any) -> None:
         """Le `chargement` du type de page : la liste se complète (défilement ou clic) avant d'être lue. Jamais sur une
         page refusée (statut hors 2xx) ni sans aucun élément (page vide, défi) : rien n'est alors défilé ni cliqué."""
-        if self.recette is None or not (navigation.status and 200 <= navigation.status < 300):
+        if not (navigation.status and 200 <= navigation.status < 300):
             return
-        try:
-            nom = type_de_page(self.recette, adresse)
-        except RefusParcours:
+        nom, regle = "essai", self._chargement_demande
+        element = regle.element if regle is not None else None
+        if regle is None and self.recette is not None:
+            try:
+                nom = type_de_page(self.recette, adresse)
+            except RefusParcours:
+                return
+            page = self.recette.pages[nom]
+            regle = page.chargement
+            element = (regle.element or page.requis) if regle is not None else None
+        if regle is None or element is None:
             return
-        page = self.recette.pages[nom]
-        regle = page.chargement
-        if regle is None:
-            return
-        element = regle.element or page.requis
-        assert element is not None  # contrôlé à la lecture de la recette
         if self.driver.compter(element) == 0:
             return
         bilan = charger_la_suite(self.driver, regle, element)
