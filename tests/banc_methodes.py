@@ -394,8 +394,10 @@ def page_fiche_sans_ville(i: int) -> str:
     f = fiche(i)
     return (
         f'<html><head><title>{f["titre"]}</title></head><body><h1 class="titre">{f["titre"]}</h1>'
-        f'<p>Prix : <span class="prix">{_milliers(f["prix"])} €</span></p></body></html>'
-    )
+        f'<p>Prix : <span class="prix">{_milliers(f["prix"])} €</span></p>'
+        "<p>Une maison familiale lumineuse, proche des commerces et des écoles, avec un jardin exposé au sud.</p>"
+        "</body></html>"
+    )  # assez de texte pour qu'une page lue en HTTP ne passe pas pour une coquille vide (et ne monte pas au navigateur)
 
 
 def liste_fiches_paginee(racine: str) -> Cas:

@@ -10,7 +10,7 @@ import json
 import socket
 
 import pytest
-from banc_methodes import Serveur, html_ssr, liste_vers_fiches, sitemap
+from banc_methodes import Serveur, html_js, html_ssr, liste_vers_fiches, sitemap
 
 from wisp import cli
 
@@ -134,13 +134,25 @@ def test_un_hote_du_registre_passe_la_garde(tmp_path, capsys, monkeypatch):
     assert code != 0  # le réseau est coupé : robots.txt de exemple.fr ne se lit pas
 
 
-def test_une_methode_non_fabriquee_arrete_avec_la_raison(tmp_path, capsys):
-    with Serveur(lambda r: liste_vers_fiches(r, 8)) as serveur:
+def test_une_page_ecrite_par_javascript_sans_navigateur_arrete_et_dit_comment_faire(tmp_path, capsys):
+    with Serveur(lambda r: html_js(r, 1)) as serveur:
         code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path)])
     sortie = capsys.readouterr()
     assert code == 1
-    assert "M9" in sortie.out and "pas fabriquée" in sortie.err + sortie.out
+    assert "M7" in sortie.out and "--navigateur" in sortie.err + sortie.out
     assert not (tmp_path / "recette.yaml").exists() and not list(tmp_path.glob("passe-*"))
+
+
+def test_liste_puis_fiches_donne_une_recette_a_deux_niveaux(tmp_path, capsys):
+    with Serveur(lambda r: liste_vers_fiches(r, 8)) as serveur:
+        code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path)])
+    sortie = capsys.readouterr().out
+    assert code == 0 and "M9" in sortie
+    assert (
+        "type: fiche" not in (tmp_path / "recette.yaml").read_text()
+        and "fiche:" in (tmp_path / "recette.yaml").read_text()
+    )
+    assert len((tmp_path / "passe-001" / "annonces.jsonl").read_text().splitlines()) == 8
 
 
 def test_aucune_methode_ne_donne_les_champs_arrete_sans_recolter(tmp_path, capsys):
