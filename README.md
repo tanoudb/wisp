@@ -70,6 +70,7 @@ Pour récolter votre propre site : copier `exemples/annonces.yaml`, l'adapter (f
 ## La commande `wisp`
 
 ```text
+wisp "<demande>" <adresse> [--essai]   de la demande à la recette et à la récolte, en une commande (docs/demande.md)
 wisp recolte lancer <recette.yaml>     lancer une passe neuve
 wisp recolte reprendre <nom>           continuer la dernière passe (coupée, arrêtée ou limitée)
 wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
