@@ -25,7 +25,7 @@ pages:
     requis: '.el'
     chargement: {chargement}
     enregistrements:
-      - {{collection: elements, cle: texte, similaires: '.el', champs: {{texte: {{css: '.t'}}}}}}
+      - {{collection: elements, cle: texte, similaires: '.el', champs: {{texte: {{css: '.text'}}}}}}
 """
 
 
@@ -73,3 +73,15 @@ def test_le_compte_rendu_dit_ce_que_le_chargement_a_fait(tmp_path, site):
     recolter(tmp_path, site, "/plus", "{cliquer: 'button.plus', lots_max: 1}")
     resume = (tmp_path / "sortie" / "passe-001" / "resume.json").read_text(encoding="utf-8")
     assert '"chargements"' in resume and "lots_max atteint (1)" in resume
+
+
+@pytest.mark.parametrize("chemin", ["/plus", "/defil"])
+def test_la_commande_reconnait_le_chargement_et_lit_tout(tmp_path, site, chemin):
+    """De bout en bout : profil, essai du bouton puis du défilement, recette écrite avec `chargement`, récolte."""
+    code = cli.main(
+        ["texte de chaque élément", f"{site.racine}{chemin}", "--navigateur", "--sortie", str(tmp_path / "sortie")]
+    )
+    recette = (tmp_path / "sortie" / "recette.yaml").read_text(encoding="utf-8")
+    assert code == 0 and "chargement" in recette
+    lignes = (tmp_path / "sortie" / "passe-001" / "elements.jsonl").read_text(encoding="utf-8").splitlines()
+    assert sorted(json.loads(ligne)["texte"] for ligne in lignes) == sorted(attendus())
