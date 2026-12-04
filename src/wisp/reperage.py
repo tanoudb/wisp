@@ -233,8 +233,8 @@ def blocs_pour_champs(racine: Any, champs: list[SpecChamp]) -> tuple[list[Any], 
     """(blocs, signature) : les blocs répétés de la page. Un bloc à un seul texte (un témoignage, un titre) est écarté
     par le plancher de contenu ordinaire (2) quand un autre groupe de la page porte plus de contenu : si les champs
     demandés ne se lisent pas dans les blocs ordinaires, les groupes à un seul texte sont essayés par score
-    décroissant, et le premier qui donne davantage de champs est gardé. Sa `signature` sert à retrouver le même groupe dans les pages
-    suivantes (`blocs_comme`) ; `None` : les blocs ordinaires, relus par `blocs_repetes` partout."""
+    décroissant, et le premier qui donne davantage de champs est gardé. Sa `signature` sert à retrouver le même groupe
+    dans les pages suivantes (`blocs_comme`) ; `None` : les blocs ordinaires, relus par `blocs_repetes` partout."""
     blocs = blocs_repetes(racine)
 
     def lus(groupe: list[Any]) -> int:
