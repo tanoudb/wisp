@@ -159,3 +159,27 @@ def test_la_lecture_de_la_machine_est_gardee_sur_disque(monkeypatch, tmp_path):
     exe.write_text("chrome mis à jour", encoding="utf-8")  # le binaire change : la machine est relue
     entetes_locaux.entetes_du_chrome_local(systeme="Darwin")
     assert appels == ["version", "langue", "version", "langue"]
+
+
+def test_chaque_fil_de_lecture_a_sa_session_et_le_fil_principal_garde_la_sienne(serveur):
+    racine, vues = serveur
+    m = moteur_de(Compteur())
+    principale = m.session
+    vues_des_fils: dict[str, object] = {}
+
+    def lire(nom):
+        vues_des_fils[nom] = m._session_du_fil()
+        assert m.lire(f"{racine}/{nom}").statut == 200
+
+    fils = [threading.Thread(target=lire, args=(f"p{i}",)) for i in range(3)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join()
+    try:
+        assert m._session_du_fil() is principale
+        assert len({id(s) for s in vues_des_fils.values()}) == 3 and principale not in vues_des_fils.values()
+        assert sorted(v[1] for v in vues) == ["/p0", "/p1", "/p2"]
+    finally:
+        m.fermer()
+    assert m._sessions_des_fils == [] and m._session is None

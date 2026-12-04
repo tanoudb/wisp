@@ -235,6 +235,57 @@ SITES = [
 ]
 
 
+# Le cas de débit : books.toscrape.com en entier (50 listes, 1 000 fiches), une passe, rythme `rapide`, 8 pages à la fois.
+# La référence (qualité) est lue sans Wisp, dans les pages que le client nu a téléchargées ; le client nu ne fait aucune
+# extraction pendant la mesure (elle vient après, hors chronomètre).
+CONCURRENCE_DEBIT = 8  # un site d'entraînement, pas un banc de charge : jamais plus
+SEUIL_DEBIT = 0.80  # Wisp doit tenir au moins 80 % des pages par seconde du client nu
+DEBIT = Site(
+    "books-toscrape-debit",
+    "https://books.toscrape.com/",
+    "titre, prix, upc, stock et description de chaque livre",
+    "livres",
+    "",
+    "livres",
+    ("lien", "lien"),
+    {"titre": "titre", "prix": "prix", "reference": "reference", "stock": "stock", "description": "description"},
+    1050,
+    1050,
+    "M9, 50 listes puis 1 000 fiches, 8 pages à la fois, rythme `rapide`",
+    ("--rythme", "rapide", "--concurrence", str(CONCURRENCE_DEBIT)),
+)
+
+
+@dataclass
+class MesureDebit:
+    mesure: Mesure
+    pages_wisp: int = 0
+    secondes_recolte: float = 0.0
+    secondes_commande: float = 0.0
+    pages_nu: int = 0
+    secondes_nu: float = 0.0
+    erreurs_nu: int = 0
+
+    @property
+    def pages_par_s_wisp(self) -> float:
+        return self.pages_wisp / self.secondes_recolte if self.secondes_recolte else 0.0
+
+    @property
+    def pages_par_s_commande(self) -> float:
+        return self.pages_wisp / self.secondes_commande if self.secondes_commande else 0.0
+
+    @property
+    def pages_par_s_nu(self) -> float:
+        return self.pages_nu / self.secondes_nu if self.secondes_nu else 0.0
+
+    @property
+    def rapport(self) -> float | None:
+        return self.pages_par_s_wisp / self.pages_par_s_nu if self.pages_par_s_nu else None
+
+    def reussi(self) -> bool:
+        return self.mesure.reussi() and self.rapport is not None and self.rapport >= SEUIL_DEBIT
+
+
 @dataclass
 class Mesure:
     site: str
@@ -333,6 +384,129 @@ def requete_nue(adresse: str, essais: int = 3) -> float:
     return sorted(durees)[len(durees) // 2]
 
 
+def adresses_lues(dossier: Path) -> list[str]:
+    """Les adresses que la récolte de Wisp a lues (état de la passe), dans l'ordre : le client nu lit les mêmes."""
+    import sqlite3
+
+    con = sqlite3.connect(f"file:{dossier / 'etat.sqlite3'}?mode=ro", uri=True)
+    try:
+        lignes = con.execute("SELECT adresse FROM pages WHERE etat = 'faite' ORDER BY seq DESC").fetchall()
+    finally:
+        con.close()
+    return [ligne[0] for ligne in lignes]
+
+
+async def _lire_nu(adresses: list[str], concurrence: int) -> tuple[dict[str, str], float, int]:
+    """Un client nu : `httpx` asynchrone, `concurrence` requêtes à la fois, connexions gardées, aucune extraction. Rend
+    (corps par adresse, secondes, erreurs)."""
+    import asyncio
+
+    import httpx
+
+    corps: dict[str, str] = {}
+    erreurs = 0
+    place = asyncio.Semaphore(concurrence)
+
+    async def lire(client: httpx.AsyncClient, adresse: str) -> None:
+        nonlocal erreurs
+        async with place:
+            try:
+                reponse = await client.get(adresse)
+                if reponse.status_code == 200:
+                    corps[adresse] = reponse.text
+                else:
+                    erreurs += 1
+            except httpx.HTTPError:
+                erreurs += 1
+
+    limites = httpx.Limits(max_connections=concurrence, max_keepalive_connections=concurrence)
+    async with httpx.AsyncClient(timeout=30, limits=limites, follow_redirects=True) as client:
+        debut = time.perf_counter()
+        await asyncio.gather(*(lire(client, a) for a in adresses))
+        return corps, time.perf_counter() - debut, erreurs
+
+
+def reference_des_fiches(corps: dict[str, str]) -> list[dict[str, Any]]:
+    """Les livres lus dans les fiches téléchargées par le client nu, avec `parsel` : une référence sans Wisp."""
+    from parsel import Selector
+
+    lignes = []
+    for adresse, html in corps.items():
+        if not re.search(r"/catalogue/[^/]+_\d+/index\.html$", adresse):
+            continue  # une liste
+        s = Selector(text=html)
+        titre = (s.css(".product_main h1::text").get() or "").strip()
+        if not titre:
+            continue
+        prix = (s.css(".product_main p.price_color::text").get() or "").replace("£", "").replace("Â", "").strip()
+        lignes.append(
+            {
+                "lien": adresse,
+                "titre": titre,
+                "prix": float(prix) if prix else None,
+                "reference": (s.css("table.table-striped tr:nth-child(1) td::text").get() or "").strip(),
+                "stock": " ".join("".join(s.css(".product_main p.availability *::text").getall()).split()),
+                "description": (s.css("#product_description + p::text").get() or "").strip(),
+            }
+        )
+    return lignes
+
+
+def mesurer_debit(dossier: Path) -> MesureDebit:
+    """Wisp (la commande, rythme `rapide`, 8 pages à la fois) puis le client nu sur les mêmes adresses."""
+    import asyncio
+
+    from wisp import cli
+
+    dossier.mkdir(parents=True, exist_ok=True)
+    site = DEBIT
+    tampon = io.StringIO()
+    debut = time.perf_counter()
+    with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
+        code = cli.main(
+            [site.demande, site.adresse, "--sortie", str(dossier / "commande"), "--pages-max", str(site.pages_commande),
+             "--autorisation", AUTORISATION, *site.options]
+        )  # fmt: skip
+    secondes = time.perf_counter() - debut
+    sortie = tampon.getvalue()
+    (dossier / "commande.txt").write_text(sortie, encoding="utf-8")
+    journal = json.loads((dossier / "commande" / "essai.json").read_text(encoding="utf-8"))
+    ours = _lignes(dossier / "commande", site.collection)
+    adresses = adresses_lues(dossier / "commande")
+    d = MesureDebit(Mesure(site.nom, lignes=len(ours)))
+    d.pages_wisp, d.secondes_recolte, d.secondes_commande = (
+        len(adresses),
+        journal.get("secondes_recolte", 0.0),
+        secondes,
+    )
+    print(
+        f"  wisp      : code {code}, {len(ours)} lignes, {d.pages_wisp} pages en {d.secondes_recolte:.1f} s récolte "
+        f"({d.secondes_commande:.1f} s commande) = {d.pages_par_s_wisp:.1f} pages/s",
+        flush=True,
+    )
+    time.sleep(PAUSE_ENTRE_SITES_S)
+    corps, d.secondes_nu, d.erreurs_nu = asyncio.run(_lire_nu(adresses, CONCURRENCE_DEBIT))
+    d.pages_nu = len(corps)
+    print(
+        f"  client nu : {d.pages_nu}/{len(adresses)} pages en {d.secondes_nu:.1f} s = {d.pages_par_s_nu:.1f} pages/s "
+        f"({d.erreurs_nu} erreurs) ; rapport Wisp / nu = {d.rapport or 0:.0%}",
+        flush=True,
+    )
+    m = comparer(site, ours, reference_des_fiches(corps))
+    m.code, m.secondes, m.pages, m.methode = code, secondes, str(d.pages_wisp), journal.get("methode", "—")
+    m.requetes = next(
+        (ligne.removeprefix("Requêtes").strip() for ligne in sortie.splitlines() if ligne.startswith("Requêtes")), ""
+    )
+    d.mesure = m
+    print(
+        f"  qualité   : complétude {m.completude:.0%}, exactitude "
+        f"{'—' if m.exactitude is None else format(m.exactitude, '.0%')}, rappel {m.rappel:.0%} "
+        f"({m.appariees}/{m.lignes_reference})",
+        flush=True,
+    )
+    return d
+
+
 def _pages_lues(sortie: str) -> str:
     trouve = re.search(r"(\d+) pages? faites|Terminée : (\d+) page", sortie)
     return next((g for g in trouve.groups() if g), "?") if trouve else "?"
@@ -391,7 +565,7 @@ def mesurer(site: Site, dossier: Path) -> Mesure:
     return m
 
 
-def rapport(mesures: list[Mesure], sites: list[Site], date: str) -> str:
+def rapport(mesures: list[Mesure], sites: list[Site], date: str, debit: MesureDebit | None = None) -> str:
     def pct(x: float | None) -> str:
         return "—" if x is None else f"{x:.1%}".replace(".", ",")
 
@@ -408,23 +582,29 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str) -> str:
         f"{SEUIL_EXACTITUDE:.0%} et rappel ≥ {SEUIL_RAPPEL:.0%} (critère : tous) : "
         f"{'**critère tenu**' if len(reussis) == len(mesures) else '**critère non tenu**'}.",
         "",
-        "| Site | Méthode | Lignes | Complétude | Exactitude | Rappel | Temps (commande) | Pages | Verdict |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---|",
+        "| Site | Méthode | Lignes | Complétude | Exactitude | Rappel | Temps (commande) | Plancher | Temps / plancher "
+        "| Pages | Verdict |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for m in mesures:
         verdict = "tenu" if m.reussi() else ("arrêt : " + m.arret if m.arret else "sous le seuil")
         lignes.append(
             f"| {m.site} | {m.methode} | {m.lignes} | {pct(m.completude)} | {pct(m.exactitude)} | {pct(m.rappel)} "
-            f"({m.appariees}/{m.lignes_reference}) | {m.secondes:.1f} s | {m.pages} | {verdict} |"
+            f"({m.appariees}/{m.lignes_reference}) | {m.secondes:.2f} s | {m.plancher_s:.2f} s | "
+            f"{'—' if m.rapport_plancher is None else format(m.rapport_plancher, '.1f')} | {m.pages} | {verdict} |"
         )
     lignes += [
         "",
         "Définitions (écrites avant la mesure) : complétude = valeurs remplies sur les champs de la demande ; exactitude = parmi",
         "les valeurs remplies des lignes retrouvées dans la référence, part égale à la référence ; rappel = lignes de la",
         "référence que la commande a aussi lues. « Pages » : pages lues par la récolte de la commande (hors essai).",
-        "",
-        "## Par site",
+        "« Plancher » : une requête GET toute nue vers la même adresse, avec le même client HTTP que Wisp (`curl_cffi`, "
+        "session neuve, médiane de 3) ; « Temps / plancher » : temps de la commande entière (garde, robots.txt, profil, "
+        "essai, recette, récolte, exports ; sans le démarrage du programme) divisé par ce plancher.",
     ]
+    if debit is not None:
+        lignes += _section_debit(debit)
+    lignes += ["", "## Par site"]
     for m, s in zip(mesures, sites, strict=True):
         lignes += [
             "",
@@ -444,6 +624,8 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str) -> str:
             "- Champs sans équivalent dans la référence (hors exactitude) : "
             + (", ".join(c for c, e in s.equivalents.items() if e is None) or "aucun"),
         ]
+        if m.requetes:
+            lignes.append(f"- Requêtes : {m.requetes}")
         if s.remarque:
             lignes.append(f"- Remarque : {s.remarque}")
         if m.arret:
@@ -453,9 +635,41 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str) -> str:
     return "\n".join(lignes) + "\n"
 
 
+def _section_debit(d: MesureDebit) -> list[str]:
+    m = d.mesure
+
+    def pct(x: float | None) -> str:
+        return "—" if x is None else f"{x:.1%}".replace(".", ",")
+
+    rapport_ = "—" if d.rapport is None else f"{d.rapport:.0%}"
+    return [
+        "",
+        "## Débit : `books.toscrape.com`, 50 listes et 1 000 fiches, une passe",
+        "",
+        f"Rythme `rapide`, {CONCURRENCE_DEBIT} pages à la fois pour Wisp (`--concurrence {CONCURRENCE_DEBIT}`) et pour le "
+        "client nu (`httpx` asynchrone, mêmes adresses lues par Wisp, connexions gardées, aucune extraction pendant la "
+        "mesure).",
+        "",
+        "| | Pages | Secondes | Pages par seconde |",
+        "|---|---:|---:|---:|",
+        f"| Wisp (récolte seule) | {d.pages_wisp} | {d.secondes_recolte:.1f} | {d.pages_par_s_wisp:.1f} |",
+        f"| Wisp (commande entière) | {d.pages_wisp} | {d.secondes_commande:.1f} | {d.pages_par_s_commande:.1f} |",
+        f"| Client nu | {d.pages_nu} | {d.secondes_nu:.1f} | {d.pages_par_s_nu:.1f} |",
+        "",
+        f"**Wisp / client nu : {rapport_}** (seuil {SEUIL_DEBIT:.0%}, sur la récolte seule : le client nu n'a ni garde, "
+        f"ni profil, ni recette). Qualité : complétude {pct(m.completude)}, exactitude {pct(m.exactitude)}, rappel "
+        f"{pct(m.rappel)} ({m.appariees}/{m.lignes_reference}). Erreurs du client nu : {d.erreurs_nu}. "
+        + ("**Critère tenu.**" if d.reussi() else "**Critère non tenu.**"),
+        "",
+        f"Requêtes de la commande : {m.requetes or '—'}.",
+        "La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le client nu a téléchargées.",
+    ]
+
+
 def main(argv: list[str]) -> int:
     date = datetime.date.today().isoformat()
     voulus = [s for s in SITES if not argv or any(a in s.nom for a in argv)]
+    avec_debit = not argv or "debit" in argv
     # Un dossier neuf par lancement : sinon la récolte reprend la passe d'un lancement précédent (code 2) et le banc
     # relirait d'anciennes données.
     sortie = RACINE / "outputs" / "sites-reels" / f"{date}-{datetime.datetime.now():%H%M%S}"
@@ -470,15 +684,24 @@ def main(argv: list[str]) -> int:
             m = Mesure(site.nom, arret=f"{type(erreur).__name__}: {erreur}"[:300])
             mesures.append(m)
             print(f"  ERREUR {m.arret}", flush=True)
-    if len(voulus) == len(SITES):
+    debit: MesureDebit | None = None
+    if avec_debit:
+        time.sleep(PAUSE_ENTRE_SITES_S)
+        print(f"{DEBIT.nom} : {DEBIT.adresse}", flush=True)
+        try:
+            debit = mesurer_debit(sortie / DEBIT.nom)
+        except Exception as erreur:  # noqa: BLE001 — rapporté tel quel
+            print(f"  ERREUR {type(erreur).__name__}: {erreur}", flush=True)
+            debit = MesureDebit(Mesure(DEBIT.nom, arret=f"{type(erreur).__name__}: {erreur}"[:300]))
+    if len(voulus) == len(SITES) and avec_debit:
         chemin = RACINE / "docs" / "essais" / f"sites-reels-{date}.md"
-        chemin.write_text(rapport(mesures, voulus, date), encoding="utf-8")
+        chemin.write_text(rapport(mesures, voulus, date, debit), encoding="utf-8")
         print(f"rapport : {chemin}")
     (sortie / "mesures.json").parent.mkdir(parents=True, exist_ok=True)
     (sortie / "mesures.json").write_text(
         json.dumps([m.__dict__ for m in mesures], ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
-    return 0 if all(m.reussi() for m in mesures) else 1
+    return 0 if all(m.reussi() for m in mesures) and (debit is None or debit.reussi()) else 1
 
 
 if __name__ == "__main__":

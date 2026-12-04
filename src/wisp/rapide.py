@@ -10,6 +10,7 @@ est contrôlé par `verifier_url`, jamais suivi à l'aveugle.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -117,6 +118,10 @@ class MoteurRapide:
         self._impersonate, self._timeout, self._verifier_tls = impersonate, timeout, verifier_tls
         self._entetes = dict(entetes or {})  # l'identité à présenter à la place de celle du client (moteur `auto`)
         self._session: Any = None
+        self._fil_principal: int | None = None  # le fil qui a ouvert la session : il garde `_session`
+        self._sessions_des_fils: list[Any] = []  # une session par fil de lecture parallèle (fermées ensemble)
+        self._local = threading.local()
+        self._verrou_sessions = threading.Lock()
         self.identite = None
 
     @property
@@ -132,8 +137,33 @@ class MoteurRapide:
         from curl_cffi import requests
 
         self._session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
+        self._fil_principal = threading.get_ident()
+
+    def _session_du_fil(self) -> Any:
+        """La session du fil qui lit. Une session `curl_cffi` n'a qu'une poignée libcurl : elle ne sert qu'un fil à la
+        fois. Le fil qui a ouvert garde la sienne ; chaque fil de lecture parallèle (`concurrence` de la recette) a la
+        sienne, créée au premier besoin avec les cookies déjà posés, donc une connexion gardée par fil."""
+        if self._session is None:
+            self.ouvrir()
+        if threading.get_ident() == self._fil_principal:
+            return self._session
+        session = getattr(self._local, "session", None)
+        if session is None or session not in self._sessions_des_fils:
+            from curl_cffi import requests
+
+            session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
+            for cookie in self._session.cookies.jar:
+                session.cookies.jar.set_cookie(cookie)
+            self._local.session = session
+            with self._verrou_sessions:
+                self._sessions_des_fils.append(session)
+        return session
 
     def fermer(self) -> None:
+        with self._verrou_sessions:
+            fils, self._sessions_des_fils = self._sessions_des_fils, []
+        for session in fils:
+            session.close()
         if self._session is not None:
             self._session.close()
             self._session = None
@@ -174,13 +204,12 @@ class MoteurRapide:
                 if self.compteur is not None:
                     self.compteur.evitee()
                 return gardee
-        if self._session is None:
-            self.ouvrir()
+        session = self._session_du_fil()
         if self.compteur is not None:
             self.compteur.envoyee()
         debut = time.perf_counter()
         if corps_post is not None:
-            reponse = self._session.post(
+            reponse = session.post(
                 adresse,
                 json=corps_post,
                 timeout=self._timeout,
@@ -188,7 +217,7 @@ class MoteurRapide:
                 allow_redirects=False,
             )
         else:
-            reponse = self._session.get(
+            reponse = session.get(
                 adresse,
                 timeout=self._timeout,
                 verify=self._verifier_tls,
@@ -215,12 +244,11 @@ class MoteurRapide:
                 if self.compteur is not None:
                     self.compteur.evitee()
                 return gardee
-        if self._session is None:
-            self.ouvrir()
+        session = self._session_du_fil()
         if self.compteur is not None:
             self.compteur.envoyee()
         debut = time.perf_counter()
-        reponse = self._session.get(
+        reponse = session.get(
             adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
         )
         try:
