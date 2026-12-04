@@ -456,7 +456,11 @@ def _regle_page_suivante(racine: Any, base: str, avertissements: list[str]) -> s
                 else []
             )
             if classes:
-                return f"{parent.tag}." + ".".join(classes) + " a"
+                selecteur = f"{parent.tag}." + ".".join(classes) + " a"
+                # Le lien « suivant » est le dernier du bloc de pagination (après la flèche « < » et les numéros) :
+                # sans cela, la règle suivrait aussi le retour en arrière, déjà lu, avant la page suivante.
+                liens = [s for s in parent if s.tag == "a"]
+                return f"{selecteur}:last-of-type" if liens and liens[-1] is a else selecteur
     avertissements.append(
         "le lien « page suivante » n'a ni rel=next ni classe : les pages suivantes ne sont pas suivies"
     )
