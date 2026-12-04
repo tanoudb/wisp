@@ -100,16 +100,20 @@ def _ecrire_fichiers(dossier: Path, nom: str, lignes: list[dict[str, Any]], colo
     return [f"{nom}.jsonl", f"{nom}.csv"]
 
 
-def ecrire_exports(etat: Etat, dossier: Path, passe: int | None = None) -> list[str]:
+def ecrire_exports(
+    etat: Etat, dossier: Path, passe: int | None = None, retenues: dict[str, list[dict[str, Any]]] | None = None
+) -> list[str]:
     """Écrit `<collection>.jsonl` et `<collection>.csv` pour chaque collection ; rend les noms de fichiers, triés.
 
     Avec `passe`, écrit aussi `nouveautes.jsonl` et `nouveautes.csv` : ce que cette passe a fait apparaître ou
-    changer (`etat.nouveautes`), vides s'il n'y a rien.
+    changer (`etat.nouveautes`), vides s'il n'y a rien. `retenues` : les lignes à écrire à la place de celles de l'état,
+    pour les collections qui y figurent (le résultat du contrôle de qualité).
     """
     dossier.mkdir(parents=True, exist_ok=True)
     fichiers: list[str] = []
     for collection in etat.collections():
-        fichiers += _ecrire_fichiers(dossier, collection, etat.enregistrements(collection), [])
+        lignes = retenues[collection] if retenues and collection in retenues else etat.enregistrements(collection)
+        fichiers += _ecrire_fichiers(dossier, collection, lignes, [])
     if passe is not None:
         fichiers += _ecrire_fichiers(dossier, "nouveautes", etat.nouveautes(passe), ["_collection", "_changement"])
     return sorted(fichiers)
