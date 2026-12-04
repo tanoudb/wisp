@@ -6,6 +6,7 @@ Une page par adresse, robots.txt respecté, 2 s entre deux pages. Les tests unit
 
 from __future__ import annotations
 
+import sys
 import time
 import urllib.robotparser
 from pathlib import Path
@@ -21,16 +22,20 @@ PAGES = {
     "quotes-liste.html": "https://quotes.toscrape.com/",
     "pays-liste.html": "https://www.scrapethissite.com/pages/simple/",
     "oscars-annee.json": "https://www.scrapethissite.com/pages/ajax-javascript/?ajax=true&year=2015",
+    "quotes-js.html": "https://quotes.toscrape.com/js/",
     "web-scraping-dev-produits.html": "https://web-scraping.dev/products",
     "web-scraping-dev-fiche.html": "https://web-scraping.dev/product/1",
 }
 
 
-def main() -> None:
+def main(noms: list[str]) -> None:
+    """Sans argument, toutes les pages ; sinon seulement celles dont le nom de fichier est donné."""
     DOSSIER.mkdir(parents=True, exist_ok=True)
     robots: dict[str, urllib.robotparser.RobotFileParser] = {}
     with httpx.Client(headers={"User-Agent": AGENT}, timeout=20, follow_redirects=True) as http:
         for nom, adresse in PAGES.items():
+            if noms and nom not in noms:
+                continue
             hote = urlsplit(adresse).netloc
             if hote not in robots:
                 rp = urllib.robotparser.RobotFileParser()
@@ -47,4 +52,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
