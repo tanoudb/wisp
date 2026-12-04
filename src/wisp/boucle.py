@@ -35,6 +35,7 @@ from .plan import Acces, Essai, Methode, dresser_plan, essayer
 from .profil import Profil, chemin_et_requete, profiler
 from .recettes import _est_local, lire_texte
 from .robots_lecteur import LecteurRobots
+from .rythme import RYTHME_PAR_DEFAUT
 
 OK, ALERTE, USAGE = 0, 1, 2
 LIGNES_ESSAI = 5  # le mode `--essai` montre les 5 premières lignes
@@ -121,6 +122,9 @@ class Options:
     seuils: dict[str, Any] | None = None
     sites: Mapping[str, str] = field(default_factory=dict)
     reparer: bool = False  # reprendre la recette déjà écrite dans la sortie ; si elle casse, la réparer (étape 6)
+    rythme: str = (
+        RYTHME_PAR_DEFAUT  # le rythme nommé écrit dans la recette (`rythme.py`) ; sans objet sur un hôte local
+    )
 
 
 def _dire(texte: str) -> None:
@@ -223,7 +227,13 @@ def lancer(
     for ligne in essai.journal()[:-1]:
         _dire(f"   {ligne}")
     journal = options.sortie / "essai.json"
-    base = {"demande": texte, "champs": demande.en_texte_de_champs(), "adresse": adresse, "cible": cible.origine}
+    base = {
+        "demande": texte,
+        "champs": demande.en_texte_de_champs(),
+        "adresse": adresse,
+        "cible": cible.origine,
+        "rythme": rythme_servi(cible, options) or "libre",
+    }
     if fabrication is None:
         _journal(journal, {**base, "essai": essai.en_dict(), "arret": motif})
         _dire(f"[5/6] Recette      non écrite : {motif}")
@@ -238,12 +248,19 @@ def lancer(
         _dire(f"                   repérage : {repere.decrire()}")
     for ligne in fabrication.avertissements:
         _dire(f"                   attention : {ligne}")
+    _dire(f"                   rythme : {base['rythme']}")
     if options.essai:
         return _essai(demande, fabrication, recette, options, recolter, journal, base, essai, debut, horloge)
     t0 = horloge()
     code = recolter(recette, options.sortie, options.pages_max)
     recolte_s = horloge() - t0
     return _fin(demande, fabrication, code, options, journal, base, essai, debut, recolte_s, horloge)
+
+
+def rythme_servi(cible: Cible, options: Options) -> str | None:
+    """Le rythme nommé que la recette porte : celui de `--rythme`, sauf sur un hôte local (aucun délai : rien à
+    ménager, la recette ne dit rien)."""
+    return None if _est_local(cible.hote) else options.rythme
 
 
 @dataclass
@@ -297,6 +314,7 @@ def _produire(
                 lire=services.acces.http,
                 rendu=services.acces.rendu,
                 seuils=options.seuils,
+                rythme=rythme_servi(cible, options),
             )
         except Infabricable as erreur:
             motif = str(erreur)

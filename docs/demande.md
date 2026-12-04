@@ -25,6 +25,25 @@ verdict de qualité et le **temps de la commande** (total et récolte).
 Codes de sortie : `0` fait, `1` arrêt (aucune méthode ne donne les champs, méthode non fabriquée, récolte arrêtée ou
 `BLOQUÉ` par le contrôle de qualité), `2` refus avant toute page (garde, demande vide ou ambiguë, option).
 
+## Le rythme de la récolte (`--rythme prudent|normal|rapide`)
+
+La recette fabriquée porte `rythme: <nom>` (`normal` par défaut) ; `essai.json` et la ligne `rythme :` de l'étape 5 disent
+lequel a servi. Sur un hôte local, la recette ne dit rien (aucun délai). Définition : `src/wisp/rythme.py`.
+
+| Rythme | Délai entre deux pages (min, médiane, max) | Adaptation | Plafond par hôte |
+|---|---|---|---|
+| `prudent` | 3 s, 8 s, 30 s ; 300 pages par heure ; pauses longues | non (celui d'avant, à l'identique) | — |
+| `normal` | 0,2 s, 0,5 s, 1,5 s | oui | 4 départs par seconde |
+| `rapide` | 0,05 s, 0,15 s, 0,6 s | oui | 10 départs par seconde |
+
+Rythme adaptatif : le délai tiré est multiplié par un facteur propre à l'hôte, entre 0,5 et 8. Il double sur un 429, un 503
+ou un refus, monte de moitié quand une réponse est deux fois plus lente que la moyenne (et dépasse 0,5 s), et redescend de
+15 % à chaque succès. Le `Crawl-delay` de robots.txt passe toujours avant (le délai n'est jamais plus court), de même que
+le plafond par hôte ; le `Retry-After` et l'attente après un blocage restent ceux de `DebitHote`.
+
+Pendant l'essai, une page déjà lue (profil, méthode précédente, fabrique) n'est pas redemandée au site
+(`plan.lectures_gardees_en_memoire`).
+
 ## La demande en champs
 
 - Les articles, les verbes d'entrée (« donne-moi », « extraire »…) et « de chaque annonce » sont absorbés ; « chaque annonce »

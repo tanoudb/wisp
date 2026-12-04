@@ -642,8 +642,10 @@ def fabriquer(
     lire: Callable[[str], Reponse],
     rendu: Callable[[str], Reponse] | None = None,
     seuils: dict[str, Any] | None = None,
+    rythme: str | None = None,
 ) -> Fabrication:
-    """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison."""
+    """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
+    rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours)."""
     if etape.methode not in FABRIQUEES:
         raise Infabricable(_MOTIFS.get(etape.methode, f"la méthode {etape.methode} n'est pas fabriquée"))
     seuils = seuils if seuils is not None else charger_seuils()
@@ -672,6 +674,7 @@ def fabriquer(
         "moteur": preparation.moteur,
         "hotes": hotes,
         "depart": [preparation.depart],
+        **({"rythme": rythme} if rythme else {}),
         "pages": preparation.pages,
     }
     entete = (
