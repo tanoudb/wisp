@@ -19,6 +19,10 @@ Définitions (écrites avant toute mesure) :
 Un champ sans équivalent dans la référence (« non comparable ») compte dans la complétude, pas dans l'exactitude.
 Le critère de fin : complétude ≥ 90 %, exactitude ≥ 95 % et rappel ≥ 95 % (un site qui passe les trois est « tenu »).
 Les cas de la liste puis des fiches (M9) et de la page rendue par Chrome (M7) ont les mêmes seuils.
+
+Une référence est une recette de `exemples/` écrite à la main, ou (`reference_jsonl`) un fichier lu hors de Wisp par
+`scripts/references_banc.py` quand le site exige des en-têtes ou un POST qu'une recette ne sait pas envoyer. Le banc de
+la pagination (04/12) lit chaque liste en entier : plus aucune borne d'une page sur une liste qui en a plusieurs.
 """
 
 from __future__ import annotations
@@ -54,6 +58,7 @@ class Site:
     pages_reference: int
     remarque: str = ""
     options: tuple[str, ...] = ()  # options de la commande (`--navigateur` pour une page rendue par JavaScript)
+    reference_jsonl: str | None = None  # fichier de `docs/essais/references/` lu hors de Wisp (sinon, `recette`)
 
 
 SITES = [
@@ -79,8 +84,9 @@ SITES = [
         "citations",
         ("texte", "texte"),
         {"texte": "texte", "auteur": "auteur", "etiquettes": "etiquettes"},
-        2,
-        2,
+        10,
+        10,
+        "les 10 pages du site HTML (100 citations), la page suivante par le lien « Next »",
     ),
     Site(
         "pays-scrapethissite",
@@ -149,23 +155,56 @@ SITES = [
         {"texte": "texte", "date": "date"},
         1,
         1,
-        "M7 : le HTML servi n'a aucun avis (un JavaScript les écrit) ; le lot de l'ouverture est lu, le bouton « Load More » "
-        "n'est pas cliqué (limite dite par la commande)",
+        "M7 : le HTML servi n'a aucun avis (un JavaScript les écrit, 20 par lot, bouton « Load More ») ; la commande clique "
+        "le bouton jusqu'à la fin (96 avis). Référence : le POST GraphQL du site lu lot par lot hors de Wisp",
         ("--navigateur",),
+        "web-scraping-dev-avis.jsonl",
+    ),
+    Site(
+        "web-scraping-dev-temoignages",
+        "https://web-scraping.dev/testimonials",
+        "texte de chaque témoignage",
+        "temoignages",
+        "",
+        "temoignages",
+        ("texte", "texte"),
+        {"texte": "texte"},
+        1,
+        1,
+        "M7 : défilement infini (htmx, 10 témoignages par lot, 60 en tout) ; les lots sont des fragments HTML que le site ne "
+        "sert qu'avec des en-têtes (aucune API lisible par une recette) : la commande défile. Référence : les 6 lots lus "
+        "hors de Wisp avec les en-têtes du site",
+        ("--navigateur",),
+        "web-scraping-dev-temoignages.jsonl",
     ),
     Site(
         "quotes-toscrape-scroll",
         "https://quotes.toscrape.com/scroll",
         "texte, auteur et étiquettes de chaque citation",
         "citations",
-        "quotes-toscrape-scroll.yaml",
+        "quotes-toscrape-api.yaml",
         "citations",
         ("texte", "texte"),
         {"texte": "texte", "auteur": "auteur", "etiquettes": "etiquettes"},
-        1,
-        1,
-        "page à défilement infini écrite par JavaScript : le lot de l'ouverture (10 citations), sans défiler",
+        30,
+        10,
+        "page à défilement infini écrite par JavaScript : la commande trouve l'API de la page (`/api/quotes?page=1`), en "
+        "reconnaît la pagination (`page`, `has_next`) et lit les 10 lots (100 citations). Référence écrite à la main : les "
+        "10 adresses de l'API en départs, sans la pagination de Wisp",
         ("--navigateur",),
+    ),
+    Site(
+        "quotes-toscrape-api",
+        "https://quotes.toscrape.com/api/quotes?page=1",
+        "texte, auteur et étiquettes de chaque citation",
+        "citations",
+        "quotes-toscrape-api.yaml",
+        "citations",
+        ("texte", "texte"),
+        {"texte": "texte", "auteur": "auteur", "etiquettes": "etiquettes"},
+        30,
+        10,
+        "l'appel JSON de la page à défilement, adresse donnée à la commande : 10 pages d'API (100 citations)",
     ),
     Site(
         "oscars-scrapethissite",
@@ -189,9 +228,9 @@ SITES = [
         "citations",
         ("texte", "texte"),
         {"texte": "texte", "auteur": "auteur", "etiquettes": "etiquettes"},
-        1,
-        1,
-        "page rendue par JavaScript : les citations sont dans un `var data` du HTML",
+        10,
+        10,
+        "page rendue par JavaScript : les citations sont dans un `var data` du HTML, 10 pages (100 citations)",
     ),
 ]
 
@@ -281,15 +320,20 @@ def mesurer(site: Site, dossier: Path) -> Mesure:
     from wisp import cli
 
     dossier.mkdir(parents=True, exist_ok=True)
-    tampon = io.StringIO()
-    debut = time.perf_counter()
-    with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
-        code_ref = cli.main(
-            ["recolte", "lancer", str(RACINE / "exemples" / site.recette), "--sortie", str(dossier / "reference"),
-             "--pages-max", str(site.pages_reference)]
-        )  # fmt: skip
-    secondes_ref = time.perf_counter() - debut
-    ref = _lignes(dossier / "reference", site.collection_ref)
+    if site.reference_jsonl is not None:
+        fichier = RACINE / "docs" / "essais" / "references" / site.reference_jsonl
+        ref = [json.loads(ligne) for ligne in fichier.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+        code_ref, secondes_ref = 0, 0.0
+    else:
+        tampon = io.StringIO()
+        debut = time.perf_counter()
+        with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
+            code_ref = cli.main(
+                ["recolte", "lancer", str(RACINE / "exemples" / site.recette), "--sortie", str(dossier / "reference"),
+                 "--pages-max", str(site.pages_reference)]
+            )  # fmt: skip
+        secondes_ref = time.perf_counter() - debut
+        ref = _lignes(dossier / "reference", site.collection_ref)
     print(f"  référence : code {code_ref}, {len(ref)} lignes, {secondes_ref:.1f} s", flush=True)
 
     tampon = io.StringIO()
@@ -360,8 +404,13 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str) -> str:
             "",
             f"- Adresse : `{s.adresse}`",
             f"- Demande : « {s.demande} »",
-            f"- Référence : `exemples/{s.recette}` (`--pages-max {s.pages_reference}`, {m.lignes_reference} lignes, "
-            f"{m.secondes_reference:.1f} s)",
+            (
+                f"- Référence : `docs/essais/references/{s.reference_jsonl}` (lue hors de Wisp par "
+                f"`scripts/references_banc.py`, {m.lignes_reference} lignes)"
+                if s.reference_jsonl
+                else f"- Référence : `exemples/{s.recette}` (`--pages-max {s.pages_reference}`, "
+                f"{m.lignes_reference} lignes, {m.secondes_reference:.1f} s)"
+            ),
             f"- Commande : `--pages-max {s.pages_commande}`, code de sortie {m.code}, {m.lignes} lignes, {m.secondes:.1f} s",
             "- Champs remplis : " + (", ".join(f"{c} {v}" for c, v in m.par_champ.items()) or "—"),
             "- Champs sans équivalent dans la référence (hors exactitude) : "
