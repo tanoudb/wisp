@@ -160,10 +160,10 @@ def test_un_champ_introuvable_n_est_jamais_invente(tmp_path):
     assert all("orientation" not in ligne for ligne in r["fabriquee"])
 
 
-def test_la_pagination_d_une_api_n_est_pas_devinee(banc):
+def test_la_pagination_d_une_api_sans_signe_n_est_pas_devinee(banc):
     r = banc["api_meme_hote_tableau"]
     assert "suivre" not in r["fabrication"].texte
-    assert any("pagination" in a for a in r["fabrication"].avertissements)
+    assert any("aucun signe de suite" in a for a in r["fabrication"].avertissements)
 
 
 def test_les_pages_suivantes_d_une_liste_html_sont_suivies(banc):
