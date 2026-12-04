@@ -88,6 +88,7 @@ class Repere:
     lien: bool = False
     adresse_page: bool = False
     exemples: tuple[str, ...] = ()
+    ou: str = ""  # liste puis fiches : l'endroit où le champ est lu (« liste » ou « fiche »)
 
     def detail(self) -> str | dict[str, Any]:
         """Le champ de recette (`docs/recettes.md`, « Désigner un champ »)."""
@@ -116,7 +117,8 @@ class Repere:
             if not self.adresse_page
             else "adresse de la page"
         )
-        return f"« {self.champ} » lu par {cible} (confiance {self.score:.2f} : {self.raison})"
+        endroit = f" [lu dans la {self.ou}]" if self.ou else ""
+        return f"« {self.champ} » lu par {cible} (confiance {self.score:.2f} : {self.raison}){endroit}"
 
 
 @dataclass(frozen=True)

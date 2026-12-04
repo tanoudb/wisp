@@ -380,6 +380,68 @@ def liste_vers_fiches(racine: str, nombre: int) -> Cas:
     return Cas(f"liste_vers_fiches_{nombre}", "M9", routes)
 
 
+def carte_ville(i: int) -> str:
+    """Une carte de liste qui porte le titre et la ville, pas le prix (le prix est dans la fiche)."""
+    f = fiche(i)
+    return (
+        f'<article class="annonce"><a class="lien" href="/fiche/{i}"><h2 class="titre">{f["titre"]}</h2></a>'
+        f'<span class="ville">{f["ville"]}</span></article>'
+    )
+
+
+def page_fiche_sans_ville(i: int) -> str:
+    """La fiche porte le titre et le prix, pas la ville (la ville n'est que dans la liste)."""
+    f = fiche(i)
+    return (
+        f'<html><head><title>{f["titre"]}</title></head><body><h1 class="titre">{f["titre"]}</h1>'
+        f'<p>Prix : <span class="prix">{_milliers(f["prix"])} €</span></p></body></html>'
+    )
+
+
+def liste_fiches_paginee(racine: str) -> Cas:
+    """Deux pages de liste de 5 annonces : la ville est dans la liste, le prix dans la fiche (champs répartis)."""
+    routes: dict[tuple[str, str], Route] = {}
+    for p in range(2):
+        numeros = range(1 + 5 * p, 6 + 5 * p)
+        suivante = '<a rel="next" href="/annonces/2">Page suivante</a>' if p == 0 else ""
+        corps = "".join(carte_ville(i) for i in numeros)
+        page = (
+            f"<html><head><title>Annonces</title></head><body><h1>Annonces</h1><main>{corps}</main>"
+            f"{suivante}</body></html>"
+        )
+        routes[("GET", "/" if p == 0 else "/annonces/2")] = 200, "text/html", page
+    for i in range(1, 11):
+        routes[("GET", f"/fiche/{i}")] = 200, "text/html", page_fiche_sans_ville(i)
+    return Cas("liste_fiches_paginee", "M9", routes)
+
+
+def _interieur_cartes(numeros: range, suivante: str | None) -> str:
+    lien = f'<a rel="next" href="{suivante}">Page suivante</a>' if suivante else ""
+    return f"<main>{''.join(carte(i) for i in numeros)}</main>{lien}"
+
+
+def html_js(racine: str, pages: int) -> Cas:
+    """Les annonces sont écrites par un JavaScript de la page : le HTML servi est une coquille vide, un vrai Chrome les
+    voit. `rendu` est ce que ce Chrome rend (pour le « navigateur » factice de l'essai)."""
+    par_page = 6 if pages > 1 else 12
+    routes: dict[tuple[str, str], Route] = {}
+    rendu: dict[str, str] = {}
+    for p in range(1, pages + 1):
+        suivante = f"/p{p + 1}" if p < pages else None
+        interieur = _interieur_cartes(range(1 + (p - 1) * par_page, 1 + p * par_page), suivante)
+        chemin = "/" if p == 1 else f"/p{p}"
+        script = f'<script>document.getElementById("root").innerHTML = {json.dumps(interieur)};</script>'
+        routes[("GET", chemin)] = (
+            200,
+            "text/html",
+            COQUILLE.replace("</body>", f"{script}</body>"),
+        )
+        rendu[chemin] = (
+            f'<html><head><title>Catalogue</title></head><body><div id="root">{interieur}</div></body></html>'
+        )
+    return Cas(f"html_js_{pages}p", "M7", routes, rendu=rendu)
+
+
 # Des pièges : la méthode la moins chère a l'air bonne au profil mais ne donne pas les champs demandés.
 def json_embarque_sans_prix(racine: str) -> Cas:
     elements = [element_json(i, racine, sans=("prix",)) for i in range(1, 13)]
@@ -439,6 +501,9 @@ FABRIQUES: list[Callable[[str], Cas]] = [
     lambda r: html_identite(r, False),
     lambda r: liste_vers_fiches(r, 8),
     lambda r: liste_vers_fiches(r, 12),
+    liste_fiches_paginee,
+    lambda r: html_js(r, 1),
+    lambda r: html_js(r, 3),
     json_embarque_sans_prix,
     api_sans_prix,
     sitemap_et_liste_riche,

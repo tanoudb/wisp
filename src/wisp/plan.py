@@ -33,11 +33,13 @@ from parsel import Selector
 
 from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
+from .liste_fiches import adresses_de_fiches, blocs_et_lien, repartir
+from .liste_fiches import lignes as lignes_deux_niveaux
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
 from .reperage import lignes_de_pages
-from .sans_recette import lien_page_suivante, liens_des_blocs, trouver_blocs
+from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
 
@@ -610,14 +612,28 @@ def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sor
 def _liste_puis_fiches(
     etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
 ) -> None:
+    """M9 : les liens des fiches sont dans les blocs répétés de la liste ; `n` fiches sont lues, chaque champ est pris
+    où le repérage est le plus sûr (la liste ou la fiche), et une ligne est rendue par fiche (`liste_fiches`)."""
     assert etape.adresse is not None
     reponse = mesure.http(etape.adresse)
     racine = _racine(reponse)
     if racine is None:
         return
-    blocs = trouver_blocs(racine)
-    liens = [a for a in liens_des_blocs(blocs, reponse.adresse_finale or etape.adresse) if _meme_hote(a, etape.adresse)]
-    _lire_fiches(mesure.http, liens, champs, n, sortie)
+    base = reponse.adresse_finale or etape.adresse
+    blocs, lien = blocs_et_lien(racine)
+    if lien is None:
+        return
+    adresses = [a for a in adresses_de_fiches(blocs, lien, base) if _meme_hote(a, etape.adresse)][:n]
+    fiches: list[tuple[Any, str]] = []
+    for adresse in adresses:
+        page = mesure.http(adresse)
+        racine_fiche = _racine(page)
+        if racine_fiche is not None:
+            fiches.append((racine_fiche, page.adresse_finale or adresse))
+    if not fiches:
+        return
+    deux = repartir(champs, blocs, lien, [r for r, _ in fiches])
+    sortie.extend(lignes_deux_niveaux(deux, [(racine, base)], fiches))
 
 
 def _jouer(
@@ -654,7 +670,7 @@ def _manque(etape: Etape, acces: Acces) -> str | None:
     if etape.methode is Methode.M3 and acces.post is None:
         return "le rejeu d'une requête POST n'est pas branché ici"
     if etape.methode is Methode.M7 and acces.rendu is None:
-        return "pas de navigateur disponible"
+        return "pas de navigateur disponible (ajoute --navigateur)"
     if etape.methode is Methode.M8 and acces.rendu_identite is None:
         return "pas de navigateur à identité disponible"
     return None

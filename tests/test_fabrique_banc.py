@@ -47,6 +47,7 @@ def jouer(fabrique, dossier, champs=CHAMPS):
                 collection="annonces",
                 autorisation="banc local",
                 lire=reseau.http,
+                rendu=reseau.rendu if cas.avec_navigateur else None,
             )
             fabriquee = dossier / "fabriquee.yaml"
             fabriquee.write_text(fabrication.texte, encoding="utf-8")
@@ -83,9 +84,9 @@ def banc(tmp_path_factory):
         socket.socket.connect = connecter
 
 
-def test_le_banc_couvre_m1_m2_m4_m5_m6(banc):
-    assert {r["cas"].attendue for r in banc.values()} == {"M1", "M2", "M4", "M5", "M6"}
-    assert len(banc) == 10
+def test_le_banc_couvre_m1_m2_m4_m5_m6_m9(banc):
+    assert {r["cas"].attendue for r in banc.values()} == {"M1", "M2", "M4", "M5", "M6", "M9"}
+    assert len(banc) == 13
 
 
 def test_la_recette_fabriquee_a_la_sortie_de_la_recette_humaine(banc, capsys):
@@ -130,7 +131,7 @@ def test_la_completude_de_la_recette_passe_le_seuil(banc):
         assert set(r["fabrication"].par_champ) == set(NOMS_CHAMPS), nom
 
 
-@pytest.mark.parametrize("methode", [Methode.M3, Methode.M7, Methode.M8, Methode.M9])
+@pytest.mark.parametrize("methode", [Methode.M3, Methode.M8])
 def test_les_autres_methodes_ne_sont_pas_fabriquees(methode):
     from wisp.plan import Etape
 
@@ -174,3 +175,46 @@ def test_les_pages_suivantes_d_une_liste_html_sont_suivies(banc):
 def test_un_sitemap_est_le_depart_d_une_recette_de_fiches(banc):
     texte = banc["sitemap_urlset"]["fabrication"].texte
     assert "sitemap:" in texte and "type: fiche" in texte
+
+
+def test_m7_sans_navigateur_est_dit_et_rien_n_est_ecrit():
+    from wisp.plan import Etape
+
+    assert Methode.M7 in FABRIQUEES
+    with pytest.raises(Infabricable, match="navigateur"):
+        fabriquer(
+            Etape(1, Methode.M7, "x", adresse="http://127.0.0.1:1/"),
+            list(CHAMPS),
+            adresse="http://127.0.0.1:1/",
+            nom="x",
+            collection="annonces",
+            autorisation="banc local",
+            lire=lambda _: None,  # type: ignore[arg-type, return-value]
+        )
+
+
+def test_m9_ecrit_deux_niveaux_la_liste_donne_les_liens_et_la_page_suivante(banc):
+    r = banc["liste_fiches_paginee"]
+    recette = lire_texte(r["fabrication"].texte, "x")
+    assert set(recette.pages) == {"liste", "fiche"}
+    liste = recette.pages["liste"]
+    assert {s.vers for s in liste.suivre} == {"fiche", "liste"}
+    assert len(r["fabriquee"]) == 10  # les deux pages de liste : les 10 fiches, pas seulement celles de la première
+
+
+def test_m9_chaque_champ_est_pris_la_ou_il_est_le_plus_sur(banc):
+    """La ville n'est que dans la liste, le prix que dans la fiche : la recette lit les deux, rassemblées par le lien."""
+    r = banc["liste_fiches_paginee"]
+    recette = lire_texte(r["fabrication"].texte, "x")
+    liste, fiche = recette.pages["liste"].enregistrements[0], recette.pages["fiche"].enregistrements[0]
+    assert "ville" in liste.champs and "prix" not in liste.champs
+    assert "prix" in fiche.champs and "ville" not in fiche.champs
+    assert liste.fusion and fiche.fusion and liste.cle == fiche.cle == ["lien"]
+    assert "[lu dans la liste]" in r["fabrication"].texte and "[lu dans la fiche]" in r["fabrication"].texte
+    assert all(ligne["ville"] and ligne["prix"] for ligne in r["fabriquee"])
+
+
+def test_m9_quand_la_fiche_a_tout_la_liste_ne_porte_que_les_liens(banc):
+    texte = banc["liste_vers_fiches_8"]["fabrication"].texte
+    recette = lire_texte(texte, "x")
+    assert not recette.pages["liste"].enregistrements and recette.pages["fiche"].enregistrements[0].fusion is False

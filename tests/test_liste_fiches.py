@@ -45,7 +45,7 @@ def test_un_champ_que_seule_la_liste_donne_est_lu_dans_la_liste():
     blocs, lien = blocs_et_lien(racine("books-liste.html"))
     deux = repartir(champs, blocs, lien, [racine("books-fiche.html")] * 3)
     assert set(deux.ou) == {"titre", "lien"}
-    assert "liste" in deux.decrire("titre") or "fiche" in deux.decrire("titre")
+    assert "[lu dans la " in deux.repere("titre").decrire()
 
 
 def test_un_champ_introuvable_aux_deux_endroits_reste_vide_et_la_raison_est_dite():
@@ -53,7 +53,7 @@ def test_un_champ_introuvable_aux_deux_endroits_reste_vide_et_la_raison_est_dite
     blocs, lien = blocs_et_lien(racine("books-liste.html"))
     deux = repartir(champs, blocs, lien, [racine("books-fiche.html")] * 3)
     assert deux.ou["orientation"] == ""
-    assert "non lu" in deux.decrire("orientation")
+    assert "non lu" in deux.repere("orientation").decrire()
 
 
 def test_le_motif_des_fiches_accepte_un_nom_qui_change_et_des_chiffres():

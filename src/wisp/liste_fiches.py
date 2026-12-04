@@ -12,7 +12,7 @@ Le lien de la fiche est la clé qui rassemble les deux lectures d'un même enreg
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -34,18 +34,15 @@ class DeuxNiveaux:
     ou: dict[str, str] = field(default_factory=dict)  # champ → « liste », « fiche » ou « » (non lu)
 
     def repere(self, nom: str) -> Repere | Vide:
-        """Le repère retenu pour ce champ (`Vide` avec la raison quand il n'est lu nulle part)."""
-        if self.ou.get(nom) == "fiche":
-            return self.reperes_fiche[nom]
-        if self.ou.get(nom) == "liste":
-            return self.reperes_liste[nom]
-        return self.reperes_fiche[nom] if isinstance(self.reperes_fiche[nom], Vide) else self.reperes_liste[nom]
-
-    def decrire(self, nom: str) -> str:
-        repere = self.repere(nom)
-        if isinstance(repere, Vide):
-            return repere.decrire()
-        return f"{repere.decrire()} [lu dans la {self.ou[nom]}]"
+        """Le repère retenu pour ce champ, marqué de l'endroit où il est lu ; `Vide` (la raison dite) quand il n'est
+        lu nulle part."""
+        endroit = self.ou.get(nom, "")
+        if endroit == "fiche":
+            return replace(self.reperes_fiche[nom], ou="fiche")  # type: ignore[type-var]
+        if endroit == "liste":
+            return replace(self.reperes_liste[nom], ou="liste")  # type: ignore[type-var]
+        fiche = self.reperes_fiche[nom]
+        return fiche if isinstance(fiche, Vide) else self.reperes_liste[nom]
 
 
 def blocs_et_lien(racine: Any) -> tuple[list[Any], Repere | None]:
