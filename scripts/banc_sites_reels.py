@@ -139,6 +139,21 @@ SITES = [
         "M9 : la marque est une ligne du tableau des caractéristiques (libellé « brand »)",
     ),
     Site(
+        "web-scraping-dev-avis",
+        "https://web-scraping.dev/reviews",
+        "texte et date de chaque avis",
+        "avis",
+        "web-scraping-dev-avis.yaml",
+        "avis",
+        ("texte", "texte"),
+        {"texte": "texte", "date": "date"},
+        1,
+        1,
+        "M7 : le HTML servi n'a aucun avis (un JavaScript les écrit) ; le lot de l'ouverture est lu, le bouton « Load More » "
+        "n'est pas cliqué (limite dite par la commande)",
+        ("--navigateur",),
+    ),
+    Site(
         "quotes-toscrape-scroll",
         "https://quotes.toscrape.com/scroll",
         "texte, auteur et étiquettes de chaque citation",
