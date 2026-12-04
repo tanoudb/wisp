@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import sys
 import time
@@ -60,6 +61,53 @@ LOTS = {
     "final4": {"premier": 165, "nombre": 30, "graines": range(401, 406)},
 }
 JOURS_ENTRAINEMENT, JOURS_EVALUATION = range(0, 3), range(3, 6)
+
+
+# ── Le registre des lots finaux lus ───────────────────────────────────────────────────────────────────────────
+# Un lot final ne se lit qu'une fois. Le registre est un fichier versionné (`docs/essais/lots-lus.json`), à un
+# emplacement fixe : il reconnaît le lot par son nom ET par ses hôtes et graines, ni par la date ni par le dossier de
+# sortie. (`WISP_LOTS_LUS` : un autre fichier, pour les tests.)
+def chemin_registre() -> Path:
+    return Path(os.environ.get("WISP_LOTS_LUS") or RACINE / "docs" / "essais" / "lots-lus.json")
+
+
+def _lots_lus() -> list[dict]:
+    chemin = chemin_registre()
+    return json.loads(chemin.read_text(encoding="utf-8"))["lots"] if chemin.is_file() else []
+
+
+def _entree(nom: str, lot: dict) -> dict:
+    return {
+        "nom": nom,
+        "hotes": [lot["premier"], lot["premier"] + lot["nombre"] - 1],
+        "graines": [min(lot["graines"]), max(lot["graines"])],
+    }
+
+
+def lot_deja_lu(nom: str, lot: dict) -> dict | None:
+    """L'entrée du registre qui correspond à ce lot : même nom, ou hôtes et graines qui se recoupent."""
+    if not nom.startswith("final"):
+        return None
+    voulu = _entree(nom, lot)
+    for lu in _lots_lus():
+        if lu["nom"] == nom:
+            return lu
+        hotes = lu["hotes"][0] <= voulu["hotes"][1] and voulu["hotes"][0] <= lu["hotes"][1]
+        graines = lu["graines"][0] <= voulu["graines"][1] and voulu["graines"][0] <= lu["graines"][1]
+        if hotes and graines:
+            return lu
+    return None
+
+
+def noter_lot_lu(nom: str, lot: dict, jour: str) -> None:
+    if not nom.startswith("final") or any(lu["nom"] == nom for lu in _lots_lus()):
+        return
+    chemin = chemin_registre()
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    lots = [*_lots_lus(), {**_entree(nom, lot), "lu_le": jour}]
+    chemin.write_text(json.dumps({"lots": lots}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 GRAINE_BOOTSTRAP = 20261203
 TIRAGES = 2000
 
@@ -213,13 +261,17 @@ def main(argv: list[str] | None = None) -> int:
     aujourdhui = date.today().isoformat()
     dossier = Path(args.sortie) if args.sortie else RACINE / "outputs" / "essais"
     brut = dossier / f"decision-hors-ligne-{args.lot}-{aujourdhui}.json"
-    if args.lot.startswith("final") and brut.exists() and not args.refaire:
+    lu = lot_deja_lu(args.lot, lot)
+    if lu is not None and not args.refaire:
         print(
-            f"Le lot final a déjà été lu ({brut}) : il ne se lit qu'une fois. `--refaire` pour le dire explicitement."
+            f"Le lot final a déjà été lu (« {lu['nom']} », hôtes {lu['hotes'][0]}-{lu['hotes'][1]}, graines "
+            f"{lu['graines'][0]}-{lu['graines'][1]}) : il ne se lit qu'une fois. `--refaire` pour le dire "
+            "explicitement."
         )
         return 2
     debut = time.time()
     resultats = [mesurer_graine(g, lot, args.epsilon, args.pages) for g in lot["graines"]]
+    noter_lot_lu(args.lot, lot, aujourdhui)  # dès que les résultats existent : le lot est lu
     pooled = construire(resultats, lot_nom=args.lot, premier=lot["premier"], nombre=lot["nombre"], args=args)
     dossier.mkdir(parents=True, exist_ok=True)
     brut.write_text(
