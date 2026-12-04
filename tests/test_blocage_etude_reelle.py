@@ -95,6 +95,23 @@ def test_un_defi_franchi_seul_rend_le_statut_de_la_page_finale_et_non_le_403_du_
 
 
 @pytest.mark.integration
+def test_un_defi_dont_le_rechargement_passe_par_une_redirection_rend_le_statut_et_le_dom_de_la_page_finale(site):
+    """Défi 403, rechargement automatique, 302, puis 200 lent : ni le 403 ni le 302, le 200 et son DOM."""
+    manque = DriverWisp.manque()
+    if manque:
+        pytest.skip(manque)
+    pilote = DriverWisp(("127.0.0.1",), {"headless": True, "interaction_post_page": False, "resoudre_defis": False})
+    moteur = MoteurDriver(pilote, "navigateur")
+    try:
+        moteur.ouvrir()
+        reponse = moteur.lire(f"{site.racine}/defi-redirige")
+    finally:
+        moteur.fermer()
+    assert reponse.statut == 200
+    assert "arrivée après le défi" in reponse.html
+
+
+@pytest.mark.integration
 def test_un_vrai_refus_ne_fait_rien_attendre(site):
     manque = DriverWisp.manque()
     if manque:
