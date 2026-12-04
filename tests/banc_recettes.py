@@ -146,7 +146,15 @@ def recolter(chemin_recette: Path, sortie: Path) -> list[dict]:
     assert passes, f"aucune passe dans {sortie}"
     fichier = passes[-1] / "annonces.jsonl"
     assert fichier.is_file(), f"pas de {fichier} : {[p.name for p in passes[-1].iterdir()]}"
+    return lignes_du_fichier(fichier)
+
+
+def lignes_du_fichier(fichier: Path) -> list[dict]:
+    """Les lignes d'un `annonces.jsonl`, triées par lien, sans `_vu_le` : l'heure de lecture est la seule valeur qui
+    change d'une récolte à l'autre (deux récoltes à cheval sur une seconde donneraient deux textes)."""
     lignes = [json.loads(ligne) for ligne in fichier.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+    for ligne in lignes:
+        ligne.pop("_vu_le", None)
     return sorted(lignes, key=lambda ligne: ligne["lien"])
 
 
