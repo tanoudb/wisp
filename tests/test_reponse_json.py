@@ -276,5 +276,5 @@ def test_l_exemple_des_oscars_est_valide_et_lit_la_forme_de_l_api_reelle():
     assert resultat.conforme and resultat.alertes == []
     assert [(e.donnees["titre"], e.donnees["annee"], e.donnees["meilleur_film"]) for e in resultat.enregistrements] == [
         ("Spotlight", 2015, True),
-        ("Mad Max: Fury Road", 2015, None),
+        ("Mad Max: Fury Road", 2015, False),
     ]

@@ -33,6 +33,7 @@ from .plan import (
     Methode,
     _json_de,
     _juger,
+    _lignes_json,
     _meilleure_liste,
     _meme_hote,
     _racine,
@@ -43,6 +44,7 @@ from .qualite import SpecChamp
 from .recettes import Recette, RecetteInvalide, extraire, lire_texte
 from .recettes import chemin_et_parametres as _chemin_et_parametres
 from .reperage import Repere, Vide, blocs_repetes, corps_de, reperer
+from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
@@ -177,8 +179,15 @@ def _selecteur_du_bloc(blocs: list[Any]) -> str:
     return premier.tag + "".join(f".{c}" for c in ok)
 
 
-def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any]) -> list[str]:
-    """La clé de l'enregistrement : le lien s'il est lu, sinon les champs obligatoires lus (l'empreinte des champs)."""
+def _rempli(valeur: Any) -> bool:
+    return valeur is not None and valeur != "" and valeur != []
+
+
+def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any], lignes: list[dict[str, Any]] | None = None) -> list[str]:
+    """La clé de l'enregistrement : le lien s'il est lu, sinon les champs obligatoires lus (l'empreinte des champs).
+    Une ligne dont un champ de la clé est vide est ignorée à la récolte : quand on a lu des lignes (`lignes`, celles
+    des pages modèles), la clé ne garde que les champs remplis dans **toutes** (un pays dont la surface est illisible
+    reste un pays) ; si aucun ne l'est, le champ le plus souvent rempli."""
     if "lien" in ecrits and any(c.nom == "lien" and c.type == "lien" for c in champs):
         return ["lien"]
 
@@ -187,7 +196,25 @@ def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any]) -> list[str]:
         return not (isinstance(detail, dict) and detail.get("tous"))
 
     obligatoires = [c.nom for c in champs if c.obligatoire and c.nom in ecrits and unique(c.nom)]
-    return obligatoires or [n for n in ecrits if unique(n)] or list(ecrits)
+    candidats = obligatoires or [n for n in ecrits if unique(n)]
+    if lignes and candidats:
+        partout = [n for n in candidats if all(_rempli(ligne.get(n)) for ligne in lignes)]
+        if partout:
+            return partout
+        autres = [n for n in ecrits if unique(n) and all(_rempli(ligne.get(n)) for ligne in lignes)]
+        return autres[:1] or [max(candidats, key=lambda n: sum(_rempli(ligne.get(n)) for ligne in lignes))]
+    return candidats or list(ecrits)
+
+
+def _lignes_des_pages(
+    reperes: dict[str, Repere | Vide], pages: list[tuple[Any, str]], *, fiche: bool
+) -> list[dict[str, Any]]:
+    """Les lignes que la recette lirait dans les pages modèles `(racine, adresse)` : un bloc répété ou une page."""
+    lignes: list[dict[str, Any]] = []
+    for racine, base in pages:
+        blocs = [corps_de(racine)] if fiche else blocs_repetes(racine)
+        lignes += [{nom: lire_bloc_html(b, repere, base) for nom, repere in reperes.items()} for b in blocs]
+    return lignes
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
@@ -231,7 +258,7 @@ def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[
                 "enregistrements": [
                     {
                         "collection": collection,
-                        "cle": _cle_de(champs, ecrits),
+                        "cle": _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500)),
                         "json": {"bloc": "reponse", "elements": chemin},
                         "champs": ecrits,
                     }
@@ -268,7 +295,7 @@ def _json_embarque(
                 "enregistrements": [
                     {
                         "collection": collection,
-                        "cle": _cle_de(champs, ecrits),
+                        "cle": _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500)),
                         "json": {"bloc": etape.bloc, "elements": chemin},
                         "champs": ecrits,
                     }
@@ -289,7 +316,15 @@ def _page_de_fiche(
     ecrits = _champs_html(reperes, champs, avertissements)
     page = {
         "url": motif_d_adresses(adresses),
-        "enregistrements": [{"collection": collection, "cle": _cle_de(champs, ecrits), "champs": ecrits}],
+        "enregistrements": [
+            {
+                "collection": collection,
+                "cle": _cle_de(
+                    champs, ecrits, _lignes_des_pages(reperes, list(zip(racines, adresses, strict=True)), fiche=True)
+                ),
+                "champs": ecrits,
+            }
+        ],
     }
     return page, reperes
 
@@ -376,7 +411,14 @@ def _html(
     page: dict[str, Any] = {
         "url": motif_d_adresses(adresses),
         "enregistrements": [
-            {"collection": collection, "cle": _cle_de(champs, ecrits), "similaires": selecteur, "champs": ecrits}
+            {
+                "collection": collection,
+                "cle": _cle_de(
+                    champs, ecrits, _lignes_des_pages(reperes, list(zip(racines, adresses, strict=True)), fiche=False)
+                ),
+                "similaires": selecteur,
+                "champs": ecrits,
+            }
         ],
     }
     suivre = _regle_page_suivante(racines[0], modeles[0][0], avertissements)
@@ -414,7 +456,11 @@ def _regle_page_suivante(racine: Any, base: str, avertissements: list[str]) -> s
                 else []
             )
             if classes:
-                return f"{parent.tag}." + ".".join(classes) + " a"
+                selecteur = f"{parent.tag}." + ".".join(classes) + " a"
+                # Le lien « suivant » est le dernier du bloc de pagination (après la flèche « < » et les numéros) :
+                # sans cela, la règle suivrait aussi le retour en arrière, déjà lu, avant la page suivante.
+                liens = [s for s in parent if s.tag == "a"]
+                return f"{selecteur}:last-of-type" if liens and liens[-1] is a else selecteur
     avertissements.append(
         "le lien « page suivante » n'a ni rel=next ni classe : les pages suivantes ne sont pas suivies"
     )

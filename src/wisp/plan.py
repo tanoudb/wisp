@@ -129,6 +129,18 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
     def ajouter(methode: Methode, raison: str, **reste: Any) -> None:
         plan.append(Etape(len(plan) + 1, methode, raison, **reste))
 
+    if profil.api_adresse == profil.adresse and profil.api is not None and not profil.api.apres_clic:
+        # L'adresse donnée répond directement du JSON : il n'y a pas de page, la seule méthode est de lire cet appel.
+        r = profil.api.au_chargement[0]
+        forme = f"{r.elements} éléments à {r.liste}" if r.liste else r.forme
+        ajouter(
+            Methode.M1,
+            f"l'adresse répond directement du JSON : {r.adresse} ({forme})",
+            adresse=profil.adresse,
+            liste=r.liste,
+        )
+        return plan
+
     bloc = _bloc_utile(profil.json.blocs)
     if bloc is not None:
         ajouter(
