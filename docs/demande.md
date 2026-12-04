@@ -12,7 +12,7 @@ uv run wisp "titre, prix et lien" https://exemple.fr/annonces --essai
 
 | Étape | Ce qui se passe | Code |
 |---|---|---|
-| 0. Garde | l'hôte est local, ou au registre `experiences/sites-autorises.yaml`, ou `--autorisation « … »` ; puis `robots.txt` doit permettre l'adresse. **Avant toute page** | `boucle.verifier_cible` |
+| 0. Garde | l'hôte est local, ou au registre `autorisations.yaml`, ou `--autorisation « … »` ; puis `robots.txt` doit permettre l'adresse. **Avant toute page** | `boucle.verifier_cible` |
 | 1. Demande | la phrase devient des champs : nom, type, obligatoire ou non | `demande.comprendre` |
 | 2. Profil, plan, essai | le profil du site, la liste ordonnée des méthodes M1 à M9, l'essai sur échantillon (étape 2, `docs/plan.md`) | `plan` |
 | 3. Recette | la recette de la méthode retenue, relue sur l'échantillon, écrite dans `<sortie>/recette.yaml` | `fabrique.fabriquer` |
@@ -31,8 +31,13 @@ Codes de sortie : `0` fait, `1` arrêt (aucune méthode ne donne les champs, mé
   donne la collection de sortie (`annonces`).
 - Séparateurs : virgule, point-virgule, « et », « ainsi que ». `(facultatif)`, « si possible », « éventuellement » : champ
   facultatif.
-- Vocabulaire (`demande._VOCABULAIRE`) : `prix`, `loyer`, `surface` (nombre) ; `ville`, `titre`, `nom`, `description`,
-  `reference` (texte) ; `lien`, `url`, `adresse web` (adresse) ; `pieces`, `chambres` (entier) ; `note` (nombre).
+- Vocabulaire (`lexique.CONCEPTS`, **français et anglais**, un tableau de synonymes par type, sans modèle de langue) :
+  nombre : `prix` (tarif, montant, price, cost…), `loyer`, `surface` (superficie, area, m2), `note` (rating, score,
+  étoiles) ; entier : `pieces`, `chambres`, `population`, `annee` (year) ; adresse : `lien` (url, link, href…), `image`
+  (photo, vignette, thumbnail…) ; texte : `titre` (title, intitulé…), `nom` (name), `description`, `reference` (sku, id…),
+  `ville` (city), `pays`, `region`, `code_postal`, `adresse_postale`, `date`, `auteur` (author), `categorie`,
+  `etiquettes` (tags, mots-clés : une liste), `texte` (citation, quote), `capitale`, `marque`, `couleur`, `stock`,
+  `telephone`, `email`. Le même tableau donne, au repérage, les mots qu'un site écrit dans ses classes pour ce champ.
 - **Un mot inconnu** devient un champ texte, et la commande le dit (« n'est pas dans le vocabulaire »).
 - **Un mot ambigu** (`adresse`, `taille`, `numero`) **n'est jamais deviné** : la commande s'arrête (code 2) avec les deux
   lectures. Écrire « adresse web » ou « adresse postale ».
@@ -48,17 +53,52 @@ Codes de sortie : `0` fait, `1` arrêt (aucune méthode ne donne les champs, mé
 
 M3 (POST), M7, M8 et M9 **ne sont pas fabriquées** à cette étape : la commande s'arrête et dit pourquoi.
 
-Règles de la fabrique : un champ introuvable sous son nom dans la source **n'est pas écrit** (avertissement) ; un corps POST
-n'est jamais inventé ; la pagination d'une API n'est pas devinée (étape 5) ; la recette est relue sur ses pages modèles avec
-les seuils du plan, et n'est pas rendue si elle ne les passe pas. L'HTML est lu **par le nom du champ** (classe, `itemprop`,
-`data-champ`, `data-field`), comme l'essai : un site aux classes différentes donne une complétude basse et la commande
-s'arrête (jamais de valeur devinée). Les pages modèles coûtent quelques requêtes de plus (`pages lues pour écrire`).
+Règles de la fabrique : un champ que la source ne donne pas **n'est pas écrit** (avertissement et commentaire
+`# Repérage : « champ » non lu : <raison>` dans la recette) ; un corps POST n'est jamais inventé ; la pagination d'une API
+n'est pas devinée (étape 5) ; la recette est relue sur ses pages modèles avec les seuils du plan, et n'est pas rendue si elle
+ne les passe pas. Les pages modèles coûtent quelques requêtes de plus (`pages lues pour écrire`).
+
+## Le repérage des champs (HTML et JSON), sans que la page porte le nom du champ
+
+Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même repérage sert à l'**essai** (`plan`) et à la
+**recette** (`fabrique`) : ils lisent donc pareil.
+
+1. **Blocs répétés** (`blocs_repetes`) : frères de même forme, ou éléments de même balise et de même classe n'importe où dans
+   la page ; le groupe qui porte le plus de contenu ; le plus fin quand un bloc en contient d'autres (la ligne de trois pays
+   n'est pas le pays). Sans bloc, la page est une fiche (une ligne par page, les champs cherchés sur plusieurs fiches).
+2. **Candidats** : dans un bloc, chaque élément et chaque source (texte, `href`, `title`, `src`, `content`, `datetime`,
+   `data-*`, mot de classe) ; le sélecteur relatif au bloc est le plus court qui désigne l'élément seul
+   (`p.price_color`, `h3 a`), sans classes de mise en page (`col-2`). Il est relu dans 40 blocs au plus.
+3. **Note** par type de champ : prix (motif monétaire ou indice, jamais un conteneur ni un prix barré `old/barre/was`),
+   surface (unité m², indice), nombre (indice ou unité de compte : pièces, chambres), titre (h1 à h4, attribut `title`
+   plus complet que le texte coupé « … »), lien (adresse propre à chaque bloc, autour du titre), image, date (motif, balise
+   `time`), note (nombre, `4,5/5`, ou mot de classe « star-rating Three » avec table), texte (indice), liste (`a.tag`
+   répété : `tous: true`). Les indices (`itemprop` 1,0 ; classe 0,85 ; `id`, `data-*` 0,7) viennent du lexique, comparés par
+   jeton (`price_color` = price + color).
+4. **Confiance et refus** : score de 0 à 1 et raison écrits dans la recette et à l'écran (`repérage : « prix » lu par
+   p.price_color (confiance 1.00 : motif monétaire, classe « price_color »)`). **Sous 0,60** (`SEUIL_CONFIANCE`), ou quand deux
+   candidats typés (prix, nombre, date) sont à moins de 0,08 l'un de l'autre avec des valeurs différentes, le champ reste
+   **vide** et la raison est dite. Les seuils sont écrits dans le code, jamais ajustés après une mesure.
+5. **JSON** (API, `var data`, `ld+json`) : la clé est celle du champ ou son synonyme d'une autre langue (`title` pour
+   « titre », `text` pour « texte »), s'il n'y en a qu'une ; un objet est lu par une sous-clé de texte (`author.name`), une
+   liste seulement pour un champ qui en attend une (`tags[*]`). Deux clés possibles : aucune n'est devinée.
+
+## Le banc des sites d'entraînement réels
+
+`uv run python scripts/banc_sites_reels.py` (une passe par site, rythme des recettes, 3 s entre deux sites) : pour chacun des 6
+sites d'entraînement de `exemples/` (books, quotes, scrapethissite pays et Oscars, quotes en JavaScript, web-scraping.dev), la
+recette écrite à la main donne la sortie de référence, `wisp "<demande en langage simple>" <adresse>` donne la sienne, et les
+deux sont comparées champ par champ (clé d'appariement par site). Rapport : `docs/essais/sites-reels-AAAA-MM-JJ.md` (complétude,
+exactitude, rappel, méthode, temps, pages). Ces sites sont les **seules adresses extérieures permises**. Critère : complétude
+≥ 90 % et exactitude ≥ 95 % sur au moins 4 sites sur 6. Les pages utilisées par les tests unitaires (aucun réseau) sont dans
+`tests/pages_reelles/` (`scripts/enregistrer_pages_reelles.py` les renouvelle, robots.txt respecté).
 
 ## Le registre des cibles
 
-`experiences/sites-autorises.yaml` (liste vide au départ) : une ligne par hôte, `hote` et `autorisation` (le texte de l'accord,
-sa date, sa référence). Le texte est repris dans la recette. Ce fichier sert aussi de liste d'hôtes d'exploration : un hôte
-ajouté pour récolter est donc aussi permis à `--exploration` (qui reste une option explicite).
+`autorisations.yaml` à la racine (emplacement réglable par `WISP_AUTORISATIONS` ; **absent du dépôt**, un fichier absent ou
+vide = aucun hôte) : une ligne par hôte, `hote` et `autorisation` (le texte de l'accord, sa date, sa référence). Le texte est
+repris dans la recette. Ce registre est **à part** de `experiences/sites-autorises.yaml` (hôtes où l'exploration est permise,
+qui reste vide) : être autorisé à récolter ne donne aucun droit d'explorer. Code : `wisp.autorisations`.
 
 Sans ligne pour l'hôte : `--autorisation « … »` (pour cette commande seulement, rien n'est enregistré), ou, avec un terminal
 et sans `--oui`, la commande pose **une** question (le texte de l'accord). Avec `--oui` ou sans terminal : arrêt.

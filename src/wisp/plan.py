@@ -32,9 +32,11 @@ from urllib.parse import urljoin, urlsplit
 from parsel import Selector
 
 from .json_embarque import evaluer, lire_bloc
+from .lexique import CONCEPTS, jeton, jetons
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
+from .reperage import lignes_de_pages
 from .sans_recette import lien_page_suivante, liens_des_blocs, trouver_blocs
 from .sitemap import Lecture, lire_sitemap
 
@@ -402,18 +404,60 @@ def _cle_json(champ: SpecChamp, cles: Any) -> str | None:
         for cle in cles:
             if _norm(str(cle)) in _SYNONYMES_LIEN:
                 return str(cle)
+    concept = CONCEPTS.get(champ.nom)  # le mot de l'autre langue (`text` pour `texte`) : s'il n'y en a qu'une, sûre
+    if concept is not None:
+        voulus = {jeton(i) for i in concept.indices}
+        trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle)))]
+        if len(trouvees) == 1:
+            return trouvees[0]
     return None
+
+
+_SOUS_CLES = ("name", "nom", "title", "titre", "label", "value")  # l'objet qui porte le texte (`author.name`)
+
+
+def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
+    """Le chemin du champ dans un élément JSON (`prix`, `author.name`, `tags[*]`), et s'il rend une liste.
+    Rien n'est deviné : la clé vient du nom du champ ou de son synonyme ; un objet n'est lu que par une sous-clé de
+    texte connue, une liste que pour un champ qui en attend une (étiquettes)."""
+    cle = _cle_json(champ, element.keys())
+    if cle is None:
+        return None
+    valeur = element[cle]
+    concept = CONCEPTS.get(champ.nom)
+    if isinstance(valeur, dict):
+        sous = [
+            s for s in _SOUS_CLES if isinstance(valeur.get(s), (str, int, float)) and not isinstance(valeur[s], bool)
+        ]
+        return (f"{cle}.{sous[0]}", False) if sous and re.fullmatch(r"[^.\[\]\s]+", cle) else None
+    if isinstance(valeur, list):
+        if concept is not None and concept.plusieurs and all(isinstance(v, (str, int, float)) for v in valeur):
+            return f"{cle}[*]", True
+        return None
+    return cle, False
 
 
 def _lignes_json(elements: list[Any], champs: list[SpecChamp], base: str, maximum: int) -> list[dict[str, Any]]:
     lignes = []
-    for element in elements[:maximum]:
-        if not isinstance(element, dict):
-            continue
+    chemins: dict[str, tuple[str, bool] | None] = {}
+    dicts = [e for e in elements[:maximum] if isinstance(e, dict)]
+    for champ in champs:
+        chemins[champ.nom] = next((c for e in dicts[:3] if (c := chemin_json(champ, e)) is not None), None)
+    for element in dicts:
         ligne: dict[str, Any] = {}
         for champ in champs:
-            cle = _cle_json(champ, element.keys())
-            valeur = element.get(cle) if cle is not None else None
+            chemin = chemins[champ.nom]
+            if chemin is None:
+                ligne[champ.nom] = None
+                continue
+            try:
+                trouvees = evaluer(element, chemin[0])
+            except ValueError:
+                trouvees = []
+            if chemin[1]:
+                ligne[champ.nom] = [str(v) for v in trouvees] or None
+                continue
+            valeur = trouvees[0] if trouvees else None
             if champ.type == "lien" and isinstance(valeur, str) and valeur.strip():
                 valeur = urljoin(base, valeur.strip())
             ligne[champ.nom] = _typer(valeur, champ)
@@ -455,58 +499,6 @@ def _json_de(reponse: Reponse) -> Any:
         return None
 
 
-def _element_html(noeud: Any, champ: SpecChamp) -> Any | None:
-    cible = _norm(champ.nom)
-    for el in noeud.iter():
-        if not isinstance(el.tag, str) or el is noeud:
-            continue
-        noms = [
-            *(el.get("class") or "").split(),
-            el.get("itemprop") or "",
-            el.get("data-champ") or "",
-            el.get("data-field") or "",
-        ]
-        if any(n and _norm(n) == cible for n in noms):
-            return el
-    return None
-
-
-def _texte(el: Any) -> str:
-    return " ".join("".join(el.itertext()).split())
-
-
-def _premier_lien(noeud: Any, base: str) -> str | None:
-    for el in noeud.iter("a"):
-        href = (el.get("href") or "").strip()
-        if href and not href.startswith(("#", "javascript:", "mailto:")):
-            return urljoin(base, href)
-    return None
-
-
-def _champs_html(noeud: Any, champs: list[SpecChamp], base: str, *, fiche: bool) -> dict[str, Any]:
-    """Un enregistrement lu dans un noeud : l'élément qui porte le nom du champ (classe, `itemprop`, `data-champ`).
-    Un lien sans élément nommé : le premier lien du bloc ; sur une fiche entière, l'adresse de la page elle-même."""
-    ligne: dict[str, Any] = {}
-    for champ in champs:
-        el = _element_html(noeud, champ)
-        valeur: Any = None
-        if champ.type == "lien":
-            if el is not None:
-                href = (el.get("href") or "").strip() or _premier_lien(el, base) or ""
-                valeur = urljoin(base, href) if href else None
-            else:
-                valeur = (
-                    base
-                    if fiche
-                    else (_premier_lien(noeud, base) if noeud.tag != "a" else urljoin(base, noeud.get("href") or ""))
-                )
-        elif el is not None:
-            texte = _texte(el)
-            valeur = _typer(texte, champ) if texte else None
-        ligne[champ.nom] = valeur
-    return ligne
-
-
 def _meme_hote(adresse: str, base: str) -> bool:
     return (urlsplit(adresse).hostname or "") == (urlsplit(base).hostname or "")
 
@@ -514,7 +506,8 @@ def _meme_hote(adresse: str, base: str) -> bool:
 def _racine(reponse: Reponse) -> Any | None:
     if reponse.statut is None or not 200 <= reponse.statut < 300 or not reponse.html.strip():
         return None
-    return Selector(text=reponse.html).root
+    racine = Selector(text=reponse.html).root
+    return racine if hasattr(racine, "iter") else None  # une réponse JSON n'est pas une page HTML
 
 
 def _lire_pages_liste(
@@ -523,30 +516,30 @@ def _lire_pages_liste(
     """Les `n` premières pages d'une liste (suivant le lien « page suivante » du même hôte)."""
     courante: str | None = depart
     vues: set[str] = set()
+    pages: list[tuple[Any, str]] = []
     while courante and courante not in vues and len(vues) < n:
         vues.add(courante)
         reponse = lire(courante)
         racine = _racine(reponse)
         if racine is None:
-            return
+            break
         base = reponse.adresse_finale or courante
-        blocs = trouver_blocs(racine)
-        if blocs:
-            sortie.extend(_champs_html(b, champs, base, fiche=False) for b in blocs)
-        else:
-            sortie.append(_champs_html(racine, champs, base, fiche=True))
+        pages.append((racine, base))
         suivante = lien_page_suivante(racine, base)
         courante = suivante if suivante and _meme_hote(suivante, depart) else None
+    sortie.extend(lignes_de_pages(pages, champs)[0])
 
 
 def _lire_fiches(
     lire: Callable[[str], Reponse], adresses: list[str], champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
 ) -> None:
+    pages: list[tuple[Any, str]] = []
     for adresse in adresses[:n]:
         reponse = lire(adresse)
         racine = _racine(reponse)
         if racine is not None:
-            sortie.append(_champs_html(racine, champs, reponse.adresse_finale or adresse, fiche=True))
+            pages.append((racine, reponse.adresse_finale or adresse))
+    sortie.extend(lignes_de_pages(pages, champs, fiche=True)[0])
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────

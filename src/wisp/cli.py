@@ -342,12 +342,13 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     """`wisp "<demande>" <adresse>` : la garde, la demande, le profil, le plan, l'essai, la recette, la récolte, le
     contrôle de qualité et les exports (`wisp.boucle`). Ici : les vrais moteurs et le registre des cibles."""
     from . import boucle
-    from .ia.exploration import ExperienceRefusee, charger_sites_autorises
+    from .autorisations import charger as charger_autorisations
+    from .ia.exploration import ExperienceRefusee
 
     adresse = args.adresse
     try:
         boucle.verifier_adresse(adresse)
-        sites = charger_sites_autorises()
+        sites = charger_autorisations()
     except (boucle.Refus, ExperienceRefusee) as erreur:
         _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
         return USAGE
