@@ -112,7 +112,10 @@ def test_robots_txt_interdit_arrete_avant_toute_page(tmp_path, capsys):
 
 
 def test_un_hote_distant_sans_autorisation_est_refuse_sans_reseau(tmp_path, capsys, monkeypatch):
-    monkeypatch.setenv("WISP_EXPERIENCES", str(tmp_path / "vide.yaml"))  # aucun registre
+    monkeypatch.setenv("WISP_AUTORISATIONS", str(tmp_path / "vide.yaml"))  # aucun registre
+    exp = tmp_path / "exp.yaml"  # le registre des expériences ne donne pas le droit de récolter
+    exp.write_text("sites:\n  - hote: exemple.fr\n    autorisation: accord\n", encoding="utf-8")
+    monkeypatch.setenv("WISP_EXPERIENCES", str(exp))
     code = cli.main([DEMANDE, "https://exemple.fr/annonces", "--sortie", str(tmp_path / "s"), "--oui"])
     erreur = capsys.readouterr().err
     assert code == 2 and "exemple.fr" in erreur and "autorisation" in erreur and "--autorisation" in erreur
@@ -124,7 +127,7 @@ def test_un_hote_du_registre_passe_la_garde(tmp_path, capsys, monkeypatch):
     registre.write_text(
         "sites:\n  - hote: exemple.fr\n    autorisation: accord écrit du 12/11/2026\n", encoding="utf-8"
     )
-    monkeypatch.setenv("WISP_EXPERIENCES", str(registre))
+    monkeypatch.setenv("WISP_AUTORISATIONS", str(registre))
     code = cli.main([DEMANDE, "https://exemple.fr/annonces", "--sortie", str(tmp_path / "s"), "--oui"])
     erreur = capsys.readouterr().err
     assert "autorisation" not in erreur.lower() or "enregistrée" in erreur.lower()

@@ -1,7 +1,7 @@
 """La commande `wisp "<demande>" <adresse>` (étape 3 de la conception, § 2) : de la demande à la récolte.
 
 Déroulé, dans l'ordre (les gardes passent avant toute page) :
-0. la garde d'entrée : l'hôte est local, ou au registre des cibles (`experiences/sites-autorises.yaml`), ou son
+0. la garde d'entrée : l'hôte est local, ou au registre des cibles (`autorisations.yaml`, à part de celui des expériences), ou son
    autorisation est donnée à la main (`--autorisation`, ou la réponse à l'unique question) ; puis robots.txt.
    Jamais déduite ;
 1. la demande devient des champs typés (`demande.comprendre`) ; un mot ambigu arrête, il n'est jamais deviné ;
@@ -85,7 +85,7 @@ def verifier_cible(
             cible = Cible(hote, autorisation.strip(), "ligne de commande")
     if cible is None:
         raise RefusAutorisation(
-            f"aucune autorisation enregistrée pour {hote} : ajoute l'hôte à experiences/sites-autorises.yaml avec le "
+            f"aucune autorisation enregistrée pour {hote} : ajoute l'hôte à autorisations.yaml avec le "
             "texte de l'accord, ou donne ce texte avec --autorisation « … » (jamais déduit)"
         )
     if not permis(adresse):

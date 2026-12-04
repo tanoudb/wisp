@@ -109,7 +109,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt, avant toute page) et `lancer` (la commande
   entière, avec `Services`, `permis`, `recolter` donnés : le même code tourne sur le vrai moteur et sur le banc).
 - Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé
-  d'accord avec le parser par un test) ; `cli._demande` fournit les vrais moteurs et le registre `experiences/sites-autorises.yaml`.
+  d'accord avec le parser par un test) ; `cli._demande` fournit les vrais moteurs et le registre `autorisations.yaml` (`wisp.autorisations`, à part des expériences).
   Une demande ne peut donc pas s'appeler `profiler`, `recette`, `recolte`, `memoire` ni `modele`.
 - Banc : `tests/banc_recettes.py` (recettes de référence **écrites à la main**), `tests/test_fabrique_banc.py` (fabrique seule),
   `tests/test_boucle_banc.py` (commande entière), `tests/test_cli_demande.py` (vrai moteur, faux site), `tests/test_boucle.py`
