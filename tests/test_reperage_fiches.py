@@ -66,3 +66,10 @@ def test_un_libelle_long_n_est_pas_un_libelle():
     corps = [corps_de(Selector(text=page).root) for _ in range(3)]
     reperes = reperer(corps, comprendre("description").champs, fiche=True)
     assert isinstance(reperes["description"], Vide), reperes["description"]
+
+
+def test_le_titre_d_une_fiche_est_celui_que_la_page_annonce_dans_son_title():
+    """Deux titres de même niveau portent « title » dans leur classe (le produit, puis « Reviews ») : celui que le
+    `<title>` de la page reprend est le titre de la fiche."""
+    corps, reperes = fiches("web-scraping-dev-fiche.html", "titre")
+    assert lire_bloc(corps[0], reperes["titre"], WSD) == "Box of Chocolate Candy"

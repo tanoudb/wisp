@@ -379,6 +379,7 @@ class _Note:
     raison: str
     source: _Source
     repere: dict[str, Any]
+    accord: float = 0.0  # fiche : part des pages dont le `<title>` reprend la valeur (départage deux titres aussi sûrs)
 
 
 def _sources_utiles(el: Any) -> list[str | None]:
@@ -815,8 +816,28 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                     notes.append(note)
         if champ.nom == "note" or (concept and concept.nom == "note"):
             notes += _note_en_mots(champ, echantillon, css_blocs, retenues, ind)
+        if fiche and champ.nom in _SANS_AMBIGUITE_DE_TITRE:
+            titres = [_titre_de_page(b) for b in echantillon]
+            for n in notes:
+                n.accord = _accord_avec_le_titre(n.source.valeurs, titres)
         resultat[champ.nom] = _choisir(champ, notes, fiche)
     return resultat
+
+
+def _titre_de_page(corps: Any) -> str:
+    """Ce que la page annonce comme titre (`<title>`, `og:title`), en minuscules et sans espaces en trop."""
+    racine = corps.getroottree().getroot()
+    morceaux = [" ".join(t.itertext()) for t in racine.iter("title")]
+    morceaux += [m.get("content") or "" for m in racine.iter("meta") if m.get("property") == "og:title"]
+    return " ".join(" ".join(morceaux).lower().split())
+
+
+def _accord_avec_le_titre(valeurs: list[str], titres: list[str]) -> float:
+    if not valeurs:
+        return 0.0
+    return sum(len(v) >= 3 and " ".join(v.lower().split()) in t for v, t in zip(valeurs, titres, strict=True)) / len(
+        valeurs
+    )
 
 
 def _noter(
@@ -856,8 +877,9 @@ def _noter(
 def _choisir(champ: SpecChamp, notes: list[_Note], fiche: bool) -> Repere | Vide:
     if not notes:
         return Vide(champ.nom, "aucun élément de la page ne ressemble à ce champ (type, nom de classe, place)")
-    # À score égal (au centième) : le plus profond (la valeur, pas son conteneur), puis le premier du document.
-    notes.sort(key=lambda n: (-round(n.score, 2), -len(list(n.source.el.iterancestors())), n.source.ordre))
+    # À score égal (au centième) : celui que le `<title>` de la page reprend (fiche), puis le plus profond (la valeur,
+    # pas son conteneur), puis le premier du document.
+    notes.sort(key=lambda n: (-round(n.score, 2), -n.accord, -len(list(n.source.el.iterancestors())), n.source.ordre))
     meilleure = notes[0]
     sel = meilleure.source
     if meilleure.score < SEUIL_CONFIANCE:
