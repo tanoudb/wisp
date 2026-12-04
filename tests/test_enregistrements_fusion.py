@@ -1,5 +1,5 @@
-"""`fusion: true` : un enregistrement lu à deux niveaux (la liste puis la fiche) complète celui qui a la même clé au lieu
-de le remplacer. Sans `fusion`, le comportement d'avant (le dernier lu remplace) ne change pas."""
+"""`fusion: true` : un enregistrement lu à deux niveaux (la liste puis la fiche) complète celui qui a la même clé au
+lieu de le remplacer. Sans `fusion`, le comportement d'avant (le dernier lu remplace) ne change pas."""
 
 import pytest
 

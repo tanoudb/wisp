@@ -235,6 +235,7 @@ def lancer(
                     collection=demande.collection,
                     autorisation=cible.autorisation,
                     lire=services.acces.http,
+                    rendu=services.acces.rendu,
                     seuils=options.seuils,
                 )
             except Infabricable as erreur:
