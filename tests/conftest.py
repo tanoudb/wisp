@@ -58,3 +58,10 @@ def _modeles_isoles(monkeypatch, tmp_path_factory):
     dossier = tmp_path_factory.mktemp("modeles")
     monkeypatch.setenv("WISP_MODELES", str(dossier))
     return dossier
+
+
+@pytest.fixture(autouse=True)
+def _cache_machine_isole(monkeypatch, tmp_path_factory):
+    """La version de Chrome et la langue de la machine sont gardées sur disque (`entetes_locaux`) : chaque test a son
+    cache, vide. Jamais d'écriture dans `outputs/cache/` du dépôt."""
+    monkeypatch.setenv("WISP_CACHE_MACHINE", str(tmp_path_factory.mktemp("cache-machine")))

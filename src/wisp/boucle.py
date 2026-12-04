@@ -127,6 +127,7 @@ class Options:
         RYTHME_PAR_DEFAUT  # le rythme nommé écrit dans la recette (`rythme.py`) ; sans objet sur un hôte local
     )
     compteur: Compteur | None = None  # les requêtes envoyées, par étape (le rapport les donne)
+    concurrence: int = 1  # des pages lues à la fois (écrit dans la recette, avec le moteur http)
 
 
 def _etape(options: Options, nom: str) -> None:
@@ -334,6 +335,7 @@ def _produire(
                 rendu_charge=services.acces.rendu_charge,
                 seuils=options.seuils,
                 rythme=rythme_servi(cible, options),
+                concurrence=options.concurrence,
             )
         except Infabricable as erreur:
             motif = str(erreur)

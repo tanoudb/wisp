@@ -248,10 +248,17 @@ class Mesure:
     par_champ: dict[str, str] = field(default_factory=dict)
     secondes: float = 0.0
     secondes_reference: float = 0.0
+    plancher_s: float = 0.0  # une requête nue vers la même adresse, même client HTTP (médiane de 3)
     pages: str = "?"
+    requetes: str = ""  # la ligne « Requêtes » du rapport de la commande
     code: int | None = None
     arret: str = ""
     ecarts: list[str] = field(default_factory=list)
+
+    @property
+    def rapport_plancher(self) -> float | None:
+        """Temps de la commande / temps d'une requête nue (None sans plancher)."""
+        return self.secondes / self.plancher_s if self.plancher_s else None
 
     def reussi(self) -> bool:
         return (
@@ -311,6 +318,21 @@ def comparer(site: Site, ours: list[dict[str, Any]], ref: list[dict[str, Any]]) 
     return m
 
 
+def requete_nue(adresse: str, essais: int = 3) -> float:
+    """Le plancher du réseau : une requête GET toute nue vers `adresse`, avec le client HTTP de Wisp (`curl_cffi`,
+    empreinte de Chrome), session neuve à chaque essai (connexion et TLS compris, comme la première requête de Wisp).
+    Rend la médiane de `essais` essais, en secondes."""
+    from curl_cffi import requests
+
+    durees = []
+    for _ in range(essais):
+        with requests.Session(impersonate="chrome") as session:
+            debut = time.perf_counter()
+            session.get(adresse, timeout=30, allow_redirects=True)
+            durees.append(time.perf_counter() - debut)
+    return sorted(durees)[len(durees) // 2]
+
+
 def _pages_lues(sortie: str) -> str:
     trouve = re.search(r"(\d+) pages? faites|Terminée : (\d+) page", sortie)
     return next((g for g in trouve.groups() if g), "?") if trouve else "?"
@@ -346,9 +368,14 @@ def mesurer(site: Site, dossier: Path) -> Mesure:
     secondes = time.perf_counter() - debut
     sortie = tampon.getvalue()
     (dossier / "commande.txt").write_text(sortie, encoding="utf-8")
+    plancher = requete_nue(site.adresse)
     ours = _lignes(dossier / "commande", site.collection)
     m = comparer(site, ours, ref)
     m.code, m.secondes, m.secondes_reference, m.pages = code, secondes, secondes_ref, _pages_lues(sortie)
+    m.plancher_s = plancher
+    m.requetes = next(
+        (ligne.removeprefix("Requêtes").strip() for ligne in sortie.splitlines() if ligne.startswith("Requêtes")), ""
+    )
     journal = dossier / "commande" / "essai.json"
     if journal.is_file():
         m.methode = json.loads(journal.read_text(encoding="utf-8")).get("methode", "—")
@@ -357,7 +384,8 @@ def mesurer(site: Site, dossier: Path) -> Mesure:
         m.arret = (arret[0] if arret else "aucune ligne lue")[:300]
     print(
         f"  commande  : code {code}, {len(ours)} lignes, méthode {m.methode}, complétude {m.completude:.0%}, "
-        f"exactitude {'—' if m.exactitude is None else format(m.exactitude, '.0%')}, {secondes:.1f} s",
+        f"exactitude {'—' if m.exactitude is None else format(m.exactitude, '.0%')}, {secondes:.1f} s, "
+        f"plancher {plancher:.2f} s (rapport {secondes / plancher:.1f})",
         flush=True,
     )
     return m
