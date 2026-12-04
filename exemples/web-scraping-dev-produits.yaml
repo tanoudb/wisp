@@ -1,0 +1,35 @@
+# Recette d'essai réel : web-scraping.dev, la liste des produits puis la fiche de chaque produit (HTML, deux niveaux).
+#   uv run wisp recolte lancer exemples/web-scraping-dev-produits.yaml --pages-max 12
+# web-scraping.dev est un site publié par Scrapfly pour s'entraîner au scraping. La liste (`/products?page=N`, 5 produits
+# par page) donne les liens des fiches et la page suivante ; titre, prix, marque (une ligne du tableau des
+# caractéristiques, repérée par son libellé) et description sont lus dans la fiche. Le `Crawl-delay` du robots.txt s'applique.
+
+recette: 1
+nom: web-scraping-dev-produits
+autorisation: "web-scraping.dev est un site publié pour l'entraînement au scraping ; robots.txt respecté"
+moteur: http
+hotes: [web-scraping.dev]
+depart:
+  - {url: 'https://web-scraping.dev/products', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+
+pages:
+  liste:
+    url: '^/products(\?page=\d+)?$'
+    suivre:
+      - {liens: "div.row.product h3 a", vers: fiche}
+      - {liens: "div.paging a:last-of-type", vers: liste}
+
+  fiche:
+    url: '^/product/\d+$'
+    enregistrements:
+      - collection: produits
+        cle: lien
+        champs:
+          titre: "h3.product-title"
+          prix: {css: "span.product-price", format: nombre, decimale: point}
+          marque: 'tr.feature:contains("brand") td.feature-value'
+          description: "p.product-description"
+          lien: {adresse_page: true}

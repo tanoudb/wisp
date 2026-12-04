@@ -1,0 +1,30 @@
+# Recette d'essai réel : quotes.toscrape.com/scroll, la liste à défilement infini, lue rendue par Chrome (la référence du
+# banc des sites réels pour M7).
+#   uv run wisp recolte lancer exemples/quotes-toscrape-scroll.yaml
+# Le HTML servi est une coquille (« Loading… ») : les citations sont écrites par un JavaScript qui appelle `/api/quotes`,
+# un lot de 10 à l'ouverture, puis un lot de plus à chaque défilement. Cette recette lit le lot de l'ouverture : elle ne
+# défile pas (le moteur ne fait pas de défilement de chargement).
+
+recette: 1
+nom: quotes-toscrape-scroll
+autorisation: "toscrape.com : sites bac à sable publiés pour l'entraînement au scraping"
+moteur: navigateur
+hotes: [quotes.toscrape.com]
+depart:
+  - {url: 'https://quotes.toscrape.com/scroll', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+
+pages:
+  liste:
+    url: '^/scroll$'
+    requis: ".quote"
+    enregistrements:
+      - collection: citations
+        similaires: ".quote"
+        cle: texte
+        champs:
+          texte: "span.text"
+          auteur: "small.author"
+          etiquettes: {css: "a.tag", tous: true}
