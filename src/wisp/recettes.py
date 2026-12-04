@@ -1532,7 +1532,7 @@ class _Lecteur:
                 self.alerter(f"suite : « {suite.parametre} » vaut « {lu} », pas un nombre : fin de la suite")
                 return []
             suivant = actuel + suite.pas
-            if suivant - suite.premier > PAGES_SUITE_MAX * suite.pas:
+            if suivant - suite.premier >= PAGES_SUITE_MAX * suite.pas:
                 self.alerter(f"suite : plafond de {PAGES_SUITE_MAX} pages atteint")
                 return []
             if suite.dernier is not None:
