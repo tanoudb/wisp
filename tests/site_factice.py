@@ -852,6 +852,16 @@ pages:
             if "passe=oui" in cookie:
                 return 200, "text/html; charset=utf-8", PAGE_APRES_DEFI
             return 403, "text/html; charset=utf-8", PAGE_ATTENTE_DEFI, {"cf-mitigated": "challenge"}
+        if morceaux.path in ("/defi-redirige", "/defi-redirige-arrivee"):
+            # Un défi franchi seul dont le rechargement passe par une redirection : 403, puis (avec le cookie) 302 vers
+            # une page finale lente (le 302 est reçu longtemps avant le 200 et son DOM).
+            if morceaux.path == "/defi-redirige-arrivee":
+                time.sleep(0.6)
+                return 200, "text/html; charset=utf-8", PAGE_APRES_DEFI
+            cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
+            if "passe=oui" in cookie:
+                return 302, "text/html; charset=utf-8", "", {"Location": "/defi-redirige-arrivee"}
+            return 403, "text/html; charset=utf-8", PAGE_ATTENTE_DEFI, {"cf-mitigated": "challenge"}
         if morceaux.path.startswith("/profil/"):
             profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
             if profil is None:

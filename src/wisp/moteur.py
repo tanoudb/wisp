@@ -1028,8 +1028,20 @@ class DriverWisp(Driver):
             except Exception:  # noqa: BLE001 — la page peut être en train de changer : on garde le statut reçu
                 defi = False
             fin = time.monotonic() + ATTENTE_DEFI_SEUL_S
-            while defi and self._reponse is premiere and time.monotonic() < fin:
+            # Attendre la navigation FINALE : tant que la réponse du cadre est la première ou une redirection (3xx), la
+            # page n'est pas arrivée ; puis son DOM (`domcontentloaded`), dans le temps qui reste.
+            while defi and time.monotonic() < fin:
+                courante = self._reponse
+                if courante is not None and courante is not premiere and not 300 <= (courante.status or 0) < 400:
+                    break
                 self._page.wait_for_timeout(PAS_DEFI_SEUL_MS)
+            if defi and self._reponse is not premiere:
+                try:
+                    self._page.wait_for_load_state(
+                        "domcontentloaded", timeout=max(1.0, (fin - time.monotonic()) * 1000)
+                    )
+                except Exception:  # noqa: BLE001 — la page peut encore bouger : on garde ce qui est arrivé
+                    pass
         if self._reponse is not None and self._reponse is not premiere:
             return self._reponse.status
         return statut
