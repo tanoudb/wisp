@@ -1,8 +1,9 @@
-"""M7 : la page est écrite par JavaScript. La recette fabriquée utilise le moteur navigateur ; un vrai Chrome la récolte
-contre un faux site local dont le HTML servi est une coquille vide, et sa sortie est celle de la recette écrite à la main.
+"""M7 : la page est écrite par JavaScript. La recette fabriquée utilise le moteur navigateur ; un vrai Chrome la
+récolte contre un faux site local dont le HTML servi est une coquille vide, et sa sortie est celle de la recette
+écrite à la main.
 
-Le « navigateur » de l'essai et de la fabrique est celui du banc (la page rendue est écrite dans le cas) ; la récolte, elle,
-est faite par le vrai moteur. Aucun réseau hors de la machine."""
+Le « navigateur » de l'essai et de la fabrique est celui du banc (la page rendue est écrite dans le cas) ; la
+récolte, elle, est faite par le vrai moteur. Aucun réseau hors de la machine."""
 
 from __future__ import annotations
 
