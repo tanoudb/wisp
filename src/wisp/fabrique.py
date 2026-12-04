@@ -72,6 +72,9 @@ class Fabrication:
     completude: float = 0.0
     par_champ: dict[str, float] = field(default_factory=dict)
     reperes: dict[str, Repere | Vide] = field(default_factory=dict)  # champs HTML : confiance et raison de chacun
+    modeles: list[tuple[str, str, str]] = field(
+        default_factory=list
+    )  # (type de page, adresse, corps) lus pour l'écrire
 
 
 # ── Outils communs ──────────────────────────────────────────────────────────────────────────────────
@@ -694,4 +697,8 @@ def fabriquer(
     if rejet is not None:
         raise Infabricable(f"la recette ne relit pas son échantillon ({len(lignes)} lignes) : {rejet}")
     avertissements = list(preparation.avertissements)
-    return Fabrication(m, recette, texte, avertissements, n[0], globale, par_champ, preparation.reperes)
+    if preparation.niveaux is not None:
+        modeles = [(type_page, a, c) for type_page, pages in preparation.niveaux.items() for a, c in pages]
+    else:
+        modeles = [(preparation.type_page, a, c) for a, c in preparation.modeles]
+    return Fabrication(m, recette, texte, avertissements, n[0], globale, par_champ, preparation.reperes, modeles)

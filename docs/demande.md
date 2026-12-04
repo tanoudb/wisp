@@ -128,6 +128,12 @@ la page rendue (M7) : books (UPC, stock, description), web-scraping.dev (produit
 quotes.toscrape.com/scroll. Les pages utilisées par les tests unitaires (aucun réseau) sont dans
 `tests/pages_reelles/` (`scripts/enregistrer_pages_reelles.py` les renouvelle, robots.txt respecté).
 
+## Quand le site change : `--reparer`
+
+Voir `docs/reparation.md` : `wisp "<demande>" <adresse> --sortie <dossier> --reparer` reprend la recette déjà écrite,
+relit l'échantillon d'aujourd'hui, relocalise les champs cassés par leur signature (ou refait l'essai du plan), garde
+l'ancienne recette (`recette.v1.yaml`) et ne devine aucune valeur.
+
 ## Le registre des cibles
 
 `autorisations.yaml` à la racine (emplacement réglable par `WISP_AUTORISATIONS` ; **absent du dépôt**, un fichier absent ou
