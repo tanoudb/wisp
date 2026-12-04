@@ -47,7 +47,7 @@ from .plan import (
 from .qualite import SpecChamp
 from .recettes import Recette, RecetteInvalide, extraire, lire_texte
 from .recettes import chemin_et_parametres as _chemin_et_parametres
-from .reperage import Repere, Vide, blocs_repetes, corps_de, reperer
+from .reperage import Repere, Signature, Vide, blocs_comme, blocs_pour_champs, corps_de, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
@@ -212,12 +212,12 @@ def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any], lignes: list[dict[s
 
 
 def _lignes_des_pages(
-    reperes: dict[str, Repere | Vide], pages: list[tuple[Any, str]], *, fiche: bool
+    reperes: dict[str, Repere | Vide], pages: list[tuple[Any, str]], *, fiche: bool, signature: Signature | None = None
 ) -> list[dict[str, Any]]:
     """Les lignes que la recette lirait dans les pages modèles `(racine, adresse)` : un bloc répété ou une page."""
     lignes: list[dict[str, Any]] = []
     for racine, base in pages:
-        blocs = [corps_de(racine)] if fiche else blocs_repetes(racine)
+        blocs = [corps_de(racine)] if fiche else blocs_comme(racine, signature)
         lignes += [{nom: lire_bloc_html(b, repere, base) for nom, repere in reperes.items()} for b in blocs]
     return lignes
 
@@ -590,7 +590,7 @@ def _html(
     if not racines:
         raise Infabricable(f"la page {etape.adresse} ne se lit plus")
     avertissements: list[str] = []
-    blocs = blocs_repetes(racines[0])
+    blocs, signature = blocs_pour_champs(racines[0], champs)
     adresses = [a for a, _ in modeles]
     if not blocs:  # une page seule : un enregistrement par page
         page_seule, reperes = _page_de_fiche(adresses, champs, collection, racines, avertissements)
@@ -616,7 +616,11 @@ def _html(
             {
                 "collection": collection,
                 "cle": _cle_de(
-                    champs, ecrits, _lignes_des_pages(reperes, list(zip(racines, adresses, strict=True)), fiche=False)
+                    champs,
+                    ecrits,
+                    _lignes_des_pages(
+                        reperes, list(zip(racines, adresses, strict=True)), fiche=False, signature=signature
+                    ),
                 ),
                 "similaires": selecteur,
                 "champs": ecrits,
