@@ -1,0 +1,38 @@
+# Recette d'essai réel : books.toscrape.com, liste puis fiche, écrite à la main (la référence du banc des sites réels).
+#   uv run wisp recolte lancer exemples/books-toscrape-fiches.yaml --pages-max 21
+# Champs : titre, prix, UPC (`reference`), stock, description, lien. La liste ne donne que les liens des fiches et la page
+# suivante ; tous les champs sont lus dans la fiche. Moteur `http` (le HTML est complet).
+
+recette: 1
+nom: books-toscrape-fiches
+autorisation: "toscrape.com : sites bac à sable publiés pour l'entraînement au scraping"
+moteur: http
+hotes: [books.toscrape.com]
+depart:
+  - {url: 'https://books.toscrape.com/index.html', type: liste}
+
+rythme:
+  delai_s: [0.5, 1, 3]
+  pages_par_heure_max: 2000
+
+pages:
+  liste:
+    url: '^/(index\.html|catalogue/page-\d+\.html)$'
+    requis: "article.product_pod"
+    suivre:
+      - {liens: "article.product_pod h3 a", vers: fiche}
+      - {liens: "li.next a", vers: liste}
+
+  fiche:
+    url: '^/catalogue/[^/]+_\d+/index\.html$'
+    requis: "article.product_page"
+    enregistrements:
+      - collection: livres
+        cle: lien
+        champs:
+          titre: ".product_main h1"
+          prix: {css: ".product_main p.price_color", format: nombre, decimale: point}
+          reference: "table.table-striped tr:nth-child(1) td"
+          stock: ".product_main p.availability"
+          description: "#product_description + p"
+          lien: {adresse_page: true}
