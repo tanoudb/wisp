@@ -8,5 +8,8 @@
 #     - hote: exemple.fr
 #       autorisation: "accord écrit du propriétaire du site, daté, référence ..."
 #
+# Ce registre sert aussi de garde à `wisp "<demande>" <adresse>` (docs/demande.md) : un hôte réel n'est lu que s'il est
+# listé ici avec le texte de son accord (le texte est repris dans la recette), ou si `--autorisation` le donne.
+#
 # Liste volontairement VIDE (décision de la coordination, partie 2 : aucune exploration sur un site réel).
 sites: []
