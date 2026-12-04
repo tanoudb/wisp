@@ -1,0 +1,22 @@
+{
+  "version": "2026-12-04",
+  "source": "docs/conception/boucle-produit-2026-12-04.md, section 5 (Contrôle de qualité). Valeurs fixées avant toute mesure : on ne les change pas après avoir vu un résultat, seulement par une version nouvelle de ce fichier.",
+  "doublons": {"bloque_au_dessus": 0.05},
+  "obligatoire_vide": {"alerte_des": 0.03, "bloque_au_dessus": 0.10},
+  "optionnel_vide": {"alerte_au_dessus": 0.50},
+  "type": {"alerte_au_dessus": 0.05},
+  "valeur_numerique": {
+    "facteur_iqr": 3,
+    "plages_de_bon_sens": {
+      "prix": {"min": 0, "min_inclus": false},
+      "surface": {"min": 1, "max": 10000}
+    }
+  },
+  "valeur_texte": {"identique_au_dessus": 0.90},
+  "volume": {"ecart_au_dessus": 0.50},
+  "mise_en_oeuvre": {
+    "note": "Ajouts du code, pas des seuils du tableau : en dessous de ces effectifs le contrôle ne peut pas juger, il se tait.",
+    "valeurs_minimum_pour_iqr": 4,
+    "lignes_minimum_pour_texte_identique": 10
+  }
+}
