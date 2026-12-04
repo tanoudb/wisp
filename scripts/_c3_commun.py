@@ -307,6 +307,7 @@ def blocs_de(passes: list[Passe], hotes: list[HoteSimule], cal=None) -> dict[str
     for p in passes:
         b = blocs[p.hote]
         host = par_nom[p.hote]
+        b["secondes_ecoulees"] += p.secondes_ecoulees  # temps écoulé complet, à part de `secondes` (coût des requêtes)
         pages: dict[str, list] = {}
         for e in p.episodes:
             pages.setdefault(e.adresse_hachee, []).append(e)

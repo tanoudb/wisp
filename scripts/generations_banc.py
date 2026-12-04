@@ -49,7 +49,7 @@ CHAINE = ("http", "navigateur", "auto-regles", "auto-memoire", "auto-bandit")
 REPERES = ("hasard", "oracle")
 GENERATIONS = (*CHAINE, *REPERES)
 CLES = (
-    "pages", "recoltees", "requetes", "secondes", "rec_complete", "regret_complete", "depart_suffisant",
+    "pages", "recoltees", "requetes", "secondes", "secondes_ecoulees", "rec_complete", "regret_complete", "depart_suffisant",
     "n_unique", "n_se_valent", "n_compte_peu", "n_compte",
 )  # fmt: skip
 # Graines et hôtes déjà lus par les mesures précédentes : on n'y touche jamais.

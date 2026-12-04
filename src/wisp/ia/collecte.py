@@ -53,7 +53,9 @@ class Passe:
     pages: int = 0
     recoltees: int = 0
     requetes: int = 0
-    secondes: float = 0.0
+    secondes: float = 0.0  # le coût des requêtes (durée des tentatives), sans aucune attente
+    secondes_ecoulees: float = 0.0  # le temps écoulé : du début de la passe à la fin de sa dernière requête (pauses
+    # de rythme et Retry-After compris) ; c'est le temps à publier pour comparer des vitesses
     gardes_franchies: int = 0
     requetes_apres_refus: int = 0
     arret: str | None = None
@@ -282,6 +284,7 @@ def jouer_passe(
                 )
             )  # fmt: skip
             t += resultat.cout_ms / 1000
+            sortie.secondes_ecoulees = t - 86_400.0 * jour
             sortie.requetes += resultat.cout_requetes
             sortie.secondes += resultat.cout_ms / 1000
             pages_identite += 1
