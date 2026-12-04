@@ -338,6 +338,93 @@ def _ecrire_journal_essai(essai: Any, hote: str) -> Path:
     return chemin
 
 
+def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
+    """`wisp "<demande>" <adresse>` : la garde, la demande, le profil, le plan, l'essai, la recette, la récolte, le
+    contrôle de qualité et les exports (`wisp.boucle`). Ici : les vrais moteurs et le registre des cibles."""
+    from . import boucle
+    from .ia.exploration import ExperienceRefusee, charger_sites_autorises
+
+    adresse = args.adresse
+    try:
+        boucle.verifier_adresse(adresse)
+        sites = charger_sites_autorises()
+    except (boucle.Refus, ExperienceRefusee) as erreur:
+        _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
+    nom = args.nom or boucle.nom_de_recette(adresse)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", nom):
+        _err("Refus : --nom en minuscules, chiffres, - et _ (il sert de dossier de sortie)")
+        return USAGE
+    if args.pages_max is not None and args.pages_max < 1:
+        _err("Refus : --pages-max : au moins 1")
+        return USAGE
+    morceaux = urlsplit(adresse)
+    recette = _recette_de_profil(adresse)
+    lecteur = _lecteur_de_la_ligne(args, recette)
+    regles: list[Any] = []
+
+    def permis(url: str) -> bool:
+        if not regles:  # robots.txt est lu une fois, et seulement après l'autorisation (la garde le veut ainsi)
+            regles.append(lecteur.lire(f"{morceaux.scheme}://{morceaux.netloc}").robots(AGENT_PROFIL))
+        return regles[0].permis(chemin_et_requete(url))
+
+    @contextlib.contextmanager
+    def ouvrir() -> Any:
+        http = MoteurRapide(
+            reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not _est_local(recette.hotes[0])
+        )
+        navigateur = MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False) if args.navigateur else None
+        http.ouvrir()
+        try:
+            if navigateur is not None:
+                navigateur.ouvrir()
+            try:
+                acces = Acces(
+                    http=http.lire,
+                    post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
+                    rendu=navigateur.lire if navigateur is not None else None,
+                )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
+                yield boucle.Services(
+                    http=http.lire,
+                    acces=sous_garde(acces, permis),
+                    rendu=navigateur.lire if navigateur is not None else None,
+                    observateur=navigateur,
+                    lire_borne=http.lire_borne,
+                    lecteur_robots=lecteur,
+                )
+            finally:
+                if navigateur is not None:
+                    navigateur.fermer()
+        finally:
+            http.fermer()
+
+    def recolter(chemin: Path, sortie: Path, pages_max: int | None) -> int:
+        ligne = ["recolte", "lancer", str(chemin), "--sortie", str(sortie)]
+        if pages_max is not None:
+            ligne += ["--pages-max", str(pages_max)]
+        return executer(construire_parser().parse_args(ligne), reglages)
+
+    options = boucle.Options(
+        sortie=Path(args.sortie) if args.sortie else RACINE / "outputs" / "boucle" / nom,
+        essai=args.essai,
+        autorisation=args.autorisation,
+        oui=args.oui,
+        nom=nom,
+        pages_max=args.pages_max,
+        sites=sites,
+    )
+    interactif = sys.stdin.isatty() and not args.oui
+    return boucle.lancer(
+        args.demande,
+        adresse,
+        options=options,
+        permis=permis,
+        ouvrir=ouvrir,
+        recolter=recolter,
+        demander=input if interactif else None,
+    )
+
+
 def executer(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.groupe == "profiler":
         return _executer_protege(lambda: _profiler(args, reglages))
@@ -1807,7 +1894,11 @@ def construire_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wisp",
         formatter_class=_formatter,
-        description="Wisp : moteur d'acquisition de données furtif et adaptatif.",
+        description="Wisp : moteur d'acquisition de données furtif et adaptatif.\n\n"
+        'Une seule commande, de la demande à la recette et à la récolte :  wisp "<demande>" <adresse>\n'
+        '  wisp "prix, ville, surface et lien de chaque annonce" https://exemple.fr/annonces\n'
+        "  Options : --essai (s'arrêter à la recette et aux 5 premières lignes), --oui, --autorisation TEXTE, "
+        '--navigateur,\n  --nom, --pages-max, --sortie. Toutes les options : wisp "<demande>" <adresse> --help.',
         epilog=EPILOGUE,
     )
     parser.add_argument("--version", action="version", version=f"wisp {__version__}")
@@ -2166,8 +2257,58 @@ def _ajouter_groupe_modele(groupes: Any) -> None:
     revenir.add_argument("nom", nargs="?", default="decision-bandit")
 
 
+GROUPES = ("profiler", "recette", "recolte", "memoire", "modele")  # un test garde cette liste d'accord avec le parser
+
+
+def construire_parser_demande() -> argparse.ArgumentParser:
+    """`wisp "<demande>" <adresse>` : la commande sans groupe, de la demande à la récolte (`wisp.boucle`)."""
+    parser = argparse.ArgumentParser(
+        prog="wisp",
+        formatter_class=_formatter,
+        description="De la demande à la recette et à la récolte, en une commande : la garde d'autorisation et "
+        "robots.txt d'abord, puis la demande en champs typés, le profil du site, le plan de méthodes, l'essai sur "
+        "échantillon, la recette (écrite dans <sortie>/recette.yaml, relisible), la récolte, le contrôle de qualité "
+        "et les exports. Un mot ambigu de la demande arrête la commande : il n'est jamais deviné. Une demande ne "
+        "doit pas porter le nom d'un groupe (profiler, recette, recolte, memoire, modele).",
+        epilog=EPILOGUE,
+    )
+    parser.add_argument("demande", metavar="DEMANDE", help="ce qu'il faut lire, en français : « prix, ville et lien »")
+    parser.add_argument("adresse", metavar="ADRESSE", help="l'adresse de départ du site (http ou https)")
+    parser.add_argument(
+        "--essai",
+        action="store_true",
+        help="s'arrêter à la recette et aux 5 premières lignes (récolte limitée à 5 pages, dans <sortie>/essai)",
+    )
+    parser.add_argument(
+        "--oui",
+        action="store_true",
+        help="aucune question : la valeur par défaut, ou l'arrêt (sans terminal, c'est le cas)",
+    )
+    parser.add_argument(
+        "--autorisation",
+        metavar="TEXTE",
+        help="en vertu de quoi on lit ce site (accord écrit, référence) ; sans lui, l'hôte doit être au registre "
+        "experiences/sites-autorises.yaml. Jamais déduit.",
+    )
+    parser.add_argument(
+        "--navigateur",
+        action="store_true",
+        help="le profil lit aussi la page rendue par Chrome et relève les appels d'API (jamais de clic sur un défi)",
+    )
+    parser.add_argument("--nom", metavar="NOM", help="nom de la recette et du dossier (défaut : l'hôte)")
+    parser.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues")
+    parser.add_argument(
+        "--sortie", metavar="DOSSIER", help="dossier de la recette et de la récolte (défaut : outputs/boucle/<nom>)"
+    )
+    return parser
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = construire_parser().parse_args(argv)
+    ligne = list(sys.argv[1:] if argv is None else argv)
+    if ligne and not ligne[0].startswith("-") and ligne[0] not in GROUPES:
+        args = construire_parser_demande().parse_args(ligne)
+        return _executer_protege(lambda: _demande(args, charger()))
+    args = construire_parser().parse_args(ligne)
     return executer(args, charger())
 
 

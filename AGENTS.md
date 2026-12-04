@@ -47,6 +47,10 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - Plan de méthodes (04/12/2026) : `uv run python -m pytest tests/test_plan_banc.py -q -s` (le taux du banc s'affiche, environ
   11 s) ; `uv run wisp profiler <url> --navigateur --essayer --champs titre,prix:nombre,lien:lien`.
 
+- Commande `wisp "<demande>" <adresse>` (04/12/2026, branche `etape3-demande`) : `uv run python -m pytest tests/test_boucle_banc.py -q -s`
+  (le taux du banc s'affiche, environ 7 s) ; `uv run wisp "prix, ville et lien de chaque annonce" <adresse> --essai`
+  (s'arrête à la recette et aux 5 premières lignes). Guide : `docs/demande.md`.
+
 ## Carte du code : décision apprise (partie 2)
 - `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation
   des lots), `bandit` (tête logistique par cran, têtes linéaires rythme et retrait, Thompson, poids en JSON, NumPy seulement
@@ -96,6 +100,20 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `outputs/plan/<hôte>/essai.json`. `api_json.ReponseJson.corps_requete` : le corps d'un POST relevé (jamais inventé).
 - Banc : `tests/banc_methodes.py` (21 sites factices locaux, navigateur et observateur factices), `tests/test_plan_banc.py`
   (affiche le taux de méthode attendue retenue, seuil 90 %), `tests/test_plan.py`, `tests/test_cli_plan.py`.
+
+## Carte du code : de la demande à la recette (étape 3 de la boucle produit)
+- `src/wisp/demande.py` : `comprendre(texte)` → `Demande` (champs typés, `ambigus` jamais devinés, `inconnus` dits, collection) ;
+  vocabulaire et règles, aucun modèle de langue.
+- `src/wisp/fabrique.py` : `fabriquer(etape, champs, …)` → `Fabrication` (recette YAML relisible, relue sur l'échantillon par
+  `recettes.extraire` et les seuils du plan) pour M1, M2, M4, M5, M6 ; `Infabricable` pour les autres (M3, M7, M8, M9).
+- `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt, avant toute page) et `lancer` (la commande
+  entière, avec `Services`, `permis`, `recolter` donnés : le même code tourne sur le vrai moteur et sur le banc).
+- Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé
+  d'accord avec le parser par un test) ; `cli._demande` fournit les vrais moteurs et le registre `experiences/sites-autorises.yaml`.
+  Une demande ne peut donc pas s'appeler `profiler`, `recette`, `recolte`, `memoire` ni `modele`.
+- Banc : `tests/banc_recettes.py` (recettes de référence **écrites à la main**), `tests/test_fabrique_banc.py` (fabrique seule),
+  `tests/test_boucle_banc.py` (commande entière), `tests/test_cli_demande.py` (vrai moteur, faux site), `tests/test_boucle.py`
+  (garde), `tests/test_demande.py`. Les sorties se comparent sans `_vu_le` (heure de lecture : seule valeur qui change).
 
 ## Pièges
 - Chrome ne contourne pas le mandataire bloquant pour `x.localhost` avec la seule règle `*.localhost` : `base.liste_directe`
