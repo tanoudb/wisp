@@ -38,7 +38,11 @@ PRUDENT = Rythme((3, 8, 30), 300, (2, 5), (40, 80))
 # `wisp "<demande>" <adresse>` ; il respecte toujours le `Crawl-delay` du robots.txt et ralentit seul au moindre
 # signe du site.
 NORMAL = Rythme((0.2, 0.5, 1.5), adaptatif=True, plafond_par_seconde=4.0)
-RAPIDE = Rythme((0.05, 0.15, 0.6), adaptatif=True, plafond_par_seconde=10.0)
+# `rapide` : aussi vite que le site répond. Les freins sont la concurrence (8 pages à la fois au plus), le `Crawl-delay`
+# de robots.txt, et le ralentissement seul sur un 429, un 503, un refus ou un temps de réponse qui monte (le plafond de
+# concurrence est alors divisé). Avant le 05/12/2026 : 0,05 / 0,15 / 0,6 s et 10 pages par seconde au plus, ce qui
+# plafonnait la commande à un septième du débit d'un client nu sur un site qui répond en 100 ms.
+RAPIDE = Rythme((0.0, 0.005, 0.02), adaptatif=True, plafond_par_seconde=100.0)
 RYTHMES_NOMMES: dict[str, Rythme] = {"prudent": PRUDENT, "normal": NORMAL, "rapide": RAPIDE}
 NOMS_DE_RYTHME = ("libre", *RYTHMES_NOMMES)
 RYTHME_PAR_DEFAUT = "normal"

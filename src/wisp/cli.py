@@ -72,7 +72,7 @@ from .profil import texte as profil_texte
 from .proxy_identite import ProxyInvalide
 from .rapide import MoteurPrete, MoteurRapide
 from .recette_llm import MODELE_DEFAUT, POINT_DEFAUT, ClientOpenAI, ErreurLLM, PointRefuse, RecetteLLMEchec, proposer
-from .recettes import NOMS_DE_RYTHME, Recette, RecetteInvalide, _est_local, lire_texte
+from .recettes import CONCURRENCE_MAX, NOMS_DE_RYTHME, Recette, RecetteInvalide, _est_local, lire_texte
 from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
 from .reglages import RACINE, Reglages, charger
 from .requetes import CachePages, Compteur
@@ -367,6 +367,9 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.pages_max is not None and args.pages_max < 1:
         _err("Refus : --pages-max : au moins 1")
         return USAGE
+    if not 1 <= args.concurrence <= CONCURRENCE_MAX:
+        _err(f"Refus : --concurrence : de 1 à {CONCURRENCE_MAX} pages à la fois")
+        return USAGE
     morceaux = urlsplit(adresse)
     recette = _recette_de_profil(adresse)
     compteur = Compteur()
@@ -433,6 +436,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         reparer=args.reparer,
         rythme=args.rythme,
         compteur=compteur,
+        concurrence=args.concurrence,
     )
     interactif = sys.stdin.isatty() and not args.oui
     try:
@@ -2345,6 +2349,15 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         help="le rythme de la récolte (défaut : %(default)s) : `prudent` (plusieurs secondes entre deux pages, pour un "
         "site tiers fragile), `normal` (une demi-seconde, ralentit seul sur 429, 503 ou temps de réponse qui monte), "
         "`rapide` (le plus court). Le Crawl-delay de robots.txt passe toujours avant. Sans objet sur un hôte local",
+    )
+    parser.add_argument(
+        "--concurrence",
+        type=int,
+        default=1,
+        metavar="N",
+        help=f"lire N pages à la fois (1 à {CONCURRENCE_MAX}, défaut 1). Écrit `concurrence` et le moteur `http` dans "
+        "la recette : pas d'escalade vers Chrome si le site bloque. Le rythme (`--rythme`) et le ralentissement "
+        "sur 429 ou 503 s'appliquent toujours",
     )
     parser.add_argument(
         "--reparer",

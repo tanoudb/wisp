@@ -10,13 +10,19 @@ cran HTTP garde la sienne.
 
 from __future__ import annotations
 
+import json
 import locale
+import os
 import platform
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from .moteur import version_chromium_depuis_sortie
+from .reglages import RACINE
+
+DUREE_CACHE_S = 24 * 3600  # la version de Chrome et la langue de la machine changent rarement
 
 _EXECUTABLES = {
     "Darwin": ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
@@ -45,6 +51,46 @@ def _sortie_version_locale(systeme: str) -> str | None:
         except (OSError, subprocess.SubprocessError):
             return None
     return None
+
+
+def _executable_local(systeme: str) -> str | None:
+    for candidat in _EXECUTABLES.get(systeme, []):
+        exe = candidat if Path(candidat).is_absolute() else shutil.which(candidat)
+        if exe and Path(exe).exists():
+            return exe
+    return None
+
+
+def _lecture_de_la_machine(systeme: str) -> tuple[str | None, str | None]:
+    """(sortie de `chrome --version`, langue) : deux sous-processus (≈ 30 ms), gardés sur disque 24 h tant que le
+    binaire de Chrome ne change pas (même chemin, même date). Un cache illisible ou absent : la machine est relue."""
+    exe = _executable_local(systeme)
+    cle = None
+    if exe is not None:
+        try:
+            etat = Path(exe).stat()
+            cle = f"{systeme}|{exe}|{etat.st_mtime_ns}|{etat.st_size}"
+        except OSError:
+            cle = None
+    dossier = Path(os.environ.get("WISP_CACHE_MACHINE") or RACINE / "outputs" / "cache")
+    fichier = dossier / "entetes-locaux.json"
+    if cle is not None:
+        try:
+            gardee = json.loads(fichier.read_text(encoding="utf-8"))
+            if gardee["cle"] == cle and 0 <= time.time() - float(gardee["le"]) < DUREE_CACHE_S:
+                return gardee["version"], gardee["langue"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    version, langue = _sortie_version_locale(systeme), _langue_de_la_machine(systeme)
+    if cle is not None and version is not None:
+        try:
+            dossier.mkdir(parents=True, exist_ok=True)
+            fichier.write_text(
+                json.dumps({"cle": cle, "le": time.time(), "version": version, "langue": langue}), encoding="utf-8"
+            )
+        except OSError:
+            pass
+    return version, langue
 
 
 def langue_depuis_preferences_macos(sortie: str) -> str | None:
@@ -89,7 +135,9 @@ def entetes_du_chrome_local(
     systeme = systeme or platform.system()
     if systeme not in _PLATEFORMES:
         return None
-    if sortie_version is None:
+    if sortie_version is None and langue is None:
+        sortie_version, langue = _lecture_de_la_machine(systeme)
+    elif sortie_version is None:
         sortie_version = _sortie_version_locale(systeme)
     version = version_chromium_depuis_sortie(sortie_version or "")
     if version is None:

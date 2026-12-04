@@ -50,3 +50,28 @@ def test_le_rapport_donne_les_requetes_par_etape(tmp_path, capsys):
     for etape in ("robots.txt", "profil", "essai", "récolte"):
         assert etape in ligne, ligne
     assert f"{len(requetes)} au total" in ligne, (ligne, requetes)
+
+
+def test_concurrence_ecrit_le_moteur_http_et_lit_les_fiches_en_parallele(tmp_path, capsys):
+    from banc_methodes import liste_vers_fiches
+
+    from wisp.recettes import lire
+
+    with Serveur(lambda r: liste_vers_fiches(r, 12)) as serveur:
+        code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path), "--concurrence", "4"])
+        requetes = list(serveur.requetes)
+    sortie = capsys.readouterr().out
+    assert code == 0, sortie
+    recette = lire(tmp_path / "recette.yaml")
+    assert recette.moteur == "http" and recette.concurrence == 4
+    assert "4 pages lues à la fois" in sortie
+    assert doublons(requetes) == {}, requetes
+    assert len([c for _, c in requetes if c.startswith("/fiche/")]) == 12
+
+
+def test_concurrence_hors_bornes_est_refusee_avant_toute_page(tmp_path, capsys):
+    with Serveur(lambda r: html_ssr(r, 1)) as serveur:
+        code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path), "--concurrence", "9"])
+        requetes = list(serveur.requetes)
+    assert code == 2 and "--concurrence" in capsys.readouterr().err
+    assert requetes == []

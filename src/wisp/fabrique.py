@@ -840,9 +840,12 @@ def fabriquer(
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
     seuils: dict[str, Any] | None = None,
     rythme: str | None = None,
+    concurrence: int = 1,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
-    rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours)."""
+    rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours).
+    `concurrence` : des pages lues à la fois (`concurrence` de la recette) ; elle demande le moteur `http` (sans
+    escalade ni Chrome), écrit alors dans la recette ; une méthode qui lit par Chrome reste à une page à la fois."""
     if etape.methode not in FABRIQUEES:
         raise Infabricable(_MOTIFS.get(etape.methode, f"la méthode {etape.methode} n'est pas fabriquée"))
     seuils = seuils if seuils is not None else charger_seuils()
@@ -864,6 +867,16 @@ def fabriquer(
     else:
         preparation = _html(etape, champs, collection, lire, n)
     hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
+    en_parallele = concurrence > 1 and preparation.moteur == "auto"
+    if en_parallele:
+        preparation.moteur = "http"
+        preparation.avertissements.append(
+            f"{concurrence} pages lues à la fois : moteur http (pas d'escalade vers Chrome si le site bloque)"
+        )
+    elif concurrence > 1:
+        preparation.avertissements.append(
+            f"--concurrence {concurrence} sans effet : la méthode {m} lit par le navigateur, une page à la fois"
+        )
     brute = {
         "recette": 1,
         "nom": nom,
@@ -872,6 +885,7 @@ def fabriquer(
         "hotes": hotes,
         "depart": [preparation.depart],
         **({"rythme": rythme} if rythme else {}),
+        **({"concurrence": concurrence} if en_parallele else {}),
         "pages": preparation.pages,
     }
     entete = (

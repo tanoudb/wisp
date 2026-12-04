@@ -136,3 +136,26 @@ def test_une_session_ouverte_n_est_pas_rouverte_et_une_seule_connexion_sert_tout
         assert m.session is session
     finally:
         m.fermer()
+
+
+# ── l'identité locale lue une fois sur la machine ──────────────────────────────────────────────────
+
+
+def test_la_lecture_de_la_machine_est_gardee_sur_disque(monkeypatch, tmp_path):
+    from wisp import entetes_locaux
+
+    exe = tmp_path / "chrome"
+    exe.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(entetes_locaux, "_executable_local", lambda systeme: str(exe))
+    appels = []
+    monkeypatch.setattr(
+        entetes_locaux, "_sortie_version_locale", lambda s: appels.append("version") or "Google Chrome 158.0.1.2"
+    )
+    monkeypatch.setattr(entetes_locaux, "_langue_de_la_machine", lambda s: appels.append("langue") or "fr_FR")
+    premiere = entetes_locaux.entetes_du_chrome_local(systeme="Darwin")
+    seconde = entetes_locaux.entetes_du_chrome_local(systeme="Darwin")
+    assert premiere == seconde and premiere["User-Agent"].count("Chrome/158") == 1
+    assert appels == ["version", "langue"]  # la seconde lecture n'a lancé aucun sous-processus
+    exe.write_text("chrome mis à jour", encoding="utf-8")  # le binaire change : la machine est relue
+    entetes_locaux.entetes_du_chrome_local(systeme="Darwin")
+    assert appels == ["version", "langue", "version", "langue"]
