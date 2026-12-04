@@ -566,6 +566,35 @@ pages:
             "next": (self.racine + suivante if absolu else suivante) if debut + PAR_PAGE_API < len(toutes) else None,
         }
 
+    @staticmethod
+    def api_lots(options: dict[str, list[str]]) -> dict[str, Any]:
+        """`/api/lots` : dix éléments rendus par lots de 4, chaque `mode` donnant la suite à sa façon (`page` et
+        `has_next`, `decalage` avec `offset`, `limit` et `total`, `jeton` avec `curseur` et `suivant`, `dernier` avec
+        `pages`) ; `vide_suivi` rend des lots vides avec `has_next` vrai, `toujours` la même page sans fin."""
+
+        def valeur(nom: str, defaut: int) -> int:
+            return int((options.get(nom) or [str(defaut)])[0] or defaut)
+
+        mode = (options.get("mode") or ["page"])[0]
+        tous = [{"id": i} for i in range(1, 11)]
+        taille = 4
+        if mode == "decalage":
+            debut, taille = valeur("offset", 0), valeur("limit", 4)
+            return {"items": tous[debut : debut + taille], "total": len(tous)}
+        if mode == "jeton":
+            debut = int(((options.get("curseur") or ["t0"])[0])[1:])
+            fin = debut + taille
+            return {"items": tous[debut:fin], "suivant": f"t{fin}" if fin < len(tous) else None}
+        debut = (valeur("page", 1) - 1) * taille
+        if mode == "toujours":
+            return {"items": tous[:taille], "has_next": True}
+        if mode == "dernier":
+            return {"items": tous[debut : debut + taille], "pages": -(-len(tous) // taille)}
+        return {
+            "items": tous[debut : debut + taille],
+            "has_next": True if mode == "vide_suivi" else debut + taille < len(tous),
+        }
+
     def page_spa(self, nom: str) -> str | None:
         """`chargement` : la page appelle l'API dès son chargement (et un autre hôte, s'il y en a un : `api_externe`) ;
         `clic` : elle ne l'appelle qu'au clic sur `#charger` ; `rien` : aucun appel de données ; `refus` : deux appels
@@ -602,6 +631,8 @@ pages:
         if chemin == "/api/citations":
             donnees = self.api_citations(int((options.get("page") or ["1"])[0] or 1), "absolu" in options)
             return (200, "application/json", json.dumps(donnees)) if donnees else (404, "application/json", "{}")
+        if chemin == "/api/lots":
+            return 200, "application/json", json.dumps(self.api_lots(options))
         if chemin == "/api/cartes":  # 100 éléments légers : de quoi placer des punaises sur une carte
             return (
                 200,
