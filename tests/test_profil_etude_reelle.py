@@ -81,6 +81,23 @@ def test_un_saut_interne_que_robots_interdit_n_est_pas_demande(monkeypatch):
     assert site.requetes == ["/robots.txt", "/profil/deplace"]
 
 
+def test_un_saut_vers_une_autre_origine_lit_le_robots_de_l_origine_d_arrivee(monkeypatch):
+    """Même hôte, autre port (comme http vers https) : le robots.txt de l'arrivée s'applique, pas celui du départ."""
+    original = SiteFactice.page_profil
+    with SiteFactice(robots="User-agent: *\nDisallow: /prive\n") as arrivee, SiteFactice() as depart:
+
+        def page(nom):
+            if nom == "deplace":
+                return 301, "", {"Location": f"{arrivee.racine}/prive/texte"}
+            return original(nom)
+
+        monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(page))
+        profil = profil_de(depart, "/profil/deplace")
+    assert depart.requetes == ["/robots.txt", "/profil/deplace"]
+    assert arrivee.requetes == ["/robots.txt"]  # le fichier d'arrivée est lu ; /prive/texte n'est jamais demandé
+    assert profil.recommandation == "arret" and "robots.txt" in profil.raison
+
+
 def test_une_redirection_vers_un_autre_hote_n_est_jamais_suivie(site, monkeypatch):
     original = SiteFactice.page_profil
 

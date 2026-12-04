@@ -429,7 +429,7 @@ def _profil_page(reponse: Reponse) -> ProfilPage:
 
 
 def _suivre_les_sauts_internes(
-    adresse: str, reponse: Reponse, lire: Lecteur, regles: Robots | None
+    adresse: str, reponse: Reponse, lire: Lecteur, regles: Robots | None, lecteur: LecteurRobots | None = None
 ) -> tuple[Reponse, int, str | None]:
     """Suit les 301 et 308 qui restent sur le même hôte (une page déplacée : `/achat` devient `/acheter`), au plus
     `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un autre hôte (le profil le signale : « profiler l'adresse
@@ -437,22 +437,33 @@ def _suivre_les_sauts_internes(
     page, sous les règles de `robots.txt` (déjà lu) : s'il est interdit il n'est pas demandé et la règle est rendue.
     Rend (dernière réponse, requêtes faites, règle de robots.txt qui interdit le saut ou None)."""
     hote = (urlsplit(adresse).hostname or "").lower()
-    courante, faites = adresse, 0
+    courante, faites, demandees = adresse, 0, 0
+    origine_des_regles = origine(adresse)
     while faites < REDIRECTIONS_INTERNES_MAX and reponse.statut in (301, 308) and reponse.location:
         cible = urldefrag(urljoin(courante, reponse.location))[0]
         morceaux = urlsplit(cible)
         if morceaux.scheme not in ("http", "https") or (morceaux.hostname or "").lower() != hote:
             break
+        if origine(cible) != origine_des_regles:
+            # Même hôte mais autre schéma ou autre port (http vers https) : c'est le robots.txt de l'ORIGINE D'ARRIVÉE
+            # qui s'applique, jamais celui du départ.
+            if lecteur is None:
+                break
+            _, regles, lus = _lire_robots(cible, lecteur)
+            demandees += lus
+            origine_des_regles = origine(cible)
+            if regles is None or regles.etat == "inaccessible":
+                return reponse, faites + demandees, "robots.txt de l'origine d'arrivée inaccessible"
         if regles is not None and not regles.permis(chemin_et_requete(cible)):
             correspondantes = regles.regles_correspondantes(chemin_et_requete(cible))
-            return reponse, faites, correspondantes[-1] if correspondantes else "Disallow"
+            return reponse, faites + demandees, correspondantes[-1] if correspondantes else "Disallow"
         faites += 1
         try:
             reponse = lire(cible)
         except Exception:  # noqa: BLE001 — réseau coupé, périmètre refusé : la redirection reste signalée, sans suite
             break
         courante = cible
-    return reponse, faites, None
+    return reponse, faites + demandees, None
 
 
 def _lire_sitemap(
@@ -595,7 +606,9 @@ def profiler(
         )
     requetes += 1
     if reponse is not None:
-        reponse, requetes_sauts, arret_robots = _suivre_les_sauts_internes(adresse, reponse, lire, regles_robots)
+        reponse, requetes_sauts, arret_robots = _suivre_les_sauts_internes(
+            adresse, reponse, lire, regles_robots, lecteur
+        )
         requetes += requetes_sauts
         if requetes_sauts:
             page = _profil_page(reponse)
