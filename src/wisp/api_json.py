@@ -34,6 +34,7 @@ class ReponseJson:
     donnees: bool = False
     sous_domaine: bool = False  # l'appel part vers un sous-domaine du site (`api.<hôte>`), pas vers l'hôte de la page
     champs: tuple[str, ...] = ()  # toutes les clés (200 au plus) de l'objet ou du premier élément : la pertinence
+    corps_requete: str | None = None  # POST : le corps envoyé, tel que relevé (le plan le rejoue, jamais inventé)
 
 
 @dataclass(frozen=True)
@@ -94,12 +95,19 @@ def decrire(
     corps: str | bytes | None,
     *,
     octets: int | None = None,
+    corps_requete: str | None = None,
 ) -> ReponseJson:
     """Décrit une réponse. `corps` None (trop gros pour être demandé au navigateur) : `octets` dit sa taille. Ne
     lève jamais : un JSON illisible est une réponse décrite comme telle."""
     brut = corps.encode("utf-8") if isinstance(corps, str) else corps
     taille = octets if octets is not None else len(brut or b"")
-    base: dict[str, Any] = {"adresse": adresse, "methode": methode, "statut": statut, "type_contenu": type_contenu}
+    base: dict[str, Any] = {
+        "adresse": adresse,
+        "methode": methode,
+        "statut": statut,
+        "type_contenu": type_contenu,
+        "corps_requete": corps_requete,
+    }
     if brut is None or taille > REPONSE_MAX:
         return ReponseJson(**base, octets=taille, forme="trop gros pour être lu", lisible=False)
     lecture = lire_reponse(brut.decode("utf-8", errors="replace"))

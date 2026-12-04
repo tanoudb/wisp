@@ -1,0 +1,22 @@
+{
+  "version": "2026-12-04",
+  "source": "docs/conception/boucle-produit-2026-12-04.md, section 3 (Juger qu'une méthode a réussi : la complétude). Valeurs fixées avant toute mesure du banc : on ne les change pas après avoir vu un résultat, seulement par une version nouvelle de ce fichier.",
+  "completude": {
+    "globale_min": 0.90,
+    "obligatoire_min": 0.70,
+    "obligatoire_rejet": 0.50
+  },
+  "echantillon": {
+    "pages": 3,
+    "elements_api": 20,
+    "enregistrements_min": 5,
+    "pages_en_plus": 3
+  },
+  "bornes": {
+    "note": "Coût maximal de l'essai : ajouts du code (pas des seuils du tableau). Une borne atteinte arrête la méthode en cours, ou l'essai entier pour les bornes totales ; elle est écrite dans le journal.",
+    "pages_par_methode": 10,
+    "secondes_par_methode": 30,
+    "pages_total": 40,
+    "secondes_total": 120
+  }
+}
