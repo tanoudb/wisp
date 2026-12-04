@@ -666,6 +666,67 @@ def _note_en_mots(
     return notes
 
 
+# ── Le libellé : « UPC » dans une cellule, la valeur dans la cellule d'à côté ───────────────────────────
+
+LIBELLE_MAX = 40  # un libellé est court : un paragraphe qui contient le mot n'en est pas un
+FORCE_LIBELLE = 0.8  # un libellé vaut un peu moins qu'une classe (0,85) et qu'un `itemprop` (1,0)
+
+
+def _libelle_de(el: Any, ind: _Indices) -> str | None:
+    """Le texte de `el` s'il est le libellé du champ (court, un mot du champ dedans, aucun mot « contre »)."""
+    texte = _texte(el).strip(" :")
+    if not texte or len(texte) > LIBELLE_MAX or '"' in texte or "\\" in texte:
+        return None
+    mots = jetons(texte)
+    if not mots or len(mots) > 3 or any(j in ind.contre for j in mots):
+        return None
+    return texte if any(j in ind.forts for j in mots) else None
+
+
+def _valeur_du_libelle(el: Any) -> tuple[Any, Any] | None:
+    """(l'ancre du sélecteur, l'élément valeur) : le frère suivant du libellé (`<th>UPC</th><td>…</td>`), sinon le frère
+    suivant de son parent quand il l'enveloppe seul (`<div><h2>Description</h2></div><p>…</p>`)."""
+    suivant = el.getnext()
+    if suivant is not None and isinstance(suivant.tag, str):
+        return el, suivant
+    parent = el.getparent()
+    if parent is not None and len([c for c in parent if isinstance(c.tag, str)]) == 1:
+        suivant = parent.getnext()
+        if suivant is not None and isinstance(suivant.tag, str):
+            return parent, suivant
+    return None
+
+
+def _selecteur_de_libelle(ancre: Any, valeur: Any, texte: str) -> str:
+    if ancre.get("id") and re.fullmatch(r"-?[A-Za-z_][\w-]*", ancre.get("id")):
+        debut = f"#{ancre.get('id')}"
+    else:
+        debut = ancre.tag + "".join(f".{c}" for c in _classes(ancre)[:2]) + f':contains("{texte}")'
+    return f"{debut} + {valeur.tag}"
+
+
+def _sources_par_libelle(ind: _Indices, css_blocs: list[Selector], elements: list[Any]) -> list[tuple[str, _Source]]:
+    """Les valeurs désignées par un libellé du champ : le sélecteur (libellé puis valeur voisine) est relu dans chaque
+    bloc de l'échantillon ; une source qui ne lit rien nulle part est écartée."""
+    sources: list[tuple[str, _Source]] = []
+    vus: set[str] = set()
+    for el in elements:
+        texte = _libelle_de(el, ind)
+        place = _valeur_du_libelle(el) if texte else None
+        if texte is None or place is None:
+            continue
+        ancre, valeur = place
+        sel = _selecteur_de_libelle(ancre, valeur, texte)
+        if sel in vus:
+            continue
+        vus.add(sel)
+        valeurs, _ = _lire_source(css_blocs, sel, None, False)
+        if any(valeurs):
+            ordre = elements.index(valeur) if valeur in elements else 0
+            sources.append((f"libellé « {texte} »", _Source(valeur, None, sel, valeurs, ordre, False, [])))
+    return sources
+
+
 def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -> dict[str, Repere | Vide]:
     """Pour chaque champ demandé, le repère trouvé ou `Vide` avec la raison. `blocs` : les blocs répétés d'une page
     (`blocs_repetes`), ou, avec `fiche=True`, la racine de quelques fiches de même forme (un « bloc » par fiche)."""
@@ -682,7 +743,11 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
     elements = [
         e
         for e in premier.iter()
-        if isinstance(e.tag, str) and e is not premier and e.tag not in EXCLUS and not _masque(e)
+        if isinstance(e.tag, str)
+        and e is not premier
+        and e.tag not in EXCLUS
+        and not _masque(e)
+        and not (fiche and any(a.tag in ("nav", "footer") for a in e.iterancestors()))  # le menu n'est pas la fiche
     ]
     selecteurs: dict[int, str | None] = {}
     sources_par_cle: dict[tuple[int, str | None, bool], _Source] = {}
@@ -739,6 +804,11 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                     notes.append(_Note(min(1.0, src.support * (0.25 + 0.65 * hint)), origine, src, {"tous": True}))
                     continue
                 note = _noter(champ, concept, src, hint, contre, origine, premier)
+                if note is not None:
+                    notes.append(note)
+        if not plusieurs:
+            for origine, src in _sources_par_libelle(ind, css_blocs, elements):
+                note = _noter(champ, concept, src, FORCE_LIBELLE, False, origine, premier)
                 if note is not None:
                     notes.append(note)
         if champ.nom == "note" or (concept and concept.nom == "note"):
