@@ -3234,6 +3234,9 @@ class Parcours:
         bilan_escalade = getattr(self.moteur, "bilan_escalade", None)
         if bilan_escalade is not None:  # moteur `auto` : le cran atteint, les montées et leur motif
             resume["escalade"] = bilan_escalade()
+        chargements = getattr(self.moteur, "chargements", None)
+        if chargements:  # moteur `navigateur` : ce que le défilement ou le bouton « voir plus » a chargé, page par page
+            resume["chargements"] = list(chargements)
         if self._plan is not None:
             resume["lecture_humaine"] = {
                 "relectures": len(self._relectures),
