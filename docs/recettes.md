@@ -86,6 +86,10 @@ enregistrements:
   un par bloc répété. Les deux s'excluent.
 - `cle` doit nommer des champs qui existent et qui ne sont pas des listes (`tous`). Deux lectures de la même clé
   mettent l'enregistrement à jour, elles n'en créent pas deux.
+- `fusion: true` (liste puis fiches) : la lecture **complète** l'enregistrement de même clé au lieu de le remplacer ; une
+  valeur vide n'efface jamais une valeur déjà lue. Deux types de page (la liste et la fiche) l'écrivent avec la même
+  `cle` (le lien de la fiche : `{css: "h3 a", attribut: href, lien: true}` dans la liste, `{adresse_page: true}` dans la
+  fiche) et chacun y met les champs qu'il lit le mieux. Sans `fusion`, le dernier lu remplace, comme avant.
 - Un champ s'écrit `'sélecteur'` (le texte de l'élément, espaces réduites à une) ou en détail :
 
 | Clé du champ | Rôle |
