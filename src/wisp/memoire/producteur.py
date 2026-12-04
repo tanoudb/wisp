@@ -186,10 +186,16 @@ class Producteur:
         return self.ecrivain is not None
 
     # ── Bloc explicite ──────────────────────────────────────────────────
-    def observation(self, hote: str, type_page: str, cran: str, tentative: int) -> Observation:
-        """Le bloc explicite, figé maintenant (avant l'action)."""
+    def instant(self) -> float:
+        """L'heure du producteur (pour figer un contexte avant un choix : voir `avant(instant=...)`)."""
+        return self._horloge()
+
+    def observation(
+        self, hote: str, type_page: str, cran: str, tentative: int, instant: float | None = None
+    ) -> Observation:
+        """Le bloc explicite, figé à `instant` (par défaut maintenant : avant l'action)."""
         h = self._hotes.get(normaliser(hote)) or _Hote()
-        maintenant = self._horloge()
+        maintenant = self._horloge() if instant is None else instant
         recentes = sum(1 for t in h.recentes if maintenant - t <= 60)
         return Observation(
             VERSION_OBSERVATION,
@@ -232,11 +238,16 @@ class Producteur:
         distribution: Mapping[str, float] | None = None,
         version_politique: str | None = None,
         action: str | None = None,
+        instant: float | None = None,
+        attente: float = 0.0,
     ) -> Avant | None:
         """Fige l'observation avant l'action ; None si la mémoire est coupée ou en panne. `politique` : qui a choisi
         le cran ; `possibles` : les crans disponibles à ce moment (vide : le cran tenté est le seul).
         `action` : le cran tiré par la décision quand il n'a pas pu s'ouvrir et que `cran` lit la page à sa place
-        (repli). L'action journalisée est « tenter ce cran » : l'issue de cette page est l'issue de cette action."""
+        (repli). L'action journalisée est « tenter ce cran » : l'issue de cette page est l'issue de cette action.
+        `instant` : l'heure où le contexte a été figé, avant le choix du cran (le modèle a vu ce contexte, l'épisode
+        doit porter le même ; le coût d'ouverture du cran choisi reste dans la durée de l'épisode). `attente` :
+        secondes de pause de rythme écoulées depuis, qui ne sont pas un coût de requête."""
         if self.ecrivain is None:
             return None
         try:
@@ -250,8 +261,10 @@ class Producteur:
             cle = adresse_hachee(adresse)
             tentative = self._tentatives.get(cle, 0) + 1
             self._tentatives[cle] = tentative
-            return Avant(adresse, type_page, cran, tentative, self.observation(hote, type_page, cran, tentative),
-                         self._horloge(), politique, tuple(possibles), propension,
+            debut = self._horloge() if instant is None else instant + attente
+            return Avant(adresse, type_page, cran, tentative,
+                         self.observation(hote, type_page, cran, tentative, instant),
+                         debut, politique, tuple(possibles), propension,
                          None if distribution is None else dict(distribution), version_politique, action)  # fmt: skip
         except Exception:  # noqa: BLE001 — la mémoire ne casse jamais une récolte
             return None

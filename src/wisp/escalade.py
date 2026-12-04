@@ -186,6 +186,9 @@ class MoteurAuto:
         except Exception:  # noqa: BLE001 — type inconnu : le niveau vaut pour toute la passe, comme avant
             self._type_courant = None
         self._niveau = self._niveau_pour(self._type_courant)
+        # Le contexte est figé ICI, avant le choix du modèle : ni l'ouverture d'un cran ni une pause de rythme ne le
+        # changent (le modèle a vu ce contexte, l'épisode porte le même) ; l'ouverture reste dans la durée de l'épisode.
+        instant = self._memoire.instant() if self._memoire is not None else None
         decision, niveau_du_choix = (None, None)
         if self._decideur is not None or self._exploration is not None:
             decision, niveau_du_choix = self._decision_de_depart(adresse, hote)
@@ -197,8 +200,12 @@ class MoteurAuto:
             politique = "regles-fixes" if niveau_du_choix is None else "regles-memoire"
         while True:
             cran = self._actif()
+            attente = 0.0
             if self._debit is not None:
+                avant_pause = self._memoire.instant() if self._memoire is not None else 0.0
                 self._debit.attendre(hote, self._dormir)  # même état de débit pour tous les crans
+                if self._memoire is not None:
+                    attente = max(0.0, self._memoire.instant() - avant_pause)
             memoire = self._memoire
             avant = None
             if memoire is not None:
@@ -214,8 +221,10 @@ class MoteurAuto:
                         "action": str(decision.action),  # tentée ; le cran qui lit est `self._noms[self._niveau]`
                     }
                 avant = memoire.avant(
-                    adresse, self._noms[self._niveau], politique=politique, possibles=possibles, **en_plus
-                )
+                    adresse, self._noms[self._niveau], politique=politique, possibles=possibles,
+                    instant=instant, attente=attente, **en_plus,
+                )  # fmt: skip
+                instant = None  # figé pour la première tentative seulement
             try:
                 a_lire = sans_parametres(adresse, self._parametres_ignores) if self._niveau >= 1 else adresse
                 if conditionnel and getattr(cran, "accepte_conditionnel", False):
