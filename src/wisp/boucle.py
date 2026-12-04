@@ -313,6 +313,7 @@ def _produire(
                 autorisation=cible.autorisation,
                 lire=services.acces.http,
                 rendu=services.acces.rendu,
+                rendu_charge=services.acces.rendu_charge,
                 seuils=options.seuils,
                 rythme=rythme_servi(cible, options),
             )

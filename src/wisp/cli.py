@@ -299,6 +299,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                     http=http.lire,
                     post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
                     rendu=navigateur.lire if navigateur is not None else None,
+                    rendu_charge=navigateur.lire_charge if navigateur is not None else None,
                 )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
                 essai = essayer_plan(plan, specs, sous_garde(acces, lambda url: regles.permis(chemin_et_requete(url))))  # type: ignore[arg-type]
         finally:
@@ -386,6 +387,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
                     http=lire_http,
                     post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
                     rendu=navigateur.lire if navigateur is not None else None,
+                    rendu_charge=navigateur.lire_charge if navigateur is not None else None,
                 )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
                 yield boucle.Services(
                     http=lire_http,

@@ -499,6 +499,66 @@ def _limite_du_rendu(racine: Any) -> str:
     )
 
 
+CHARGEMENT_ESSAI_LOTS = 3  # lots joués pour prouver qu'un défilement ou un bouton apporte des éléments (l'essai)
+
+
+def _bouton_de_chargement(racine: Any) -> tuple[str, str] | None:
+    """(sélecteur CSS, texte) du bouton « voir plus » de la page rendue, s'il y en a un : balise et identifiant, sinon
+    balise et classes, sinon balise et `data-testid`. `None` quand aucun bouton n'a de sélecteur sûr."""
+    for bouton in racine.iter("a", "button"):
+        texte = " ".join("".join(bouton.itertext()).split())
+        if texte.lower() not in _PLUS:
+            continue
+        balise = bouton.tag
+        identifiant = (bouton.get("id") or "").strip()
+        classes = [c for c in (bouton.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
+        testid = (bouton.get("data-testid") or "").strip()
+        if identifiant and _RE_CLASSE.fullmatch(identifiant):
+            return f"{balise}#{identifiant}", texte
+        if classes:
+            return balise + "".join(f".{c}" for c in classes), texte
+        if testid and re.fullmatch(r"[\w-]+", testid):
+            return f'{balise}[data-testid="{testid}"]', texte
+    return None
+
+
+def _chargement_prouve(
+    adresse: str,
+    selecteur: str,
+    avant: int,
+    racine: Any,
+    rendu_charge: Callable[[str, dict[str, Any]], Reponse],
+    n: list[int],
+    avertissements: list[str],
+) -> tuple[dict[str, Any], str] | None:
+    """Le `chargement` (bouton « voir plus », puis défilement) qui apporte des éléments de plus à la page rendue, avec
+    la page chargée ; `None` si aucun n'en apporte. Chaque essai recharge la page dans le navigateur (jamais plus de
+    `CHARGEMENT_ESSAI_LOTS` lots) ; la recette garde les bornes par défaut."""
+    essais: list[tuple[dict[str, Any], str]] = []
+    bouton = _bouton_de_chargement(racine)
+    if bouton is not None:
+        essais.append(({"cliquer": bouton[0]}, f"bouton « {bouton[1]} » ({bouton[0]})"))
+    essais.append(({"defiler": True}, "défilement"))
+    for regle, nom in essais:
+        n[0] += 1
+        try:
+            reponse = rendu_charge(adresse, {**regle, "element": selecteur, "lots_max": CHARGEMENT_ESSAI_LOTS})
+        except Exception as erreur:  # noqa: BLE001 — refus de robots.txt, page fermée : ce chargement n'est pas prouvé
+            avertissements.append(f"chargement par {nom} non essayé : {erreur}")
+            continue
+        apres = len(Selector(text=reponse.html).css(selecteur))
+        if apres > avant:
+            avertissements.append(
+                f"chargement par {nom} écrit : {avant} → {apres} éléments sur {CHARGEMENT_ESSAI_LOTS} lots d'essai ; "
+                "la récolte va jusqu'à la fin (lots_max et secondes_max bornent)"
+            )
+            return regle, reponse.html
+    avertissements.append(
+        "défilement et bouton « voir plus » essayés : aucun élément de plus ; seule la page rendue est lue"
+    )
+    return None
+
+
 def _html(
     etape: Etape,
     champs: list[SpecChamp],
@@ -507,6 +567,7 @@ def _html(
     n: list[int],
     *,
     navigateur: bool = False,
+    rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
 ) -> _Plan:
     """M6 (HTML servi) ou, avec `navigateur`, M7 (la page est lue rendue par Chrome : moteur `navigateur`, `requis`)."""
     assert etape.adresse is not None
@@ -565,6 +626,14 @@ def _html(
     suivre = _regle_page_suivante(racines[0], modeles[0][0], avertissements)
     if suivre:
         page["suivre"] = [{"liens": suivre, "vers": "liste"}]
+    elif navigateur and rendu_charge is not None:
+        prouve = _chargement_prouve(
+            etape.adresse, selecteur, len(Selector(text=modeles[0][1]).css(selecteur)), racines[0], rendu_charge, n,
+            avertissements,
+        )  # fmt: skip
+        if prouve is not None:
+            page["chargement"], charge = prouve
+            modeles[0] = (modeles[0][0], charge)  # la recette est relue sur la page chargée
     elif navigateur:
         avertissements.append(_limite_du_rendu(racines[0]))
     if navigateur:  # la page n'est lue qu'une fois le JavaScript passé : sans ses blocs, ce n'est pas la bonne page
@@ -750,6 +819,7 @@ def fabriquer(
     autorisation: str,
     lire: Callable[[str], Reponse],
     rendu: Callable[[str], Reponse] | None = None,
+    rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
     seuils: dict[str, Any] | None = None,
     rythme: str | None = None,
 ) -> Fabrication:
@@ -772,7 +842,7 @@ def fabriquer(
         preparation = _liste_puis_fiches(etape, champs, collection, lire, n)
     elif m is Methode.M7:
         assert rendu is not None
-        preparation = _html(etape, champs, collection, rendu, n, navigateur=True)
+        preparation = _html(etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge)
     else:
         preparation = _html(etape, champs, collection, lire, n)
     hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
