@@ -217,14 +217,25 @@ def _charger_modele(racine: Path, nom: str, version: str) -> tuple[bandit.Bandit
     return modele, manifeste
 
 
+def _donnees_apprises(entr_ep: list, entr_dec: list) -> tuple[set[str], float | None]:
+    """Hôtes et dernier horodatage de **tout** ce que l'entraînement consomme : les épisodes et les décisions
+    `rythme` / `retrait` dont le résultat est observé (elles survivent parfois à des épisodes exclus)."""
+    consommees = [d for d in entr_dec if d.point in ("rythme", "retrait") and d.resultat is not None]
+    hotes = {e.hote for e in entr_ep} | {d.hote for d in consommees}
+    horodatages = [e.horodatage for e in entr_ep] + [d.horodatage for d in consommees]
+    return hotes, max(horodatages) if horodatages else None
+
+
 def _verifier_separation(manifeste: dict[str, Any], eval_ep: list, racine_memoire: Path | None) -> tuple[list, list]:
-    """Les épisodes et décisions d'entraînement du modèle ; refus si l'évaluation partage un hôte ou la période."""
+    """Les épisodes et décisions d'entraînement du modèle ; refus si l'évaluation partage un hôte ou la période
+    avec une donnée consommée (épisodes **et** décisions)."""
     source = manifeste["instantane"]
     entr_ep, entr_dec = _jeu_d_entrainement(source["nom"], source.get("jour_de_coupure"), racine_memoire)
-    communs = sorted({e.hote for e in entr_ep} & {e.hote for e in eval_ep})
+    hotes, dernier = _donnees_apprises(entr_ep, entr_dec)
+    communs = sorted(hotes & {e.hote for e in eval_ep})
     if communs:
         raise ModeleRefuse(f"hôte(s) vus à l'entraînement : {', '.join(communs[:5])} (évaluation hors hôte)")
-    if entr_ep and eval_ep and min(e.horodatage for e in eval_ep) <= max(e.horodatage for e in entr_ep):
+    if dernier is not None and eval_ep and min(e.horodatage for e in eval_ep) <= dernier:
         raise ModeleRefuse("l'instantané d'évaluation chevauche la période d'entraînement (évaluation hors période)")
     return entr_ep, entr_dec
 
@@ -426,11 +437,12 @@ def activer(
     if poids.empreinte_poids() != manifeste["empreinte_poids"]:
         raise ModeleRefuse(f"{nom} {version} : les poids ont changé depuis l'enregistrement")
     source = manifeste["instantane"]
-    entr_ep, _ = _jeu_d_entrainement(source["nom"], source.get("jour_de_coupure"), racine_memoire)
+    entr_ep, entr_dec = _jeu_d_entrainement(source["nom"], source.get("jour_de_coupure"), racine_memoire)
+    hotes_appris, dernier_appris = _donnees_apprises(entr_ep, entr_dec)
     evalu = rapport.get("instantane_evaluation") or {}
-    if {e.hote for e in entr_ep} & set(evalu.get("hotes", [])):
+    if hotes_appris & set(evalu.get("hotes", [])):
         raise ModeleRefuse(f"{nom} {version} : le rapport cite un instantané d'évaluation qui chevauche l'entraînement")
-    if entr_ep and evalu.get("premier_horodatage", 0) <= max(e.horodatage for e in entr_ep):
+    if dernier_appris is not None and evalu.get("premier_horodatage", 0) <= dernier_appris:
         raise ModeleRefuse(f"{nom} {version} : le rapport cite une période d'évaluation qui chevauche l'entraînement")
     comparee = rapport.get("comparee_a") or {"version": None, "empreinte_poids": None}
     actif = registre.version_active(racine, "modele", nom)
