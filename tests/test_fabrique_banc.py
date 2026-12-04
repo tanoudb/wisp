@@ -152,7 +152,9 @@ def test_un_champ_introuvable_n_est_jamais_invente(tmp_path):
     champs = [*CHAMPS, SpecChamp("orientation", "texte", False)]
     fabrique = next(f for f in cas_fabriques() if f("http://127.0.0.1:1").nom == "html_ssr_1p")
     r = jouer(fabrique, tmp_path, champs)
-    assert "orientation" not in r["fabrication"].texte
+    recette = lire_texte(r["fabrication"].texte, "x")
+    assert all("orientation" not in e.champs for p in recette.pages.values() for e in p.enregistrements)
+    assert "# Repérage : « orientation » non lu" in r["fabrication"].texte  # dit en commentaire, pas écrit comme champ
     assert any("orientation" in a for a in r["fabrication"].avertissements)
     assert all("orientation" not in ligne for ligne in r["fabriquee"])
 

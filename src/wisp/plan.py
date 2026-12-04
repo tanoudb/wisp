@@ -35,6 +35,7 @@ from .json_embarque import evaluer, lire_bloc
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
+from .reperage import lignes_de_pages
 from .sans_recette import lien_page_suivante, liens_des_blocs, trouver_blocs
 from .sitemap import Lecture, lire_sitemap
 
@@ -455,58 +456,6 @@ def _json_de(reponse: Reponse) -> Any:
         return None
 
 
-def _element_html(noeud: Any, champ: SpecChamp) -> Any | None:
-    cible = _norm(champ.nom)
-    for el in noeud.iter():
-        if not isinstance(el.tag, str) or el is noeud:
-            continue
-        noms = [
-            *(el.get("class") or "").split(),
-            el.get("itemprop") or "",
-            el.get("data-champ") or "",
-            el.get("data-field") or "",
-        ]
-        if any(n and _norm(n) == cible for n in noms):
-            return el
-    return None
-
-
-def _texte(el: Any) -> str:
-    return " ".join("".join(el.itertext()).split())
-
-
-def _premier_lien(noeud: Any, base: str) -> str | None:
-    for el in noeud.iter("a"):
-        href = (el.get("href") or "").strip()
-        if href and not href.startswith(("#", "javascript:", "mailto:")):
-            return urljoin(base, href)
-    return None
-
-
-def _champs_html(noeud: Any, champs: list[SpecChamp], base: str, *, fiche: bool) -> dict[str, Any]:
-    """Un enregistrement lu dans un noeud : l'élément qui porte le nom du champ (classe, `itemprop`, `data-champ`).
-    Un lien sans élément nommé : le premier lien du bloc ; sur une fiche entière, l'adresse de la page elle-même."""
-    ligne: dict[str, Any] = {}
-    for champ in champs:
-        el = _element_html(noeud, champ)
-        valeur: Any = None
-        if champ.type == "lien":
-            if el is not None:
-                href = (el.get("href") or "").strip() or _premier_lien(el, base) or ""
-                valeur = urljoin(base, href) if href else None
-            else:
-                valeur = (
-                    base
-                    if fiche
-                    else (_premier_lien(noeud, base) if noeud.tag != "a" else urljoin(base, noeud.get("href") or ""))
-                )
-        elif el is not None:
-            texte = _texte(el)
-            valeur = _typer(texte, champ) if texte else None
-        ligne[champ.nom] = valeur
-    return ligne
-
-
 def _meme_hote(adresse: str, base: str) -> bool:
     return (urlsplit(adresse).hostname or "") == (urlsplit(base).hostname or "")
 
@@ -523,30 +472,30 @@ def _lire_pages_liste(
     """Les `n` premières pages d'une liste (suivant le lien « page suivante » du même hôte)."""
     courante: str | None = depart
     vues: set[str] = set()
+    pages: list[tuple[Any, str]] = []
     while courante and courante not in vues and len(vues) < n:
         vues.add(courante)
         reponse = lire(courante)
         racine = _racine(reponse)
         if racine is None:
-            return
+            break
         base = reponse.adresse_finale or courante
-        blocs = trouver_blocs(racine)
-        if blocs:
-            sortie.extend(_champs_html(b, champs, base, fiche=False) for b in blocs)
-        else:
-            sortie.append(_champs_html(racine, champs, base, fiche=True))
+        pages.append((racine, base))
         suivante = lien_page_suivante(racine, base)
         courante = suivante if suivante and _meme_hote(suivante, depart) else None
+    sortie.extend(lignes_de_pages(pages, champs)[0])
 
 
 def _lire_fiches(
     lire: Callable[[str], Reponse], adresses: list[str], champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
 ) -> None:
+    pages: list[tuple[Any, str]] = []
     for adresse in adresses[:n]:
         reponse = lire(adresse)
         racine = _racine(reponse)
         if racine is not None:
-            sortie.append(_champs_html(racine, champs, reponse.adresse_finale or adresse, fiche=True))
+            pages.append((racine, reponse.adresse_finale or adresse))
+    sortie.extend(lignes_de_pages(pages, champs, fiche=True)[0])
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────

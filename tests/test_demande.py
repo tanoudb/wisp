@@ -34,9 +34,24 @@ def test_les_articles_les_verbes_d_entree_et_les_accents_sont_absorbes():
 
 
 def test_un_mot_inconnu_devient_un_champ_texte_et_le_dit():
-    d = comprendre("prix, orientation, code postal")
-    assert noms(d) == [("prix", "nombre", True), ("orientation", "texte", True), ("code_postal", "texte", True)]
-    assert d.inconnus == ("orientation", "code postal")
+    d = comprendre("prix, orientation, exposition")
+    assert noms(d) == [("prix", "nombre", True), ("orientation", "texte", True), ("exposition", "texte", True)]
+    assert d.inconnus == ("orientation", "exposition")
+
+
+def test_le_vocabulaire_comprend_le_francais_et_l_anglais():
+    d = comprendre("title, price, link, author, tags, code postal, capitale et superficie")
+    assert [(c.nom, c.type) for c in d.champs] == [
+        ("titre", "texte"),
+        ("prix", "nombre"),
+        ("lien", "lien"),
+        ("auteur", "texte"),
+        ("etiquettes", "texte"),
+        ("code_postal", "texte"),
+        ("capitale", "texte"),
+        ("surface", "nombre"),
+    ]
+    assert d.inconnus == ()
 
 
 def test_un_mot_ambigu_n_est_jamais_devine():

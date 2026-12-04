@@ -18,7 +18,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from .qualite import SpecChamp, TypeChamp
+from .lexique import PAR_MOT
+from .qualite import SpecChamp
 
 LONGUEUR_MAX = 2000
 CHAMPS_MAX = 30
@@ -37,37 +38,8 @@ def _cle(texte: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", sans).split())
 
 
-# nom du champ → (type, mots qui le désignent). Le vocabulaire est celui des demandes d'annonces et de catalogues.
-_VOCABULAIRE: dict[str, tuple[TypeChamp, tuple[str, ...]]] = {
-    "prix": ("nombre", ("prix", "tarif", "montant")),
-    "loyer": ("nombre", ("loyer",)),
-    "surface": ("nombre", ("surface", "superficie", "surface habitable", "m2")),
-    "ville": ("texte", ("ville", "commune", "localite")),
-    "lien": (
-        "lien",
-        (
-            "lien",
-            "url",
-            "href",
-            "permalien",
-            "adresse web",
-            "adresse internet",
-            "adresse url",
-            "lien de la fiche",
-            "lien de l annonce",
-            "lien web",
-        ),
-    ),
-    "titre": ("texte", ("titre", "intitule")),
-    "nom": ("texte", ("nom",)),
-    "description": ("texte", ("description", "descriptif")),
-    "reference": ("texte", ("reference", "ref", "identifiant", "id")),
-    "pieces": ("entier", ("pieces", "nombre de pieces", "nb de pieces", "nb pieces", "nombre de piece")),
-    "chambres": ("entier", ("chambres", "nombre de chambres", "nb de chambres")),
-    "note": ("nombre", ("note",)),
-    "adresse_postale": ("texte", ("adresse postale",)),
-}
-_PAR_MOT = {mot: (nom, type_) for nom, (type_, mots) in _VOCABULAIRE.items() for mot in mots}
+# Le vocabulaire (français et anglais, avec synonymes par type) est dans `lexique.CONCEPTS`, partagé avec le repérage.
+_PAR_MOT = {mot: (c.nom, c.type) for mot, c in PAR_MOT.items()}
 
 # Un mot qui recouvre deux champs : jamais deviné.
 _AMBIGUS: dict[str, tuple[str, ...]] = {
