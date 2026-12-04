@@ -1,0 +1,888 @@
+"""Le repérage déterministe des champs d'une page de liste (ou de fiches), sans que la page porte le nom du champ.
+
+Un vrai site écrit `price_color`, `h3 > a[title]`, `country-capital`, jamais `prix`. Ce module :
+1. trouve les **blocs répétés** de la page (`blocs_repetes` : frères de même forme, ou éléments de même balise et
+   de même classe, partout dans la page ; le plus fin quand un bloc en contient d'autres) ;
+2. pour chaque champ demandé, énumère les **candidats** dans un bloc (un élément et sa source : le texte, `href`,
+   `title`, `src`, `content`, `datetime`…), les relit dans tous les blocs de l'échantillon, et note chacun d'après
+   trois choses : le **type** de la valeur (motif monétaire, unité de surface, date, lien propre à chaque bloc…),
+   les **indices** que la page donne (mots de classe, `itemprop`, `data-*` : le lexique en plusieurs langues de
+   `lexique`), et la **place** (un titre est un h1 à h4, un lien enveloppe le titre) ;
+3. garde le meilleur candidat avec son **score de confiance** et sa **raison**. Sous `SEUIL_CONFIANCE`, ou quand
+   deux candidats aussi probables donnent des valeurs différentes pour un champ typé (deux prix), le champ reste
+   **vide** (`Vide`) et la raison est dite : aucune valeur n'est devinée en silence.
+
+Le résultat est une liste de sélecteurs relisibles (`Repere.detail()` est un champ de recette, `docs/recettes.md`) :
+`fabrique` les écrit dans la recette, `plan` les utilise pour l'essai, et `lire_bloc` lit un bloc avec eux.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from statistics import fmean, median
+from typing import Any
+from urllib.parse import urldefrag, urljoin
+
+from parsel import Selector
+
+from . import recettes
+from .lexique import CONCEPTS, Concept, jeton, jetons
+from .qualite import SpecChamp
+from .sans_recette import EXCLUS, _groupes, _masque, cellules
+
+SEUIL_CONFIANCE = 0.6  # sous ce score, le champ reste vide (écrit ici, jamais ajusté après une mesure)
+ECART_AMBIGU = 0.08  # deux candidats typés à moins de cet écart, aux valeurs différentes : ambigu, champ vide
+ECHANTILLON = 40  # blocs relus pour juger un candidat
+BLOCS_MIN = 3
+_RE_CLASSE = re.compile(r"-?[A-Za-z_][\w-]*")
+_BALISES_TITRE = {"h1": 1.0, "h2": 1.0, "h3": 1.0, "h4": 0.85}
+_ATTRIBUTS_UTILES = (
+    "href",
+    "title",
+    "src",
+    "data-src",
+    "data-original",
+    "data-lazy-src",
+    "alt",
+    "content",
+    "datetime",
+    "aria-label",
+    "value",
+)
+_MONNAIE = re.compile(r"[€$£¥]|\b(?:eur|euros?|usd|gbp|chf|dollars?)\b", re.IGNORECASE)
+_RE_RESTE_MONTANT = re.compile(r"[\d\s.,  €$£¥]|\b(?:eur|euros?|usd|gbp|chf|ttc|ht|hc|cc)\b", re.IGNORECASE)
+_UNITE_SURFACE = re.compile(r"\d\s*(?:m²|m2|m²|sqm|sq\.?\s?ft|km²|km2|ha)\b", re.IGNORECASE)
+_DATE = re.compile(
+    r"^\s*(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?(?:Z|[+-]\d{2}:?\d{2})?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}"
+    r"|\d{1,2}\s+(?:\w{3,10})\.?\s+\d{4}|(?:\w{3,10})\.?\s+\d{1,2},?\s+\d{4})\s*$"
+)
+_CODE_POSTAL = re.compile(r"\b\d{5}\b|\(\d{2,3}\)\s*$")
+_UNITES_DE_COMPTE = {
+    "pieces": re.compile(r"\d+\s*(?:pi[eè]ces?|pcs?|p\b|rooms?)", re.IGNORECASE),
+    "chambres": re.compile(r"\d+\s*(?:chambres?|ch\b|bedrooms?|beds?)", re.IGNORECASE),
+}
+_MOTS_NOMBRES = {
+    **{m: i for i, m in enumerate(("zero", "one", "two", "three", "four", "five"))},
+    **{m: i for i, m in enumerate(("zero", "un", "deux", "trois", "quatre", "cinq"))},
+}
+_TYPES_NUMERIQUES = ("prix", "loyer", "surface")
+_SANS_AMBIGUITE_DE_TITRE = ("titre", "nom")
+
+
+@dataclass(frozen=True)
+class Repere:
+    """Un champ trouvé : comment le lire, avec la confiance qu'on lui accorde et pourquoi."""
+
+    champ: str
+    css: str
+    score: float
+    raison: str
+    attribut: str | None = None
+    format: str = "texte"
+    decimale: str = "virgule"
+    motif: str | None = None
+    correspondance: dict[str, Any] | None = None
+    tous: bool = False
+    lien: bool = False
+    adresse_page: bool = False
+    exemples: tuple[str, ...] = ()
+
+    def detail(self) -> str | dict[str, Any]:
+        """Le champ de recette (`docs/recettes.md`, « Désigner un champ »)."""
+        if self.adresse_page:
+            return {"adresse_page": True}
+        brut: dict[str, Any] = {"css": self.css}
+        if self.attribut:
+            brut["attribut"] = self.attribut
+        if self.motif:
+            brut["motif"] = self.motif
+        if self.correspondance is not None:
+            brut["correspondance"] = self.correspondance
+        if self.format != "texte":
+            brut["format"] = self.format
+            if self.decimale == "point":
+                brut["decimale"] = "point"
+        if self.tous:
+            brut["tous"] = True
+        if self.lien:
+            brut["lien"] = True
+        return self.css if list(brut) == ["css"] else brut
+
+    def decrire(self) -> str:
+        cible = (
+            self.css + (f" @{self.attribut}" if self.attribut else "")
+            if not self.adresse_page
+            else "adresse de la page"
+        )
+        return f"« {self.champ} » lu par {cible} (confiance {self.score:.2f} : {self.raison})"
+
+
+@dataclass(frozen=True)
+class Vide:
+    """Un champ qu'on ne lit pas : la raison est dite, le meilleur score aussi s'il y en a un."""
+
+    champ: str
+    raison: str
+    score: float = 0.0
+
+    def decrire(self) -> str:
+        return f"« {self.champ} » non lu : {self.raison}"
+
+
+# ── Les blocs répétés ───────────────────────────────────────────────────────────────────────────────
+
+
+def _classes(el: Any) -> list[str]:
+    return [c for c in (el.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
+
+
+def _contenu(el: Any) -> int:
+    return len(cellules(el))
+
+
+def _candidats_de_blocs(racine: Any) -> list[list[Any]]:
+    """Tous les groupes plausibles : frères de même forme, et éléments de même balise et de même classe n'importe où."""
+    groupes: list[list[Any]] = []
+    for parent in racine.iter():
+        if not isinstance(parent.tag, str) or parent.tag in EXCLUS:
+            continue
+        enfants = [e for e in parent if isinstance(e.tag, str) and not _masque(e)]
+        if len(enfants) >= BLOCS_MIN:
+            groupes += [g for g in _groupes(enfants) if len(g) >= BLOCS_MIN]
+    par_classe: dict[tuple[str, str], list[Any]] = {}
+    for el in racine.iter():
+        if not isinstance(el.tag, str) or el.tag in EXCLUS or _masque(el):
+            continue
+        for classe in _classes(el):
+            par_classe.setdefault((el.tag, classe), []).append(el)
+    for membres in par_classe.values():
+        ensemble = set(map(id, membres))
+        propres = [m for m in membres if not any(id(a) in ensemble for a in m.iterancestors())]
+        if len(propres) >= BLOCS_MIN:
+            groupes.append(propres)
+    return groupes
+
+
+def _note_de_groupe(groupe: list[Any]) -> tuple[float, float]:
+    """(score, contenu total) : le nombre de blocs fois leur contenu moyen, pondéré par l'homogénéité."""
+    contenus = [_contenu(g) for g in groupe[:8]]
+    moyenne = fmean(contenus)
+    if moyenne < 2:
+        return 0.0, 0.0
+    mediane = median(contenus)
+    homogene = sum(0.5 * mediane <= c <= 1.5 * mediane for c in contenus) / len(contenus)
+    return len(groupe) * moyenne * homogene, len(groupe) * moyenne
+
+
+def blocs_repetes(racine: Any) -> list[Any]:
+    """Les blocs répétés de la page, dans l'ordre du document : le groupe qui porte le plus de contenu ; quand ses
+    blocs en contiennent d'autres, aussi nombreux et qui gardent l'essentiel du contenu, le plus fin (la ligne de
+    trois pays n'est pas le pays)."""
+    notes: list[tuple[float, float, list[Any]]] = []
+    vus: set[tuple[int, ...]] = set()
+    for groupe in _candidats_de_blocs(racine):
+        cle = tuple(map(id, groupe))
+        if cle in vus:
+            continue
+        vus.add(cle)
+        score, total = _note_de_groupe(groupe)
+        if score > 0:
+            notes.append((score, total, groupe))
+    if not notes:
+        return []
+    notes.sort(key=lambda n: -n[0])
+    score, total, meilleur = notes[0]
+    changement = True
+    while changement:
+        changement = False
+        ids = set(map(id, meilleur))
+        for _, total_b, autre in notes:
+            if autre is meilleur or len(autre) < len(meilleur) or total_b < 0.95 * total:
+                continue
+            dedans = sum(any(id(a) in ids for a in e.iterancestors()) for e in autre)
+            if dedans == len(autre):
+                meilleur, total, changement = autre, total_b, True
+                break
+    return sorted(meilleur, key=lambda e: next(i for i, x in enumerate(racine.iter()) if x is e))
+
+
+# ── Les sélecteurs ──────────────────────────────────────────────────────────────────────────────────
+
+
+_MISE_EN_PAGE = re.compile(
+    r"^(?:col|row|container|wrapper|wrap|clearfix|mb|mt|mx|my|ms|me|px|py|pt|pb|ps|pe|d|w|h|g|gx|gy|order|offset|flex|"
+    r"align|justify|float|text|bg|border|rounded|shadow)(?:-[\w-]+)?$"
+)
+
+
+def _etape(el: Any, classes: list[str], rang: bool) -> str:
+    parent = el.getparent()
+    pareils = [s for s in parent if isinstance(s.tag, str) and s.tag == el.tag] if parent is not None else []
+    nth = f":nth-of-type({pareils.index(el) + 1})" if rang and len(pareils) > 1 else ""
+    return f"{el.tag}{''.join('.' + c for c in classes)}{nth}"
+
+
+def _selecteur_unique(el: Any, bloc: Any, retenues: set[str], racine_css: Selector) -> str | None:
+    """Le plus court sélecteur relatif au bloc qui ne désigne que `el` dans le premier bloc : d'abord la balise
+    seule, puis une classe, puis toutes ; les classes de mise en page (`col-2`, `mb-0`) en dernier recours."""
+    chemin = []
+    courant = el
+    while courant is not None and courant is not bloc:
+        chemin.append(courant)
+        courant = courant.getparent()
+    chemin.reverse()
+
+    def classes_de(e: Any, mise_en_page: bool) -> list[str]:
+        return [c for c in _classes(e) if c in retenues and bool(_MISE_EN_PAGE.match(c)) is mise_en_page]
+
+    for rang in (False, True):
+        for longueur in range(1, len(chemin) + 1):
+            suite = chemin[-longueur:]
+            dernier = suite[-1]
+            propres, mise = classes_de(dernier, False), classes_de(dernier, True)
+            variantes = [[], *[[c] for c in propres], propres, [*propres, *mise]]
+            for prefixe_avec_classes in (False, True):
+                debut = [_etape(e, classes_de(e, False) if prefixe_avec_classes else [], rang) for e in suite[:-1]]
+                for classes in variantes:
+                    sel = " ".join([*debut, _etape(dernier, classes, rang)])
+                    try:
+                        trouves = racine_css.css(sel)
+                    except Exception:  # noqa: BLE001 — un sélecteur que cssselect refuse : candidat écarté
+                        return None
+                    if len(trouves) == 1 and trouves[0].root is el:
+                        return sel
+    return None
+
+
+def _selecteur_multiple(el: Any, racine_css: Selector) -> str | None:
+    for classe in _classes(el):
+        sel = f"{el.tag}.{classe}"
+        trouves = racine_css.css(sel)
+        if len(trouves) >= 2 and any(t.root is el for t in trouves):
+            return sel
+    return None
+
+
+# ── Les valeurs et les indices ──────────────────────────────────────────────────────────────────────
+
+
+def _texte(el: Any) -> str:
+    return " ".join("".join(el.itertext()).split())
+
+
+def _valeur(el: Any, attribut: str | None) -> str:
+    if attribut is None:
+        return _texte(el)
+    return " ".join((el.get(attribut) or "").split())
+
+
+@dataclass
+class _Indices:
+    forts: frozenset[str]
+    proches: frozenset[str]
+    contre: frozenset[str]
+
+
+def _indices_du_champ(champ: SpecChamp, concept: Concept | None) -> _Indices:
+    propres = frozenset(jetons(champ.nom))
+    if concept is None:
+        return _Indices(propres, frozenset(), frozenset())
+    return _Indices(
+        propres | {jeton(i) for i in concept.indices},
+        frozenset(jeton(p) for p in concept.proches),
+        frozenset(jeton(c) for c in concept.contre),
+    )
+
+
+def _indice(el: Any, bloc: Any, attribut: str | None, ind: _Indices) -> tuple[float, str, bool]:
+    """(force de l'indice, d'où il vient, un jeton « contre » est présent). `itemprop` 1,0 ; classe 0,85 ;
+    id et `data-*` 0,7 ; un indice faible la moitié ; l'élément englobant (dans le bloc) 0,4 de la valeur du sien."""
+    meilleur, origine, contre = 0.0, "", False
+    englobants = []
+    for a in el.iterancestors():
+        if a is bloc:
+            break
+        englobants.append(a)
+    chaine = [el, *englobants[:2]]
+    for rang, e in enumerate(chaine):
+        facteur = 1.0 if rang == 0 else 0.4
+        sources = [("itemprop", e.get("itemprop"), 1.0), ("classe", e.get("class"), 0.85), ("id", e.get("id"), 0.7)]
+        sources += [(f"{n}", f"{n} {v}", 0.7) for n, v in e.attrib.items() if n.startswith("data-") and len(v) < 40]
+        if rang == 0 and attribut and attribut.startswith("data-"):
+            sources.append((attribut, attribut, 0.85))
+        for nom, valeur, poids in sources:
+            if not valeur:
+                continue
+            tous = [j for v in valeur.split() for j in jetons(v)] if nom == "classe" else jetons(valeur)
+            if rang <= 1 and any(j in ind.contre for j in tous):
+                contre = True
+            force = (
+                poids
+                if any(j in ind.forts for j in tous)
+                else 0.5 * poids
+                if any(j in ind.proches for j in tous)
+                else 0
+            )
+            if force * facteur > meilleur:
+                meilleur = force * facteur
+                origine = f"{nom} « {valeur.strip()[:40]} »"
+    return meilleur, origine, contre
+
+
+# ── Les conversions (les mêmes que la recette, pour que l'essai et la recette lisent pareil) ─────────
+
+
+def _nombre_lu(valeur: str, format_: str, decimale: str) -> int | float | None:
+    return recettes._entier(valeur, decimale) if format_ == "entier" else recettes._nombre(valeur, decimale)
+
+
+def _decimale_commune(valeurs: list[str], format_: str) -> str | None:
+    """La convention décimale sous laquelle 90 % au moins des valeurs se lisent (la française à égalité), sinon None.
+    Une valeur illisible (« 1.4E7 ») reste vide à la lecture : la recette ne la devine pas."""
+    meilleure, part = None, 0.0
+    for decimale in ("virgule", "point"):
+        lues = sum(_nombre_lu(v, format_, decimale) is not None for v in valeurs) / max(1, len(valeurs))
+        if lues > part:
+            meilleure, part = decimale, lues
+    return meilleure if part >= 0.9 else None
+
+
+# ── Les candidats ───────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class _Source:
+    el: Any
+    attribut: str | None
+    css: str
+    valeurs: list[str]  # une par bloc de l'échantillon, « » si rien
+    ordre: int
+    multiple: bool = False
+    listes: list[list[str]] = field(default_factory=list)  # pour `tous` : les valeurs de chaque bloc
+
+    @property
+    def remplies(self) -> list[str]:
+        return [v for v in self.valeurs if v]
+
+    @property
+    def support(self) -> float:
+        return len(self.remplies) / max(1, len(self.valeurs))
+
+
+@dataclass
+class _Note:
+    score: float
+    raison: str
+    source: _Source
+    repere: dict[str, Any]
+
+
+def _sources_utiles(el: Any) -> list[str | None]:
+    sources: list[str | None] = [None]
+    sources += [a for a in _ATTRIBUTS_UTILES if el.get(a)]
+    sources += [
+        n for n, v in el.attrib.items() if n.startswith("data-") and n not in _ATTRIBUTS_UTILES and v and len(v) < 120
+    ]
+    return sources
+
+
+def _lire_source(
+    css_blocs: list[Selector], sel: str, attribut: str | None, multiple: bool
+) -> tuple[list[str], list[list[str]]]:
+    valeurs, listes = [], []
+    for s in css_blocs:
+        try:
+            trouves = s.css(sel)
+        except Exception:  # noqa: BLE001
+            trouves = []
+        if multiple:
+            liste = [v for t in trouves if (v := _valeur(t.root, attribut))]
+            listes.append(liste)
+            valeurs.append("\n".join(liste))
+        else:
+            valeurs.append(_valeur(trouves[0].root, attribut) if trouves else "")
+    return valeurs, listes
+
+
+def _poids_distinct(valeurs: list[str]) -> float:
+    pleines = [v for v in valeurs if v]
+    if len(pleines) < 4:
+        return 1.0
+    return 1.0 if len(set(pleines)) / len(pleines) >= 0.5 else 0.4
+
+
+# ── La note d'un candidat, par sorte de champ ───────────────────────────────────────────────────────
+
+
+def _noter_prix(champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str) -> _Note | None:
+    pleines = src.remplies
+    if not pleines or src.attribut in ("href", "src", "alt", "title"):
+        return None
+    if any("%" in v or re.search(r"/\s*(?:m|mois|an|nuit)\b", v, re.IGNORECASE) for v in pleines):
+        return None
+    if any(len(_RE_RESTE_MONTANT.sub("", v)) > 2 for v in pleines):
+        return None  # un texte qui contient un prix parmi d'autres mots (un conteneur), pas le prix lui-même
+    decimale = _decimale_commune(pleines, "nombre")
+    if decimale is None:
+        return None
+    monnaie = sum(bool(_MONNAIE.search(v)) for v in pleines) / len(pleines) >= 0.8
+    if not monnaie and hint < 0.45:
+        return None
+    score = src.support * (0.35 + 0.4 * monnaie + 0.5 * hint)
+    if contre:
+        score -= 0.5
+    raison = ", ".join(r for r in ("motif monétaire" if monnaie else "", origine) if r)
+    return _Note(min(1.0, score), raison, src, {"format": "nombre", "decimale": decimale})
+
+
+def _noter_surface(champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str) -> _Note | None:
+    pleines = src.remplies
+    if not pleines or src.attribut in ("href", "src", "alt", "title"):
+        return None
+    unite = sum(bool(_UNITE_SURFACE.search(v)) for v in pleines) / len(pleines) >= 0.8
+    if not unite and hint < 0.45:
+        return None
+    motif = None
+    valeurs = pleines
+    if unite and not all(re.fullmatch(r"[\d\s., ]+\s*\S*", v) for v in pleines):
+        motif = r"(\d[\d\s.,]*)\s*(?:m²|m2|m²|sqm|km²|km2|ha)"
+        valeurs = [m.group(1) for v in pleines if (m := re.search(motif, v, re.IGNORECASE))]
+        if len(valeurs) < len(pleines):
+            return None
+    decimale = _decimale_commune([re.sub(r"\s*(?:m²|m2|m²|sqm|km²|km2|ha)$", "", v) for v in valeurs], "nombre")
+    if decimale is None:
+        return None
+    score = src.support * (0.35 + 0.4 * unite + 0.5 * hint)
+    raison = ", ".join(r for r in ("unité de surface" if unite else "", origine) if r)
+    brut = {"format": "nombre", "decimale": decimale}
+    if motif:
+        brut["motif"] = motif
+    return _Note(min(1.0, score), raison, src, brut)
+
+
+def _noter_nombre(champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str) -> _Note | None:
+    """Un entier ou un nombre sans motif propre (population, pièces, note) : un indice, ou une unité de compte."""
+    pleines = src.remplies
+    if not pleines or src.attribut in ("href", "src", "alt"):
+        return None
+    format_ = "entier" if champ.type == "entier" else "nombre"
+    unite_re = _UNITE_DE_COMPTE_POUR.get(champ.nom)
+    unite = bool(unite_re) and sum(bool(unite_re.search(v)) for v in pleines) / len(pleines) >= 0.8
+    motif = None
+    valeurs = pleines
+    if unite:
+        motif = r"(\d+)"
+        valeurs = [m.group(1) for v in pleines if (m := re.search(motif, v))]
+    elif champ.nom == "note":
+        autres = [
+            v for v in pleines if _nombre_lu(v, format_, "virgule") is None and _nombre_lu(v, format_, "point") is None
+        ]
+        if autres and all(re.search(r"\d+(?:[.,]\d+)?\s*(?:/|sur|out of)\s*\d+", v) for v in autres):
+            motif = r"(\d+(?:[.,]\d+)?)\s*(?:/|sur|out of)\s*\d+"
+            valeurs = [m.group(1) for v in pleines if (m := re.search(motif, v))]
+    if len(valeurs) < len(pleines):
+        return None
+    if not unite and hint < 0.45:
+        return None
+    decimale = _decimale_commune(valeurs, format_)
+    if decimale is None:
+        return None
+    score = src.support * (0.2 + 0.8 * hint + 0.4 * unite)
+    raison = ", ".join(r for r in ("unité de compte" if unite else "", origine) if r)
+    brut: dict[str, Any] = {"format": format_, "decimale": decimale}
+    if motif:
+        brut["motif"] = motif
+    return _Note(min(1.0, score), raison, src, brut)
+
+
+_UNITE_DE_COMPTE_POUR = _UNITES_DE_COMPTE
+
+
+def _noter_lien(
+    champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str, titre_proche: float
+) -> _Note | None:
+    if src.attribut != "href" or src.el.tag != "a":
+        return None
+    pleines = [v for v in src.remplies if not v.startswith(("#", "javascript:", "mailto:", "tel:"))]
+    if len(pleines) < max(1, int(0.9 * len(src.valeurs))):
+        return None
+    if len(src.valeurs) >= BLOCS_MIN and len(set(pleines)) / len(pleines) < 0.9:
+        return None  # pas propre à chaque bloc : un lien de menu, d'auteur, d'étiquette
+    score = src.support * (0.55 + 0.25 * titre_proche + 0.2 * hint)
+    raison = (
+        "adresse propre à chaque bloc"
+        + (", lien du titre ou lien du bloc" if titre_proche else "")
+        + (f", {origine}" if origine else "")
+    )
+    return _Note(min(1.0, score), raison, src, {"lien": True})
+
+
+def _noter_image(champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str) -> _Note | None:
+    if src.el.tag != "img" or src.attribut not in ("src", "data-src", "data-original", "data-lazy-src"):
+        return None
+    pleines = src.remplies
+    if not pleines or any(v.startswith("data:") for v in pleines):
+        return None
+    if len(pleines) < 0.9 * len(src.valeurs):
+        return None
+    score = src.support * (0.6 + 0.3 * hint + 0.1 * (src.ordre == 0))
+    return _Note(min(1.0, score), "image du bloc" + (f", {origine}" if origine else ""), src, {"lien": True})
+
+
+def _noter_date(champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str) -> _Note | None:
+    pleines = src.remplies
+    if not pleines or src.attribut in ("href", "src", "alt"):
+        return None
+    if sum(bool(_DATE.match(v)) for v in pleines) / len(pleines) < 0.9:
+        return None
+    balise = src.el.tag == "time"
+    score = src.support * (0.35 + 0.4 + 0.3 * max(hint, 0.5 if balise else 0))
+    return _Note(
+        min(1.0, score), "motif de date" + (", balise time" if balise else f", {origine}" if origine else ""), src, {}
+    )
+
+
+def _noter_titre(champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str, bloc: Any) -> _Note | None:
+    pleines = src.remplies
+    if (
+        not pleines
+        or src.attribut in ("href", "src", "datetime", "value")
+        or src.attribut
+        and src.attribut.startswith("data-")
+    ):
+        return None
+    if any(_MONNAIE.search(v) and len(v) < 20 for v in pleines) or any(re.fullmatch(r"[\d\s.,]+", v) for v in pleines):
+        return None
+    titre = 0.0
+    el = src.el
+    for e in [el, *el.iterancestors()]:
+        if e is bloc:
+            break
+        if e.tag in _BALISES_TITRE:
+            titre = max(titre, _BALISES_TITRE[e.tag])
+    raison = []
+    if titre:
+        raison.append("titre de niveau " + next(e.tag for e in [el, *el.iterancestors()] if e.tag in _BALISES_TITRE))
+    if src.attribut == "title":
+        titre = max(titre, 0.45)
+        raison.append("attribut title")
+        if len(pleines) >= 1 and titre >= 0.9:
+            titre = 1.0
+    elif src.attribut == "alt":
+        titre = max(titre, 0.25)
+        raison.append("texte alternatif de l'image")
+    elif src.attribut not in (None, "content"):
+        return None
+    elif titre == 0 and el.tag in ("a", "strong", "b"):
+        titre = 0.35
+        raison.append("texte de lien" if el.tag == "a" else "texte en gras")
+    if sum(v.endswith(("...", "…")) for v in pleines) / len(pleines) >= 0.5:
+        titre *= 0.5
+        raison.append("texte coupé")
+    if origine:
+        raison.append(origine)
+    if titre == 0 and hint < 0.45:
+        return None
+    longueur = fmean(len(v) for v in pleines)
+    if longueur > 200:
+        return None
+    score = src.support * min(1.0, 0.7 * titre + 0.6 * hint + 0.1) * _poids_distinct(src.valeurs)
+    return _Note(score, ", ".join(raison), src, {})
+
+
+def _noter_texte(
+    champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str, concept: Concept | None
+) -> _Note | None:
+    pleines = src.remplies
+    if not pleines or hint < 0.45 or src.attribut in ("href", "src"):
+        return None
+    if src.attribut not in (None, "content", "title", "alt", "aria-label", "value") and not src.attribut.startswith(
+        "data-"
+    ):
+        return None
+    bonus = 0.0
+    if concept and concept.nom == "ville" and sum(bool(_CODE_POSTAL.search(v)) for v in pleines) / len(pleines) >= 0.8:
+        bonus = 0.4
+        origine = f"{origine}, code postal"
+    if concept and concept.nom in ("titre", "nom", "reference"):
+        pass
+    score = (
+        src.support
+        * min(1.0, 0.25 + 0.65 * hint + bonus)
+        * (_poids_distinct(src.valeurs) if champ.nom == "reference" else 1)
+    )
+    if contre:
+        score -= 0.3
+    return _Note(score, origine or "indice du champ", src, {})
+
+
+# ── L'énumération et le choix ───────────────────────────────────────────────────────────────────────
+
+
+def _en_ordre(blocs: list[Any]) -> dict[int, int]:
+    return {}
+
+
+def _mot_de_classe(note: _Note) -> bool:
+    return False
+
+
+def _note_en_mots(
+    champ: SpecChamp, blocs: list[Any], css_blocs: list[Selector], retenues: set[str], ind: _Indices
+) -> list[_Note]:
+    """Une note écrite en mots dans la classe (`star-rating Three`) : lue avec un motif et une table."""
+    notes: list[_Note] = []
+    premier = blocs[0]
+    for el in premier.iter():
+        if not isinstance(el.tag, str) or el is premier:
+            continue
+        for base in _classes(el):
+            if not any(j in ind.forts for j in jetons(base)):
+                continue
+            sel = f"{el.tag}.{base}"
+            valeurs = []
+            for s in css_blocs:
+                trouves = s.css(sel)
+                classes = (trouves[0].root.get("class") or "").split() if trouves else []
+                valeurs.append(next((c for c in classes if c != base and c.lower() in _MOTS_NOMBRES), ""))
+            if sum(bool(v) for v in valeurs) < 0.9 * len(valeurs):
+                continue
+            table = {v: _MOTS_NOMBRES[v.lower()] for v in sorted(set(valeurs)) if v}
+            src = _Source(el, "class", sel, valeurs, 0)
+            notes.append(
+                _Note(
+                    min(1.0, src.support * (0.4 + 0.5)),
+                    f"mot de classe « {base} » suivi d'un nombre en lettres",
+                    src,
+                    {
+                        "format": "entier",
+                        "motif": rf"{re.escape(base)} (\w+)",
+                        "correspondance": {k: v for k, v in sorted(table.items())},
+                    },
+                )
+            )
+    return notes
+
+
+def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -> dict[str, Repere | Vide]:
+    """Pour chaque champ demandé, le repère trouvé ou `Vide` avec la raison. `blocs` : les blocs répétés d'une page
+    (`blocs_repetes`), ou, avec `fiche=True`, la racine de quelques fiches de même forme (un « bloc » par fiche)."""
+    resultat: dict[str, Repere | Vide] = {}
+    if not blocs:
+        return {c.nom: Vide(c.nom, "aucun bloc répété dans la page") for c in champs}
+    echantillon = blocs[:ECHANTILLON]
+    css_blocs = [Selector(root=b) for b in echantillon]
+    premier, css_premier = echantillon[0], css_blocs[0]
+    classes_par_bloc = Counter(
+        c for b in echantillon for c in {x for e in b.iter() if isinstance(e.tag, str) for x in _classes(e)}
+    )
+    retenues = {c for c, k in classes_par_bloc.items() if k >= 0.8 * len(echantillon)}
+    elements = [
+        e
+        for e in premier.iter()
+        if isinstance(e.tag, str) and e is not premier and e.tag not in EXCLUS and not _masque(e)
+    ]
+    selecteurs: dict[int, str | None] = {}
+    sources_par_cle: dict[tuple[int, str | None, bool], _Source] = {}
+
+    def source(el: Any, attribut: str | None, multiple: bool) -> _Source | None:
+        cle = (id(el), attribut, multiple)
+        if cle in sources_par_cle:
+            return sources_par_cle[cle]
+        if multiple:
+            sel = _selecteur_multiple(el, css_premier)
+        else:
+            if id(el) not in selecteurs:
+                selecteurs[id(el)] = _selecteur_unique(el, premier, retenues, css_premier)
+            sel = selecteurs[id(el)]
+        if sel is None:
+            return None
+        valeurs, listes = _lire_source(css_blocs, sel, attribut, multiple)
+        src = _Source(el, attribut, sel, valeurs, elements.index(el), multiple, listes)
+        sources_par_cle[cle] = src
+        return src
+
+    for champ in champs:
+        concept = CONCEPTS.get(champ.nom)
+        ind = _indices_du_champ(champ, concept)
+        if champ.type == "lien" and champ.nom == "lien" and fiche:
+            resultat[champ.nom] = Repere(champ.nom, "", 1.0, "adresse de la page", adresse_page=True)
+            continue
+        notes: list[_Note] = []
+        plusieurs = bool(concept and concept.plusieurs)
+        for el in elements:
+            for attribut in _sources_utiles(el):
+                if plusieurs and attribut is not None:
+                    continue
+                hint, origine, contre = _indice(el, premier, attribut, ind)
+                if champ.nom == "lien" or champ.nom == "image":
+                    if (champ.nom == "lien") != (el.tag == "a") and champ.nom != "image":
+                        continue
+                    if champ.nom == "image" and el.tag != "img":
+                        continue
+                if (
+                    champ.nom not in ("lien", "image", "titre", "nom")
+                    and not (
+                        champ.nom in _TYPES_NUMERIQUES or champ.type in ("entier", "nombre") or champ.nom == "date"
+                    )
+                    and hint < 0.45
+                ):
+                    continue
+                src = source(el, attribut, plusieurs)
+                if src is None or not src.remplies:
+                    continue
+                if plusieurs:
+                    if sum(len(x) >= 2 for x in src.listes) < 0.6 * len(src.listes):
+                        continue
+                    notes.append(_Note(min(1.0, src.support * (0.25 + 0.65 * hint)), origine, src, {"tous": True}))
+                    continue
+                note = _noter(champ, concept, src, hint, contre, origine, premier)
+                if note is not None:
+                    notes.append(note)
+        if champ.nom == "note" or (concept and concept.nom == "note"):
+            notes += _note_en_mots(champ, echantillon, css_blocs, retenues, ind)
+        resultat[champ.nom] = _choisir(champ, notes, fiche)
+    return resultat
+
+
+def _noter(
+    champ: SpecChamp, concept: Concept | None, src: _Source, hint: float, contre: bool, origine: str, bloc: Any
+) -> _Note | None:
+    nom = champ.nom
+    if nom in ("prix", "loyer"):
+        return _noter_prix(champ, src, hint, contre, origine)
+    if nom == "surface":
+        return _noter_surface(champ, src, hint, contre, origine)
+    if nom == "lien":
+        # Le lien du bloc : autour du titre, ou le seul que le bloc porte (toutes ses ancres vont à la même adresse).
+        titre_proche = (
+            1.0 if any(a.tag in _BALISES_TITRE for a in [src.el, *src.el.iterancestors()] if a is not bloc) else 0.0
+        )
+        if not titre_proche and any(h.tag in _BALISES_TITRE for h in src.el.iter()):
+            titre_proche = 1.0
+        adresses = {a.get("href") for a in bloc.iter("a") if (a.get("href") or "")[:1] not in ("", "#")}
+        if not titre_proche and (len(adresses) == 1 or hint >= 0.45):
+            titre_proche = 0.8  # un peu moins sûr que le lien du titre
+        return _noter_lien(champ, src, hint, contre, origine, titre_proche)
+    if nom == "image":
+        return _noter_image(champ, src, hint, contre, origine)
+    if nom == "date":
+        return _noter_date(champ, src, hint, contre, origine)
+    if nom in _SANS_AMBIGUITE_DE_TITRE:
+        notes = [
+            _noter_titre(champ, src, hint, contre, origine, bloc),
+            _noter_texte(champ, src, hint, contre, origine, concept),
+        ]
+        return max((n for n in notes if n is not None), key=lambda n: n.score, default=None)
+    if champ.type in ("entier", "nombre"):
+        return _noter_nombre(champ, src, hint, contre, origine)
+    return _noter_texte(champ, src, hint, contre, origine, concept)
+
+
+def _choisir(champ: SpecChamp, notes: list[_Note], fiche: bool) -> Repere | Vide:
+    if not notes:
+        return Vide(champ.nom, "aucun élément de la page ne ressemble à ce champ (type, nom de classe, place)")
+    # À score égal (au centième) : le plus profond (la valeur, pas son conteneur), puis le premier du document.
+    notes.sort(key=lambda n: (-round(n.score, 2), -len(list(n.source.el.iterancestors())), n.source.ordre))
+    meilleure = notes[0]
+    sel = meilleure.source
+    if meilleure.score < SEUIL_CONFIANCE:
+        cible = sel.css + (f" @{sel.attribut}" if sel.attribut else "")
+        return Vide(
+            champ.nom,
+            f"meilleur candidat {cible} à {meilleure.score:.2f}, sous le seuil "
+            f"{SEUIL_CONFIANCE:.2f} ({meilleure.raison or 'indice faible'})",
+            meilleure.score,
+        )
+    if champ.nom in _TYPES_NUMERIQUES or champ.nom == "date" or champ.type in ("entier", "nombre"):
+        for autre in notes[1:]:
+            if autre.score < meilleure.score - ECART_AMBIGU:
+                break
+            if autre.source.valeurs != sel.valeurs and autre.source.css != sel.css:
+                return Vide(
+                    champ.nom,
+                    f"ambigu : {sel.css} et {autre.source.css} sont aussi probables l'un que l'autre "
+                    f"({meilleure.score:.2f} et {autre.score:.2f}) avec des valeurs différentes",
+                    meilleure.score,
+                )
+    exemples = tuple(v[:60] for v in sel.remplies[:3])
+    bruts = dict(meilleure.repere)
+    return Repere(
+        champ.nom,
+        sel.css,
+        round(meilleure.score, 2),
+        meilleure.raison or "indice du champ",
+        attribut=sel.attribut,
+        format=bruts.get("format", "texte"),
+        decimale=bruts.get("decimale", "virgule"),
+        motif=bruts.get("motif"),
+        correspondance=bruts.get("correspondance"),
+        tous=bool(bruts.get("tous")),
+        lien=bool(bruts.get("lien")),
+        exemples=exemples,
+    )
+
+
+def corps_de(racine: Any) -> Any:
+    corps = racine.find(".//body")
+    return corps if corps is not None else racine
+
+
+def lignes_de_pages(
+    pages: list[tuple[Any, str]], champs: list[SpecChamp], *, fiche: bool | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Repere | Vide], bool]:
+    """Les lignes lues dans des pages `(racine, adresse)` : les repères sont trouvés sur la première page, dans ses
+    blocs répétés (une ligne par bloc) ou, sans bloc, sur les pages elles-mêmes (une fiche, une ligne par page), puis
+    appliqués à toutes.
+    `fiche=True` : ce sont des fiches, une ligne par page. Rend (lignes, repères, fiche)."""
+    if not pages:
+        return [], {c.nom: Vide(c.nom, "aucune page lue") for c in champs}, bool(fiche)
+    premiers = [] if fiche else blocs_repetes(pages[0][0])
+    fiche = not premiers
+    modeles = [corps_de(r) for r, _ in pages] if fiche else premiers
+    reperes = reperer(modeles, champs, fiche=fiche)
+    lignes: list[dict[str, Any]] = []
+    for racine, base in pages:
+        blocs = [corps_de(racine)] if fiche else blocs_repetes(racine)
+        lignes += [{nom: lire_bloc(b, repere, base) for nom, repere in reperes.items()} for b in blocs]
+    return lignes, reperes, fiche
+
+
+# ── La lecture d'un bloc ────────────────────────────────────────────────────────────────────────────
+
+
+def convertir(valeur: str, repere: Repere, base: str) -> Any:
+    """La valeur lue, rendue comme la recette la rendrait (lien absolu, motif, table, nombre) ; None si illisible."""
+    valeur = " ".join(valeur.split())
+    if not valeur:
+        return None
+    if repere.lien:
+        valeur = urldefrag(urljoin(base, valeur))[0]
+    if repere.motif:
+        trouve = re.search(repere.motif, valeur)
+        valeur = (trouve.group(1) or "").strip() if trouve else ""
+        if not valeur:
+            return None
+    if repere.correspondance is not None:
+        if valeur not in repere.correspondance:
+            return None
+        rendue = repere.correspondance[valeur]
+        return rendue if repere.format == "texte" else _nombre_lu(str(rendue), repere.format, repere.decimale)
+    if repere.format in ("entier", "nombre"):
+        return _nombre_lu(valeur, repere.format, repere.decimale)
+    return valeur
+
+
+def lire_bloc(bloc: Any, repere: Repere | Vide | None, base: str) -> Any:
+    """La valeur d'un champ dans un bloc, ou None (champ vide, introuvable ou illisible : jamais une valeur devinée)."""
+    if repere is None or isinstance(repere, Vide):
+        return None
+    if repere.adresse_page:
+        return base
+    trouves = Selector(root=bloc).css(repere.css)
+    if repere.tous:
+        valeurs = [v for t in trouves if (v := convertir(_valeur(t.root, repere.attribut), repere, base)) is not None]
+        return valeurs or None
+    return convertir(_valeur(trouves[0].root, repere.attribut), repere, base) if trouves else None

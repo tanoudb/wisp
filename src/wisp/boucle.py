@@ -1,9 +1,9 @@
 """La commande `wisp "<demande>" <adresse>` (étape 3 de la conception, § 2) : de la demande à la récolte.
 
 Déroulé, dans l'ordre (les gardes passent avant toute page) :
-0. la garde d'entrée : l'hôte est local, ou au registre des cibles (`autorisations.yaml`, à part de celui des expériences), ou son
-   autorisation est donnée à la main (`--autorisation`, ou la réponse à l'unique question) ; puis robots.txt.
-   Jamais déduite ;
+0. la garde d'entrée : l'hôte est local, ou au registre des cibles (`autorisations.yaml`, à part de celui des
+   expériences), ou son autorisation est donnée à la main (`--autorisation`, ou la réponse à l'unique question) ;
+   puis robots.txt. Jamais déduite ;
 1. la demande devient des champs typés (`demande.comprendre`) ; un mot ambigu arrête, il n'est jamais deviné ;
 2. le profil du site, le plan de méthodes, l'essai sur échantillon (`plan`) ;
 3. la recette fabriquée (`fabrique`), écrite dans `<sortie>/recette.yaml` ;
@@ -254,6 +254,8 @@ def lancer(
         f"[5/6] Recette      {recette} (méthode {fabrication.methode}, relue sur l'échantillon : "
         f"{fabrication.completude:.0%} de complétude ; à relire si tu veux, rien à remplir)"
     )
+    for repere in fabrication.reperes.values():  # chaque champ lu dans la page : où, confiance, raison (relisible)
+        _dire(f"                   repérage : {repere.decrire()}")
     for ligne in fabrication.avertissements:
         _dire(f"                   attention : {ligne}")
     if options.essai:
