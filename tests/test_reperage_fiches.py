@@ -1,6 +1,7 @@
 """Le repérage sur des fiches : un champ qui n'a pas de classe mais un **libellé** à côté (`<th>UPC</th><td>…</td>`,
 la ligne d'un tableau de caractéristiques, un titre « Product Description » suivi de son paragraphe). Pages réelles
-enregistrées (aucun réseau). Le libellé compte comme un indice de nom, jamais plus fort qu'une classe ou un `itemprop`."""
+enregistrées (aucun réseau). Le libellé compte comme un indice de nom, jamais plus fort qu'une classe ou un
+`itemprop`."""
 
 from pathlib import Path
 
