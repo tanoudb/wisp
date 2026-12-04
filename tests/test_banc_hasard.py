@@ -1,7 +1,8 @@
 """Revue de la partie 2, point 5 : le témoin « hasard » du banc est la génération de la ligne de commande.
 
-`wisp recolte lancer --generation hasard` tire le cran et le rythme au hasard ; le retrait d'identité ne s'y applique pas
-(il n'existe qu'en récolte partagée, refusée avec l'exploration). Le banc ne doit donc pas tirer de retrait au hasard."""
+`wisp recolte lancer --generation hasard` tire le cran et le rythme au hasard ; le retrait d'identité ne s'y
+applique pas (il n'existe qu'en récolte partagée, refusée avec l'exploration). Le banc ne doit donc pas tirer de
+retrait au hasard."""
 
 from __future__ import annotations
 

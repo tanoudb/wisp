@@ -120,6 +120,12 @@ def test_apres_changement_de_regles_le_bon_cran_revient_en_20_decisions(entraine
     assert part >= 0.9
 
 
+@pytest.fixture(autouse=True)
+def _registre_des_lots_vide(tmp_path, monkeypatch) -> None:
+    """Le registre versionné des lots finaux lus (`docs/essais/lots-lus.json`) n'est pas celui de ces essais."""
+    monkeypatch.setenv("WISP_LOTS_LUS", str(tmp_path / "lots-lus.json"))
+
+
 def _main_du_script():
     import sys
     from pathlib import Path
