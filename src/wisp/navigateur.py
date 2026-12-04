@@ -32,8 +32,9 @@ import subprocess
 from typing import Any
 
 from .api_json import Releve
+from .chargement import charger_la_suite
 from .moteur import DriverWisp
-from .parcours import MoteurDriver, RefusParcours
+from .parcours import MoteurDriver, RefusParcours, type_de_page
 from .recettes import Recette, _est_local
 from .reglages import Reglages
 
@@ -71,8 +72,11 @@ class MoteurNavigateur(MoteurDriver):
         hotes_recette: tuple[str, ...],
         *,
         empecher_veille: bool = True,
+        recette: Recette | None = None,
     ) -> None:
         super().__init__(driver, NOM)
+        self.recette = recette  # ses `chargement` (défilement, bouton « voir plus ») sont joués après chaque navigation
+        self.chargements: list[dict[str, Any]] = []  # ce que chacun a fait, pour le compte rendu
         self.hotes_recette = tuple(hotes_recette)
         self._empecher_veille = empecher_veille
         self._veille: subprocess.Popen[bytes] | None = None
@@ -95,7 +99,7 @@ class MoteurNavigateur(MoteurDriver):
         pilote = DriverWisp(
             reglages.hotes_autorises, options_navigateur(recette, identite, resoudre_defis=resoudre_defis)
         )
-        return cls(pilote, tuple(recette.hotes), empecher_veille=empecher_veille)
+        return cls(pilote, tuple(recette.hotes), empecher_veille=empecher_veille, recette=recette)
 
     @property
     def fenetre_visible(self) -> bool:
@@ -146,6 +150,36 @@ class MoteurNavigateur(MoteurDriver):
             self._veille.terminate()
             self._veille = None
 
+    def _apres_navigation(self, adresse: str, navigation: Any) -> None:
+        """Le `chargement` du type de page : la liste se complète (défilement ou clic) avant d'être lue. Jamais sur une
+        page refusée (statut hors 2xx) ni sans aucun élément (page vide, défi) : rien n'est alors défilé ni cliqué."""
+        if self.recette is None or not (navigation.status and 200 <= navigation.status < 300):
+            return
+        try:
+            nom = type_de_page(self.recette, adresse)
+        except RefusParcours:
+            return
+        page = self.recette.pages[nom]
+        regle = page.chargement
+        if regle is None:
+            return
+        element = regle.element or page.requis
+        assert element is not None  # contrôlé à la lecture de la recette
+        if self.driver.compter(element) == 0:
+            return
+        bilan = charger_la_suite(self.driver, regle, element)
+        self.chargements.append(
+            {
+                "adresse": adresse,
+                "type": nom,
+                "lots": bilan.lots,
+                "avant": bilan.avant,
+                "elements": bilan.elements,
+                "arret": bilan.raison,
+                "secondes": round(bilan.secondes, 1),
+            }
+        )
+
     # ── Pour le profil d'un site (`profil.Observateur`) ────────────────
     def releve_json(self, hote: str) -> Releve:
         """Les réponses JSON que la page a reçues depuis le dernier relevé (voir `DriverWisp.releve_json`)."""
@@ -163,6 +197,7 @@ class MoteurNavigateur(MoteurDriver):
                 "perimetre": list(self.driver.hotes_autorises),
                 "hotes_recette": list(self.hotes_recette),
                 "charge_de_lui_meme": CHARGE_DE_LUI_MEME,
+                "chargements": list(self.chargements),
             }
         )
         return description
