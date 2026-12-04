@@ -566,6 +566,44 @@ pages:
             "next": (self.racine + suivante if absolu else suivante) if debut + PAR_PAGE_API < len(toutes) else None,
         }
 
+    TOTAL_PAR_LOTS = 45  # éléments des pages `/defil` et `/plus`, rendus 10 par 10
+
+    def page_par_lots(self, chemin: str, options: dict[str, list[str]]) -> tuple[str, str]:
+        """`/defil` : défilement infini ; `/plus` : bouton « Voir plus » ; `/defil/lot?debut=N` : le lot suivant, en
+        HTML (aucune API lisible : la page appelle un fragment). Le HTML servi n'a que les 10 premiers éléments."""
+        if chemin == "/defil/lot":
+            debut = int((options.get("debut") or ["0"])[0] or 0)
+            return "text/html; charset=utf-8", "".join(
+                f'<div class="el"><span class="t">Élément {i}</span></div>'
+                for i in range(debut + 1, min(debut + 10, self.TOTAL_PAR_LOTS) + 1)
+            )
+        premiers = "".join(f'<div class="el"><span class="t">Élément {i}</span></div>' for i in range(1, 11))
+        charger = (
+            "async function suite(){ const n = document.querySelectorAll('.el').length;"
+            f" if (n >= {self.TOTAL_PAR_LOTS} || window.__occupe) return; window.__occupe = true;"
+            " const r = await fetch('/defil/lot?debut=' + n); const h = await r.text();"
+            " document.getElementById('liste').insertAdjacentHTML('beforeend', h); window.__occupe = false; }"
+        )
+        if chemin == "/defil":
+            geste = (
+                "window.addEventListener('scroll', () => { if (window.innerHeight + window.scrollY >="
+                " document.body.offsetHeight - 200) suite(); });"
+            )
+            bouton = ""
+        else:
+            geste = (
+                "document.getElementById('plus').addEventListener('click', async () => { await suite();"
+                f" if (document.querySelectorAll('.el').length >= {self.TOTAL_PAR_LOTS})"
+                " document.getElementById('plus').remove(); });"
+            )
+            bouton = '<button id="plus" class="plus">Voir plus</button>'
+        page = (
+            "<html><head><title>Lots</title><style>.el{height:140px}</style></head>"
+            f'<body><div id="liste">{premiers}</div>'
+            f"{bouton}<script>{charger}{geste}</script></body></html>"
+        )
+        return "text/html; charset=utf-8", page
+
     @staticmethod
     def api_lots(options: dict[str, list[str]]) -> dict[str, Any]:
         """`/api/lots` : dix éléments rendus par lots de 4, chaque `mode` donnant la suite à sa façon (`page` et
@@ -893,6 +931,8 @@ pages:
             if "passe=oui" in cookie:
                 return 302, "text/html; charset=utf-8", "", {"Location": "/defi-redirige-arrivee"}
             return 403, "text/html; charset=utf-8", PAGE_ATTENTE_DEFI, {"cf-mitigated": "challenge"}
+        if morceaux.path in ("/defil", "/plus", "/defil/lot"):
+            return 200, *self.page_par_lots(morceaux.path, parse_qs(morceaux.query))
         if morceaux.path.startswith("/profil/"):
             profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
             if profil is None:
