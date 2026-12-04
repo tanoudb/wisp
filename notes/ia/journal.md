@@ -757,3 +757,17 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 **Décisions.** Rapports existants et critères inchangés. Aucune mesure lourde relancée (mesure du labo en cours).
 **Vérifié.** Suite complète : 2108 réussis ; `ruff check` et `ruff format --check` propres ; grep des noms interdits vide. Les tests visés ont été relancés après les dernières modifications de scripts (36 réussis).
 **Reste.** Refaire C2, C3, C5 plus tard (commandes dans le document) ; décider d'un lot final neuf (`final5`) ; relire les phrases de lecture écrites à la main dans les scripts de rapport ; point 2 non exercé avec un vrai navigateur.
+
+## 2026-12-04 — Sept défauts de la seconde relecture (Claudette, branche `correctifs-defauts`)
+
+**Fait.** Un commit par point, test écrit d'abord et vu échouer (sauf le point 8).
+(1) `parcours.py` : une barrière (`_refus_recu`) est posée par le fil de lecture dès qu'un refus est reçu (429/503, 401, 403 de refus, verdict limite ou bloque) ; aucune lecture anticipée ne part ensuite, ni dans le fil (retourne `None`, la page est lue normalement) ni au lancement ; elle tombe quand le fil principal a examiné le refus (débit noté, `Retry-After` honoré) — `tests/test_concurrence_http.py` (429 : rien ne part avant l'attente de 120 s ; 401 : une seule requête).
+(2) `profil._suivre_les_sauts_internes` : un saut vers une autre origine du même hôte (schéma, port) lit le `robots.txt` de l'origine d'arrivée par le lecteur ; inaccessible ou interdit, le saut n'est pas demandé — `tests/test_profil_etude_reelle.py` (deux faux sites, ports différents).
+(3) `robots_lecteur._depuis_le_reseau` : une redirection ne quitte jamais l'hôte initial (égalité, schéma et port libres) — `tests/test_robots_lecteur.py` (`exemple.test` vers `api.exemple.test`, périmètre `*.exemple.test`).
+(4) `moteur._statut_apres_defi` : attend une réponse du cadre qui n'est ni la première ni une 3xx, puis `domcontentloaded` — `tests/test_blocage_etude_reelle.py` (vrai Chrome, route `/defi-redirige` : 403, 302, 200 lent ; avant : erreur « page en navigation »).
+(5) `sentinelle._CAPTCHAS` : le script `turnstile/v0/api.js` seul n'est plus un défi ; le widget l'est (classe `cf-turnstile`, `turnstile.render(`, cadre) — tests sans `attendu`.
+(6) `gestionnaire.vie_d_une_identite` : identité tenue par un autre processus → pause bornée `PAUSE_IDENTITE_PRISE_S` (5 s) au lieu de l'événement de file — `tests/test_attente_file_evenement.py` (avant : 0 s entre les essais).
+(7) `escalade._lire_post` : `memoire.avant/apres/interrompue` comme `lire_borne`, réussites et échecs — `tests/test_memoire_producteur.py`.
+(8) Déjà corrigé sur master : test ajouté (défi 202 de plus de 16 Ko) dans `tests/test_blocage_structure.py`, il passe.
+**Décisions.** Barrière et non verrou : des requêtes réellement simultanées (délai de rythme nul) ne peuvent pas se connaître ; la garantie vaut pour toute requête qui n'est pas encore partie quand le refus est reçu (cas `rythme` par défaut, où le délai sépare les départs). Point 5 : un Turnstile à rendu explicite sans classe est reconnu par `turnstile.render(`.
+**Reste / non vérifié.** Un Turnstile chargé dynamiquement sans aucune de ces marques, sur une page courte, n'est plus reconnu par ce motif (les signatures faibles de page courte jugent encore). Point 1 sans vrai site. Point 4 : un seul scénario Chrome.
