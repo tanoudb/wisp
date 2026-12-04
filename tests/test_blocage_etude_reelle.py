@@ -11,6 +11,7 @@ from site_factice import SiteFactice
 from wisp import DriverWisp
 from wisp.blocage import juger
 from wisp.parcours import MoteurDriver
+from wisp.sentinelle import detecter_defi
 
 
 @pytest.fixture
@@ -56,6 +57,35 @@ def test_script_turnstile_passif_sur_une_coquille_de_spa_pleine_n_est_pas_un_def
         + '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async></script></body></html>'
     )
     assert juger(200, {}, html, attendu="article").etat == "ok"
+
+
+def test_script_turnstile_sans_widget_n_est_pas_un_defi_meme_sans_contenu_attendu():
+    """Sans `attendu` (profil, recette sans `requis`) : le script seul, sans widget, ne fait ni montée ni arrêt."""
+    html = (
+        PAGE_PLEINE
+        + '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async></script></body></html>'
+    )
+    assert juger(200, {}, html).etat == "ok"
+    assert detecter_defi(html) is None
+
+
+@pytest.mark.parametrize(
+    "widget",
+    [
+        '<div class="cf-turnstile" data-sitekey="x"></div>',
+        '<script>turnstile.render("#zone", {sitekey: "x"});</script>',
+        '<iframe src="https://challenges.cloudflare.com/turnstile/v0/g/x/api.js"></iframe>',
+    ],
+    ids=["classe", "rendu-explicite", "cadre"],
+)
+def test_un_widget_turnstile_reste_un_defi_sans_contenu_attendu(widget):
+    html = (
+        '<html><body><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'
+        + widget
+        + "</body></html>"
+    )
+    assert detecter_defi(html) == "turnstile"
+    assert juger(200, {}, html).etat == "defi"
 
 
 def test_le_moteur_auto_monte_au_navigateur_sur_un_429_kasada():
