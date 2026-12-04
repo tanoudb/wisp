@@ -86,7 +86,13 @@ def test_la_recette_des_produits_suit_les_pages():
         autorisation="test",
         lire=lambda adresse: Reponse(200, adresse, html, 1.0),
     )
-    assert fab.recette.pages["liste"].suivre, "la pagination n'est pas écrite dans la recette"
+    regle = fab.recette.pages["liste"].suivre
+    assert regle, "la pagination n'est pas écrite dans la recette"
+    # Le sélecteur ne désigne que le lien « suivant » : pas le « < » (qui renvoie à la page 1 déjà lue) ni les numéros.
+    from parsel import Selector
+
+    trouves = Selector(text=html).css(regle[0].liens)
+    assert [a.attrib["href"] for a in trouves] == ["https://web-scraping.dev/products?page=2"]
 
 
 def test_la_recette_des_oscars_passe_le_controle_de_qualite():
