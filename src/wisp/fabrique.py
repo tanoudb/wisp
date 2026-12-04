@@ -319,7 +319,7 @@ def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[
         return lire_texte(
             yaml.safe_dump(
                 {
-                    "recette": 1, "nom": "essai", "hotes": [hote_api] if hote_api else ["*"],
+                    "recette": 1, "nom": "essai", "autorisation": "essai de la suite, aucune récolte", "hotes": [hote_api] if hote_api else ["*"],
                     "depart": [{"url": etape.adresse, "type": "api"}], "pages": {"api": page},
                 },
                 allow_unicode=True,

@@ -13,7 +13,7 @@ from wisp.parcours import Reponse
 from wisp.plan import Etape, Methode
 from wisp.recettes import extraire
 
-BASE = "https://api.exemple.test"
+BASE = "https://api.exemple.com"  # un hôte qui n'est pas local : la recette d'essai demande alors une autorisation
 TOUS = [{"id": i, "texte": f"Citation numéro {i}", "auteur": f"Auteur {i % 3}"} for i in range(1, 26)]
 
 
