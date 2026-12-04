@@ -45,7 +45,7 @@ def test_un_defi_noye_dans_beaucoup_de_texte_se_reconnait_a_sa_structure():
 
 
 def test_un_defi_202_de_16_ko_avec_un_texte_d_attente_reste_un_defi():
-    """Relecture, point 8 : la taille ne neutralise pas la signature (régression de `7b2666d`, corrigée par `54b0a0d`)."""
+    """Relecture, point 8 : la taille ne neutralise pas la signature (régression de `7b2666d`, corrigée ensuite)."""
     attente = "<p>Verifying you are human. This may take a few seconds. Please wait while we check your browser.</p>"
     html = page(SCRIPT_DEFI, "<div id='challenge-container'></div>" + attente + "<!--" + "x" * 16_000 + "-->")
     assert len(html) > 16_000
