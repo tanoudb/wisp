@@ -63,6 +63,14 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   96 % des pages n'ont qu'un cran de départ permis (le niveau ne redescend jamais dans une passe) ; la tête de cran compte
   l'échec de la première tentative pour 1, `J` le rend par la montée ; le groupe `page` est constant à 0 dans le simulateur.
 
+- Relecture de la partie 2 (`docs/essais/correctifs-relecture-2026-12-04.md`, à lire avant toute mesure refaite) : le
+  simulateur donne au modèle les signaux du produit (défis comptés, temps depuis la **fin** de la requête précédente ;
+  `collecte.SIGNAUX_DU_PRODUIT=False` rend les anciens, pour le seul test du gel C3) ; `Passe.secondes` = coût des requêtes,
+  `Passe.secondes_ecoulees` = temps écoulé complet (à publier pour comparer des vitesses) ; `escalade` fige le contexte avant le
+  choix du modèle (`Producteur.avant(instant=…)`). Refaire une mesure C3 ou C5 : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE`
+  (sinon elle écrase les fichiers du 03/12 et relit des modèles en cache entraînés avec les anciens signaux). Lots finaux lus :
+  `docs/essais/lots-lus.json`.
+
 ## Carte du code : mémoire des sites (partie 1)
 - `src/wisp/memoire/` : `schema` (épisode et observation versionnés), `projection` (liste blanche, empreintes salées),
   `base` (SQLite, partitions réel et banc), `ecrivain` (file bornée, jamais bloquant), `producteur` (appelé par

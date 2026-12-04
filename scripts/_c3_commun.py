@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import sys
 import zlib
@@ -40,7 +41,9 @@ from wisp.ia.exploration import Exploration  # noqa: E402
 from wisp.ia.jeux import echantillons_cran, echantillons_decisions, jour_de  # noqa: E402
 from wisp.memoire.schema import CRANS  # noqa: E402
 
-DATE = "2026-12-03"
+# Une mesure refaite écrit dans de NOUVEAUX fichiers : `WISP_DATE_MESURE` (nom du gel et du rapport) et
+# `WISP_SORTIE_MESURE` (JSON bruts et modèles entraînés, dont le cache est relu tel quel) les écartent des existants.
+DATE = os.environ.get("WISP_DATE_MESURE", "2026-12-03")
 GRAINES = tuple(range(601, 609))
 PAGES, EPSILON = 40, 0.15
 JOURS_ENTRAINEMENT, JOURS_EVALUATION = range(0, 3), range(3, 6)
@@ -50,7 +53,7 @@ HOTES_Q7 = (500, 150)
 NOMBRES_COURBE = (0, 10, 50, 100, 500, 1000, 5000, 10000)
 FAMILLES = ("legere", "standard", "lourde")
 GEL = RACINE / "docs" / "essais" / f"gel-c3-{DATE}.json"
-SORTIE = RACINE / "outputs" / "essais"
+SORTIE = Path(os.environ.get("WISP_SORTIE_MESURE") or RACINE / "outputs" / "essais")
 GRAINE_BOOTSTRAP, TIRAGES = 20261203, 2000
 SEUIL_SE_VALENT, SEUIL_COMPTE = 0.001, 0.005
 CLASSES = ("unique", "se_valent", "compte_peu", "compte")
