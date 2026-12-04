@@ -37,6 +37,7 @@ from urllib.parse import urlsplit
 
 from . import __version__, gestionnaire
 from . import memoire as memoire_des_sites
+from .entetes_locaux import entetes_du_chrome_local
 from .escalade import moteur_auto_de
 from .etat import Etat
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
@@ -63,17 +64,18 @@ from .parcours import (
     pages_faites,
     proxy_masque_de,
 )
-from .plan import Acces, dresser_plan, lectures_gardees_en_memoire, lire_champs, sous_garde, texte_du_plan
+from .plan import Acces, dresser_plan, lire_champs, sous_garde, texte_du_plan
 from .plan import essayer as essayer_plan
 from .profil import AGENT as AGENT_PROFIL
 from .profil import chemin_et_requete, profiler, signes_js
 from .profil import texte as profil_texte
 from .proxy_identite import ProxyInvalide
-from .rapide import MoteurRapide
+from .rapide import MoteurPrete, MoteurRapide
 from .recette_llm import MODELE_DEFAUT, POINT_DEFAUT, ClientOpenAI, ErreurLLM, PointRefuse, RecetteLLMEchec, proposer
 from .recettes import NOMS_DE_RYTHME, Recette, RecetteInvalide, _est_local, lire_texte
 from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
 from .reglages import RACINE, Reglages, charger
+from .requetes import CachePages, Compteur
 from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
 from .rythme import RYTHME_PAR_DEFAUT
 
@@ -131,9 +133,11 @@ def construire_moteur(
     reglages: Reglages,
     identite: str | None = None,
     defis: ReglageDefis | None = None,
+    rapide_prete: Any | None = None,
 ) -> Moteur:
     """Le moteur de la passe (rien n'est lancé avant `ouvrir()`). `defis` : l'option des défis, sinon celle de la
-    recette ; le moteur `http` n'a pas de défi à résoudre."""
+    recette ; le moteur `http` n'a pas de défi à résoudre. `rapide_prete` : le moteur rapide d'une commande, prêté
+    (`rapide.MoteurPrete`) : le moteur `http` et le cran rapide de `auto` le prennent au lieu d'en ouvrir un."""
     if nom not in MOTEURS:
         raise RefusParcours(f"moteur inconnu : « {nom} » (disponibles : {', '.join(MOTEURS)})")
     _controler_identite(nom, identite)
@@ -141,7 +145,9 @@ def construire_moteur(
     if nom == "navigateur":
         return MoteurNavigateur.depuis(recette, reglages, identite=identite, resoudre_defis=defis.resoudre)
     if nom == "auto":
-        return moteur_auto_de(recette, reglages, identite, defis=defis)
+        return moteur_auto_de(recette, reglages, identite, defis=defis, rapide_prete=rapide_prete)
+    if rapide_prete is not None:
+        return rapide_prete
     local = all(_est_local(h) for h in recette.hotes)
     return MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
 
@@ -363,7 +369,18 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         return USAGE
     morceaux = urlsplit(adresse)
     recette = _recette_de_profil(adresse)
-    lecteur = _lecteur_de_la_ligne(args, recette)
+    compteur = Compteur()
+    # Un seul moteur pour toute la commande : une connexion gardée par hôte (robots.txt, profil, essai, récolte) et la
+    # mémoire des pages (une page déjà lue n'est pas retéléchargée). Il se ferme à la fin de la commande.
+    http = MoteurRapide(
+        reglages.hotes_autorises,
+        tuple(recette.hotes),
+        verifier_tls=not _est_local(recette.hotes[0]),
+        entetes=entetes_du_chrome_local(),  # le même visiteur que `auto`
+        cache=CachePages(),
+        compteur=compteur,
+    )
+    lecteur = _lecteur_de_la_ligne(args, recette, session=lambda: http.session, compteur=compteur)
     regles: list[Any] = []
 
     def permis(url: str) -> bool:
@@ -373,35 +390,29 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
 
     @contextlib.contextmanager
     def ouvrir() -> Any:
-        http = MoteurRapide(
-            reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not _est_local(recette.hotes[0])
-        )
         navigateur = MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False) if args.navigateur else None
         http.ouvrir()
+        if navigateur is not None:
+            navigateur.ouvrir()
         try:
-            if navigateur is not None:
-                navigateur.ouvrir()
-            try:
-                lire_http = lectures_gardees_en_memoire(http.lire)  # une page lue au profil n'est pas relue à l'essai
-                acces = Acces(
-                    http=lire_http,
-                    post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
-                    rendu=navigateur.lire if navigateur is not None else None,
-                    rendu_charge=navigateur.lire_charge if navigateur is not None else None,
-                )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
-                yield boucle.Services(
-                    http=lire_http,
-                    acces=sous_garde(acces, permis),
-                    rendu=navigateur.lire if navigateur is not None else None,
-                    observateur=navigateur,
-                    lire_borne=http.lire_borne,
-                    lecteur_robots=lecteur,
-                )
-            finally:
-                if navigateur is not None:
-                    navigateur.fermer()
+            lire_http = http.lire  # sa mémoire de pages sert le profil, l'essai et la récolte
+            acces = Acces(
+                http=lire_http,
+                post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
+                rendu=navigateur.lire if navigateur is not None else None,
+                rendu_charge=navigateur.lire_charge if navigateur is not None else None,
+            )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
+            yield boucle.Services(
+                http=lire_http,
+                acces=sous_garde(acces, permis),
+                rendu=navigateur.lire if navigateur is not None else None,
+                observateur=navigateur,
+                lire_borne=http.lire_borne,
+                lecteur_robots=lecteur,
+            )
         finally:
-            http.fermer()
+            if navigateur is not None:
+                navigateur.fermer()
 
     def recolter(chemin: Path, sortie: Path, pages_max: int | None, tout_refaire: bool = False) -> int:
         ligne = ["recolte", "lancer", str(chemin), "--sortie", str(sortie)]
@@ -409,7 +420,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
             ligne += ["--pages-max", str(pages_max)]
         if tout_refaire:
             ligne += ["--tout-refaire"]
-        return executer(construire_parser().parse_args(ligne), reglages)
+        return executer(construire_parser().parse_args(ligne), reglages, moteur_prete=MoteurPrete(http))
 
     options = boucle.Options(
         sortie=Path(args.sortie) if args.sortie else RACINE / "outputs" / "boucle" / nom,
@@ -421,20 +432,26 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         sites=sites,
         reparer=args.reparer,
         rythme=args.rythme,
+        compteur=compteur,
     )
     interactif = sys.stdin.isatty() and not args.oui
-    return boucle.lancer(
-        args.demande,
-        adresse,
-        options=options,
-        permis=permis,
-        ouvrir=ouvrir,
-        recolter=recolter,
-        demander=input if interactif else None,
-    )
+    try:
+        return boucle.lancer(
+            args.demande,
+            adresse,
+            options=options,
+            permis=permis,
+            ouvrir=ouvrir,
+            recolter=recolter,
+            demander=input if interactif else None,
+        )
+    finally:
+        http.fermer()
 
 
-def executer(args: argparse.Namespace, reglages: Reglages) -> int:
+def executer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | None = None) -> int:
+    """`moteur_prete` : le moteur rapide d'une commande `wisp "<demande>"`, que sa récolte réutilise (connexion, mémoire
+    des pages) au lieu d'en ouvrir un neuf."""
     if args.groupe == "profiler":
         return _executer_protege(lambda: _profiler(args, reglages))
     if args.groupe == "recette":
@@ -443,7 +460,7 @@ def executer(args: argparse.Namespace, reglages: Reglages) -> int:
         return _executer_protege(lambda: _action_de_memoire(args))
     if args.groupe == "modele":
         return _executer_protege(lambda: _action_de_modele(args))
-    return _executer_protege(lambda: _action_de_recolte(args, reglages))
+    return _executer_protege(lambda: _action_de_recolte(args, reglages, moteur_prete))
 
 
 # ═══ Mémoire des sites (`wisp memoire`) ══════════════════════════════════════════════════════════
@@ -655,7 +672,9 @@ def _modele_revenir(args: argparse.Namespace) -> int:
     return OK
 
 
-def _action_de_recolte(args: argparse.Namespace, reglages: Reglages) -> int:
+def _action_de_recolte(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | None = None) -> int:
+    if args.action == "lancer":
+        return _lancer(args, reglages, moteur_prete)
     actions = {
         "lancer": _lancer,
         "reprendre": _reprendre,
@@ -709,7 +728,7 @@ def _appliquer_generation(args: argparse.Namespace) -> bool:
     return g.exploration is not None
 
 
-def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
+def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | None = None) -> int:
     hasard = _appliquer_generation(args)
     chemin = Path(args.recette)
     recette, texte = _lire_recette(chemin)
@@ -741,7 +760,9 @@ def _lancer(args: argparse.Namespace, reglages: Reglages) -> int:
         exploration=args.exploration,
         sans_modele=args.sans_modele,
     )
-    moteur = construire_moteur(nom_moteur, recette, reglages, args.identite, defis)  # ne touche pas au réseau
+    moteur = construire_moteur(  # ne touche pas au réseau
+        nom_moteur, recette, reglages, args.identite, defis, rapide_prete=moteur_prete
+    )  # `wisp "<demande>"` prête son moteur rapide : même connexion, mêmes pages lues
     parcours = Parcours(
         recette, texte, str(chemin.resolve()), moteur, _dossier(args, recette.nom), options,
         options_reprise=_options_reprise(args),
@@ -1776,7 +1797,13 @@ def _ajouter_lecture_robots(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _lecteur_de_la_ligne(args: argparse.Namespace, recette: Recette) -> LecteurRobots:
+def _lecteur_de_la_ligne(
+    args: argparse.Namespace,
+    recette: Recette,
+    *,
+    session: Callable[[], Any] | None = None,
+    compteur: Any | None = None,
+) -> LecteurRobots:
     """Le lecteur de robots.txt d'une commande qui n'ouvre pas de passe (profil, essai, brouillon). Refus (code 2) si
     son proxy est celui d'une identité ou de `WISP_PROXY`."""
     proxy = getattr(args, "proxy_robots", None)
@@ -1787,6 +1814,8 @@ def _lecteur_de_la_ligne(args: argparse.Namespace, recette: Recette) -> LecteurR
             proxy=proxy,
             user_agent=getattr(args, "user_agent_robots", None),
             sans_cache=getattr(args, "sans_cache", False),
+            session=session,
+            compteur=compteur,
         )
     except (ProxyInvalide, ValueError) as erreur:
         raise RefusParcours(str(erreur)) from None

@@ -160,7 +160,11 @@ class LecteurRobots:
         transport: httpx.BaseTransport | None = None,
         horloge: Callable[[], float] = time.time,
         alerte: Callable[[str], None] | None = None,
+        session: Callable[[], Any] | None = None,
+        compteur: Any | None = None,
     ) -> None:
+        self._session_partagee = session  # la session de la commande (une connexion gardée par hôte), jamais fermée ici
+        self._compteur = compteur
         self.hotes = tuple(hotes)
         self.hotes_autorises = hotes_autorises
         self.agent = agent  # le nom sous lequel les règles sont lues : jamais envoyé au site
@@ -304,6 +308,28 @@ class LecteurRobots:
             return
         from curl_cffi import requests
 
+        if self._session_partagee is not None and not self.proxy:  # même connexion que le profil et la récolte
+            partagee = self._session_partagee()
+            entetes_ua = {"User-Agent": self.user_agent} if self.user_agent else None
+
+            def lire_partage(url: str) -> tuple[int, str | None, str]:
+                if self._compteur is not None:
+                    self._compteur.envoyee("robots.txt")
+                reponse = partagee.get(
+                    url,
+                    headers=entetes_ua,
+                    timeout=DELAI_S,
+                    verify=self.verifier_tls,
+                    allow_redirects=False,
+                    stream=True,
+                )
+                try:
+                    return reponse.status_code, reponse.headers.get("location"), _corps_borne(reponse.iter_content())
+                finally:
+                    reponse.close()
+
+            yield lire_partage
+            return
         session = requests.Session(
             impersonate=IMPERSONATE,
             headers={"User-Agent": self.user_agent} if self.user_agent else None,
@@ -312,6 +338,8 @@ class LecteurRobots:
         )
 
         def lire_chrome(url: str) -> tuple[int, str | None, str]:
+            if self._compteur is not None:
+                self._compteur.envoyee("robots.txt")
             reponse = session.get(url, timeout=DELAI_S, verify=self.verifier_tls, allow_redirects=False, stream=True)
             try:
                 return reponse.status_code, reponse.headers.get("location"), _corps_borne(reponse.iter_content())

@@ -3330,10 +3330,13 @@ def lecteur_de_recette(
     user_agent: str | None = None,
     sans_cache: bool = False,
     alerte: Callable[[str], None] | None = None,
+    session: Callable[[], Any] | None = None,
+    compteur: Any | None = None,
 ) -> LecteurRobots:
     """Le lecteur de robots.txt d'une recette : ses hôtes, son en-tête `User-Agent` (`user_agent`, sinon
     `robots.user_agent`, sinon celui de httpx), son cache (`robots.cache_h`) et sa sortie (`proxy`, sinon
-    `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours."""
+    `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours. `session` : la session de la
+    commande, pour lire sur la même connexion que les pages (sans proxy)."""
     r = recette.robots
     return LecteurRobots(
         recette.hotes,
@@ -3345,6 +3348,8 @@ def lecteur_de_recette(
         sans_cache=sans_cache,
         verifier_tls=not all(_est_local(h) for h in recette.hotes),
         alerte=alerte,
+        session=session,
+        compteur=compteur,
     )
 
 

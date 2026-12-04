@@ -20,6 +20,7 @@ from .extraction import Signatures
 from .parcours import Reponse
 from .perimetre import verifier_url
 from .reglages import charger
+from .requetes import CachePages, Compteur
 from .rythme import STATUTS_LIMITE, DebitHote
 
 IMPERSONATE_DEFAUT = "chrome"
@@ -107,7 +108,10 @@ class MoteurRapide:
         timeout: float = 30.0,
         verifier_tls: bool = True,
         entetes: Mapping[str, str] | None = None,
+        cache: CachePages | None = None,
+        compteur: Compteur | None = None,
     ) -> None:
+        self.cache, self.compteur = cache, compteur  # débit : pages déjà lues reprises, requêtes comptées
         self.hotes_autorises = tuple(hotes_autorises)
         self.hotes_recette = tuple(hotes_recette)
         self._impersonate, self._timeout, self._verifier_tls = impersonate, timeout, verifier_tls
@@ -115,7 +119,16 @@ class MoteurRapide:
         self._session: Any = None
         self.identite = None
 
+    @property
+    def session(self) -> Any:
+        """La session (une connexion gardée par hôte) : la même sert à tous les accès de la commande."""
+        if self._session is None:
+            self.ouvrir()
+        return self._session
+
     def ouvrir(self) -> None:
+        if self._session is not None:
+            return  # déjà ouverte : la connexion gardée est réutilisée
         from curl_cffi import requests
 
         self._session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
@@ -153,8 +166,18 @@ class MoteurRapide:
         répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
         recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET."""
         verifier_url(adresse, self.hotes_autorises)
+        cle = None
+        if self.cache is not None and not conditionnel:
+            cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post)
+            gardee = self.cache.prendre(cle)
+            if gardee is not None:
+                if self.compteur is not None:
+                    self.compteur.evitee()
+                return gardee
         if self._session is None:
             self.ouvrir()
+        if self.compteur is not None:
+            self.compteur.envoyee()
         debut = time.perf_counter()
         if corps_post is not None:
             reponse = self._session.post(
@@ -174,7 +197,10 @@ class MoteurRapide:
             )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
-        return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
+        rendue = Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
+        if cle is not None and self.cache is not None:
+            self.cache.garder(cle, rendue)
+        return rendue
 
     def lire_borne(self, adresse: str, octets: int) -> Reponse:
         """Comme `lire`, mais le corps est lu en flux et jamais au-delà de `octets` (`Reponse.tronque` : il y avait
@@ -182,8 +208,17 @@ class MoteurRapide:
         `corps` : les octets reçus ; compressés par le site (`Content-Encoding`), ils arrivent déjà décompressés, et la
         borne les compte tels que lus."""
         verifier_url(adresse, self.hotes_autorises)
+        cle = CachePages.cle("GET", adresse, None, octets) if self.cache is not None else None
+        if cle is not None and self.cache is not None:
+            gardee = self.cache.prendre(cle)
+            if gardee is not None:
+                if self.compteur is not None:
+                    self.compteur.evitee()
+                return gardee
         if self._session is None:
             self.ouvrir()
+        if self.compteur is not None:
+            self.compteur.envoyee()
         debut = time.perf_counter()
         reponse = self._session.get(
             adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
@@ -206,7 +241,12 @@ class MoteurRapide:
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         apercu = "" if corps.startswith(b"\x1f\x8b") else corps[:4000].decode("utf-8", errors="replace")
-        return Reponse(reponse.status_code, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque)
+        rendue = Reponse(
+            reponse.status_code, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque
+        )
+        if cle is not None and self.cache is not None:
+            self.cache.garder(cle, rendue)
+        return rendue
 
     def relire(self) -> Reponse | None:
         return None  # pas de JavaScript : la page ne change pas seule
@@ -218,3 +258,21 @@ class MoteurRapide:
             "perimetre": list(self.hotes_autorises),
             "hotes_recette": list(self.hotes_recette),
         }
+
+
+class MoteurPrete:
+    """Le moteur rapide d'une commande, prêté à la récolte : `ouvrir` et `fermer` ne font rien (la commande ferme la
+    session à la fin), tout le reste est celui du moteur prêté. C'est ainsi que la récolte réutilise la connexion et la
+    mémoire des pages du profil et de l'essai."""
+
+    def __init__(self, moteur: MoteurRapide) -> None:
+        self._moteur = moteur
+
+    def ouvrir(self) -> None:
+        self._moteur.ouvrir()
+
+    def fermer(self) -> None:
+        return None
+
+    def __getattr__(self, nom: str) -> Any:
+        return getattr(self._moteur, nom)
