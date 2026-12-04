@@ -129,7 +129,7 @@ def q1(P: dict[str, dict], out: list[str]) -> dict:
         j = c.rapport_somme(b, "rec_complete")
         lignes.append([
             NOMS[n], ic(j, 5, False), pct(c.rapport_somme(b, "recoltees")[0], 2), f(c.rapport_somme(b, "requetes")[0], 4), f(c.rapport_somme(b, "secondes")[0], 2),
-            f(c.rapport_somme(b, "regret_complete")[0], 5), f(c.rapport_somme(b, "rec_complete")[0] + c.rapport_somme(b, "regret_complete")[0], 5), pct(c.rapport_somme(b, "depart_suffisant")[0], 1),
+            f(c.rapport_somme(b, "secondes_ecoulees")[0], 2), f(c.rapport_somme(b, "regret_complete")[0], 5), f(c.rapport_somme(b, "rec_complete")[0] + c.rapport_somme(b, "regret_complete")[0], 5), pct(c.rapport_somme(b, "depart_suffisant")[0], 1),
         ])  # fmt: skip
     out += tableau(
         [
@@ -137,7 +137,8 @@ def q1(P: dict[str, dict], out: list[str]) -> dict:
             "J [IC95]",
             "Récoltes",
             "Requêtes/page",
-            "Secondes/page",
+            "Coût des requêtes (s/page)",
+            "Temps écoulé (s/page)",
             "Regret/page",
             "J + regret (≈ J de l'oracle)",
             "Départ au cran suffisant",
@@ -406,7 +407,7 @@ def q2(P: dict[str, dict], out: list[str]) -> None:
         b = P[n]
         lignes.append([
             NOMS.get(n, f"`{n}`"), f(c.rapport_somme(b, "rec_complete")[0], 5), pct(c.rapport_somme(b, "recoltees")[0], 2), f(c.rapport_somme(b, "requetes")[0], 4), f(c.rapport_somme(b, "secondes")[0], 2),
-            f(100 * c.rapport_somme(b, "recoltees", "requetes")[0], 2), f(1000 * c.rapport_somme(b, "recoltees", "secondes")[0], 2), pct(c.rapport_somme(b, "depart_suffisant")[0], 1),
+            f(c.rapport_somme(b, "secondes_ecoulees")[0], 2), f(100 * c.rapport_somme(b, "recoltees", "requetes")[0], 2), f(1000 * c.rapport_somme(b, "recoltees", "secondes")[0], 2), pct(c.rapport_somme(b, "depart_suffisant")[0], 1),
             f(c.rapport_somme(b, "limites")[0], 4), f(c.rapport_somme(b, "bannissements")[0], 4),
         ])  # fmt: skip
     out += tableau(
@@ -415,7 +416,8 @@ def q2(P: dict[str, dict], out: list[str]) -> None:
             "J",
             "Récoltes",
             "Requêtes/page",
-            "Secondes/page",
+            "Coût des requêtes (s/page)",
+            "Temps écoulé (s/page)",
             "Récoltes par 100 requêtes",
             "Récoltes par 1 000 s",
             "Départ suffisant",

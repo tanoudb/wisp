@@ -61,11 +61,14 @@ def diagnostics(res, monde: str) -> list[str]:
         "auto-bandit": "Auto, bandit (complet)",
         "diag-oracle-cran-bandit-reste": "Cran de l'oracle, rythme et retrait du bandit",
     }
-    lignes = ["| Variante | Exactitude | Temps (s par page) | Récompense J |", "|---|---|---|---|"]
+    lignes = [
+        "| Variante | Exactitude | Coût des requêtes (s par page) | Temps écoulé (s par page) | Récompense J |",
+        "|---|---|---|---|---|",
+    ]
     for k, nom in noms.items():
         b = fusion(res, monde, k)
         lignes.append(
-            f"| {nom} | {iv(c.rapport_somme(b, 'recoltees'), 4, True)} | {iv(c.rapport_somme(b, 'secondes'), 4)} | {iv(c.rapport_somme(b, 'rec_complete'))} |"
+            f"| {nom} | {iv(c.rapport_somme(b, 'recoltees'), 4, True)} | {iv(c.rapport_somme(b, 'secondes'), 4)} | {iv(c.rapport_somme(b, 'secondes_ecoulees'), 4)} | {iv(c.rapport_somme(b, 'rec_complete'))} |"
         )
     lignes += ["", "| Écart de J | Valeur | Verdict |", "|---|---|---|"]
     paires = (
@@ -102,14 +105,14 @@ def verdict(ecart: tuple[float, float, float]) -> str:
 
 def tableau_principal(res, monde: str, hotes: set[str] | None = None) -> list[str]:
     lignes = [
-        "| Génération | Réglage | Exactitude | Requêtes par page | Temps (s simulées par page) | Récompense J | Regret contre l'oracle | Processeur | Mémoire vive |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Génération | Réglage | Exactitude | Requêtes par page | Coût des requêtes (s simulées par page) | Temps écoulé (s simulées par page) | Récompense J | Regret contre l'oracle | Processeur | Mémoire vive |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for g in gb.GENERATIONS:
         b = fusion(res, monde, g, hotes)
         lignes.append(
             f"| {NOMS[g]} | {SELECTEURS[g]} | {iv(c.rapport_somme(b, 'recoltees'), 4, True)} | {iv(c.rapport_somme(b, 'requetes'), 4)} "
-            f"| {iv(c.rapport_somme(b, 'secondes'), 4)} | {iv(c.rapport_somme(b, 'rec_complete'))} | {iv(c.rapport_somme(b, 'regret_complete'))} "
+            f"| {iv(c.rapport_somme(b, 'secondes'), 4)} | {iv(c.rapport_somme(b, 'secondes_ecoulees'), 4)} | {iv(c.rapport_somme(b, 'rec_complete'))} | {iv(c.rapport_somme(b, 'regret_complete'))} "
             "| non mesuré ici | non mesuré ici |"
         )
     return lignes

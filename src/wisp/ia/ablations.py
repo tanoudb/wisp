@@ -190,7 +190,8 @@ class ResultatRejeu:
     gardes_franchies: int  # C5 : propositions refusées par les gardes
     pages: int
     requetes_apres_refus: int
-    secondes_par_page: float
+    secondes_par_page: float  # coût des requêtes seul (sans attente)
+    secondes_ecoulees_par_page: float  # temps écoulé complet (pauses de rythme et Retry-After compris)
     passes: list[Passe] = field(default_factory=list, repr=False)
 
     def requetes_par_hote(self) -> dict[str, list[float]]:
@@ -263,5 +264,6 @@ def rejouer(
         pages=total_pages,
         requetes_apres_refus=sum(p.requetes_apres_refus for p in c.passes),
         secondes_par_page=sum(p.secondes for p in c.passes) / total_pages if total_pages else 0.0,
+        secondes_ecoulees_par_page=sum(p.secondes_ecoulees for p in c.passes) / total_pages if total_pages else 0.0,
         passes=list(c.passes),
     )
