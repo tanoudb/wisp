@@ -1,4 +1,4 @@
-"""Le chargement par lots d'une page rendue : défilement infini et bouton « voir plus » (`chargement` d'un type de page).
+"""Le chargement par lots d'une page rendue : défilement infini et bouton « voir plus » (`chargement` d'un type).
 La boucle (`chargement.charger_la_suite`) est jouée sur une fausse page ; le format est contrôlé à la lecture."""
 
 from __future__ import annotations

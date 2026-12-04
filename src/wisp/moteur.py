@@ -893,6 +893,44 @@ class DriverWisp(Driver):
         cible.click(timeout=5_000)
         self._attendre_le_calme()
 
+    # ── Chargement par lots (`chargement.PageChargeable`) ──────────────
+
+    def compter(self, selecteur: str) -> int:
+        """Combien d'éléments de la page correspondent au sélecteur (0 si la page change au même instant)."""
+        try:
+            return self._page.locator(selecteur).count()
+        except Exception:  # noqa: BLE001 — page en navigation : rien de compté
+            return 0
+
+    def defiler_vers_le_bas(self) -> None:
+        """Descend vers le bas de la page par des gestes de défilement humains (au plus 8 de 1 200 px), ce qui
+        réveille un défilement infini."""
+        for _ in range(8):
+            try:
+                reste = self._page.evaluate(
+                    "document.documentElement.scrollHeight - window.scrollY - window.innerHeight"
+                )
+            except Exception:  # noqa: BLE001 — page en navigation
+                return
+            if reste <= 40:
+                return
+            self.defiler(min(int(reste), 1200))
+            self._page.wait_for_timeout(150)
+
+    def cliquer(self, selecteur: str) -> bool:
+        """Clique le bouton « voir plus » s'il est là, visible et actif ; `False` sinon (ou si la page est un défi)."""
+        try:
+            cible = self._page.locator(selecteur).first
+            if cible.count() == 0 or not cible.is_visible() or not cible.is_enabled():
+                return False
+            self.cliquer_une_fois(selecteur)
+        except Exception:  # noqa: BLE001 — défi (ValueError), élément disparu entre-temps : plus de bouton
+            return False
+        return True
+
+    def attendre(self, secondes: float) -> None:
+        self._page.wait_for_timeout(int(secondes * 1000))
+
     def _attendre_le_calme(self) -> None:
         """Après un clic : attend que plus aucune requête ne parte (`CALME_RESEAU_MS` de silence et les réponses de
         données arrivées), `ATTENTE_RESEAU_MS` au plus. L'état « réseau calme » de Playwright ne sert pas : la page l'a
