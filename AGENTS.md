@@ -111,6 +111,15 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé
   d'accord avec le parser par un test) ; `cli._demande` fournit les vrais moteurs et le registre `autorisations.yaml` (`wisp.autorisations`, à part des expériences).
   Une demande ne peut donc pas s'appeler `profiler`, `recette`, `recolte`, `memoire` ni `modele`.
+- `src/wisp/lexique.py` : `CONCEPTS` (français et anglais, synonymes par type), partagé par `demande` (mots de la demande) et
+  `reperage` (indices de classe). `src/wisp/reperage.py` : `blocs_repetes`, `reperer` → `Repere` (sélecteur, score, raison) ou
+  `Vide` (raison dite, jamais de valeur devinée), `lire_bloc`, `lignes_de_pages` (utilisé par l'essai de `plan`) ;
+  `SEUIL_CONFIANCE` = 0,60. `plan.chemin_json` : le chemin d'un champ dans du JSON (synonyme d'une autre langue, `author.name`).
+  Guide : `docs/demande.md` (« Le repérage des champs »).
+- `src/wisp/autorisations.py` : le registre des cibles de la commande (`autorisations.yaml`, absent du dépôt, `WISP_AUTORISATIONS`).
+- Sites réels : `scripts/banc_sites_reels.py` (6 sites d'entraînement, une passe chacun, rapport `docs/essais/sites-reels-<date>.md`),
+  pages enregistrées pour les tests dans `tests/pages_reelles/` (`scripts/enregistrer_pages_reelles.py`),
+  `tests/test_reperage.py`, `tests/test_reperage_json.py`.
 - Banc : `tests/banc_recettes.py` (recettes de référence **écrites à la main**), `tests/test_fabrique_banc.py` (fabrique seule),
   `tests/test_boucle_banc.py` (commande entière), `tests/test_cli_demande.py` (vrai moteur, faux site), `tests/test_boucle.py`
   (garde), `tests/test_demande.py`. Les sorties se comparent sans `_vu_le` (heure de lecture : seule valeur qui change).
