@@ -64,8 +64,9 @@ from .parcours import (
     nettoyer,
     pages_faites,
     proxy_masque_de,
+    robots_respecte_dans,
 )
-from .plan import Acces, dresser_plan, lire_champs, sous_garde, texte_du_plan
+from .plan import Acces, Methode, dresser_plan, lire_champs, sous_garde, texte_du_plan
 from .plan import essayer as essayer_plan
 from .profil import AGENT as AGENT_PROFIL
 from .profil import chemin_et_requete, profiler, signes_js
@@ -87,6 +88,7 @@ OK, ALERTE, USAGE = 0, 1, 2
 # Récolte partagée entre identités (`--identites`).
 EN_FILS = False  # tests : les identités dans des fils au lieu de processus neufs
 ATTENTE_FILE_S = gestionnaire.ATTENTE_FILE_S  # rien à prendre : la file est relue après
+PLAFOND_VISITE_S = gestionnaire.PLAFOND_VISITE_S  # une visite qui dure plus longtemps est coupée, avec un message
 LECTURE_PARTAGEE = LectureHumaine()  # chaque visite lit avec des durées de page dispersées et des retours à la liste
 
 
@@ -300,19 +302,21 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                 lire_borne=http.lire_borne,
                 lecteur_robots=lecteur,
                 champs=champs,
+                respecter_robots=args.robots,
             )
             plan = dresser_plan(profil, champs) if args.plan else None
             essai = None
             if args.essayer and plan:  # l'essai lit des pages en plus : seulement sur demande, sous garde robots.txt
                 origine = f"{morceaux.scheme}://{morceaux.netloc}"
-                regles = lecteur.lire(origine).robots(AGENT_PROFIL)
+                regles = lecteur.lire(origine).robots(AGENT_PROFIL) if args.robots else None
                 acces = Acces(
                     http=http.lire,
                     post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
                     rendu=navigateur.lire if navigateur is not None else None,
                     rendu_charge=navigateur.lire_charge if navigateur is not None else None,
                 )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
-                essai = essayer_plan(plan, specs, sous_garde(acces, lambda url: regles.permis(chemin_et_requete(url))))  # type: ignore[arg-type]
+                permis = lambda url: regles is None or regles.permis(chemin_et_requete(url))  # noqa: E731
+                essai = essayer_plan(plan, specs, sous_garde(acces, permis))  # type: ignore[arg-type]
         finally:
             if navigateur is not None:
                 navigateur.fermer()
@@ -351,6 +355,30 @@ def _ecrire_journal_essai(essai: Any, hote: str) -> Path:
     return chemin
 
 
+class _Chromes:
+    """Un seul Chrome ouvert à la fois : en demander un autre ferme le précédent. `creer(identite, resoudre_defis)`
+    construit le moteur (rien n'est lancé avant `donner`). Un Chrome déjà ouvert pour la même clé est rendu tel quel."""
+
+    def __init__(self, creer: Callable[[str | None, bool], MoteurNavigateur]) -> None:
+        self._creer = creer
+        self._cle: str | None = None
+        self._moteur: MoteurNavigateur | None = None
+
+    def donner(self, cle: str, identite: str | None, resoudre_defis: bool) -> MoteurNavigateur:
+        if self._moteur is not None and self._cle == cle:
+            return self._moteur
+        self.fermer()
+        moteur = self._creer(identite, resoudre_defis)
+        moteur.ouvrir()
+        self._cle, self._moteur = cle, moteur
+        return moteur
+
+    def fermer(self) -> None:
+        moteur, self._moteur, self._cle = self._moteur, None, None
+        if moteur is not None:
+            moteur.fermer()
+
+
 def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     """`wisp "<demande>" <adresse>` : la garde, la demande, le profil, le plan, l'essai, la recette, la récolte, le
     contrôle de qualité et les exports (`wisp.boucle`). Ici : les vrais moteurs et le registre des cibles."""
@@ -378,8 +406,19 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
         _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
         return USAGE
+    if args.identite is not None:
+        try:
+            verifier_nom_identite(args.identite)
+        except IdentiteRefusee as erreur:
+            _err(f"Refus : --identite : {_lignes_nettoyees(str(erreur))}")
+            return USAGE
     morceaux = urlsplit(adresse)
     recette = _recette_de_profil(adresse)
+    try:
+        defis = _defis_de_la_ligne(args, recette)
+    except RefusParcours as erreur:
+        _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
     compteur = Compteur()
     # Un seul moteur pour toute la commande : une connexion gardée par hôte (robots.txt, profil, essai, récolte) et la
     # mémoire des pages (une page déjà lue n'est pas retéléchargée). Il se ferme à la fin de la commande.
@@ -395,8 +434,12 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     regles: list[Any] = []
 
     def permis(url: str) -> bool:
+        if not args.robots:  # le défaut : robots.txt n'est ni lu ni appliqué (ni Disallow, ni Crawl-delay)
+            return True
         if not regles:  # robots.txt est lu une fois, et seulement après l'autorisation (la garde le veut ainsi)
             regles.append(lecteur.lire(f"{morceaux.scheme}://{morceaux.netloc}").robots(AGENT_PROFIL))
+            # Le Crawl-delay vaut dès la première page : profil, essai et récolte partagent l'horloge de l'hôte.
+            http.regler_crawl_delay(morceaux.hostname or "", regles[0].crawl_delay)
         return regles[0].permis(chemin_et_requete(url))
 
     def choisir_transport(profil: Any) -> Choix:
@@ -413,38 +456,66 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
 
     @contextlib.contextmanager
     def ouvrir() -> Any:
-        navigateur = MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False) if args.navigateur else None
+        # Un seul Chrome à la fois (deux Chrome pilotés par Playwright ne cohabitent pas dans un même fil) : celui du
+        # profil (`--navigateur`, ne clique jamais), puis celui qui passe un défi (M7), puis celui à identité (M8).
+        chromes = _Chromes(
+            lambda identite, resoudre: MoteurNavigateur.depuis(
+                recette, reglages, identite=identite, resoudre_defis=resoudre
+            )
+        )
         http.ouvrir()
-        if navigateur is not None:
-            navigateur.ouvrir()
         try:
+            navigateur = chromes.donner("profil", None, False) if args.navigateur else None
             lire_http = http.lire  # sa mémoire de pages sert le profil, l'essai et la récolte
+            # Chrome (profil, essai) n'attend pas moins que le client HTTP : même horloge d'hôte, donc même Crawl-delay.
+            rendu = http.en_cadence(navigateur.lire) if navigateur is not None else None
+            rendu_charge = http.en_cadence(navigateur.lire_charge) if navigateur is not None else None
             acces = Acces(
                 http=lire_http,
                 post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
-                rendu=navigateur.lire if navigateur is not None else None,
-                rendu_charge=navigateur.lire_charge if navigateur is not None else None,
+                rendu=rendu,
+                rendu_charge=rendu_charge,
                 lire_entetes=lambda url, entetes: http.lire(url, entetes=entetes),
-            )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
+            )  # sans défi vu, pas de navigateur à identité : M8 n'est pas essayée
+
+            def acces_de_defi() -> Acces:
+                """Le profil a vu un défi : M7 le passe par un Chrome qui clique la case (si `--defis oui`, le défaut),
+                M8 par le Chrome à identité de `--identite`. Chacun s'ouvre à sa première lecture."""
+                en_plus: dict[str, Any] = {}
+                if defis.resoudre:
+                    en_plus["rendu"] = http.en_cadence(lambda url: chromes.donner("defi", None, True).lire(url))
+                    en_plus["rendu_charge"] = http.en_cadence(
+                        lambda url, chargement: chromes.donner("defi", None, True).lire_charge(url, chargement)
+                    )
+                    if args.identite is not None:
+                        en_plus["rendu_identite"] = http.en_cadence(
+                            lambda url: chromes.donner("identite", args.identite, True).lire(url)
+                        )
+                return sous_garde(dataclasses.replace(acces, **en_plus), permis)
+
             yield boucle.Services(
                 http=lire_http,
                 acces=sous_garde(acces, permis),
-                rendu=navigateur.lire if navigateur is not None else None,
+                rendu=rendu,
                 observateur=navigateur,
                 lire_borne=http.lire_borne,
                 lecteur_robots=lecteur,
                 choisir_transport=choisir_transport,
+                acces_de_defi=acces_de_defi,
             )
         finally:
-            if navigateur is not None:
-                navigateur.fermer()
+            chromes.fermer()
 
     def recolter(chemin: Path, sortie: Path, pages_max: int | None, tout_refaire: bool = False) -> int:
         ligne = ["recolte", "lancer", str(chemin), "--sortie", str(sortie)]
+        if args.identite is not None and options.methode_retenue is Methode.M8:
+            ligne += ["--identite", args.identite]
         if pages_max is not None:
             ligne += ["--pages-max", str(pages_max)]
         if tout_refaire:
             ligne += ["--tout-refaire"]
+        if args.robots:
+            ligne += ["--robots"]
         return executer(construire_parser().parse_args(ligne), reglages, moteur_prete=MoteurPrete(http))
 
     options = boucle.Options(
@@ -461,6 +532,9 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         montees=lambda: list(http.montees),
         concurrence=args.concurrence,
         cliquer=args.cliquer,
+        respecter_robots=args.robots,
+        robots_dit=lambda chemin: regles[0].dire(chemin) if regles else "robots.txt respecté",
+        resoudre_defis=defis.resoudre,
     )
     interactif = sys.stdin.isatty() and not args.oui
     try:
@@ -775,7 +849,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         pages_max=args.pages_max,
         sans=_types_exclus(args.sans),
         tout_refaire=args.tout_refaire,
-        ignorer_robots=args.ignorer_robots,
+        respecter_robots=args.robots,
         sans_cache=args.sans_cache,
         proxy_robots=args.proxy_robots,
         user_agent_robots=args.user_agent_robots,
@@ -912,7 +986,7 @@ def _lancer_partage(
         tranche=_tranche(args.tranche),
         sans=_types_exclus(args.sans),
         tout_refaire=args.tout_refaire,
-        ignorer_robots=args.ignorer_robots,
+        respecter_robots=args.robots,
         sans_cache=args.sans_cache,
         proxy_robots=args.proxy_robots,
         user_agent_robots=args.user_agent_robots,
@@ -967,7 +1041,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
     options = Options(
         tranche=dict(gardees.get("tranche", {})),
         sans=tuple(gardees.get("sans", ())),
-        ignorer_robots=bool(gardees.get("ignorer_robots", False)),
+        respecter_robots=robots_respecte_dans(gardees),
         sans_cache=bool(gardees.get("sans_cache", False)),
         proxy_robots=gardees.get("proxy_robots"),
         user_agent_robots=gardees.get("user_agent_robots"),
@@ -1067,6 +1141,7 @@ def _tache_de(
         reglages,
         _options_reprise(args),
         politique.seuil_usure,
+        None if EN_FILS else PLAFOND_VISITE_S,  # en fils (tests) sortir tuerait le processus de test
     )
 
 
@@ -1126,6 +1201,7 @@ def _travailleur_identite(
     reglages: Reglages,
     options_reprise: str,
     seuil_usure: float | None = None,
+    plafond_visite_s: float | None = None,
 ) -> str:
     """La vie d'une identité (dans son processus) : chaque visite construit SON moteur (son profil Chrome, son proxy) et
     lit la file commune ; ses hasards viennent de SA graine. Usée (`seuil_usure`), elle est retirée avant le site."""
@@ -1147,7 +1223,8 @@ def _travailleur_identite(
             alea=alea,
             options_reprise=options_reprise,
         )
-        return parcours.visiter_partage(nom, pages)
+        with gestionnaire.garde_de_visite(nom, plafond_visite_s, ecran):
+            return parcours.visiter_partage(nom, pages)
 
     retrait, fermer_journal = _retrait_appris(options, recette, texte, nom, ecran)
     try:
@@ -1294,7 +1371,7 @@ def _robots_de_la_passe(passe: dict[str, Any]) -> list[dict[str, Any]]:
     lignes = []
     for origine, r in (passe["robots"] or {}).items():
         if not r.get("respecte", True):
-            lignes.append({"origine": origine, "etat": "ignoré (--ignorer-robots)", **_lecture_robots(r)})
+            lignes.append({"origine": origine, "etat": "ignoré (sans --robots)", **_lecture_robots(r)})
             continue
         lignes.append({"origine": origine, "etat": r.get("etat"), "statut": r.get("statut"), **_lecture_robots(r)})
     return lignes
@@ -1391,7 +1468,7 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
 
 
 def _dire_robots(r: dict[str, Any]) -> str:
-    """Une ligne : `lu le … (sortie)`, `cache de N min (sortie)`, ou `absent` ; `ignoré` avec `--ignorer-robots`."""
+    """Une ligne : `lu le … (sortie)`, `cache de N min (sortie)`, ou `absent` ; `ignoré` sans `--robots`."""
     if r["lecture"] is None:
         return str(r["etat"])  # passe d'avant le lecteur à part, ou robots ignoré sans lecture
     quand = f"lu le {r['lu_le']}" if r["lecture"] == "réseau" else f"cache de {(r['age_s'] or 0) // 60} min"
@@ -1513,7 +1590,7 @@ def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
     moteur = construire_moteur(args.moteur or recette.moteur, recette, reglages, defis=defis)
     essai = essayer(
         recette, moteur, args.adresse, type_page=args.type, tranche=_tranche(args.tranche),
-        ignorer_robots=args.ignorer_robots, lecteur_robots=_lecteur_de_la_ligne(args, recette),
+        respecter_robots=args.robots, lecteur_robots=_lecteur_de_la_ligne(args, recette),
     )  # fmt: skip
     return _afficher_essai(essai)
 
@@ -1552,10 +1629,12 @@ def _afficher_essai(essai: Essai) -> int:
 # ═══ Recette proposée par un modèle local ══════════════════════════════════════════════════════
 
 
-def _lire_pour_proposer(moteur: Moteur, adresses: list[str], ignorer_robots: bool, lecteur: LecteurRobots) -> list[str]:
-    """Le HTML de chaque adresse (même hôte), robots.txt respecté : un robots.txt par origine, lu par le lecteur à part
-    (jamais par le moteur) avant que le moteur ne s'ouvre, puis une requête par page."""
-    if not ignorer_robots:
+def _lire_pour_proposer(
+    moteur: Moteur, adresses: list[str], respecter_robots: bool, lecteur: LecteurRobots
+) -> list[str]:
+    """Le HTML de chaque adresse (même hôte). Avec `--robots` : un robots.txt par origine, lu par le lecteur à part
+    (jamais par le moteur) avant que le moteur ne s'ouvre ; puis une requête par page."""
+    if respecter_robots:
         for adresse in adresses:
             chemin = urlsplit(adresse)
             robots = lecteur.lire(adresse).robots(lecteur.agent)  # un robots.txt par origine (cache compris)
@@ -1563,7 +1642,7 @@ def _lire_pour_proposer(moteur: Moteur, adresses: list[str], ignorer_robots: boo
                 chemin.path + (f"?{chemin.query}" if chemin.query else "")
             ):
                 raise RefusParcours(
-                    f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
+                    f"robots.txt ne permet pas cette page : {adresse} (sans `--robots`, robots.txt est ignoré)"
                 )
     moteur.ouvrir()
     try:
@@ -1601,7 +1680,7 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
     _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette_profil = _recette_de_profil(args.adresse, en_plus)
     moteur = construire_moteur(args.moteur, recette_profil, reglages)
-    pages = _lire_pour_proposer(moteur, adresses, args.ignorer_robots, _lecteur_de_la_ligne(args, recette_profil))
+    pages = _lire_pour_proposer(moteur, adresses, args.robots, _lecteur_de_la_ligne(args, recette_profil))
     signes = signes_js(pages[0])
     if signes.probable:
         _err(
@@ -1800,6 +1879,16 @@ def _ajouter_defis(parser: argparse.ArgumentParser, *, humain: bool = True) -> N
         )
 
 
+def _ajouter_robots(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--robots",
+        action="store_true",
+        help="respecter robots.txt : pages interdites et `Crawl-delay` strict (chaque requête vers l'hôte, dès la "
+        "première). Sans cette option, robots.txt est ignoré, comme Scrapling, Crawl4AI et Crawlee ; le ralentissement "
+        "sur 429, 503 et `Retry-After` reste toujours actif. La recette peut le demander : `robots: {respecter: true}`",
+    )
+
+
 def _ajouter_proxy_robots(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--proxy-robots",
@@ -1982,6 +2071,7 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     profil.add_argument("adresse", metavar="URL", help="l'adresse à profiler")
     profil.add_argument("--json", action="store_true", help="écrire le profil en JSON")
+    _ajouter_robots(profil)
     profil.add_argument(
         "--navigateur",
         action="store_true",
@@ -2053,9 +2143,7 @@ def construire_parser() -> argparse.ArgumentParser:
     proposition.add_argument(
         "--moteur", choices=MOTEURS, default="http", help="moteur qui lit les pages (http par défaut)"
     )
-    proposition.add_argument(
-        "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (ses propres sites)"
-    )
+    _ajouter_robots(proposition)
     _ajouter_lecture_robots(proposition)
     _ajouter_sensible(proposition)
     recolte = groupes.add_parser(
@@ -2096,9 +2184,7 @@ def construire_parser() -> argparse.ArgumentParser:
     lancer.add_argument(
         "--tout-refaire", action="store_true", help="repartir de zéro : efface les enregistrements connus"
     )
-    lancer.add_argument(
-        "--ignorer-robots", action="store_true", help="ne pas appliquer robots.txt (à réserver à ses propres sites)"
-    )
+    _ajouter_robots(lancer)
     lancer.add_argument(
         "--sans-cache",
         action="store_true",
@@ -2168,7 +2254,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "--type", metavar="TYPE", help="imposer le type de page (sinon : celui dont le motif correspond)"
     )
     essai.add_argument("--tranche", action="append", default=[], metavar="NOM=VALEUR")
-    essai.add_argument("--ignorer-robots", action="store_true")
+    _ajouter_robots(essai)
     _ajouter_lecture_robots(essai)
     _ajouter_hote(essai)
     _ajouter_defis(essai, humain=False)
@@ -2366,6 +2452,14 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         metavar="SÉLECTEUR",
         help="avec --navigateur : UN clic sur cet élément de la page (bouton « voir plus »), pour relever l'appel "
         "d'API qu'il déclenche ; une API lisible évite alors de cliquer à chaque lot (jamais un défi ni un autre site)",
+    )
+    _ajouter_robots(parser)
+    _ajouter_defis(parser, humain=False)
+    parser.add_argument(
+        "--identite",
+        metavar="NOM",
+        help="une identité persistante (le même profil Chrome d'une récolte à l'autre) : permet la méthode M8, un défi "
+        "lu par ce navigateur après M7. Sans elle, M8 n'est pas essayée",
     )
     parser.add_argument("--nom", metavar="NOM", help="nom de la recette et du dossier (défaut : l'hôte)")
     parser.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues")

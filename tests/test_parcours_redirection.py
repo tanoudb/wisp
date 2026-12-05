@@ -59,7 +59,7 @@ def lancer(tmp_path, atterrit, motif="^/a"):
         "essai.yaml",
         moteur,
         tmp_path / "recolte",
-        Options(ignorer_robots=True),
+        Options(),
         ecran=lambda _message: None,
         dormir=lambda _s: None,
         alea=random.Random(1),

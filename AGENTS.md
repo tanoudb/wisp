@@ -107,7 +107,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `src/wisp/fabrique.py` : `fabriquer(etape, champs, …)` → `Fabrication` (recette YAML relisible, relue sur l'échantillon par
   `recettes.extraire` et les seuils du plan) pour M1, M2, M3 (API en POST, suite par `post.variable`), M4, M5, M6, M7 (page rendue par Chrome, `moteur: navigateur`) et M9 (liste puis fiches, `liste_fiches`) ;
   `Infabricable` pour M8.
-- `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt, avant toute page) et `lancer` (la commande
+- `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt avec `--robots` seulement, avant toute page) et `lancer` (la commande
   entière, avec `Services`, `permis`, `recolter` donnés : le même code tourne sur le vrai moteur et sur le banc).
 - Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé
   d'accord avec le parser par un test) ; `cli._demande` fournit les vrais moteurs et le registre `autorisations.yaml` (`wisp.autorisations`, à part des expériences).
@@ -178,6 +178,47 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   Crawl-delay. Repérage : `reperage.blocs_repetes` garde les blocs d'une page (même racine) et relève l'ordre du document en un
   parcours (le tri par recherche coûtait le carré du nombre de blocs : pays 1,9 → 1,2 fois le plancher).
 
+## Carte du code : politesse stricte et plateformes marchandes (branche `marchands`, 05/12/2026)
+- **`robots.txt` ignoré par défaut, respecté sur option** (05/12, révise le point 1 de « marchands ») : `Options.respecter_robots`
+  (`parcours.py` ; la propriété `ignorer_robots` en est le contraire, lue par le code existant), `--robots` (`cli._ajouter_robots`,
+  sur la commande, `profiler`, `recette proposer`, `recolte lancer|essayer`), `robots: {respecter: true}` (`recettes.Robots`),
+  `boucle.Options.respecter_robots` et `robots_dit` (la ligne « Cible » du rapport : `Robots.dire`), `profil.profiler(respecter_robots=)`
+  (état « ignoré », seules les lignes `Sitemap:` gardées). Sans l'option : ni `Disallow`, ni `Crawl-delay` (`cli._demande.permis`
+  rend vrai sans rien lire). **Le ralentissement sur 429, 503 et `Retry-After` (`DebitHote`) ne dépend pas de ce réglage.**
+  `parcours.robots_respecte_dans` : une passe d'avant le 05/12 (clé `ignorer_robots`) garde sa conduite à la reprise.
+  Test : `tests/test_robots_option.py`.
+- **Crawl-delay strict** (avec `--robots` seulement) : `requetes.HorlogeHote` (une horloge par hôte et par commande, départs réservés sous verrou, la fin
+  de chaque réponse repousse le suivant) ; `rapide.MoteurRapide` y passe **chaque** envoi (`_selon_le_crawl_delay` sur
+  `_lire_nu`, `_lire_empreinte`, `_flux_nu`, `_flux_empreinte`) et `en_cadence` y met aussi Chrome (profil, essai). Le délai est
+  réglé par `cli._demande.permis` (robots.txt de l'adresse donnée) et `Parcours._robots_de` (autres hôtes). Une page en mémoire
+  n'envoie rien et n'attend pas. Premier envoi après robots.txt : immédiat. Test : `tests/test_crawl_delay_strict.py`.
+- **Plateformes marchandes** : `src/wisp/marchands.py` (`reconnaitre` : Shopify, WooCommerce, prouvées par leur API sous la
+  garde de robots.txt ; `champs_de`, `champs_schema`, `liste_de_produits`, `CHEMINS_PRODUIT`), `src/wisp/microdonnees.py` (bloc
+  `microdata`), `Profil.plateforme` et `Profil.microdonnees`, `plan.Etape.plateforme` (M1 en tête), `fabrique._plateforme`.
+  Gestes de recette : `dans`, `diviseur`, `gabarit`. Guide et limites : `docs/marchands.md`. Banc : `tests/banc_marchands.py`
+  (faux sites Shopify, WooCommerce, JSON-LD, microdonnées, sitemaps de produits), `tests/test_marchands_banc.py` (affiche
+  complétude, exactitude, rappel), `tests/test_marchands_sitemap.py`, `tests/test_recettes_marchandes.py`,
+  `tests/test_microdonnees.py`, `tests/test_fabrique_motif.py`.
+- Qualité : `qualite.CHAMPS_MEDIA` (une image hors périmètre garde sa ligne) et `CHAMPS_CONSTANTS` (une devise identique n'alerte pas).
+- **Défis par Chrome, par défaut (audit du 05/12)** : un défi recommande `navigateur` (`profil.recommander(resoudre_defis=True)`) ;
+  `plan.dresser_plan` essaie M7 puis M8 (avec `--identite`) ; `fabrique` fabrique M7 et M8 (`rendu_identite`, `resoudre_defis`
+  écrit dans la recette si faux) ; `boucle.Services.acces_de_defi` ouvre à la demande les deux Chrome (`cli._Chromes`, un seul à la
+  fois). Options : `--defis oui|non`, `--sans-defis`, `--identite NOM`, `resoudre_defis: false`. Un jeton `cf-chl` seul est
+  « faible » (`blocage.MARQUEURS_DEFI.faibles`) : pas un défi sur une grande page de contenu. Tests : `test_defis_par_defaut.py`,
+  `test_pages_defi.py`, `test_plan_banc.py`.
+- **Profil** : `hotes.meme_site` (sous-domaines du même site, jamais un domaine tiers, un suffixe partagé ou une IP) sert à la
+  redirection de `robots.txt` (`robots_lecteur`) et aux sauts internes du profil (`profil._suivre_les_sauts_internes`, 301/302/307/308,
+  3 au plus). `profil.peu_de_texte` : moins de 500 caractères visibles ET un script de code (les scripts JSON de données ne
+  comptent pas) → pas de HTTP recommandé. Tests : `test_profil_audit_0512.py`, `test_hotes.py`.
+- **Repérage d'une page lourde** (1 Mo, ~200 s avant, < 1 s après) : `reperage._compter_cellules` (un parcours), `_trouver` /
+  `_xpath_de` (XPath brut en cache, pas `Selector.css`), `_budget_de` (recherches permises selon éléments × profondeur du bloc),
+  `SANS_INDICE_MAX` (candidats sans indice lus). `plan._cle_json` : le mot direct du concept gagne (`price`, `brands`), puis le repli
+  par jetons ; booléens et clés de mauvais type écartés. Tests : `test_reperage_lourd.py` (`pages_lourdes.py`), `test_cle_json_audit.py`,
+  `test_cle_json_marque.py`. `marchands.CHEMINS_PRODUIT` lit aussi `surface`, `ville`, `code_postal`, `pieces` d'un bien schema.org.
+- **Récolte partagée** : l'attente de la file est progressive (`gestionnaire.ATTENTE_FILE_MIN_S` 0,5 s, doublée à chaque visite à vide,
+  `ATTENTE_FILE_S` 5 s au plus) ; le résumé final donne la durée de la passe (`Parcours._cloture_partagee`). Mesure : 15 pages locales,
+  3 Chrome, 113,9 s → 47,6 s (`test_renouvellement_navigateur.py`, marqué `integration`).
+
 ## Carte du code : auto-réparation (étape 6 de la boucle produit)
 - `src/wisp/reparation.py` : `memoriser` / `actualiser` (la **signature** de chaque champ : forme des valeurs, place, balise, voisinage,
   clé JSON, complétude ; `signatures.json` à côté de la recette), `detecter` (complétude qui perd 20 points, forme des valeurs,
@@ -197,7 +238,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `tests/test_reparation.py`, `tests/test_cli_reparation.py`. Rapport : `docs/essais/reparation-2026-12-04.md`.
 
 ## Pièges
-- Le `Crawl-delay` d'un site fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
+- Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.
   Minimum d'une commande = (requêtes réellement envoyées − 1) × Crawl-delay : produits M9 de web-scraping.dev (18 requêtes,
   `scripts/trace_requetes.py`) = 34 s pour 35,8 s mesurés ; seules la requête du sitemap (essai M5) et les pages de liste

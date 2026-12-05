@@ -100,7 +100,7 @@ def recolter(tmp_path: Path, site: SiteLimiteur, extra: str, nom: str) -> float:
     recette = tmp_path / f"{nom}.yaml"
     recette.write_text(site.recette(extra), encoding="utf-8")
     debut = time.monotonic()
-    assert cli.main(["recolte", "lancer", str(recette), "--sortie", str(tmp_path / nom), "--ignorer-robots"]) == 0
+    assert cli.main(["recolte", "lancer", str(recette), "--sortie", str(tmp_path / nom)]) == 0
     return time.monotonic() - debut
 
 
@@ -197,7 +197,7 @@ pages: {{p: {{url: '^/a/'}}}}
 """
     moteur = MoteurLimiteur(limite)
     Parcours(
-        lire_texte(texte), texte, "essai.yaml", moteur, tmp_path / "recolte", Options(ignorer_robots=True),
+        lire_texte(texte), texte, "essai.yaml", moteur, tmp_path / "recolte", Options(),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(3),
     ).lancer()  # fmt: skip
     return moteur
@@ -268,7 +268,7 @@ def _empreinte_de(site: SiteLimiteur, extra: str) -> str:
 def test_sans_memoire_le_plafond_n_est_ni_lu_ni_ecrit(tmp_path, site):
     recette = tmp_path / "r.yaml"
     recette.write_text(site.recette("concurrence: 8"), encoding="utf-8")
-    sortie = ["recolte", "lancer", str(recette), "--sortie", str(tmp_path / "s"), "--ignorer-robots", "--sans-memoire"]
+    sortie = ["recolte", "lancer", str(recette), "--sortie", str(tmp_path / "s"), "--sans-memoire"]
     assert cli.main(sortie) == 0
     assert site.reponses_429 >= 1
     assert all(_sans_plafond(chemin) for chemin in racine().glob("*.sqlite3"))

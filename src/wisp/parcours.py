@@ -25,7 +25,7 @@ import zlib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -310,7 +310,9 @@ class Options:
     pages_max: int | None = None
     sans: tuple[str, ...] = ()
     tout_refaire: bool = False
-    ignorer_robots: bool = False
+    # `--robots` : respecter robots.txt (pages interdites, `Crawl-delay` strict). Par défaut il est ignoré, comme dans
+    # Scrapling, Crawl4AI et Crawlee ; la recette peut le demander aussi (`robots: {respecter: true}`).
+    respecter_robots: bool = False
     sans_cache: bool = False  # `--sans-cache` : aucune requête conditionnelle (ETag, Last-Modified), robots.txt relu
     proxy_robots: str | None = (
         None  # `--proxy-robots` : sortie de la lecture de robots.txt (sinon la recette, sinon direct)
@@ -345,6 +347,11 @@ class Options:
     exploration: float | None = None
     sans_modele: bool = False
 
+    @property
+    def ignorer_robots(self) -> bool:
+        """Le défaut : robots.txt n'est pas lu (ni `Disallow`, ni `Crawl-delay`). Seul `--robots` le fait respecter."""
+        return not self.respecter_robots
+
 
 @dataclass
 class Bilan:
@@ -354,6 +361,17 @@ class Bilan:
     arret: dict[str, Any] | None
     resume: dict[str, Any]
     dossier_passe: Path
+
+
+SANS_ROBOTS = "défaut : robots.txt non appliqué (sans --robots)"
+
+
+def robots_respecte_dans(gardees: Mapping[str, Any]) -> bool:
+    """Le réglage robots.txt d'une passe déjà écrite. Une passe d'avant le 05/12 ne dit que `ignorer_robots` (alors
+    absent = respecté) : elle garde sa conduite à la reprise."""
+    if "respecter_robots" in gardees:
+        return bool(gardees["respecter_robots"])
+    return not bool(gardees.get("ignorer_robots", False))
 
 
 def _empreinte(texte: str) -> str:
@@ -523,6 +541,8 @@ class Parcours:
         self.moteur = moteur
         self.dossier = dossier
         self.options = options or Options()
+        if recette.robots.respecter and not self.options.respecter_robots:  # la recette peut le demander aussi
+            self.options = replace(self.options, respecter_robots=True)
         self._ecran = lambda message: ecran(nettoyer(message))
         self._horloge = horloge
         self._dormir = dormir
@@ -571,6 +591,7 @@ class Parcours:
         self._epoques: dict[str, int] = {}  # l'époque où la lecture de chaque adresse a été lancée
         self._epoque_de_la_lecture = 0
         self._debut_visite = ""
+        self._cloture_partagee = False  # `cloturer_partage` : la durée affichée est celle de toute la passe
         self._lues_identite_debut = (0, 0)
         self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
         self._memoire: Producteur | None = None  # la mémoire des sites de ce lancement (`_ouvrir_memoire`)
@@ -645,7 +666,7 @@ class Parcours:
                 tranche=dict(gardees.get("tranche", {})),
                 pages_max=pages_max,
                 sans=tuple(gardees.get("sans", ())),
-                ignorer_robots=bool(gardees.get("ignorer_robots", False)),
+                respecter_robots=robots_respecte_dans(gardees),
                 sans_cache=bool(gardees.get("sans_cache", False)),
                 proxy_robots=gardees.get("proxy_robots"),
                 user_agent_robots=gardees.get("user_agent_robots"),
@@ -986,6 +1007,7 @@ class Parcours:
             numero = passe["numero"]
             etat.liberer_orphelines(numero, lambda nom: travailleur_vivant(self.dossier, nom))
             self._identite_partage = None
+            self._cloture_partagee = True
             self._preparer(etat, numero, reprise=True)
             statut, arret = passe["statut"], passe["arret"]
             refus = _refus_explicite_de(etat, numero)
@@ -1166,7 +1188,7 @@ class Parcours:
             "tranche": o.tranche,
             "pages_max": o.pages_max,
             "sans": list(o.sans),
-            "ignorer_robots": o.ignorer_robots,
+            "respecter_robots": o.respecter_robots,
             "sans_cache": o.sans_cache,
             "proxy_robots": o.proxy_robots,
             "user_agent_robots": o.user_agent_robots,
@@ -1224,6 +1246,9 @@ class Parcours:
             robots = lecture.robots(self.recette.robots.agent)
             self._robots_texte[origine] = lecture.texte_permis() if robots.etat == "lu" else ""
             self._robots[origine] = robots
+            regler = getattr(self.moteur, "regler_crawl_delay", None)
+            if regler is not None and robots.crawl_delay:  # l'horloge de l'hôte vaut pour toutes les étapes
+                regler(urlsplit(origine).hostname or "", robots.crawl_delay)
             self._robots_resume[origine] = {**robots.resume(f"{origine}/robots.txt"), **lecture.resume()}
             self._noter_sortie_robots()
         return self._robots[origine]
@@ -1262,7 +1287,7 @@ class Parcours:
             if robots.etat == "inaccessible":
                 raise RefusParcours(
                     f"robots.txt inaccessible (statut {robots.statut}) pour {_origine(adresse)} : "
-                    "rien n'est permis pour cette passe (`--ignorer-robots` pour passer outre)"
+                    "rien n'est permis pour cette passe (sans `--robots`, robots.txt est ignoré)"
                 )
             interdit = depart.sitemap != SITEMAP_ROBOTS and not robots.permis(_chemin_et_requete(adresse))
             if not reprise and interdit:
@@ -1359,12 +1384,12 @@ class Parcours:
         return None
 
     def _texte_robots(self, origine: str) -> str:
-        """Le texte du robots.txt de l'origine (lignes `Sitemap:`), lu même avec `--ignorer-robots`."""
+        """Le texte du robots.txt de l'origine (lignes `Sitemap:`), lu même quand robots.txt est ignoré."""
         if not self.options.ignorer_robots:
             self._robots_de(origine)
             return self._robots_texte.get(origine, "")
         lecture = self._lecteur_robots().lire(origine)  # le lecteur à part, jamais le moteur : aucune règle appliquée
-        resume = self._robots_resume.setdefault(origine, {"respecte": False, "ignore_par": "--ignorer-robots"})
+        resume = self._robots_resume.setdefault(origine, {"respecte": False, "ignore_par": SANS_ROBOTS})
         resume.update(lecture.resume())
         self._noter_sortie_robots()
         return lecture.texte_permis()
@@ -1776,9 +1801,9 @@ class Parcours:
                 self._robots_resume[_origine(_adresse_du_depart(depart))] = {
                     "respecte": False,
                     "agent": agent,
-                    "ignore_par": "--ignorer-robots",
+                    "ignore_par": SANS_ROBOTS,
                 }
-            self._ecran("ATTENTION : robots.txt IGNORÉ (--ignorer-robots), écrit dans resume.json.")
+            self._ecran("robots.txt ignoré (sans `--robots`) : ni pages interdites ni Crawl-delay.")
         else:
             for depart in recette.depart:
                 self._robots_de(_adresse_du_depart(depart))
@@ -2087,6 +2112,18 @@ class Parcours:
         if self._borne_partagee_atteinte() and self._etat.passe(self._passe)["statut"] != "limitee":
             self._etat.terminer_passe(self._passe, "limitee", None, self._horodatage())
         return "limitee"
+
+    def _identite_tombee(self) -> str | None:
+        """Récolte partagée : pourquoi l'identité de cette visite ne peut plus servir (bannie, retirée), ou None. Une
+        page lue par une identité qui tombe n'est jamais un échec de la page : elle revient en file."""
+        if self._identite_partage is None:
+            return None
+        from .identite import lire_etat
+
+        donnees = lire_etat(self._identite_partage) or {}
+        if donnees.get("etat") in ("banni", "retiree"):
+            return f"identité {self._identite_partage} {donnees['etat']} : {donnees.get('raison', '')}"
+        return None
 
     def _noter_rendue(self, page: Page, alerte: Alerte | None) -> None:
         """Récolte partagée : la page que tenait l'identité est revenue en file sans être lue (elle tombe, ou la visite
@@ -2459,6 +2496,12 @@ class Parcours:
             etat.rendre(page)  # rien n'a été lu : la page reste à faire pour la reprise
             raise
         except Exception as erreur:  # noqa: BLE001 — panne réseau qui dure : échec noté, la passe continue
+            tombee = self._identite_tombee()
+            if (
+                tombee is not None
+            ):  # l'identité tombe : la panne est la sienne, pas celle de la page ; une autre la lira
+                etat.rendre(page)
+                return Alerte("identite_tombee", tombee, page.adresse), 0
             etat.terminer_page(page, etat="echec", decision="echec", quand=quand())
             self._evenement(etat, self._passe, "echec", {"adresse": page.adresse, "erreur": str(erreur)})
             return self._sentinelle.noter(page.type, "echec", page.adresse), 1
@@ -3267,8 +3310,8 @@ class Parcours:
             except Exception:
                 if memoire is not None:
                     memoire.apres(avant, None, None)
-                if essai >= NOUVEAUX_ESSAIS:
-                    raise
+                if essai >= NOUVEAUX_ESSAIS or self._identite_tombee() is not None:
+                    raise  # une identité tombée (bannie, retirée) ne redemande aucune page, même pour un nouvel essai
             except BaseException:
                 if memoire is not None:
                     memoire.interrompue(avant)  # Ctrl-C pendant la requête : tentative sans issue
@@ -3303,6 +3346,8 @@ class Parcours:
         c = etat.compteurs(passe)
         enregistrements = etat.nb_enregistrements()
         duree = self._horloge() - self._debut
+        if self._cloture_partagee:  # récolte partagée : la durée de la passe, pas celle d'une visite (ou de la clôture)
+            duree = max(duree, _secondes(etat.passe(passe)["debut"], self._horodatage()))
         dossier_passe = self.dossier / f"passe-{passe:03d}"
         resume = self._resume(etat, passe, statut, arret)
         resume["fichiers"] = self._exporter(etat, dossier_passe, passe, resume)
@@ -3551,7 +3596,7 @@ def essayer(
     *,
     type_page: str | None = None,
     tranche: Mapping[str, str] | None = None,
-    ignorer_robots: bool = False,
+    respecter_robots: bool = False,
     html: str | None = None,
     lecteur_robots: LecteurRobots | None = None,
 ) -> Essai:
@@ -3562,12 +3607,12 @@ def essayer(
     if html is not None:
         return Essai(adresse, type_page, None, adresse, extraire(recette, html, adresse, type_page, tranche))
     assert moteur is not None
-    if not ignorer_robots:  # lu par le lecteur à part, avant que le moteur ne s'ouvre
+    if respecter_robots or recette.robots.respecter:  # lu par le lecteur à part, avant que le moteur ne s'ouvre
         lecteur = lecteur_robots or lecteur_de_recette(recette)
         robots = lecteur.lire(adresse).robots(recette.robots.agent)
         if robots.etat == "inaccessible" or not robots.permis(_chemin_et_requete(adresse)):
             raise RefusParcours(
-                f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
+                f"robots.txt ne permet pas cette page : {adresse} (sans `--robots`, robots.txt est ignoré)"
             )
     moteur.ouvrir()
     try:

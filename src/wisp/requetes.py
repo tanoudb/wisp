@@ -76,6 +76,52 @@ class Compteur:
         }
 
 
+class HorlogeHote:
+    """Une seule horloge par hôte et par commande : le `Crawl-delay` du site vaut pour **chaque** requête vers lui,
+    qu'elle vienne du profil, de l'essai ou de la récolte, et même quand plusieurs fils lisent à la fois. Chaque départ
+    réserve sa place (le précédent + le délai) sous verrou, puis dort jusque-là hors du verrou. Une page déjà en
+    mémoire ne passe jamais par ici. Sans délai réglé pour un hôte, aucune attente."""
+
+    def __init__(
+        self,
+        horloge: Callable[[], float] = time.monotonic,
+        dormir: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._horloge, self._dormir = horloge, dormir
+        self._delais: dict[str, float] = {}
+        self._prochain: dict[str, float] = {}
+        self._verrou = threading.Lock()
+
+    def regler_delai(self, hote: str, secondes: float | None) -> None:
+        """Le `Crawl-delay` de l'hôte (None ou 0 : aucun). Il ne baisse jamais en cours de commande."""
+        if secondes and secondes > 0:
+            with self._verrou:
+                self._delais[hote.lower()] = max(secondes, self._delais.get(hote.lower(), 0.0))
+
+    def attendre(self, hote: str) -> float:
+        """Dort ce qu'il faut avant un départ vers `hote` ; rend la durée dormie."""
+        cle = hote.lower()
+        with self._verrou:
+            delai = self._delais.get(cle)
+            if delai is None:
+                return 0.0
+            maintenant = self._horloge()
+            depart = max(maintenant, self._prochain.get(cle, 0.0))
+            self._prochain[cle] = depart + delai
+        attente = depart - maintenant
+        if attente > 0:
+            self._dormir(attente)
+        return max(0.0, attente)
+
+    def terminer(self, hote: str) -> None:
+        """La réponse est reçue : le prochain départ vers `hote` est au plus tôt un délai après cet instant."""
+        cle = hote.lower()
+        with self._verrou:
+            delai = self._delais.get(cle)
+            if delai is not None:
+                self._prochain[cle] = max(self._prochain.get(cle, 0.0), self._horloge() + delai)
+
+
 class CachePages:
     def __init__(self, duree_s: float = DUREE_S, horloge: Callable[[], float] = time.monotonic) -> None:
         self._duree, self._horloge = duree_s, horloge

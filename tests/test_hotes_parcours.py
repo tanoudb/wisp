@@ -117,7 +117,7 @@ def parcourir(tmp_path: Path, texte: str, moteur: MoteurMultiHotes, options: Opt
         "essai.yaml",
         moteur,
         tmp_path / "recolte",
-        options or Options(),
+        options or Options(respecter_robots=True),
         ecran=ecran.append,
         dormir=lambda _s: None,
         alea=random.Random(1),
@@ -295,7 +295,7 @@ def commande(tmp_path, monkeypatch):
     chemin.write_text(texte_recette("[exemple.fr]"), encoding="utf-8")
 
     def lancer(*args: str) -> int:
-        return cli.main(["recolte", *args])
+        return cli.main(["recolte", *args, *(["--robots"] if args[0] in ("lancer", "essayer") else [])])
 
     return lancer, moteurs, recettes_vues, chemin, str(tmp_path / "sortie")
 

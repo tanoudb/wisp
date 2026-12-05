@@ -261,9 +261,9 @@ def test_un_site_distant_sans_autorisation_est_refuse(tmp_path, capsys):
     assert "autorisation obligatoire" in capsys.readouterr().err
 
 
-def test_robots_txt_est_respecte_par_defaut_et_le_refus_rend_2(tmp_path, capsys):
+def test_robots_txt_est_respecte_avec_robots_et_le_refus_rend_2(tmp_path, capsys):
     with SiteFactice(robots="User-agent: *\nDisallow: /\n") as ferme:
-        assert lancer(tmp_path, ferme, "--moteur", "http") == 2
+        assert lancer(tmp_path, ferme, "--moteur", "http", "--robots") == 2
         assert "robots.txt" in capsys.readouterr().err
         assert [r for r in ferme.requetes if r != "/robots.txt"] == []
 

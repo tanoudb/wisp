@@ -35,8 +35,16 @@ from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
+from .marchands import (
+    BLOCS_SCHEMA_ORG,
+    Plateforme,
+    champs_de,
+    champs_schema,
+    lignes_de_recette,
+    liste_de_produits,
+)
 from .parcours import Reponse
-from .profil import Profil, _bloc_utile, _pertinence
+from .profil import Profil, _bloc_utile, _pertinence, peu_de_texte
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
 from .reperage import lignes_de_pages
 from .sans_recette import lien_page_suivante
@@ -81,6 +89,7 @@ class Etape:
     bloc: str | None = None  # M4 : la désignation du bloc JSON
     # M1, M2 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
     entetes: Any = field(default=None, repr=False)
+    plateforme: Plateforme | None = None  # M1 : la plateforme marchande reconnue (Shopify, WooCommerce)
 
 
 # ── Seuils ──────────────────────────────────────────────────────────────────────────────────────────
@@ -145,6 +154,16 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
         )
         return plan
 
+    pf = profil.plateforme
+    if pf is not None:
+        ajouter(
+            Methode.M1,
+            f"{pf.preuve} : l'API documentée de la plateforme donne les produits sans lire une page de plus",
+            adresse=pf.adresse,
+            liste=pf.liste,
+            plateforme=pf,
+        )
+
     bloc = _bloc_utile(profil.json.blocs)
     if bloc is not None:
         ajouter(
@@ -153,6 +172,15 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
             "sans lire une page de plus",
             adresse=profil.adresse,
             bloc=bloc.bloc,
+        )
+
+    if profil.microdonnees:
+        ajouter(
+            Methode.M4,
+            f"la page porte {profil.microdonnees} produit(s) en microdonnées schema.org (itemscope Product) : leurs "
+            "champs sont documentés, sans repérage dans le HTML",
+            adresse=profil.adresse,
+            bloc="microdata",
         )
 
     reponses = [r for r in (*profil.api.au_chargement, *profil.api.apres_clic) if r.donnees] if profil.api else []
@@ -186,7 +214,13 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
         )
 
     js, page = profil.js, profil.page
-    lisible = page.verdict == "ok" and js is not None and not js.probable and js.racine_vide is None
+    lisible = (
+        page.verdict == "ok"
+        and js is not None
+        and not js.probable
+        and js.racine_vide is None
+        and not peu_de_texte(js)  # peu de texte et des scripts : la page se remplit sans doute par JavaScript
+    )
     if lisible and profil.sitemap is not None and (profil.sitemap.adresses or profil.sitemap.locs):
         nombre = profil.sitemap.adresses or profil.sitemap.locs
         ajouter(
@@ -205,8 +239,10 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
             "si les champs ne sont que dans les fiches : la liste donne les liens, puis chaque fiche est lue",
             adresse=profil.adresse,
         )
+    # Un défi (vu en HTTP ou au rendu du profil, qui ne clique jamais) : M7 le passe par Chrome (clic de la case,
+    # `--defis oui` par défaut), M8 avec identité suit.
     defi_navigateur = profil.comparaison is not None and profil.comparaison.verdict_navigateur == "defi"
-    if not lisible and not defi_navigateur:
+    if not lisible:
         ajouter(
             Methode.M7,
             f"la page n'est pas lisible en HTTP ({profil.raison}) : le navigateur la rend",
@@ -444,7 +480,24 @@ def _typer(valeur: Any, champ: SpecChamp) -> Any:
     return valeur
 
 
-def _cle_json(champ: SpecChamp, cles: Any) -> str | None:
+def _du_type(valeur: Any, type_: str) -> bool:
+    """La valeur a-t-elle le type demandé ? Un booléen n'est jamais un nombre ni un texte ; un nombre peut s'écrire en
+    texte (`"769 500 €"`) sans que ce soit le type préféré (voir `_cle_json`)."""
+    if isinstance(valeur, bool) or valeur is None:
+        return False
+    if type_ in ("entier", "nombre", "duree_ms"):
+        return isinstance(valeur, (int, float))
+    return isinstance(valeur, str)
+
+
+def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None = None) -> str | None:
+    """La clé JSON d'un champ, jamais devinée entre deux candidates. Dans l'ordre : l'égalité exacte avec le nom du
+    champ, avec un synonyme de lien, puis avec un mot direct du concept (`price` pour `prix`) ; ensuite le repli
+    par jetons (`priceNet`), où l'on écarte les jetons qui excluent le champ (`oldPrice`), les booléens et les clés dont
+    les valeurs n'ont pas le type demandé (`exemples` : les premiers éléments), puis on exige une seule candidate.
+    Sur l'API d'un site d'annonces, `price` gagne ainsi sur `priceHasDecreased`, `pricePerSquareMeter` et
+    `priceWithoutFees`."""
+    cles = list(cles)
     cible = _norm(champ.nom)
     for cle in cles:
         if _norm(str(cle)) == cible:
@@ -453,13 +506,24 @@ def _cle_json(champ: SpecChamp, cles: Any) -> str | None:
         for cle in cles:
             if _norm(str(cle)) in _SYNONYMES_LIEN:
                 return str(cle)
-    concept = CONCEPTS.get(champ.nom)  # le mot de l'autre langue (`text` pour `texte`) : s'il n'y en a qu'une, sûre
-    if concept is not None:
+    concept = CONCEPTS.get(champ.nom)  # le mot de l'autre langue (`text` pour `texte`) : un mot direct d'abord
+    if concept is None:
+        return None
+    directs = {_norm(mot) for mot in concept.mots}
+    trouvees = [str(cle) for cle in cles if _norm(str(cle)) in directs]  # `price`, `title` : le mot même du concept
+    if not trouvees:  # le repli par jetons : `priceNet`, `product_title`
         voulus = {jeton(i) for i in concept.indices}
-        trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle)))]
-        if len(trouvees) == 1:
-            return trouvees[0]
-    return None
+        ecartes = {jeton(c) for c in concept.contre}
+        trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle))) and not ecartes & set(jetons(str(cle)))]
+    if exemples:
+
+        def valeurs(cle: str) -> list[Any]:
+            return [e[cle] for e in exemples if cle in e and e[cle] is not None]
+
+        sans_booleen = [c for c in trouvees if not any(isinstance(v, bool) for v in valeurs(c))]
+        du_type = [c for c in sans_booleen if any(_du_type(v, champ.type) for v in valeurs(c))]
+        trouvees = du_type or sans_booleen  # un nombre écrit en texte reste une candidate si rien n'est mieux typé
+    return trouvees[0] if len(trouvees) == 1 else None
 
 
 _SOUS_CLES = ("name", "nom", "title", "titre", "label", "value")  # l'objet qui porte le texte (`author.name`)
@@ -469,7 +533,7 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] |
     """Le chemin du champ dans un élément JSON (`prix`, `author.name`, `tags[*]`), et s'il rend une liste.
     Rien n'est deviné : la clé vient du nom du champ ou de son synonyme ; un objet n'est lu que par une sous-clé de
     texte connue, une liste que pour un champ qui en attend une (étiquettes)."""
-    cle = _cle_json(champ, element.keys())
+    cle = _cle_json(champ, element.keys(), [element])
     if cle is None:
         return None
     valeur = element[cle]
@@ -536,7 +600,7 @@ def _meilleure_liste(valeur: Any, champs: list[SpecChamp]) -> list[Any]:
     score_max = (0, 0)
     for liste in _listes_de_dicts(valeur):
         cles = {k for e in liste[:3] for k in e}
-        score = (sum(_cle_json(c, cles) is not None for c in champs), len(liste))
+        score = (sum(_cle_json(c, cles, liste[:3]) is not None for c in champs), len(liste))
         if score[0] and score > score_max:
             meilleure, score_max = liste, score
     return meilleure
@@ -605,6 +669,20 @@ def _api(
         mesure.post(etape.adresse, etape.corps or "") if etape.methode is Methode.M3 else mesure.http(etape.adresse)
     )
     valeur = _json_de(reponse)
+    if etape.plateforme is not None:  # les champs que la plateforme documente, pas ceux que le repérage devinerait
+        if valeur is not None:
+            ecrits = champs_de(etape.plateforme, champs, [])
+            sortie.extend(
+                lignes_de_recette(
+                    reponse.html,
+                    etape.adresse,
+                    bloc="reponse",
+                    liste=etape.plateforme.liste,
+                    dans=etape.plateforme.dans,
+                    ecrits=ecrits,
+                )[: seuils["echantillon"]["elements_api"]]
+            )
+        return
     if valeur is None and etape.entetes and etape.methode is not Methode.M3 and mesure.peut_envoyer_des_entetes():
         # L'appel est refusé tel quel : la page l'envoie avec des en-têtes de son script, la lecture les rejoue
         valeur = _json_de(mesure.avec_entetes(etape.adresse, etape.entetes.en_dict()))
@@ -629,6 +707,20 @@ def _json_embarque(
     if reponse.statut is None or not 200 <= reponse.statut < 300:
         return
     lecture = lire_bloc(reponse.html, etape.bloc)
+    produits = liste_de_produits(lecture.valeur) if lecture.trouve and etape.bloc in BLOCS_SCHEMA_ORG else None
+    if produits is not None:  # des `Product` schema.org : leurs champs documentés
+        chemin, trouves = produits
+        sortie.extend(
+            lignes_de_recette(
+                reponse.html,
+                etape.adresse,
+                bloc=etape.bloc,
+                liste=chemin,
+                dans=None,
+                ecrits=champs_schema(trouves, champs, []),
+            )[: seuils["echantillon"]["elements_api"]]
+        )
+        return
     if lecture.trouve:
         sortie.extend(
             _lignes_json(

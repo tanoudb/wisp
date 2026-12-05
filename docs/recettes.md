@@ -44,7 +44,7 @@ pages:
 | `transport` | `nu` ou `empreinte` : comment le cran rapide parle au site (voir « Transport » plus bas). | `empreinte` |
 | `niveau_par_type` | `true` ou `false` (moteur `auto`) : une montée due à un contenu vide, sans protection vue sur l'hôte, ne vaut que pour le type de page concerné (voir « Niveau par type de page » plus bas). `false` : le cran atteint vaut pour toute la passe. | `true` |
 | `flanerie` | `humaine` ou `reduite` : durée de lecture des pages (voir « Flânerie » plus bas). | `humaine` |
-| `robots` | `{agent: nom, cache_h: N, proxy: http://hote:port}` : `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
+| `robots` | `{respecter: true, agent: nom, cache_h: N, proxy: http://hote:port}` : `respecter`, **vrai pour appliquer robots.txt** (pages interdites et `Crawl-delay` strict, comme `--robots` ; faux par défaut : robots.txt est ignoré, décision du 05/12) ; `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
 | `porte_entree` | Un défi qui se valide seul, attendu sans aucune action (voir plus bas). | aucune |
 | `bornes` | `{pages_max: N, par_type: {fiche: N}}` : plafonds de pages. | aucune |
 | `renouvellement` | Récolte partagée entre identités (`--identites`) : remplacer une identité bannie ou retirée (usée) par une neuve. `{max: N, prefixe: …, proxys: […], seuil_usure: S}` : voir « Renouveler les identités ». `--renouveler N` et `--seuil-usure S` l'emportent. | aucun renouvellement |
@@ -557,7 +557,9 @@ rythme:
   pause_longue: {minutes: [2, 5], toutes_les: [40, 80]}
 ```
 
-`robots.txt` peut imposer son propre `Crawl-delay` ; le plus long des deux gagne. Quand le site répond 429 ou 503 avec
+Par défaut `robots.txt` est ignoré : aucun `Crawl-delay` n'est appliqué. Avec `--robots` (ou `robots: {respecter: true}`),
+il peut imposer son propre `Crawl-delay`, strict (chaque requête vers l'hôte, dès la première) ; le plus long des deux
+gagne. Dans les deux cas, quand le site répond 429 ou 503 avec
 `Retry-After`, Wisp obéit à la valeur (au plus 600 s) et reprend, deux fois au plus.
 
 ### Pages lues en parallèle (`concurrence`)
@@ -705,10 +707,17 @@ HTTP) ou `SSLCertVerificationError` (lecteur de `robots.txt`), et `wisp profiler
 
 ### `robots.txt` lu à part
 
+**Par défaut, `robots.txt` est ignoré** (comme Scrapling, Crawl4AI et Crawlee) : ni `Disallow`, ni `Crawl-delay`. Seules
+les lignes `Sitemap:` en sont lues, quand `sitemap: robots` ou le profil en ont besoin. **`--robots`** (sur la commande,
+`recolte lancer`, `recolte essayer`, `recette proposer`, `profiler`) ou **`robots: {respecter: true}`** dans la recette
+le fait respecter. Le ralentissement sur 429, 503 et `Retry-After` ne dépend pas de ce réglage : il est toujours actif.
+`resume.json` garde, par origine, les règles appliquées (`regles`, `crawl_delay`) ou `ignore_par` ; le rapport de la
+commande les dit à la ligne « Cible ». Ce qui suit décrit la lecture quand elle a lieu.
+
 `robots.txt` n'est jamais lu par le moteur de la récolte (client HTTP, navigateur, cran d'une identité) : un visiteur
 humain n'ouvre pas ce fichier, et Chrome le demanderait avec ses cookies et la sortie réseau de l'identité. Un lecteur
 unique le lit, **avant** qu'une identité ou un navigateur ne s'ouvre : récolte, sitemap annoncé (`sitemap: robots`, y
-compris avec `--ignorer-robots`), sous-domaine découvert en cours de route, `wisp profiler`, `wisp recette proposer`,
+compris sans `--robots`), sous-domaine découvert en cours de route, `wisp profiler`, `wisp recette proposer`,
 `wisp recolte essayer`.
 
 - **Client** : le client HTTP de Wisp (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome : la même que le cran HTTP de la

@@ -288,7 +288,7 @@ pages:
 """,
             encoding="utf-8",
         )
-        argv = ["recolte", "lancer", str(recette), "--sortie", str(tmp_path / "s"), "--ignorer-robots"]
+        argv = ["recolte", "lancer", str(recette), "--sortie", str(tmp_path / "s")]
         assert cli.main([*argv, "--moteur", "http"]) == 0
     finally:
         serveur.shutdown()

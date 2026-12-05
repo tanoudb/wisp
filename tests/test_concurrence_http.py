@@ -149,7 +149,7 @@ def test_un_429_divise_par_deux_le_nombre_de_requetes_en_meme_temps(tmp_path):
     texte += "concurrence: 4\nrythme: libre\n"
     moteur = MoteurLent()
     parcours = Parcours(
-        lire_texte(texte), texte, "essai.yaml", moteur, tmp_path / "recolte", Options(ignorer_robots=True),
+        lire_texte(texte), texte, "essai.yaml", moteur, tmp_path / "recolte", Options(),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(3),
     )  # fmt: skip
     parcours.lancer()
@@ -221,7 +221,7 @@ def test_un_refus_recu_arrete_l_envoi_des_requetes_suivantes_du_lot(tmp_path, st
 
     moteur.lire = lire_notee  # type: ignore[method-assign]
     parcours = Parcours(
-        lire_texte(texte), texte, "essai.yaml", moteur, tmp_path / "recolte", Options(ignorer_robots=True),
+        lire_texte(texte), texte, "essai.yaml", moteur, tmp_path / "recolte", Options(),
         ecran=lambda _m: None, dormir=dormir, alea=random.Random(3),
     )  # fmt: skip
     parcours.lancer()

@@ -59,7 +59,9 @@ def profil_avec(site: SiteFactice, chemin: str, faux: Faux, **options) -> Profil
     moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
     moteur.ouvrir()
     try:
-        return profiler(f"{site.racine}{chemin}", moteur.lire, faux.lire, observateur=faux, **options)
+        return profiler(
+            f"{site.racine}{chemin}", moteur.lire, faux.lire, observateur=faux, respecter_robots=True, **options
+        )
     finally:
         moteur.fermer()
 

@@ -16,7 +16,7 @@ from wisp.robots_lecteur import LecteurRobots
 NOMS_CHAMPS = tuple(c.nom for c in CHAMPS)
 
 
-def jouer_cas(fabrique) -> tuple[str, str, Essai, list[str], list[tuple[str, str]]]:
+def jouer_cas(fabrique, defis: bool = True) -> tuple[str, str, Essai, list[str], list[tuple[str, str]]]:
     with Serveur(fabrique) as serveur:
         cas = serveur.cas
         reseau = Reseau(serveur)
@@ -28,6 +28,7 @@ def jouer_cas(fabrique) -> tuple[str, str, Essai, list[str], list[tuple[str, str
                 observateur=reseau.observateur() if cas.avec_navigateur else None,
                 lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
                 champs=NOMS_CHAMPS,
+                resoudre_defis=defis,
             )
             plan = dresser_plan(profil, NOMS_CHAMPS)
             essai = essayer(plan, CHAMPS, reseau.acces())
@@ -88,10 +89,14 @@ def test_taux_de_methode_attendue_retenue(resultats, capsys):
 
 
 def test_chaque_methode_de_m1_a_m9_est_couverte_par_le_banc(resultats):
-    """M8 n'est plus un résultat du banc : une page de défi s'arrête (« ARRET »)."""
-    assert {attendue for _, attendue, *_ in resultats.values()} >= {m.value for m in Methode if m is not Methode.M8} | {
-        "ARRET"
-    }
+    """Une page de défi est lue par M7 puis M8 : toutes les méthodes sont de nouveau des résultats du banc."""
+    assert {attendue for _, attendue, *_ in resultats.values()} >= {m.value for m in Methode}
+
+
+def test_un_defi_s_arrete_avec_defis_non():
+    fabrique = next(f for f in FABRIQUES if f("http://x:1").attendue == "M8")
+    nom, attendue, essai, plan, _ = jouer_cas(fabrique, defis=False)
+    assert plan == [] and obtenue(essai, plan) == "ARRET"
 
 
 def test_la_completude_vient_du_module_de_qualite(resultats):

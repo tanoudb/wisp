@@ -36,6 +36,7 @@ def test_une_identite_bannie_est_remplacee_par_une_identite_neuve_dans_un_vrai_c
     racine = tmp_path / "identites"
     monkeypatch.setenv("WISP_IDENTITES", str(racine))
     monkeypatch.setattr(cli, "ATTENTE_FILE_S", 0.1)
+    monkeypatch.setattr(cli, "PLAFOND_VISITE_S", 120.0)  # une visite bloquée est coupée avec un message, pas une heure
     # pas d'attente de lecture de 1,5 à 30 s par page, ni de retours aléatoires à la liste : le nombre de requêtes d'une
     # visite est celui du test ; le Chrome, lui, est le vrai (interaction légère comprise)
     monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
@@ -65,3 +66,28 @@ def test_une_identite_bannie_est_remplacee_par_une_identite_neuve_dans_un_vrai_c
         for nom in renouvellement["creees"]:
             assert (racine / nom / "chrome").is_dir() and (racine / nom).resolve() != (racine / "ident-a").resolve()
         assert json.loads((racine / "ident-a" / "identite.json").read_text())["etat"] == "banni"
+
+
+def test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes(tmp_path, monkeypatch):
+    """Audit du 05/12/2026, lot 4 : 15 pages locales, 3 Chrome (`nav-1,nav-2,nav-3`) : 113,9 s avant, car une identité
+    sans page à prendre dormait 30 s fixes. L'attente est progressive (0,5 s à 5 s) : la récolte reste complète et sa
+    durée est mesurée."""
+    import time
+
+    monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
+    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
+    with SiteFactice(annonces=12, par_page=5) as site:
+        (tmp_path / "recette.yaml").write_text(site.recette(extra="rythme: libre"), encoding="utf-8")
+        debut = time.perf_counter()
+        code = cli.main(
+            [
+                "recolte", "lancer", str(tmp_path / "recette.yaml"), "--sortie", str(tmp_path / "sortie"),
+                "--moteur", "navigateur", "--identites", "nav-1,nav-2,nav-3",
+                "--pages-visite", "5", "--ecart", "0.001", "--plage", "0-24",
+            ]
+        )  # fmt: skip
+        secondes = time.perf_counter() - debut
+    print(f"\n15 pages, 3 Chrome : {secondes:.1f} s")
+    resume = json.loads((tmp_path / "sortie" / "passe-001" / "resume.json").read_text(encoding="utf-8"))
+    assert code == 0 and resume["pages"]["faites"] == 15 and resume["enregistrements"] == {"annonces": 12}
+    assert secondes < 60.0, f"{secondes:.1f} s (113,9 s avant le correctif)"

@@ -105,6 +105,7 @@ class Cas:
 class Serveur:
     def __init__(self, fabrique: Callable[[str], Cas]) -> None:
         self.requetes: list[tuple[str, str]] = []
+        self.instants: list[float] = []  # l'arrivée de chaque requête (horloge monotone), dans l'ordre de `requetes`
         self.cas: Cas | None = None
         serveur = self
 
@@ -112,6 +113,7 @@ class Serveur:
             def _repondre(self, methode: str) -> None:
                 chemin = self.path
                 serveur.requetes.append((methode, chemin))
+                serveur.instants.append(time.monotonic())
                 assert serveur.cas is not None
                 if chemin == "/robots.txt":
                     route: Any = (
@@ -363,7 +365,7 @@ def html_rendu(racine: str, pages: int) -> Cas:
 def html_identite(racine: str, avec_navigateur: bool) -> Cas:
     return Cas(
         f"html_defi_{'profil_rendu' if avec_navigateur else 'profil_http'}",
-        "ARRET",
+        "M8",  # un défi se passe par Chrome (M7 voit le défi, M8 avec identité lit la liste)
         {("GET", "/"): (200, "text/html", DEFI)},
         rendu={"/": DEFI},
         rendu_identite={"/": page_cartes(range(1, 13))},

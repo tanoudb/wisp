@@ -31,7 +31,10 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 from .api_json import Releve, ReponseJson, decrire
 from .blocage import Verdict, _texte_visible, juger
 from .bouton import bouton_de_chargement
+from .hotes import meme_site
 from .json_embarque import BlocTrouve, inventaire
+from .marchands import Plateforme, compter_produits_microdonnees
+from .marchands import reconnaitre as reconnaitre_plateforme
 from .parcours import Reponse
 from .reglages import charger
 from .robots import Robots
@@ -46,7 +49,20 @@ SCRIPTS_NOMBREUX = 15
 TEXTE_COQUILLE = 1_000  # une coquille de SPA avec bandeau et pied de page : moins de texte que cela...
 SCRIPTS_COQUILLE = 5  # ... au moins autant de scripts...
 PART_TEXTE_COQUILLE = 20  # ... et un texte qui pèse moins d'un vingtième de la page
-REDIRECTIONS_INTERNES_MAX = 3  # sauts 301/308 suivis sur le même hôte (jamais un autre hôte)
+REDIRECTIONS_INTERNES_MAX = 3  # sauts suivis vers le même site (jamais un domaine tiers)
+STATUTS_DE_SAUT = (301, 302, 307, 308)  # redirections que le profil suit (l'accueil vers /fr/, /achat vers /acheter…)
+# Sous ce texte visible, une page servie n'est pas recommandée en HTTP : elle se remplit sans doute par JavaScript
+# (une application d'annonces, archive.org : quelques centaines de caractères, aucun signe plus net).
+TEXTE_LISIBLE_MIN = 500
+
+
+def peu_de_texte(js: SignesJs) -> bool:
+    """Très peu de texte visible, et au moins un script de code qui peut le remplir : HTTP n'est pas recommandé. Une
+    page sans script (ou dont les scripts sont des blocs de données JSON) est lue telle qu'elle est, même courte."""
+    scripts = js.scripts if js.scripts_de_code is None else js.scripts_de_code
+    return js.texte_visible < TEXTE_LISIBLE_MIN and scripts >= 1
+
+
 ELEMENTS_LISTES_MAX = 20  # blocs listés dans la sortie
 
 RECOMMANDATIONS = ("api", "http", "json", "navigateur", "arret")
@@ -81,6 +97,7 @@ _RACINE_VIDE = re.compile(
     r"<div\b[^>]{0,500}\bid\s*=\s*[\"'](?P<id>root|app|__next|__nuxt)[\"'][^>]{0,500}>\s*</div>", re.IGNORECASE
 )
 _SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
+_SCRIPT_DE_DONNEES = re.compile(r"<script\b[^>]{0,300}\btype\s*=\s*[\"']application/(?:ld\+)?json", re.IGNORECASE)
 _LIEN = re.compile(r"<a\b[^>]{0,500}\bhref\s*=", re.IGNORECASE)
 
 
@@ -89,7 +106,7 @@ _LIEN = re.compile(r"<a\b[^>]{0,500}\bhref\s*=", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class ProfilRobots:
-    etat: str  # « lu », « absent » (tout permis), « inaccessible » (rien de permis)
+    etat: str  # « lu », « absent » (tout permis), « inaccessible » (rien de permis), « ignoré » (défaut : non appliqué)
     statut: int | None
     permis: bool
     groupe: str | None = None
@@ -128,6 +145,7 @@ class SignesJs:
     racine_vide: str | None  # `#root`, `#app`, `#__next` ou `#__nuxt` sans rien dedans
     signes: tuple[str, ...]
     probable: bool
+    scripts_de_code: int | None = None  # les scripts qui ne sont pas un bloc de données JSON (`peu_de_texte`)
 
 
 @dataclass(frozen=True)
@@ -204,6 +222,9 @@ class Profil:
     api: ProfilApi | None = None  # relevé des réponses JSON (avec le navigateur seulement)
     api_adresse: str | None = None  # `api` : l'adresse de l'appel qui porte les données
     api_liste: str | None = None  # `api` : le chemin de ses éléments (`results[*]`), pour `json: {bloc: reponse}`
+    # Une plateforme marchande reconnue (Shopify, WooCommerce) et prouvée par sa propre API : voie directe du plan.
+    plateforme: Plateforme | None = None
+    microdonnees: int = 0  # des `Product` schema.org en microdonnées (`itemscope`) dans la page : leur nombre
 
     def en_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -252,7 +273,10 @@ def signes_js(html: str) -> SignesJs:
     if coquille and not racine and visible >= TEXTE_PAUVRE:
         signes.append(f"{visible} caractères de texte visible pour {len(html)} de page")
     probable = racine is not None or (visible < TEXTE_PAUVRE and scripts >= 1) or coquille
-    return SignesJs(visible, scripts, racine.group("id") if racine else None, tuple(signes), probable)
+    de_donnees = len(_SCRIPT_DE_DONNEES.findall(html))
+    return SignesJs(
+        visible, scripts, racine.group("id") if racine else None, tuple(signes), probable, scripts - de_donnees
+    )
 
 
 def lire_json(html: str) -> ProfilJson:
@@ -296,8 +320,10 @@ def recommander(
     page: ProfilPage | None,
     json_page: ProfilJson,
     js: SignesJs | None,
+    resoudre_defis: bool = True,
 ) -> tuple[str, str, str | None]:
-    """(recommandation, raison en une phrase, bloc JSON à lire s'il y en a un)."""
+    """(recommandation, raison en une phrase, bloc JSON à lire s'il y en a un). Un défi recommande `navigateur`
+    (le passage par Chrome est le défaut) ; avec `resoudre_defis` faux (`--defis non`), c'est un arrêt."""
     if robots.etat == "inaccessible":
         if robots.statut is None and robots.erreur:
             return (
@@ -316,7 +342,14 @@ def recommander(
         cible = f" vers {page.location}" if page.location else ""
         return "arret", f"redirection (statut {page.statut}){cible} : profiler l'adresse d'arrivée", None
     if page.verdict == "defi":
-        return "arret", f"page de défi ({page.motif}) : Wisp ne franchit jamais un défi, il s'arrête", None
+        if resoudre_defis:
+            return "navigateur", f"page de défi ({page.motif}) : Chrome la passe (le couper : --defis non)", None
+        return (
+            "arret",
+            f"page de défi ({page.motif}) : le passage par Chrome est coupé (--defis non) ; "
+            "--defis oui le rend (c'est le réglage par défaut)",
+            None,
+        )
     if page.verdict in ("bloque", "limite"):
         return "arret", f"{page.verdict} : {page.motif}", None
     if not 200 <= page.statut < 300:
@@ -346,6 +379,13 @@ def recommander(
         return (
             "navigateur",
             f"page probablement écrite par JavaScript ({', '.join(js.signes)}) et aucun bloc JSON",
+            None,
+        )
+    if peu_de_texte(js):
+        return (
+            "navigateur",
+            f"très peu de texte visible en HTTP ({js.texte_visible} caractères, moins de {TEXTE_LISIBLE_MIN}) et "
+            f"{js.scripts} script(s) : la page se remplit sans doute par JavaScript",
             None,
         )
     return (
@@ -431,22 +471,29 @@ def _profil_page(reponse: Reponse) -> ProfilPage:
 
 
 def _suivre_les_sauts_internes(
-    adresse: str, reponse: Reponse, lire: Lecteur, regles: Robots | None, lecteur: LecteurRobots | None = None
+    adresse: str,
+    reponse: Reponse,
+    lire: Lecteur,
+    regles: Robots | None,
+    lecteur: LecteurRobots | None = None,
+    appliquer: bool = True,
 ) -> tuple[Reponse, int, str | None]:
-    """Suit les 301 et 308 qui restent sur le même hôte (une page déplacée : `/achat` devient `/acheter`), au plus
-    `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un autre hôte (le profil le signale : « profiler l'adresse
-    d'arrivée »), jamais un 302, 303 ou 307 (temporaires : à la personne de choisir). Le saut est demandé comme toute
-    page, sous les règles de `robots.txt` (déjà lu) : s'il est interdit il n'est pas demandé et la règle est rendue.
-    Rend (dernière réponse, requêtes faites, règle de robots.txt qui interdit le saut ou None)."""
+    """Suit les 301, 302, 307 et 308 qui restent sur le même site (`/achat` devient `/acheter`, l'accueil va à `/fr/`,
+    le domaine nu va à son `www`), au plus `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un domaine tiers ni un suffixe
+    partagé (`hotes.meme_site` ; le profil le signale : « profiler l'adresse d'arrivée »). Le saut est demandé comme
+    toute page, sous les règles de `robots.txt` (déjà lu) : s'il est interdit il n'est pas demandé et la règle est
+    rendue. Rend (dernière réponse, requêtes faites, règle de robots.txt qui interdit le saut ou None)."""
     hote = (urlsplit(adresse).hostname or "").lower()
     courante, faites, demandees = adresse, 0, 0
     origine_des_regles = origine(adresse)
-    while faites < REDIRECTIONS_INTERNES_MAX and reponse.statut in (301, 308) and reponse.location:
+    while faites < REDIRECTIONS_INTERNES_MAX and reponse.statut in STATUTS_DE_SAUT and reponse.location:
         cible = urldefrag(urljoin(courante, reponse.location))[0]
         morceaux = urlsplit(cible)
-        if morceaux.scheme not in ("http", "https") or (morceaux.hostname or "").lower() != hote:
+        if morceaux.scheme not in ("http", "https") or not meme_site(hote, morceaux.hostname or ""):
             break
-        if origine(cible) != origine_des_regles:
+        if not appliquer:  # robots.txt ignoré (le défaut) : le saut est suivi sans lire aucun fichier
+            origine_des_regles = origine(cible)
+        elif origine(cible) != origine_des_regles:
             # Même hôte mais autre schéma ou autre port (http vers https) : c'est le robots.txt de l'ORIGINE D'ARRIVÉE
             # qui s'applique, jamais celui du départ.
             if lecteur is None:
@@ -605,6 +652,8 @@ def profiler(
     lire_borne: Callable[[str, int], Reponse] | None = None,
     lecteur_robots: LecteurRobots | None = None,
     champs: tuple[str, ...] = (),
+    respecter_robots: bool = False,
+    resoudre_defis: bool = True,
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
@@ -618,6 +667,9 @@ def profiler(
         [urlsplit(adresse).hostname or ""], charger().hotes_autorises, agent=AGENT
     )
     robots, regles_robots, requetes = _lire_robots(adresse, lecteur)
+    if not respecter_robots:  # le défaut : du fichier, seules les lignes `Sitemap:` restent ; aucune règle appliquée
+        robots = replace(robots, etat="ignoré", permis=True, groupe=None, regles=(), crawl_delay=None, erreur=None)
+        regles_robots = Robots(lecteur.agent, "absent", None, [], None, None)
     if robots.etat == "inaccessible" or not robots.permis:
         recommandation, raison, _ = recommander(robots, None, ProfilJson(), None)
         return Profil(adresse, robots, None, ProfilJson(), None, None, recommandation, raison, requetes=requetes)
@@ -634,7 +686,7 @@ def profiler(
     requetes += 1
     if reponse is not None:
         reponse, requetes_sauts, arret_robots = _suivre_les_sauts_internes(
-            adresse, reponse, lire, regles_robots, lecteur
+            adresse, reponse, lire, regles_robots, lecteur, appliquer=respecter_robots
         )
         requetes += requetes_sauts
         if requetes_sauts:
@@ -651,7 +703,15 @@ def profiler(
     if reponse is not None and reponse.statut is not None and 200 <= reponse.statut < 300 and not refusee:
         json_page = lire_json(reponse.html)
         js = signes_js(reponse.html)
-    recommandation, raison, bloc = recommander(robots, page, json_page, js)
+    recommandation, raison, bloc = recommander(robots, page, json_page, js, resoudre_defis)
+    plateforme: Plateforme | None = None
+    if js is not None and reponse is not None and recommandation != "arret":
+        # Une requête de preuve, sur signature seulement, et seulement vers une adresse que robots.txt permet.
+        plateforme = reconnaitre_plateforme(
+            adresse, reponse.html, lire, lambda url: regles_robots.permis(chemin_et_requete(url))
+        )
+        requetes += 1 if plateforme is not None else 0
+    produits_micro = compter_produits_microdonnees(reponse.html) if js is not None and reponse is not None else 0
 
     direct = _json_direct(reponse) if recommandation != "arret" else None
     if direct is not None and page is not None and page.verdict not in ("bloque", "limite", "defi"):
@@ -717,11 +777,12 @@ def profiler(
         raison = f"la page lit ses données par un appel JSON : {porteuse.adresse} ({forme}, {porteuse.octets} octets)"
         return Profil(
             adresse, robots, page, json_page, js, sitemap, "api", raison, None, comparaison, requetes, api,
-            porteuse.adresse, porteuse.liste,
+            porteuse.adresse, porteuse.liste, plateforme, produits_micro,
         )  # fmt: skip
     return Profil(
-        adresse, robots, page, json_page, js, sitemap, recommandation, raison, bloc, comparaison, requetes, api
-    )
+        adresse, robots, page, json_page, js, sitemap, recommandation, raison, bloc, comparaison, requetes, api,
+        plateforme=plateforme, microdonnees=produits_micro,
+    )  # fmt: skip
 
 
 # ═══ Écriture ═════════════════════════════════════════════════════════════════════════════════════
@@ -787,6 +848,8 @@ def texte(profil: Profil) -> str:
     if r.etat == "inaccessible":
         cause = f" ({r.erreur}){explication_certificat(r.erreur)}" if r.statut is None and r.erreur else ""
         lignes.append(f"robots.txt : inaccessible (statut {r.statut or 'aucune réponse'}){cause} : rien n'est permis")
+    elif r.etat == "ignoré":
+        lignes.append("robots.txt : ignoré (sans `--robots`) : aucune règle ni Crawl-delay appliqué")
     elif r.etat == "absent":
         lignes.append(f"robots.txt : absent (statut {r.statut}) : tout est permis")
     else:
@@ -828,6 +891,11 @@ def texte(profil: Profil) -> str:
             lignes.append(f"  {b.bloc} · {b.forme} · {b.taille} caractères{detail}{genres}")
         if len(profil.json.blocs) > ELEMENTS_LISTES_MAX:
             lignes.append(f"  … et {len(profil.json.blocs) - ELEMENTS_LISTES_MAX} autres")
+        if profil.microdonnees:
+            lignes.append(f"  microdata · {profil.microdonnees} Product schema.org (itemscope)")
+        if profil.plateforme is not None:
+            lignes += ["", f"Plateforme marchande : {profil.plateforme.titre()}", f"  {profil.plateforme.preuve}"]
+            lignes.append(f"  API des produits : {profil.plateforme.adresse}")
         for motif in profil.json.ecartes:
             lignes.append(f"  écarté : {motif}")
     if profil.sitemap is not None:
