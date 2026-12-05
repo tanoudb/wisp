@@ -546,7 +546,8 @@ valeur d'une variable de la recette ; une variable vaut `*` pour tout garder. On
 
 ## Rythme
 
-`libre` : aucune attente entre les pages. `prudent` : 3 à 30 s entre deux pages (médiane 8 s), au plus 300 pages par
+Rythmes nommés : `prudent`, `normal`, `rapide`. La recette fabriquée par `wisp "<demande>" <adresse>` écrit `rapide` sans
+`--rythme` (voir `docs/demande.md`). `libre` : aucune attente entre les pages. `prudent` : 3 à 30 s entre deux pages (médiane 8 s), au plus 300 pages par
 heure, une pause de 2 à 5 minutes toutes les 40 à 80 pages. Le détail :
 
 ```yaml

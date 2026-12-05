@@ -171,7 +171,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - Bouton « voir plus » : `bouton.py` (texte, rôle) ; `profil.ProfilApi.clic_auto` clique **une fois** sans `--cliquer` quand
   aucun appel de données n'a été vu au chargement. Chrome du profil : un seul par commande, sans geste de visiteur quand la
   page HTTP est propre (`MoteurNavigateur.lecture_sans_geste`). `Compteur` : requêtes et durée par étape dans le rapport.
-- Banc : `scripts/banc_sites_reels.py` tourne en rythme `rapide` (le défaut de la commande reste `normal`, 0,5 s/page) ;
+- Banc : `scripts/banc_sites_reels.py` mesure le rythme par défaut de la commande, `rapide` (`rythme.RYTHME_PAR_DEFAUT`, décision du 05/12 ; `normal` = 0,5 s/page, au choix) ;
   tests `test_transport_*`, `test_lecture_avance.py`, `test_bouton_auto.py`, `test_duree_par_etape.py`,
   `test_profil_sans_geste.py`, `test_cache_cadence.py`, `test_entetes_recette.py`, `test_lots_htmx.py`,
   `test_entetes_fetch.py`, `test_options_connexion.py`. `scripts/trace_requetes.py` : chaque requête envoyée et le minimum du

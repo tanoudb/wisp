@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from banc_sites_reels import AUTORISATION, RYTHME_BANC, SITES  # noqa: E402
+from banc_sites_reels import AUTORISATION, SITES  # noqa: E402
 
 
 def main() -> None:
@@ -45,7 +45,7 @@ def main() -> None:
     with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
         code = cli.main(
             [site.demande, site.adresse, "--sortie", str(sortie), "--autorisation", AUTORISATION,
-             "--rythme", RYTHME_BANC, *options, *site.options]
+             *options, *site.options]
         )  # fmt: skip
     total = time.perf_counter() - debut
     print(f"{site.nom} : code {code}, {total:.1f} s, {len(lignes)} requêtes")
