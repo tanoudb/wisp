@@ -23,6 +23,7 @@ Ce module tient ce qui est commun à la commande (`wisp recolte lancer --identit
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import multiprocessing
@@ -35,7 +36,7 @@ import secrets
 import sys
 import threading
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -74,7 +75,13 @@ PAUSE_IDENTITE_PRISE_S = 5.0  # l'identité est tenue par un autre processus : p
 PAS_REVEIL_S = 0.5  # l'attente de la file regarde l'événement (et la demande d'arrêt) à ce rythme
 PAS_ARRET_S = 5.0  # une attente longue (écart, alerte) regarde la demande d'arrêt à ce rythme
 # Fin d'une identité dans une récolte partagée, et code de sortie de son processus.
-FINS = {"fini": 0, "bannie": 3, "interrompue": 4, "retiree": 5}
+FINS = {"fini": 0, "bannie": 3, "interrompue": 4, "retiree": 5, "bloquee": 6}
+# Une visite (un Chrome lancé, quelques pages lues, fermé) ne dépasse jamais ce plafond : au-delà, son processus
+# s'arrête avec un message (le navigateur ne répond plus), sa page revient en file. Une visite normale dure de
+# quelques secondes à quelques minutes ; une attente d'alerte ou de file n'est pas une visite. Constaté le
+# 05/12/2026 : une visite sans borne a bloqué une récolte une heure.
+PLAFOND_VISITE_S = 900.0
+PAS_SUPERVISION_S = 60.0  # le superviseur dit toutes les minutes qui il attend
 TOMBEES = ("bannie", "retiree")  # une identité qui ne servira plus jamais : de quoi la remplacer
 
 
@@ -627,6 +634,38 @@ def vie_d_une_identite(
         return "interrompue"
 
 
+@contextlib.contextmanager
+def garde_de_visite(
+    nom: str,
+    plafond_s: float | None,
+    ecran: Callable[[str], None],
+    *,
+    sortir: Callable[[int], None] = os._exit,
+) -> Iterator[None]:
+    """Borne une visite : si elle dure plus de `plafond_s`, le message le dit et le processus sort (`sortir`, code
+    `FINS["bloquee"]`) ; la page tenue revient en file au prochain départ (le verrou de travail tombe avec le
+    processus).
+    `plafond_s` None : pas de garde (identités en fils des tests : sortir tuerait tout le processus de test)."""
+    if plafond_s is None:
+        yield
+        return
+
+    def couper() -> None:
+        ecran(
+            f"identité {nom} : visite sans fin au-delà du plafond de {plafond_s:g} s (navigateur bloqué ?) : "
+            "le processus s'arrête, sa page revient en file"
+        )
+        sortir(FINS["bloquee"])
+
+    minuteur = threading.Timer(plafond_s, couper)
+    minuteur.daemon = True
+    minuteur.start()
+    try:
+        yield
+    finally:
+        minuteur.cancel()
+
+
 def _dans_un_processus(tache: Callable[[], str]) -> None:
     sys.exit(FINS.get(tache(), 1))
 
@@ -636,6 +675,8 @@ def superviser(
     *,
     en_fils: bool = False,
     remplacer: Callable[[str, str], tuple[str, Callable[[], str]] | None] | None = None,
+    pas_s: float = PAS_SUPERVISION_S,
+    ecran: Callable[[str], None] = lambda message: print(message, flush=True),
 ) -> dict[str, str]:
     """Fait vivre chaque identité dans son propre processus neuf (`spawn`), toutes en même temps, et rend la fin de
     chacune (`fini`, `bannie`, `retiree`, `interrompue`, ou l'erreur). Aucune ne partage de mémoire avec une autre :
@@ -660,8 +701,11 @@ def superviser(
         def lancer(nom: str, tache: Callable[[], str]) -> None:
             threading.Thread(target=courir, args=(nom, tache), name=f"identite-{nom}").start()
 
-        def attendre() -> tuple[str, str]:
-            return terminees.get()
+        def attendre() -> tuple[str, str] | None:
+            try:
+                return terminees.get(timeout=pas_s)
+            except queue.Empty:
+                return None
 
         def interrompre() -> None:
             pass
@@ -675,13 +719,13 @@ def superviser(
             processus[nom] = contexte.Process(target=_dans_un_processus, args=(tache,), name=f"identite-{nom}")
             processus[nom].start()
 
-        def attendre() -> tuple[str, str]:
-            while True:
-                for nom in sorted(en_cours):
-                    if processus[nom].exitcode is not None:
-                        code = processus[nom].exitcode
-                        return nom, codes.get(code, f"erreur (code {code})")
-                multiprocessing.connection.wait([processus[nom].sentinel for nom in en_cours])
+        def attendre() -> tuple[str, str] | None:
+            for nom in sorted(en_cours):
+                if processus[nom].exitcode is not None:
+                    code = processus[nom].exitcode
+                    return nom, codes.get(code, f"erreur (code {code})")
+            multiprocessing.connection.wait([processus[nom].sentinel for nom in en_cours], timeout=pas_s)
+            return None
 
         def interrompre() -> None:  # le Ctrl-C atteint aussi les processus des identités : chacune finit proprement
             for nom in en_cours:
@@ -691,8 +735,17 @@ def superviser(
         for nom, tache in taches.items():
             lancer(nom, tache)
             en_cours.add(nom)
+        debut_attente = time.monotonic()
         while en_cours:
-            nom, fin = attendre()
+            fini = attendre()
+            if fini is None:  # personne n'a fini dans ce pas : le dire (jamais d'attente muette)
+                ecran(
+                    f"le superviseur attend {', '.join(sorted(en_cours))} depuis "
+                    f"{(time.monotonic() - debut_attente) / 60:.1f} min"
+                )
+                continue
+            debut_attente = time.monotonic()
+            nom, fin = fini
             en_cours.discard(nom)
             fins[nom] = fin
             if remplacer is not None and fin in TOMBEES:

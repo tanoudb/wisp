@@ -36,6 +36,7 @@ def test_une_identite_bannie_est_remplacee_par_une_identite_neuve_dans_un_vrai_c
     racine = tmp_path / "identites"
     monkeypatch.setenv("WISP_IDENTITES", str(racine))
     monkeypatch.setattr(cli, "ATTENTE_FILE_S", 0.1)
+    monkeypatch.setattr(cli, "PLAFOND_VISITE_S", 120.0)  # une visite bloquée est coupée avec un message, pas une heure
     # pas d'attente de lecture de 1,5 à 30 s par page, ni de retours aléatoires à la liste : le nombre de requêtes d'une
     # visite est celui du test ; le Chrome, lui, est le vrai (interaction légère comprise)
     monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
