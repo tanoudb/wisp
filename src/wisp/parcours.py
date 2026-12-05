@@ -34,6 +34,7 @@ from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, url
 from . import qualite
 from .base import Driver
 from .blocage import contenu_attendu_present, juger
+from .devinette import deviner_la_suite, valeur_du_parametre
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
@@ -70,6 +71,7 @@ STATUTS_A_RETENTER = frozenset({500, 502, 504})
 ATTENTE_RETRY_MAX_S = ATTENTE_MAX_S
 ATTENTE_APRES_ALERTE_S = 3600  # « reprendre » conseille d'attendre 1 h (choix du document, § 5)
 PAS_AFFICHAGE = 25
+LECTURE_AVANCE_MAX = 4  # pages d'après lues d'avance au plus quand la suite se devine (`devinette.py`)
 PAS_ATTENTE_PORTE_S = 1.0  # la porte d'entrée relit la page toutes les secondes, sans rien faire d'autre
 PAS_ATTENTE_HUMAIN_S = 1.0  # la pause d'un défi laissé à une personne relit la page toutes les secondes
 # Repasser la porte en cours de passe : une protection pose parfois plusieurs laissez-passer à quelques secondes d'écart
@@ -551,6 +553,7 @@ class Parcours:
         self._refus_recu = threading.Event()
         self._fils: ThreadPoolExecutor | None = None
         self._largeur = 1
+        self._restant: int | None = None  # pages que la limite permet encore, la page en cours comprise
         self._largeur_depart = 1  # le plafond du début de passe (le `N` de la recette, ou le niveau sûr retenu)
         self._epoque = 0  # +1 à chaque division du plafond
         self._epoques: dict[str, int] = {}  # l'époque où la lecture de chaque adresse a été lancée
@@ -1808,6 +1811,7 @@ class Parcours:
             page = self._prendre(None if limite is None else limite - lues)
             if page is None:
                 return self._file_vide(), None
+            self._restant = None if limite is None else limite - lues
             self._courante = page
             if self._entree_due(page, limite, lues):
                 alerte, ajout = self._entrer_par_la_liste()
@@ -1964,26 +1968,65 @@ class Parcours:
     def _lancer_la_lecture(self, page: Page) -> None:
         """Lance dans un fil la lecture d'une page qui sera lue telle quelle (GET simple, hôte et robots permis) ; toute
         autre page est lue plus tard, comme sans concurrence."""
+        self._lancer_la_lecture_de(page.adresse, page.type)
+
+    def _lancer_la_lecture_de(self, adresse: str, type_page: str) -> bool:
+        """Le même départ pour une adresse et son type. Rend vrai si la lecture est partie."""
+        if adresse in self._prelues:
+            return True  # déjà demandée d'avance : jamais une seconde fois
         if (
             self._incrementale
-            or self.recette.pages[page.type].post is not None
-            or not correspond(_hote(page.adresse), self._hotes)
+            or self.recette.pages[type_page].post is not None
+            or not correspond(_hote(adresse), self._hotes)
         ):
-            return
+            return False
         crawl_delay = None
         if not self.options.ignorer_robots:
-            robots = self._robots_de(page.adresse)
-            if not robots.permis(_chemin_et_requete(page.adresse)):
-                return
+            robots = self._robots_de(adresse)
+            if not robots.permis(_chemin_et_requete(adresse)):
+                return False
             crawl_delay = robots.crawl_delay
-        self._ralentir_selon_les_faits(page.adresse)
-        self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
+        self._ralentir_selon_les_faits(adresse)
+        self._cadence.attendre(crawl_delay, hote=_hote(adresse))
         if self._refus_recu.is_set():
-            return  # un refus est arrivé pendant l'attente : la page sera lue plus tard, après examen du refus
+            return False  # un refus est arrivé pendant l'attente : la page sera lue plus tard, après examen du refus
         if self._fils is None:
             self._fils = ThreadPoolExecutor(max_workers=self._largeur, thread_name_prefix="wisp-lecture")
-        self._epoques[page.adresse] = self._epoque
-        self._prelues[page.adresse] = self._fils.submit(self._lire_en_avance, page.adresse)
+        self._epoques[adresse] = self._epoque
+        self._prelues[adresse] = self._fils.submit(self._lire_en_avance, adresse)
+        return True
+
+    def _deviner_la_suite(self, page: Page, liens: Sequence[tuple[str, str]], suites_max: Mapping[str, int]) -> None:
+        """Lecture d'avance des pages d'après. Quand la page suivante que le site annonce suit un modèle évident (un
+        seul numéro qui avance : `devinette.deviner_la_suite`), les pages encore d'après sont demandées tout de
+        suite, dans le rythme et le Crawl-delay, au plus `LECTURE_AVANCE_MAX` et jamais plus que la fenêtre. Ce ne
+        sont que des lectures d'avance : aucune n'entre dans la récolte tant qu'un vrai lien ne la désigne, et une
+        réponse jamais réclamée est jetée. Jamais au-delà de la dernière page que la réponse annonce, ni de la limite
+        de pages."""
+        if self._largeur <= 1 or self._incrementale or self._refus_recu.is_set():
+            return
+        regle = next((r.suite for r in self.recette.pages[page.type].suivre if r.suite is not None), None)
+        pas = regle.pas if regle is not None else 1
+        combien = min(LECTURE_AVANCE_MAX, self._largeur - 1)
+        if self._restant is not None:
+            combien = min(combien, self._restant - 2)  # la page en cours et la suivante sont déjà comptées
+        if combien < 1:
+            return
+        for adresse, type_page in liens:
+            if type_page != page.type or adresse == page.adresse:
+                continue
+            for devinee in deviner_la_suite(page.adresse, adresse, combien, pas):
+                if regle is not None and regle.parametre in suites_max:
+                    valeur = valeur_du_parametre(devinee, regle.parametre)
+                    if valeur is None or valeur > suites_max[regle.parametre]:
+                        break
+                cible = chemin_et_parametres(devinee, self._ignores)
+                if re.search(self.recette.pages[page.type].url, cible) is None:
+                    break
+                en_vol = sum(1 for futur in self._prelues.values() if not futur.done())
+                if devinee in self._prelues or en_vol >= self._largeur:
+                    continue
+                self._lancer_la_lecture_de(devinee, page.type)
 
     def _lire_en_avance(self, adresse: str) -> Reponse | None:
         """Dans le fil de lecture : ne part pas si un refus a été reçu (rend None : la page sera lue normalement) ; pose
@@ -2912,6 +2955,7 @@ class Parcours:
             etat.noter_hors_site_hotes(self._passe, par_hote)
             if etag or modifiee:  # sans validateur, la page ne sera jamais demandée conditionnellement
                 etat.garder_liens(page.canon, trouves)
+        self._deviner_la_suite(page, liens, resultat.suites_max)
         return "ok"
 
     # ── Cache conditionnel (ETag, Last-Modified) ────────────────────────
