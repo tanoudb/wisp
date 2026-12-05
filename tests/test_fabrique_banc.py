@@ -133,7 +133,7 @@ def test_la_completude_de_la_recette_passe_le_seuil(banc):
 
 
 def test_m8_est_fabriquee_avec_le_navigateur_a_identite():
-    """D-137 : M7 et M8 sont fabriquées ; M8 lit par le Chrome à identité, la recette est celle d'un navigateur."""
+    """M7 et M8 sont fabriquées ; M8 lit par le Chrome à identité, la recette est celle d'un navigateur."""
     from banc_methodes import page_cartes
 
     from wisp.plan import Etape

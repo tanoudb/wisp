@@ -89,7 +89,7 @@ def test_taux_de_methode_attendue_retenue(resultats, capsys):
 
 
 def test_chaque_methode_de_m1_a_m9_est_couverte_par_le_banc(resultats):
-    """Une page de défi est lue par M7 puis M8 (D-137) : toutes les méthodes sont de nouveau des résultats du banc."""
+    """Une page de défi est lue par M7 puis M8 : toutes les méthodes sont de nouveau des résultats du banc."""
     assert {attendue for _, attendue, *_ in resultats.values()} >= {m.value for m in Methode}
 
 

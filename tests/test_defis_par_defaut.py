@@ -1,4 +1,4 @@
-"""D-137 : le passage d'un défi par Chrome est le défaut de la commande `wisp "<demande>" <adresse>`.
+"""Le passage d'un défi par Chrome est le défaut de la commande `wisp "<demande>" <adresse>`.
 
 Sans option, un défi donne un plan M7 puis M8 ; la commande ouvre le Chrome du défi seulement quand le profil a vu un
 défi. `--defis non` (ou `--sans-defis`) coupe ce passage : la commande s'arrête et le message nomme l'option. Le Chrome

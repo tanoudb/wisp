@@ -141,7 +141,7 @@ DEFIS = [(200, CDISCOUNT), (200, DATADOME_DD)]
 
 @pytest.mark.parametrize(("statut", "html"), DEFIS)
 def test_le_profil_recommande_chrome_sur_un_defi_par_defaut(site, monkeypatch, statut, html):
-    """D-137 : le passage par Chrome est le défaut ; le plan essaie M7 puis M8, jamais un bloc JSON du défi."""
+    """Le passage par Chrome est le défaut ; le plan essaie M7 puis M8, jamais un bloc JSON du défi."""
     monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(lambda nom: (statut, html, {})))
     profil = profil_de(site, "/profil/defi")
     assert profil.recommandation == "navigateur", profil.raison

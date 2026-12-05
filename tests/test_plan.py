@@ -98,7 +98,7 @@ def test_une_page_ecrite_par_javascript_saute_http_et_va_au_navigateur():
 
 
 def test_un_defi_donne_navigateur_puis_identite_meme_vu_au_rendu_du_profil():
-    """D-137 : M7 passe le défi par Chrome (clic de la case), M8 avec identité suit ; le profil ne clique pas."""
+    """M7 passe le défi par Chrome (clic de la case), M8 avec identité suit ; le profil ne clique pas."""
     http_seul = profil(page=page("defi"), js=None, recommandation="navigateur", raison="page de défi")
     assert [e.methode for e in dresser_plan(http_seul)] == ["M7", "M8"]
     comparaison = Comparaison(200, 1, 1, 1, 1, 0, 0, False, "defi", "défi", 1.0, 0)

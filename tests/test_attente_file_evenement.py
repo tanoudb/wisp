@@ -71,7 +71,7 @@ def vivre_a_vide(horloge: Horloge, vides: int, reveil):
 
 
 def test_le_plafond_de_l_attente_de_la_file_est_de_5_secondes():
-    assert ATTENTE_FILE_S == 5.0 and ATTENTE_FILE_MIN_S == 0.5  # D-xx : plus de 30 s qui endorment les autres Chrome
+    assert ATTENTE_FILE_S == 5.0 and ATTENTE_FILE_MIN_S == 0.5  # plus de 30 s qui endorment les autres Chrome
 
 
 def test_sans_evenement_l_attente_est_progressive_de_0_5_s_a_5_s():
