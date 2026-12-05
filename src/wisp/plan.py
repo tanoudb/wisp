@@ -79,6 +79,8 @@ class Etape:
     liste: str | None = None  # chemin des éléments dans une réponse JSON (`results[*]`)
     corps: str | None = None  # POST : le corps relevé
     bloc: str | None = None  # M4 : la désignation du bloc JSON
+    # M1, M2 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
+    entetes: Any = field(default=None, repr=False)
 
 
 # ── Seuils ──────────────────────────────────────────────────────────────────────────────────────────
@@ -163,6 +165,7 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
                 f"la page appelle l'API d'un sous-domaine du site : {r.adresse} ({forme})",
                 adresse=r.adresse,
                 liste=r.liste,
+                entetes=r.entetes_requete,
             )
         else:
             ajouter(
@@ -170,6 +173,7 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
                 f"la page appelle une API du même hôte : {r.adresse} ({forme})",
                 adresse=r.adresse,
                 liste=r.liste,
+                entetes=r.entetes_requete,
             )
     posts = [r for r in reponses if r.methode.upper() == "POST" and r.corps_requete]
     for r in sorted(posts, key=lambda r: _pertinence(r, champs), reverse=True)[:1]:
@@ -328,6 +332,14 @@ class _Mesure:
 
     def http(self, adresse: str) -> Reponse:
         return self._appel("http", adresse, "", lambda: self._acces.http(adresse))
+
+    def avec_entetes(self, adresse: str, entetes: dict[str, str]) -> Reponse:
+        assert self._acces.lire_entetes is not None
+        noms = ",".join(sorted(entetes))
+        return self._appel("entetes", adresse, noms, lambda: self._acces.lire_entetes(adresse, entetes))  # type: ignore[misc]
+
+    def peut_envoyer_des_entetes(self) -> bool:
+        return self._acces.lire_entetes is not None
 
     def post(self, adresse: str, corps: str) -> Reponse:
         assert self._acces.post is not None
@@ -593,6 +605,9 @@ def _api(
         mesure.post(etape.adresse, etape.corps or "") if etape.methode is Methode.M3 else mesure.http(etape.adresse)
     )
     valeur = _json_de(reponse)
+    if valeur is None and etape.entetes and etape.methode is not Methode.M3 and mesure.peut_envoyer_des_entetes():
+        # L'appel est refusé tel quel : la page l'envoie avec des en-têtes de son script, la lecture les rejoue
+        valeur = _json_de(mesure.avec_entetes(etape.adresse, etape.entetes.en_dict()))
     if valeur is None:
         return
     elements: list[Any] = []

@@ -364,7 +364,8 @@ pages:
 | `{cookie: nom}` | Cookie posé par la page de départ. Un cookie de session ou de compte (`sessionid`, `auth_token`…) est refusé. |
 | `{motif: regex}` | Groupe 1 d'une expression régulière sur le HTML de la page de départ. |
 
-`page: type` (dans un relevé) choisit le départ où relever (sinon le premier départ de la recette). Les relevés sont faits
+`page: type` (dans un relevé) choisit le départ où relever (sinon le premier départ de la recette) ; `adresse: https://…`
+donne directement la page de relevé quand ce n'est pas un départ (l'API est le départ, la page qui l'appelle porte le jeton). Les relevés sont faits
 **une fois par passe**, avant la première page du type, avec `robots.txt` et le rythme comme pour toute page : un jeton
 qui change d'une visite à l'autre n'est donc jamais écrit dans la recette. Source introuvable : la passe s'arrête avant
 toute page lue, avec le nom de l'en-tête et sa source.
@@ -383,7 +384,25 @@ a vu le site refuser la page d'après : un vrai blocage au milieu de la suite ar
 relève l'appel, lit le lot **sans** en-tête puis avec ceux de la page (et le `referer` de la page), retire un à un ceux
 dont le lot se passe, retrouve l'origine de chaque valeur gardée dans la page de départ (script JSON, sinon motif) et
 écrit le type `lot` avec ces en-têtes ; une valeur qui ne se retrouve pas dans la page n'est jamais rejouée : la méthode
-n'est pas fabriquée. Seul htmx déclaratif est relevé : un appel `fetch` écrit en JavaScript ne l'est pas encore.
+n'est pas fabriquée.
+
+**Appels `fetch` et XHR.** Avec `--navigateur`, Chrome relève aussi les en-têtes de **requête** que le script de la page
+ajoute à ses appels de données (pas ceux que le navigateur pose seul : `user-agent`, `accept`, `sec-*`, `referer`,
+`origin`…, ni `authorization` ni `cookie`). Si l'API (méthodes 1 et 2) est refusée telle quelle, la commande fait comme
+pour htmx : essai avec tous ces en-têtes (et le `referer` de la page), retrait de ceux dont l'API se passe, origine de
+chaque valeur gardée dans la page de départ. La recette écrit alors, sur le type de l'API, `entetes` avec des relevés qui
+portent `adresse` (la page où lire le jeton, lue pour son jeton et non récoltée) :
+
+```yaml
+pages:
+  api:
+    entetes:
+      x-api-token: {adresse: https://exemple.fr/produits, script: appData, cle: csrf}
+```
+
+Le jeton n'est écrit ni dans la recette, ni dans le rapport, ni dans la sortie `--json` (les valeurs relevées sont
+masquées). Un jeton calculé dans le script (introuvable dans la page servie) n'est pas rejoué : la méthode n'est pas
+fabriquée. Les appels `POST` gardent leur corps relevé et n'envoient pas d'en-tête relevé.
 
 **Écrite par la commande.** `wisp "<demande>" <adresse>` reconnaît ces formes (`pagination.py`) : une adresse suivante dans
 le corps (`next`, `links.next`, `_links.next.href`), un curseur (`nextPageToken`, `nextCursor`, `endCursor`), un décalage
@@ -527,7 +546,8 @@ valeur d'une variable de la recette ; une variable vaut `*` pour tout garder. On
 
 ## Rythme
 
-`libre` : aucune attente entre les pages. `prudent` : 3 à 30 s entre deux pages (médiane 8 s), au plus 300 pages par
+Rythmes nommés : `prudent`, `normal`, `rapide`. La recette fabriquée par `wisp "<demande>" <adresse>` écrit `rapide` sans
+`--rythme` (voir `docs/demande.md`). `libre` : aucune attente entre les pages. `prudent` : 3 à 30 s entre deux pages (médiane 8 s), au plus 300 pages par
 heure, une pause de 2 à 5 minutes toutes les 40 à 80 pages. Le détail :
 
 ```yaml

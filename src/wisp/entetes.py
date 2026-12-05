@@ -5,15 +5,20 @@ recette ni dans le rapport : seule sa source l'est."""
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import ItemsView, Iterable, Iterator, Mapping
 from typing import Any
 
 from parsel import Selector
 
 from .json_embarque import evaluer, lire_script
-from .recettes import ENTETE_VALEUR_MAX, ReleveEntete
+from .recettes import _RE_NOM_IDENTIFIANT, ENTETE_VALEUR_MAX, ReleveEntete
 
 _RE_INTERDIT = re.compile(r"[\r\n\x00]")
+# Ce que le navigateur ajoute lui-même à tout appel (identité, négociation, contexte) : jamais un jeton de la page.
+_RE_ORDINAIRE = re.compile(
+    r"^(user-agent|accept(-.*)?|referer|origin|host|connection|content-(type|length|encoding)|cache-control|pragma|"
+    r"dnt|upgrade-insecure-requests|priority|te|if-.*|range|sec-.*|purpose|x-client-data)$"
+)
 
 
 def valeur_valide(valeur: Any) -> str | None:
@@ -52,3 +57,48 @@ def relever(releve: ReleveEntete, html: str, cookies: Iterable[Mapping[str, Any]
         trouve = re.search(releve.motif, html)
         return valeur_valide(trouve.group(1)) if trouve else None
     return None
+
+
+class EntetesVus:
+    """Les valeurs d'en-têtes qu'une page a envoyées avec un appel (des jetons). Elles servent à essayer l'appel, jamais
+    à être écrites : l'affichage et la sérialisation (`repr`, `str`) n'en montrent que le nombre."""
+
+    def __init__(self, valeurs: Mapping[str, str]) -> None:
+        self._valeurs = dict(valeurs)
+
+    def __getitem__(self, nom: str) -> str:
+        return self._valeurs[nom]
+
+    def __bool__(self) -> bool:
+        return bool(self._valeurs)
+
+    def __len__(self) -> int:
+        return len(self._valeurs)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._valeurs)
+
+    def items(self) -> ItemsView[str, str]:
+        return self._valeurs.items()
+
+    def en_dict(self) -> dict[str, str]:
+        return dict(self._valeurs)
+
+    def __repr__(self) -> str:
+        return f"<{len(self._valeurs)} en-tête(s) relevé(s), valeurs masquées>"
+
+    __str__ = __repr__
+
+
+def entetes_de_page(brut: Mapping[str, str]) -> dict[str, str]:
+    """Les en-têtes de requête qu'une page a ajoutés à un appel `fetch` ou XHR : ce que le navigateur pose seul est
+    écarté, comme tout en-tête d'identification d'un compte (`authorization`, `cookie`) et toute valeur inutilisable."""
+    gardes: dict[str, str] = {}
+    for nom, valeur in brut.items():
+        minuscule = str(nom).lower()
+        if _RE_ORDINAIRE.match(minuscule) or _RE_NOM_IDENTIFIANT.match(minuscule):
+            continue
+        propre = valeur_valide(valeur)
+        if propre is not None:
+            gardes[minuscule] = propre
+    return gardes

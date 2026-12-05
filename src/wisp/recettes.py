@@ -566,9 +566,11 @@ class ReleveEntete(_Modele):
     l'autre : il n'est jamais écrit dans la recette). Une seule source : `script` + `cle` (valeur d'une clé du JSON d'un
     script de la page), `selecteur` + `attribut` (attribut d'un élément), `cookie` (cookie posé par la page, jamais un
     cookie de session) ou `motif` (groupe 1 d'une expression régulière sur le HTML). `page` : le type de page qui
-    sert de départ (sinon le premier départ de la recette)."""
+    sert de départ (sinon le premier départ de la recette). `adresse` : l'adresse de la page où le relever, quand elle
+    n'est pas un départ (une API appelée par le script d'une page : la page est lue pour son jeton, pas récoltée)."""
 
     page: str | None = None
+    adresse: str | None = None
     script: str | None = None
     cle: str | None = None
     selecteur: str | None = None
@@ -592,6 +594,13 @@ class ReleveEntete(_Modele):
     @classmethod
     def motif_lisible(cls, valeur: str | None) -> str | None:
         return None if valeur is None else _motif_valide(valeur, "d'en-tête")
+
+    @field_validator("adresse")
+    @classmethod
+    def adresse_http(cls, valeur: str | None) -> str | None:
+        if valeur is not None and urlsplit(valeur).scheme not in ("http", "https"):
+            raise ValueError("adresse : une adresse http ou https")
+        return valeur
 
     @model_validator(mode="after")
     def une_source(self) -> ReleveEntete:
