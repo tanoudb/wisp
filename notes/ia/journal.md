@@ -898,3 +898,33 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 **Contrôles.** Suite complète : 2 574 réussis. ruff check et format propres sur `src` et `tests` ; grep des noms interdits vide.
 **Fichiers.** `src/wisp/rythme.py`, `tests/test_vitesse.py`, `scripts/{banc_sites_reels,trace_requetes}.py`, `README.md`, `docs/{recettes,demande}.md` (tableau des rythmes corrigé : `rapide` = 0 / 0,005 / 0,02 s, 100 départs/s), `AGENTS.md`.
 **Reste.** Question du rythme par défaut close. Restent ouverts ceux du journal précédent : M9 produits à 35,8 s, rafale du profil et de l'essai avant le Crawl-delay.
+
+
+## 2026-12-05 (13h38) — Benchmark passif de 17 grands sites anti-bots (Antigravity)
+
+**Fait.** Profilage passif en lecture seule (`wisp profiler --json`, HTTP `curl_cffi` uniquement, respect strict de `robots.txt`, aucun contournement ni résolution de défi/CAPTCHA) dans le dossier dédié `outputs/benchmark-antibots-2026-12-05/` (`rapport.md`, `profils/*.json`) sur `master` (`349ac8b`) :
+- **9 / 17 en `200 OK` dès l'accueil** (`leboncoin.fr`, `footlocker.fr`, `soundcloud.com`, `nike.com/fr/` après 302, `zalando.fr`, `vinted.fr`, `discord.com`, `zillow.com`, `kick.com`), dont 7 avec recommandation `json` directe.
+- **4 / 17 bloqués dès l'accueil** : `hermes.com` (`403` CAPTCHA DataDome), `sephora.fr` (`403` Akamai), `ticketmaster.fr` (`401`), `amazon.fr` (`202` challenge AWS WAF).
+- **1 / 17 interdit par `robots.txt`** : `linkedin.com` (0 requête de page).
+- **3 défauts internes de Wisp relevés** : faux positif `defi` sur `fr.indeed.com` (`200 OK` de 827,9 Ko classé défi par `\bcf[-_]chl[-_][a-z]` dans `blocage.py:162`), redirection `robots.txt` vers sous-domaine refusée sur `airfrance.fr`, et non-suivi des redirections géo (`canadagoose.com`, `nike.com`).
+- **eWRC (`ewrc-results.com`)** vérifié en parallèle sur le worktree `marchands` (`824c039`) : `5 / 5` pages réussies (code `0`, 11,6 s, 5 fiches extraites) grâce à `fb38337`.
+
+## 2026-12-05 (16h50) — Deux recherches leboncoin (ThinkCentre M920 et M720q) avec la branche `marchands` : arrêt avant la recette
+
+**Fait.** `wisp "titre, prix, description, ville, date et lien de chaque annonce" <recherche> --oui --autorisation "Essai Ethan"` lancé depuis le worktree `marchands` (`374407c`), sorties dans `outputs/leboncoin-thinkcentre/{m920,m720q}/essai.json`. Les deux s'arrêtent en code 1 à l'étape 5 (« aucune méthode n'atteint le seuil », M5 gardée à 50 %), en 8 s et 4 s. Aucun défi : page 200 en HTTP.
+**Cause (lue sur le `__NEXT_DATA__` de la recherche M920, une requête).** M4 trouve le bon tableau (`props.pageProps.searchData.ads`, 4 annonces sur 4) mais ne relie que `lien` (`url`). Les autres clés du site ne sont pas reconnues par `plan.chemin_json` : titre = `subject` (absent du lexique), prix = `price` qui est une liste `[70]` (refusée : liste seulement pour un champ à plusieurs valeurs ; `price_cents` existe), ville = `location.city` (objet), date = `first_publication_date`. La description (`body`) est **vide** dans la recherche pour les 4 annonces : elle n'existe que sur la fiche.
+**Défaut à corriger.** M5 (sitemap puis fiches) est retenue pour une page de **recherche** : ses fiches sont des annonces quelconques du site, sans rapport avec la recherche.
+**Reste.** Choix d'Ethan : corriger Wisp (lexique `subject`, `first_publication_date`, `city` ; prix en liste d'un seul nombre ; M5 écartée pour une recherche ; description lue sur la fiche) ou recette écrite à la main pour ces deux recherches.
+
+## 2026-12-05 (18h) — Recherche des mini PC Lenovo Tiny (M920q, M720q, P330…) : classeur Excel, hors Wisp
+
+**Fait.** Cahier des charges d'Ethan (modèles, exclusions, config minimum, budget 300 €, classement). Wisp ne lisant pas leboncoin (entrée de 16h50), recherche faite à la main : leboncoin par requêtes HTTP en série (9 recherches, 67 annonces, 52 fiches lues, 2 s entre les pages, aucun refus), Vinted par le catalogue (WebFetch, fiches d'article illisibles), reconditionneurs par la recherche web. eBay.fr et Back Market refusent (403) : **non couverts**, non contournés (le classifieur a refusé un essai d'autres empreintes sur eBay, à juste titre).
+**Résultat.** `outputs/leboncoin-thinkcentre/mini-pc-lenovo-tiny-2026-12-05.xlsx` : 39 retenues classées (score = points de config ÷ prix × 100, formules, barème dans l'onglet « Sources et méthode » ; prix Vinted compté avec la protection acheteur), 12 à vérifier (config non lue), 46 rejetées avec motif. Données gardées sans nom de vendeur ni photo (compte remplacé par une empreinte). Scripts et données brutes dans `outputs/leboncoin-thinkcentre/donnees-2026-12-05/`. Aucune offre pro avec garantie ≥ 1 an sous 260 € trouvée.
+**Leçons pour Wisp.** Leboncoin : la description n'est que sur la fiche (`body` vide dans la recherche) ; plusieurs « particuliers » sont des revendeurs (même compte, annonces identiques) ; le champ `negotiation_cta_visible` n'est pas un « négociable » écrit.
+**Reste.** La question de 16h50 (corriger Wisp pour leboncoin ou recette à la main) reste ouverte.
+
+## 2026-12-05 (19h) — Recherche des mini PC Lenovo Tiny : 2e passe, la première était incomplète
+
+**Fait.** Ethan a douté du faible nombre de résultats, à raison : la 1re passe ne cherchait que les noms exacts (« m920q »…) dans la catégorie Ordinateurs. 2e passe : 10 recherches larges sur leboncoin, toutes catégories, toutes les pages (« thinkcentre tiny » = 187 annonces sous 320 €, « thinkcentre » = 1 115) : 1 442 annonces de plus, 1 346 écartées au titre, 96 fiches lues (2 s entre les pages, aucun refus). Vinted : « thinkcentre tiny » et « lenovo tiny » n'apportent aucun modèle accepté de plus.
+**Résultat.** Classeur refait : 46 retenues (dont une offre pro M720q 16 Go, garantie 2 ans, 249 €, la seule qui remplit le critère « pro garanti sous 260 € »), 23 à vérifier, 124 rejetées avec motif, 1 346 écartées au titre (nouvel onglet). Les textes ne citent plus de lettre de groupe de vendeur (elles changeaient avec les données).
+**Leçon (pour Wisp aussi).** Sur un site d'annonces, les vendeurs n'écrivent pas le nom exact du modèle : il faut des requêtes larges puis un tri sur le titre et la fiche, pas des requêtes exactes.
