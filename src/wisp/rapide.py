@@ -10,6 +10,8 @@ est contrôlé par `verifier_url`, jamais suivi à l'aveugle.
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -27,6 +29,35 @@ from .transport import EMPREINTE, NU, TRANSPORTS, agent_du_client_nu, refus_du_c
 
 IMPERSONATE_DEFAUT = "chrome"
 REDIRECTIONS_MAX = 10
+
+
+def options_de_connexion() -> dict[Any, Any]:
+    """Les options libcurl de chaque session à empreinte. ECH en GREASE : avec l'empreinte de Chrome, libcurl cherche
+    sinon l'enregistrement DNS HTTPS (type 65) de l'hôte à chaque nouvelle connexion, et un résolveur qui y répond
+    tard retient chaque fil de 2 à 10 s (mesuré : 60 pages à 8 fils, 10 s contre 2,5 s). En GREASE la poignée TLS
+    garde la même extension ECH que Chrome sans configuration (ClientHello comparé, `scripts/sonde_clienthello.py`) ;
+    seule la recherche DNS disparaît."""
+    from curl_cffi import CurlOpt
+
+    return {CurlOpt.ECH: b"grease"}
+
+
+DUREE_EPINGLE_S = 300.0  # un hôte résolu est gardé 5 min (un site change rarement d'adresse en cours de commande)
+DUREE_ECHEC_DNS_S = 30.0  # une résolution qui a échoué n'est pas refaite à chaque page
+
+
+def resolution_systeme(hote: str, port: int) -> list[str]:
+    """Les adresses IP de l'hôte selon le résolveur du système, dans l'ordre rendu (IPv6 sans zone de lien)."""
+    infos = socket.getaddrinfo(hote, port, type=socket.SOCK_STREAM)
+    return [ip for ip in dict.fromkeys(str(i[4][0]) for i in infos) if "%" not in ip]
+
+
+def _est_une_ip(hote: str) -> bool:
+    try:
+        ipaddress.ip_address(hote)
+    except ValueError:
+        return False
+    return True
 
 
 def recuperer(
@@ -114,9 +145,14 @@ class MoteurRapide:
         cache: CachePages | None = None,
         compteur: Compteur | None = None,
         transport: str = EMPREINTE,
+        resoudre: Callable[[str, int], list[str]] = resolution_systeme,
     ) -> None:
         if transport not in TRANSPORTS:
             raise ValueError(f"transport inconnu : « {transport} » (disponibles : {', '.join(TRANSPORTS)})")
+        # Hôtes résolus une fois pour toute la commande (`_epingler`) : (hôte, port) → (valable jusqu'à, entrée libcurl)
+        self._resoudre = resoudre
+        self._epingles: dict[tuple[str, int], tuple[float, bytes | None]] = {}
+        self._verrou_dns = threading.Lock()
         self.cache, self.compteur = cache, compteur  # débit : pages déjà lues reprises, requêtes comptées
         self._fins: frozenset[int] = frozenset()  # `statuts_de_fin` de la recette (pas de montée sur ces statuts)
         self._transport = transport  # nu : client HTTP simple d'abord ; il monte à l'empreinte au premier refus
@@ -211,7 +247,9 @@ class MoteurRapide:
             return  # déjà ouverte : la connexion gardée est réutilisée
         from curl_cffi import requests
 
-        self._session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
+        self._session = requests.Session(
+            impersonate=self._impersonate, headers=self._entetes or None, curl_options=options_de_connexion()
+        )
         self._fil_principal = threading.get_ident()
 
     def _session_du_fil(self) -> Any:
@@ -226,12 +264,57 @@ class MoteurRapide:
         if session is None or session not in self._sessions_des_fils:
             from curl_cffi import requests
 
-            session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
+            session = requests.Session(
+                impersonate=self._impersonate, headers=self._entetes or None, curl_options=options_de_connexion()
+            )
             for cookie in self._session.cookies.jar:
                 session.cookies.jar.set_cookie(cookie)
             self._local.session = session
             with self._verrou_sessions:
                 self._sessions_des_fils.append(session)
+        return session
+
+    def _entree_dns(self, hote: str, port: int) -> bytes | None:
+        """L'entrée `CURLOPT_RESOLVE` de l'hôte (`hote:port:ip,ip`), résolue une seule fois par le système même quand
+        huit fils démarrent ensemble : sinon chaque poignée libcurl résout seule, et ces résolutions simultanées
+        attendent 2 à 5 s (mesuré). `None` : résolution impossible, libcurl résoudra seul."""
+        with self._verrou_dns:
+            gardee = self._epingles.get((hote, port))
+            if gardee is not None and time.monotonic() < gardee[0]:
+                return gardee[1]
+            try:
+                ips = self._resoudre(hote, port)
+            except Exception:  # noqa: BLE001 — résolveur muet ou hôte inconnu : libcurl essaiera lui-même
+                ips = []
+            entree = None
+            if ips:
+                adresses = ",".join(f"[{ip}]" if ":" in ip else ip for ip in ips)
+                entree = f"{hote}:{port}:{adresses}".encode()
+            duree = DUREE_EPINGLE_S if entree is not None else DUREE_ECHEC_DNS_S
+            self._epingles[(hote, port)] = (time.monotonic() + duree, entree)
+            return entree
+
+    def _epingler(self, session: Any, adresse: str) -> None:
+        """Pose sur la session l'adresse déjà résolue de l'hôte qu'elle va lire (l'hôte reste celui de l'adresse : le
+        certificat et l'en-tête Host sont inchangés)."""
+        from curl_cffi import CurlOpt
+
+        morceaux = urlsplit(adresse)
+        hote = morceaux.hostname or ""
+        if not hote or _est_une_ip(hote):
+            session.curl_options.pop(CurlOpt.RESOLVE, None)
+            return
+        port = morceaux.port or (443 if morceaux.scheme == "https" else 80)
+        entree = self._entree_dns(hote, port)
+        if entree is None:
+            session.curl_options.pop(CurlOpt.RESOLVE, None)
+        else:
+            session.curl_options[CurlOpt.RESOLVE] = [entree]
+
+    def _session_pour(self, adresse: str) -> Any:
+        """La session du fil, prête à lire cette adresse."""
+        session = self._session_du_fil()
+        self._epingler(session, adresse)
         return session
 
     def fermer(self) -> None:
@@ -269,7 +352,7 @@ class MoteurRapide:
         return rendus
 
     def _lire_empreinte(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
-        session = self._session_du_fil()
+        session = self._session_pour(adresse)
         debut = time.perf_counter()
         if corps_post is not None:
             reponse = session.post(
@@ -346,7 +429,7 @@ class MoteurRapide:
         return rendue
 
     def _flux_empreinte(self, adresse: str, octets: int) -> tuple[int, dict[str, str], float, list[bytes], bool]:
-        session = self._session_du_fil()
+        session = self._session_pour(adresse)
         debut = time.perf_counter()
         reponse = session.get(
             adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
