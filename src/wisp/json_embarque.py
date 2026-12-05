@@ -376,6 +376,19 @@ def _decoder_reponse(corps: str) -> Lecture:
         return Lecture(ecartes=(f"{BLOC_REPONSE} : JSON invalide ({str(erreur)[:80]})",))
 
 
+def lire_script(html: str, identifiant: str) -> Lecture:
+    """Le JSON du `<script id="identifiant">` de la page (un jeton posé par le site pour son propre code). Pur."""
+    for attributs, corps in _scripts(html[:TAILLE_MAX]):
+        trouve = _RE_ID.search(attributs)
+        if trouve is None or trouve.group(1) != identifiant:
+            continue
+        try:
+            return Lecture(_charger(corps), True)
+        except ValueError as erreur:
+            return Lecture(ecartes=(f"script {identifiant} : JSON invalide ({str(erreur)[:80]})",))
+    return Lecture()
+
+
 def lire_bloc(html: str, bloc: str) -> Lecture:
     """Cherche le bloc dans la page et le décode. Pur : aucune requête, aucun JavaScript exécuté.
 

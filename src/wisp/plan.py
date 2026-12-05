@@ -241,6 +241,8 @@ class Acces:
     rendu_identite: Callable[[str], Reponse] | None = None
     # La page rendue après un chargement par lots (défilement, bouton) : (adresse, `chargement` de recette) → page
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None
+    # Une lecture avec des en-têtes (ceux que la page envoie avec ses appels de lots) : (adresse, en-têtes) → page
+    lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None
 
 
 def lectures_gardees_en_memoire(lire: Callable[[str], Reponse]) -> Callable[[str], Reponse]:
@@ -282,6 +284,7 @@ def sous_garde(acces: Acces, permis: Callable[[str], bool]) -> Acces:
         gardee(acces.rendu),
         gardee(acces.rendu_identite),
         gardee(acces.rendu_charge),
+        gardee(acces.lire_entetes),
     )
 
 
@@ -679,7 +682,13 @@ def _jouer(
     elif m is Methode.M6:
         _lire_pages_liste(mesure.http, etape.adresse, champs, n, sortie)
     elif m is Methode.M7:
-        _lire_pages_liste(mesure.rendu, etape.adresse, champs, n, sortie)
+        # Sans navigateur, la page servie est essayée : si ses lots sont des appels htmx, la fabrique les lit en HTTP
+        # (`fabrique._lots_http`) ; sinon elle refuse la méthode (« ajoute --navigateur »).
+        if acces.rendu is None:
+            page = mesure.http(etape.adresse)
+            if 'hx-get="' not in page.html:  # aucun lot htmx : sans navigateur, la page n'est pas lisible
+                raise RuntimeError("pas de navigateur disponible (ajoute --navigateur)")
+        _lire_pages_liste(mesure.http if acces.rendu is None else mesure.rendu, etape.adresse, champs, n, sortie)
     elif m is Methode.M8:
         _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie)
     elif m is Methode.M9:
@@ -692,7 +701,7 @@ _PAR_PAGES = (Methode.M5, Methode.M6, Methode.M7, Methode.M8, Methode.M9)
 def _manque(etape: Etape, acces: Acces) -> str | None:
     if etape.methode is Methode.M3 and acces.post is None:
         return "le rejeu d'une requête POST n'est pas branché ici"
-    if etape.methode is Methode.M7 and acces.rendu is None:
+    if etape.methode is Methode.M7 and acces.rendu is None and acces.lire_entetes is None:
         return "pas de navigateur disponible (ajoute --navigateur)"
     if etape.methode is Methode.M8 and acces.rendu_identite is None:
         return "pas de navigateur à identité disponible"

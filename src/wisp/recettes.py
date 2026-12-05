@@ -553,6 +553,69 @@ class Chargement(_Modele):
         return self
 
 
+_RE_NOM_ENTETE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+_RE_NOM_IDENTIFIANT = re.compile(r"^(authorization|proxy-authorization|cookie|set-cookie)$")
+_RE_NOM_SECRET = re.compile(r"auth|api-?key|token|session|secret|password|passwd|credential|jwt", re.IGNORECASE)
+_RE_COOKIE_SESSION = re.compile(r"sess|(^|[_-])sid($|[_-])|auth|login|jwt|access|refresh|remember|passw", re.IGNORECASE)
+ENTETE_VALEUR_MAX = 2000
+STATUTS_DE_FIN_PERMIS = (403, 404, 410)  # un site qui refuse ou ignore la page qui n'existe pas
+
+
+class ReleveEntete(_Modele):
+    """Un en-tête dont la valeur est relevée sur la page de départ à chaque passe (un jeton change d'une visite à
+    l'autre : il n'est jamais écrit dans la recette). Une seule source : `script` + `cle` (valeur d'une clé du JSON d'un
+    script de la page), `selecteur` + `attribut` (attribut d'un élément), `cookie` (cookie posé par la page, jamais un
+    cookie de session) ou `motif` (groupe 1 d'une expression régulière sur le HTML). `page` : le type de page qui
+    sert de départ (sinon le premier départ de la recette)."""
+
+    page: str | None = None
+    script: str | None = None
+    cle: str | None = None
+    selecteur: str | None = None
+    attribut: str | None = None
+    cookie: str | None = None
+    motif: str | None = None
+
+    @field_validator("selecteur")
+    @classmethod
+    def selecteur_lisible(cls, valeur: str | None) -> str | None:
+        return None if valeur is None else _css_valide(valeur)
+
+    @field_validator("cle")
+    @classmethod
+    def cle_lisible(cls, valeur: str | None) -> str | None:
+        if valeur is not None:
+            analyser_chemin(valeur)
+        return valeur
+
+    @field_validator("motif")
+    @classmethod
+    def motif_lisible(cls, valeur: str | None) -> str | None:
+        return None if valeur is None else _motif_valide(valeur, "d'en-tête")
+
+    @model_validator(mode="after")
+    def une_source(self) -> ReleveEntete:
+        sources = [
+            nom
+            for nom, presente in (
+                ("script", self.script is not None or self.cle is not None),
+                ("selecteur", self.selecteur is not None or self.attribut is not None),
+                ("cookie", self.cookie is not None),
+                ("motif", self.motif is not None),
+            )
+            if presente
+        ]
+        if len(sources) != 1:
+            raise ValueError("source : une seule parmi script+cle, selecteur+attribut, cookie ou motif")
+        if (self.script is None) != (self.cle is None) and sources == ["script"]:
+            raise ValueError("source : script et cle vont ensemble")
+        if (self.selecteur is None) != (self.attribut is None) and sources == ["selecteur"]:
+            raise ValueError("source : selecteur et attribut vont ensemble")
+        if self.cookie is not None and _RE_COOKIE_SESSION.search(self.cookie):
+            raise ValueError(f"cookie « {self.cookie} » : un cookie de session ou de compte ne sert pas de source")
+        return self
+
+
 class TypePage(_Modele):
     url: str
     reponse: Literal["html", "json"] = "html"  # `json` : le corps de la réponse est du JSON (une API), pas une page
@@ -561,6 +624,11 @@ class TypePage(_Modele):
     attendre: str | None = None
     chargement: Chargement | None = None  # défilement infini ou bouton « voir plus » (page rendue)
     revisiter: str | None = None
+    # En-têtes envoyés avec chaque lecture de ce type (moteur http) : une valeur fixe (`referer`) ou un relevé sur la
+    # page de départ à chaque passe (`ReleveEntete`). Jamais d'en-tête d'identification d'un compte.
+    entetes: dict[str, str | ReleveEntete] = {}
+    # Statuts qui disent « plus de page » (le site refuse la page qui n'existe pas) : la suite s'arrête, sans alerte.
+    statuts_de_fin: list[int] = []
     enregistrements: list[RegleEnregistrement] = []
     suivre: list[RegleSuivre] = []
 
@@ -568,6 +636,34 @@ class TypePage(_Modele):
     @classmethod
     def url_lisible(cls, valeur: str) -> str:
         return _motif_valide(valeur, "d'adresse de page")
+
+    @field_validator("entetes")
+    @classmethod
+    def entetes_permis(cls, valeur: dict[str, str | ReleveEntete]) -> dict[str, str | ReleveEntete]:
+        for nom, contenu in valeur.items():
+            if not _RE_NOM_ENTETE.match(nom):
+                raise ValueError(f"nom d'en-tête « {nom} » invalide (lettres, chiffres et - _ seulement)")
+            if _RE_NOM_IDENTIFIANT.match(nom.lower()):
+                raise ValueError(f"en-tête « {nom} » : un en-tête d'identification d'un compte n'est jamais écrit ici")
+            if isinstance(contenu, str):
+                if _RE_NOM_SECRET.search(nom):
+                    raise ValueError(
+                        f"en-tête « {nom} » : jeton, clé ou session : pas en clair (identification) ; "
+                        "le relever sur la page de départ ({script, cle}, {cookie}, …)"
+                    )
+                if not contenu.strip() or len(contenu) > ENTETE_VALEUR_MAX or re.search(r"[\r\n\x00]", contenu):
+                    raise ValueError(f"en-tête « {nom} » : valeur vide, trop longue ou sur plusieurs lignes")
+        return valeur
+
+    @field_validator("statuts_de_fin")
+    @classmethod
+    def statuts_de_fin_permis(cls, valeur: list[int]) -> list[int]:
+        mauvais = [s for s in valeur if s not in STATUTS_DE_FIN_PERMIS]
+        if mauvais:
+            raise ValueError(
+                f"statuts_de_fin : seulement {', '.join(map(str, STATUTS_DE_FIN_PERMIS))} (reçu {mauvais})"
+            )
+        return valeur
 
     @field_validator("requis", "attendre")
     @classmethod
@@ -773,6 +869,10 @@ class Recette(_Modele):
     # Pages lues en parallèle (moteur `http` seulement) : 1 = une par une, comme toujours. Le `rythme` règle toujours le
     # départ de chaque requête ; un 429 ou 503 ramène à 1 pour le reste de la passe.
     concurrence: int = 1
+    # Transport du cran HTTP (moteurs `http` et `auto`) : `empreinte` (défaut, comme toujours) rejoue la poignée de
+    # Chrome ; `nu` lit par un client HTTP simple, plus rapide, écrit par la commande seulement quand le profil n'a vu
+    # aucune protection. Au premier refus le moteur monte à l'empreinte pour toute la passe (`transport.py`).
+    transport: Literal["nu", "empreinte"] = "empreinte"
     # Moteur `auto` : une montée due à un contenu vide, sans protection vue, ne vaut que pour le type de page concerné
     # (`escalade.py`). `false` : le cran atteint vaut pour toute la passe, comme avant.
     niveau_par_type: bool = True
@@ -938,13 +1038,16 @@ def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
                 )
             )
         if not json_ and regle.suite is not None:
-            fautes.append(
-                _Faute(
-                    ("pages", nom, "suivre", i, "suite"),
-                    "suite lit la pagination d'une API dans sa réponse JSON : ce type de page demande reponse: json",
-                    plein=True,
+            s = regle.suite
+            if s.jeton or s.tant_que or s.dernier or s.total:
+                fautes.append(
+                    _Faute(
+                        ("pages", nom, "suivre", i, "suite"),
+                        "sur une page HTML, suite avance un numéro (premier, pas) et s'arrête au premier lot sans "
+                        "enregistrement : jeton, tant_que, dernier et total lisent une réponse JSON (reponse: json)",
+                        plein=True,
+                    )
                 )
-            )
     return fautes
 
 
@@ -1164,6 +1267,9 @@ class Resultat:
     conforme: bool = True
     hors_site: int = 0  # liens vers un hôte absent de `hotes` : écartés, comptés
     hors_site_hotes: dict[str, int] = field(default_factory=dict)  # les mêmes, par hôte
+    # `suite` : la plus haute valeur que le paramètre peut prendre quand la réponse dit où finit la liste (`dernier`,
+    # `total`) ; la lecture d'avance ne devine jamais au-delà.
+    suites_max: dict[str, int] = field(default_factory=dict)
 
     @property
     def relocalisations(self) -> int:
@@ -1360,6 +1466,7 @@ class _Lecteur:
         self.hors_site_hotes: Counter[str] = Counter()
         self._relocalises: list[str] = []
         self.nb_enregistrements = 0  # lus sur cette page : une page vide n'ouvre pas de suite (`Suite`)
+        self.suites_max: dict[str, int] = {}
 
     def noter_hors_site(self, adresse: str) -> None:
         """Un lien vers un hôte hors de `hotes` : écarté, compté (au total, et par hôte)."""
@@ -1631,11 +1738,14 @@ class _Lecteur:
         assert suite is not None
         if not self.nb_enregistrements:
             return []
-        corps = lire_bloc(self.html, BLOC_REPONSE)
-        if not corps.trouve:
+        json_ = self.recette.pages[self.type].reponse == "json"
+        corps = lire_bloc(self.html, BLOC_REPONSE) if json_ else None
+        if corps is not None and not corps.trouve:
             return []
 
         def valeur(chemin: str) -> Any:
+            if corps is None:  # page HTML : seule la progression numérique est permise (`_controles_reponse`)
+                return None
             trouvees = evaluer(corps.valeur, chemin)
             return trouvees[0] if trouvees else None
 
@@ -1663,10 +1773,12 @@ class _Lecteur:
                 derniere = valeur(suite.dernier)
                 if isinstance(derniere, bool) or not isinstance(derniere, int | float) or suivant > derniere:
                     return []
+                self.suites_max[suite.parametre] = int(derniere)
             if suite.total is not None:
                 total = valeur(suite.total)
                 if isinstance(total, bool) or not isinstance(total, int | float) or suivant - suite.premier >= total:
                     return []
+                self.suites_max[suite.parametre] = suite.premier + int(total) - 1
             nouveau = str(suivant)
         if any(k == suite.parametre for k, _ in parametres):
             parametres = [(k, nouveau if k == suite.parametre else v) for k, v in parametres]
@@ -1774,4 +1886,5 @@ def extraire(
     resultat.alertes += lecteur.alertes
     resultat.hors_site = lecteur.hors_site
     resultat.hors_site_hotes = dict(lecteur.hors_site_hotes)
+    resultat.suites_max = dict(lecteur.suites_max)
     return resultat

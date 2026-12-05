@@ -142,6 +142,31 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `tests/test_boucle_banc.py` (commande entière), `tests/test_cli_demande.py` (vrai moteur, faux site), `tests/test_boucle.py`
   (garde), `tests/test_demande.py`. Les sorties se comparent sans `_vu_le` (heure de lecture : seule valeur qui change).
 
+## Carte du code : débit du réseau (branche `debit2`, 05/12/2026)
+- Transport : `src/wisp/transport.py` (`choisir(page, cookies, lire_nu)` → `Choix` ; `refus_du_client_nu`). `rapide.MoteurRapide`
+  lit en `nu` (`httpx.Client` partagé entre fils, agent « Wisp/… (client HTTP nu) ») ou en `empreinte` (`curl_cffi`) ; un refus du
+  nu (401, 403, 407, 451, défi) fait monter **toute la passe** à l'empreinte, page relue (`montees`, jamais de retour au nu).
+  Recette : `transport:` + commentaire d'en-tête ; rapport : lignes `Transport …` et `monté de nu à empreinte …`. Sonde :
+  `scripts/sonde_transport.py`. Arrêts de 10 s de `curl_cffi` : constatés avec ≥ 2 fils, pires avec l'empreinte Chrome, absents
+  d'un fil seul ; cause racine **non trouvée** (HTTP/2 exclu) ; httpx n'en a pas.
+- Concurrence : `--concurrence` absent = automatique (`fabrique.CONCURRENCE_AUTO` = 6 quand le nu est prouvé, moteur `http`).
+- Lecture d'avance : `devinette.deviner_la_suite` (un seul numéro qui avance, `suites_max` quand le total est connu),
+  `Parcours._deviner_la_suite` / `_lancer_la_lecture_de` (au plus `LECTURE_AVANCE_MAX` = 4, même rythme et Crawl-delay) ; une
+  page déjà en mémoire (`MoteurRapide.en_memoire`) n'attend pas le Crawl-delay.
+- En-têtes de recette : `recettes.TypePage.entetes` / `ReleveEntete`, `statuts_de_fin` ; `entetes.py` (relever une valeur) ;
+  `Parcours._entetes_de` (résolution une fois par passe, avant la première page du type) ; `MoteurRapide.lire(…, entetes=)`
+  (dans la clé du cache) ; `escalade.MoteurAuto` les passe au cran rapide seul. Jamais d'en-tête d'identification d'un compte
+  (noms refusés, valeurs fixes de jetons refusées, cookies de session refusés comme source).
+- Lots htmx : `lots_htmx.py` (`appel_htmx`, `prouver_les_entetes`, `origine_de`) et `fabrique._lots_http` (départ du lot 2, type
+  `lot`, `suite` numérique sur HTML, `statuts_de_fin: [403, 404]`) ; `plan` laisse M7 sans Chrome si `Acces.lire_entetes` existe.
+  Limite : seul htmx déclaratif (`hx-get`, `hx-headers`) est relevé ; un `fetch` écrit en JavaScript ne l'est pas.
+- Bouton « voir plus » : `bouton.py` (texte, rôle) ; `profil.ProfilApi.clic_auto` clique **une fois** sans `--cliquer` quand
+  aucun appel de données n'a été vu au chargement. Chrome du profil : un seul par commande, sans geste de visiteur quand la
+  page HTTP est propre (`MoteurNavigateur.lecture_sans_geste`). `Compteur` : requêtes et durée par étape dans le rapport.
+- Banc : `scripts/banc_sites_reels.py` tourne en rythme `rapide` (le défaut de la commande reste `normal`, 0,5 s/page) ;
+  tests `test_transport_*`, `test_lecture_avance.py`, `test_bouton_auto.py`, `test_duree_par_etape.py`,
+  `test_profil_sans_geste.py`, `test_cache_cadence.py`, `test_entetes_recette.py`, `test_lots_htmx.py`.
+
 ## Carte du code : auto-réparation (étape 6 de la boucle produit)
 - `src/wisp/reparation.py` : `memoriser` / `actualiser` (la **signature** de chaque champ : forme des valeurs, place, balise, voisinage,
   clé JSON, complétude ; `signatures.json` à côté de la recette), `detecter` (complétude qui perd 20 points, forme des valeurs,
@@ -161,6 +186,8 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `tests/test_reparation.py`, `tests/test_cli_reparation.py`. Rapport : `docs/essais/reparation-2026-12-04.md`.
 
 ## Pièges
+- Le `Crawl-delay` d'un site fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
+  donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.
 - Chrome ne contourne pas le mandataire bloquant pour `x.localhost` avec la seule règle `*.localhost` : `base.liste_directe`
   ajoute `localhost` (sans quoi `ERR_PROXY_CONNECTION_FAILED`, aucune page lue sur les hôtes simulés).
 - Sur le faux site à hôtes simulés, un 403 ou un 429 voulu met l'identité en alerte pour une heure (ou la bannit) :
