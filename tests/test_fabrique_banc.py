@@ -13,6 +13,7 @@ from banc_methodes import CHAMPS, Reseau, Serveur
 from banc_recettes import cas_fabriques, recette_de_reference, recolter
 
 from wisp.fabrique import FABRIQUEES, Infabricable, fabriquer
+from wisp.parcours import Reponse
 from wisp.plan import Methode, dresser_plan, essayer
 from wisp.profil import profiler
 from wisp.qualite import SpecChamp
@@ -131,14 +132,35 @@ def test_la_completude_de_la_recette_passe_le_seuil(banc):
         assert set(r["fabrication"].par_champ) == set(NOMS_CHAMPS), nom
 
 
-@pytest.mark.parametrize("methode", [Methode.M8])
-def test_les_autres_methodes_ne_sont_pas_fabriquees(methode):
+def test_m8_est_fabriquee_avec_le_navigateur_a_identite():
+    """D-137 : M7 et M8 sont fabriquées ; M8 lit par le Chrome à identité, la recette est celle d'un navigateur."""
+    from banc_methodes import page_cartes
+
     from wisp.plan import Etape
 
-    assert methode not in FABRIQUEES
-    with pytest.raises(Infabricable, match="pas|étape|navigateur|fiches"):
+    assert Methode.M8 in FABRIQUEES
+    page = page_cartes(range(1, 13))
+    fabrication = fabriquer(
+        Etape(1, Methode.M8, "défi", adresse="http://127.0.0.1:1/"),
+        list(CHAMPS),
+        adresse="http://127.0.0.1:1/",
+        nom="x",
+        collection="annonces",
+        autorisation="banc local",
+        lire=lambda _: None,  # type: ignore[arg-type, return-value]
+        rendu_identite=lambda adresse: Reponse(200, adresse, page, 1.0),
+    )
+    assert fabrication.methode is Methode.M8
+    assert lire_texte(fabrication.texte, "x").moteur == "navigateur"
+    assert fabrication.completude >= 0.9
+
+
+def test_m8_sans_navigateur_a_identite_dit_l_option():
+    from wisp.plan import Etape
+
+    with pytest.raises(Infabricable, match="--identite"):
         fabriquer(
-            Etape(1, methode, "x", adresse="http://127.0.0.1:1/"),
+            Etape(1, Methode.M8, "défi", adresse="http://127.0.0.1:1/"),
             list(CHAMPS),
             adresse="http://127.0.0.1:1/",
             nom="x",
@@ -146,6 +168,25 @@ def test_les_autres_methodes_ne_sont_pas_fabriquees(methode):
             autorisation="banc local",
             lire=lambda _: None,  # type: ignore[arg-type, return-value]
         )
+
+
+def test_resoudre_defis_faux_s_ecrit_dans_la_recette():
+    from banc_methodes import page_cartes
+
+    from wisp.plan import Etape
+
+    page = page_cartes(range(1, 13))
+    fabrication = fabriquer(
+        Etape(1, Methode.M6, "x", adresse="http://127.0.0.1:1/"),
+        list(CHAMPS),
+        adresse="http://127.0.0.1:1/",
+        nom="x",
+        collection="annonces",
+        autorisation="banc local",
+        lire=lambda adresse: Reponse(200, adresse, page, 1.0),
+        resoudre_defis=False,
+    )
+    assert lire_texte(fabrication.texte, "x").resoudre_defis is False
 
 
 def test_un_champ_introuvable_n_est_jamais_invente(tmp_path):

@@ -301,8 +301,10 @@ def recommander(
     page: ProfilPage | None,
     json_page: ProfilJson,
     js: SignesJs | None,
+    resoudre_defis: bool = True,
 ) -> tuple[str, str, str | None]:
-    """(recommandation, raison en une phrase, bloc JSON à lire s'il y en a un)."""
+    """(recommandation, raison en une phrase, bloc JSON à lire s'il y en a un). Un défi recommande `navigateur`
+    (D-137 : le passage par Chrome est le défaut) ; avec `resoudre_defis` faux (`--defis non`), c'est un arrêt."""
     if robots.etat == "inaccessible":
         if robots.statut is None and robots.erreur:
             return (
@@ -321,7 +323,14 @@ def recommander(
         cible = f" vers {page.location}" if page.location else ""
         return "arret", f"redirection (statut {page.statut}){cible} : profiler l'adresse d'arrivée", None
     if page.verdict == "defi":
-        return "arret", f"page de défi ({page.motif}) : Wisp ne franchit jamais un défi, il s'arrête", None
+        if resoudre_defis:
+            return "navigateur", f"page de défi ({page.motif}) : Chrome la passe (le couper : --defis non)", None
+        return (
+            "arret",
+            f"page de défi ({page.motif}) : le passage par Chrome est coupé (--defis non) ; "
+            "--defis oui le rend (c'est le réglage par défaut)",
+            None,
+        )
     if page.verdict in ("bloque", "limite"):
         return "arret", f"{page.verdict} : {page.motif}", None
     if not 200 <= page.statut < 300:
@@ -618,6 +627,7 @@ def profiler(
     lecteur_robots: LecteurRobots | None = None,
     champs: tuple[str, ...] = (),
     respecter_robots: bool = False,
+    resoudre_defis: bool = True,
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
@@ -667,7 +677,7 @@ def profiler(
     if reponse is not None and reponse.statut is not None and 200 <= reponse.statut < 300 and not refusee:
         json_page = lire_json(reponse.html)
         js = signes_js(reponse.html)
-    recommandation, raison, bloc = recommander(robots, page, json_page, js)
+    recommandation, raison, bloc = recommander(robots, page, json_page, js, resoudre_defis)
     plateforme: Plateforme | None = None
     if js is not None and reponse is not None and recommandation != "arret":
         # Une requête de preuve, sur signature seulement, et seulement vers une adresse que robots.txt permet.
