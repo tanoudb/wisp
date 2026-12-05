@@ -23,6 +23,7 @@ from .perimetre import verifier_url
 from .reglages import charger
 from .requetes import CachePages, Compteur
 from .rythme import STATUTS_LIMITE, DebitHote
+from .transport import EMPREINTE, NU, TRANSPORTS, agent_du_client_nu, refus_du_client_nu
 
 IMPERSONATE_DEFAUT = "chrome"
 REDIRECTIONS_MAX = 10
@@ -111,8 +112,15 @@ class MoteurRapide:
         entetes: Mapping[str, str] | None = None,
         cache: CachePages | None = None,
         compteur: Compteur | None = None,
+        transport: str = EMPREINTE,
     ) -> None:
+        if transport not in TRANSPORTS:
+            raise ValueError(f"transport inconnu : « {transport} » (disponibles : {', '.join(TRANSPORTS)})")
         self.cache, self.compteur = cache, compteur  # débit : pages déjà lues reprises, requêtes comptées
+        self._transport = transport  # nu : client HTTP simple d'abord ; il monte à l'empreinte au premier refus
+        self.montees: list[dict[str, Any]] = []  # les montées de transport : adresse, statut, raison (rapport)
+        self._client_nu: Any = None
+        self._verrou_transport = threading.Lock()
         self.hotes_autorises = tuple(hotes_autorises)
         self.hotes_recette = tuple(hotes_recette)
         self._impersonate, self._timeout, self._verifier_tls = impersonate, timeout, verifier_tls
@@ -123,6 +131,66 @@ class MoteurRapide:
         self._local = threading.local()
         self._verrou_sessions = threading.Lock()
         self.identite = None
+
+    @property
+    def transport(self) -> str:
+        """Le transport qui lit à présent : `nu` tant qu'aucun refus ne l'a fait monter, sinon `empreinte`."""
+        return self._transport
+
+    def regler_transport(self, transport: str) -> None:
+        """Choisit le transport de départ (la commande, une fois le profil lu). Revenir au nu après une montée est
+        refusé : un refus subi ferme le nu pour toute la suite de la passe (pour tous les hôtes de ce moteur)."""
+        if transport not in TRANSPORTS:
+            raise ValueError(f"transport inconnu : « {transport} »")
+        with self._verrou_transport:
+            if transport == NU and self.montees:
+                return
+            self._transport = transport
+
+    def _client(self) -> Any:
+        """Le client nu (httpx) : un seul pour tous les fils, qui partage ses connexions gardées."""
+        if self._client_nu is None:
+            import httpx
+
+            with self._verrou_transport:
+                if self._client_nu is None:
+                    self._client_nu = httpx.Client(
+                        headers={"User-Agent": agent_du_client_nu(), "Accept": "*/*"},
+                        timeout=self._timeout,
+                        verify=self._verifier_tls,
+                        follow_redirects=False,
+                        limits=httpx.Limits(max_connections=64, max_keepalive_connections=64),
+                    )
+        return self._client_nu
+
+    def _monter(self, adresse: str, statut: int | None, raison: str) -> None:
+        with self._verrou_transport:
+            if self._transport != NU:
+                return  # un autre fil vient de monter : rien de plus à noter
+            self._transport = EMPREINTE
+            if self._session is not None and self._client_nu is not None:  # le même visiteur : ses cookies suivent
+                for cookie in self._client_nu.cookies.jar:
+                    self._session.cookies.jar.set_cookie(cookie)
+            self.montees.append({"adresse": adresse, "statut": statut, "raison": raison, "de": NU, "a": EMPREINTE})
+
+    def lire_nu(self, adresse: str) -> Reponse:
+        """Une lecture par le client nu, hors mémoire des pages et sans montée : la preuve que le profil demande avant
+        de choisir le nu. Périmètre vérifié, requête comptée."""
+        verifier_url(adresse, self.hotes_autorises)
+        if self.compteur is not None:
+            self.compteur.envoyee()
+        return self._lire_nu(adresse, None, None)
+
+    def _lire_nu(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
+        client = self._client()
+        debut = time.perf_counter()
+        if corps_post is not None:
+            reponse = client.post(adresse, json=corps_post)
+        else:
+            reponse = client.get(adresse, **({"headers": dict(conditionnel)} if conditionnel else {}))
+        duree_ms = (time.perf_counter() - debut) * 1000
+        entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
+        return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
 
     @property
     def session(self) -> Any:
@@ -167,16 +235,20 @@ class MoteurRapide:
         if self._session is not None:
             self._session.close()
             self._session = None
+        if self._client_nu is not None:
+            self._client_nu.close()
+            self._client_nu = None
 
     def cookies(self) -> list[dict[str, Any]]:
         """Les cookies que le site a posés à cette session, au format d'un contexte de navigateur : le moteur `auto`
         les passe au Chrome de la montée (même visiteur). Le jeu est celui de la session, donc par hôte."""
-        if self._session is None:
-            return []
+        jeux = [s.cookies.jar for s in (self._session, self._client_nu) if s is not None]
         rendus: list[dict[str, Any]] = []
-        for cookie in self._session.cookies.jar:
-            if not cookie.value or not cookie.domain:
+        vus: set[tuple[str, str, str]] = set()
+        for cookie in (c for jeu in jeux for c in jeu):
+            if not cookie.value or not cookie.domain or (cookie.name, cookie.domain, cookie.path) in vus:
                 continue
+            vus.add((cookie.name, cookie.domain, cookie.path))
             rendu: dict[str, Any] = {
                 "name": cookie.name,
                 "value": cookie.value,
@@ -189,24 +261,8 @@ class MoteurRapide:
             rendus.append(rendu)
         return rendus
 
-    def lire(
-        self, adresse: str, conditionnel: Mapping[str, str] | None = None, *, corps_post: Any | None = None
-    ) -> Reponse:
-        """`conditionnel` : les en-têtes `If-None-Match` / `If-Modified-Since` d'une page déjà lue ; le serveur peut
-        répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
-        recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET."""
-        verifier_url(adresse, self.hotes_autorises)
-        cle = None
-        if self.cache is not None and not conditionnel:
-            cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post)
-            gardee = self.cache.prendre(cle)
-            if gardee is not None:
-                if self.compteur is not None:
-                    self.compteur.evitee()
-                return gardee
+    def _lire_empreinte(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         session = self._session_du_fil()
-        if self.compteur is not None:
-            self.compteur.envoyee()
         debut = time.perf_counter()
         if corps_post is not None:
             reponse = session.post(
@@ -226,10 +282,79 @@ class MoteurRapide:
             )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
-        rendue = Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
+        return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
+
+    def _envoyer(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
+        """Une requête, par le transport en cours. Le client nu refusé (ou répondant de façon anormale) fait monter le
+        transport à l'empreinte, et la même adresse est relue à ce cran : l'appelant ne voit que la bonne réponse."""
+        if self._transport == NU:
+            if self.compteur is not None:
+                self.compteur.envoyee()
+            rendue = self._lire_nu(adresse, conditionnel, corps_post)
+            pourquoi = refus_du_client_nu(rendue.statut, rendue.entetes, rendue.html)
+            if pourquoi is None:
+                return rendue
+            self._monter(adresse, rendue.statut, pourquoi)
+        if self.compteur is not None:
+            self.compteur.envoyee()
+        return self._lire_empreinte(adresse, conditionnel, corps_post)
+
+    def lire(
+        self, adresse: str, conditionnel: Mapping[str, str] | None = None, *, corps_post: Any | None = None
+    ) -> Reponse:
+        """`conditionnel` : les en-têtes `If-None-Match` / `If-Modified-Since` d'une page déjà lue ; le serveur peut
+        répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
+        recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET."""
+        verifier_url(adresse, self.hotes_autorises)
+        cle = None
+        if self.cache is not None and not conditionnel:
+            cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post)
+            gardee = self.cache.prendre(cle)
+            if gardee is not None:
+                if self.compteur is not None:
+                    self.compteur.evitee()
+                return gardee
+        rendue = self._envoyer(adresse, conditionnel, corps_post)
         if cle is not None and self.cache is not None:
             self.cache.garder(cle, rendue)
         return rendue
+
+    def _flux_empreinte(self, adresse: str, octets: int) -> tuple[int, dict[str, str], float, list[bytes], bool]:
+        session = self._session_du_fil()
+        debut = time.perf_counter()
+        reponse = session.get(
+            adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
+        )
+        morceaux: list[bytes] = []
+        tronque = False
+        try:
+            lu = 0
+            for morceau in reponse.iter_content():
+                morceaux.append(morceau)
+                lu += len(morceau)
+                if lu > octets:
+                    tronque = True
+                    break
+        finally:
+            reponse.close()
+        entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
+        return reponse.status_code, entetes, (time.perf_counter() - debut) * 1000, morceaux, tronque
+
+    def _flux_nu(self, adresse: str, octets: int) -> tuple[int, dict[str, str], float, list[bytes], bool]:
+        debut = time.perf_counter()
+        morceaux: list[bytes] = []
+        tronque = False
+        with self._client().stream("GET", adresse) as reponse:
+            lu = 0
+            for morceau in reponse.iter_bytes():
+                morceaux.append(morceau)
+                lu += len(morceau)
+                if lu > octets:
+                    tronque = True
+                    break
+            entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
+            statut = reponse.status_code
+        return statut, entetes, (time.perf_counter() - debut) * 1000, morceaux, tronque
 
     def lire_borne(self, adresse: str, octets: int) -> Reponse:
         """Comme `lire`, mais le corps est lu en flux et jamais au-delà de `octets` (`Reponse.tronque` : il y avait
@@ -244,34 +369,22 @@ class MoteurRapide:
                 if self.compteur is not None:
                     self.compteur.evitee()
                 return gardee
-        session = self._session_du_fil()
-        if self.compteur is not None:
-            self.compteur.envoyee()
-        debut = time.perf_counter()
-        reponse = session.get(
-            adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
-        )
-        try:
-            morceaux: list[bytes] = []
-            lu = 0
-            tronque = False
-            for morceau in reponse.iter_content():
-                morceaux.append(morceau)
-                lu += len(morceau)
-                if lu > octets:
-                    tronque = True
-                    break
-        finally:
-            reponse.close()
+        if self._transport == NU:
+            if self.compteur is not None:
+                self.compteur.envoyee()
+            statut, entetes, duree_ms, morceaux, tronque = self._flux_nu(adresse, octets)
+            pourquoi = refus_du_client_nu(statut, entetes, "")
+            if pourquoi is not None:
+                self._monter(adresse, statut, pourquoi)
+        if self._transport != NU:
+            if self.compteur is not None:
+                self.compteur.envoyee()
+            statut, entetes, duree_ms, morceaux, tronque = self._flux_empreinte(adresse, octets)
         corps = b"".join(morceaux)
         if tronque:
             corps = corps[:octets]
-        duree_ms = (time.perf_counter() - debut) * 1000
-        entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         apercu = "" if corps.startswith(b"\x1f\x8b") else corps[:4000].decode("utf-8", errors="replace")
-        rendue = Reponse(
-            reponse.status_code, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque
-        )
+        rendue = Reponse(statut, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque)
         if cle is not None and self.cache is not None:
             self.cache.garder(cle, rendue)
         return rendue
