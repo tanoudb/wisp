@@ -666,7 +666,7 @@ def profiler(
         requetes += 1 if plateforme is not None else 0
     produits_micro = compter_produits_microdonnees(reponse.html) if js is not None and reponse is not None else 0
 
-    direct =_json_direct(reponse) if recommandation != "arret" else None
+    direct = _json_direct(reponse) if recommandation != "arret" else None
     if direct is not None and page is not None and page.verdict not in ("bloque", "limite", "defi"):
         # L'adresse donnée est elle-même l'appel de données : pas de page à lire, ni de sitemap, ni de navigateur.
         forme = f"{direct.forme}, {direct.elements} éléments à {direct.liste}"

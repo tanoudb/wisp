@@ -243,7 +243,13 @@ def correspondance_stock() -> dict[str, str]:
 CHEMINS_PRODUIT: dict[str, tuple[str, ...]] = {
     "titre": ("name",),
     "nom": ("name",),
-    "prix": ("offers.price", "offers.lowPrice", "offers[0].price", "offers.offers[0].price", "offers.priceSpecification.price"),
+    "prix": (
+        "offers.price",
+        "offers.lowPrice",
+        "offers[0].price",
+        "offers.offers[0].price",
+        "offers.priceSpecification.price",
+    ),
     "devise": ("offers.priceCurrency", "offers[0].priceCurrency", "offers.offers[0].priceCurrency"),
     "marque": ("brand.name", "brand"),
     "ean": ("gtin13", "gtin", "gtin12", "gtin8", "offers.gtin13", "offers[0].gtin13"),
@@ -271,7 +277,9 @@ def _est_produit(valeur: Any) -> bool:
         return False
     genre = valeur.get("@type")
     genres = genre if isinstance(genre, list) else [genre]
-    return any(isinstance(g, str) and g.rsplit("/", 1)[-1] in ("Product", "ProductGroup", "IndividualProduct") for g in genres)
+    return any(
+        isinstance(g, str) and g.rsplit("/", 1)[-1] in ("Product", "ProductGroup", "IndividualProduct") for g in genres
+    )
 
 
 def compter_produits_microdonnees(html: str) -> int:
@@ -294,7 +302,9 @@ def liste_de_produits(valeur: Any) -> tuple[str, list[dict[str, Any]]] | None:
     return meilleur
 
 
-def champs_schema(produits: list[dict[str, Any]], demandes: list[SpecChamp], avertissements: list[str]) -> dict[str, Any]:
+def champs_schema(
+    produits: list[dict[str, Any]], demandes: list[SpecChamp], avertissements: list[str]
+) -> dict[str, Any]:
     """Les champs de la recette (un `Product` par enregistrement) : pour chaque champ demandé, le premier chemin schema.org
     qui donne une valeur sur au moins la moitié des produits de l'échantillon. Un champ sans chemin n'est pas écrit."""
     echantillon = produits[:5]

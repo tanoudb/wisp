@@ -91,14 +91,30 @@ class Fabrication:
 
 
 def motif_d_adresses(adresses: list[str]) -> str:
-    """Le motif `url` d'un type de page : le chemin et les paramètres vus, chaque suite de chiffres devenue `\\d+`."""
+    """Le motif `url` d'un type de page : le chemin et les paramètres vus, chaque suite de chiffres devenue `\\d+`. Quand
+    les adresses n'ont ni paramètre ni autre différence que des segments de même rang (le nom d'un produit dans son
+    adresse : `/produit/sac-cabas`, `/produit/lampe`), ce segment devient « n'importe quel segment » : la liste des
+    exemples vus ne dit rien des produits qu'on n'a pas encore lus."""
+    cibles = [_chemin_et_parametres(adresse) for adresse in adresses]
     formes: list[str] = []
-    for adresse in adresses:
-        cible = _chemin_et_parametres(adresse)
+    for cible in cibles:
         forme = "".join(r"\d+" if morceau.isdigit() else re.escape(morceau) for morceau in re.split(r"(\d+)", cible))
         if forme not in formes:
             formes.append(forme)
-    return f"^{formes[0]}$" if len(formes) == 1 else f"^(?:{'|'.join(formes)})$"
+    if len(formes) == 1:
+        return f"^{formes[0]}$"
+    if all("?" not in cible and cible.startswith("/") for cible in cibles):
+        segments = [cible.split("/")[1:] for cible in cibles]
+        if len({len(s) for s in segments}) == 1:
+            morceaux: list[str] = []
+            for rang in zip(*segments, strict=True):
+                formes_du_rang = {
+                    "".join(r"\d+" if m.isdigit() else re.escape(m) for m in re.split(r"(\d+)", segment))
+                    for segment in rang
+                }
+                morceaux.append(next(iter(formes_du_rang)) if len(formes_du_rang) == 1 else "[^/?#]+")
+            return "^/" + "/".join(morceaux) + "$"
+    return f"^(?:{'|'.join(formes)})$"
 
 
 def _format(champ: SpecChamp) -> dict[str, str]:
@@ -792,8 +808,14 @@ def _sitemap(
         raise Infabricable("aucune fiche du sitemap ne se lit : rien pour trouver les champs")
     avertissements: list[str] = []
     page, reperes = _page_de_fiche([a for a, _ in modeles], champs, collection, racines, avertissements)
+    depart: dict[str, Any] = {"sitemap": etape.adresse, "type": "fiche"}
+    if r"\d+" in page["url"] or "[^/?#]+" in page["url"]:
+        # Un index de sitemap rend aussi ses pages, ses collections : seules les adresses de la forme des fiches lues
+        # (un numéro, un nom de produit dans l'adresse) sont gardées. Un motif qui n'est que la liste des exemples vus ne
+        # filtre rien : il écarterait les fiches qu'on n'a pas encore lues.
+        depart["filtre"] = page["url"]
     return _Plan(
-        {"sitemap": etape.adresse, "type": "fiche"},
+        depart,
         hotes_du_site(etape.adresse),
         "fiche",
         [a for a, _ in modeles],
