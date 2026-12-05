@@ -703,6 +703,7 @@ def moteur_auto_de(
 
     def rapide() -> MoteurRapide:
         if rapide_prete is not None:
+            rapide_prete.regler_transport(recette.transport)
             return rapide_prete
         # Le même visiteur que le Chrome de la montée : même identité HTTP (lue sans lancer Chrome).
         return MoteurRapide(
@@ -710,6 +711,7 @@ def moteur_auto_de(
             tuple(recette.hotes),
             verifier_tls=not local,
             entetes=entetes_du_chrome_local(),
+            transport=recette.transport,
         )
 
     crans: list[Usine] = [
