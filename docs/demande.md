@@ -75,7 +75,26 @@ Pendant l'essai, une page déjà lue (profil, méthode précédente, fabrique) n
 M3 (API en POST JSON) rejoue le corps relevé ; si une de ses valeurs porte la page (`after`, `cursor`, `page`, `offset`) et que
 la réponse donne la suite, la recette l'écrit (`post.variable`, voir `docs/recettes.md`). M8 (navigateur à identité) **n'est pas
 fabriquée** : la commande s'arrête et dit pourquoi. M7 sans
-`--navigateur` s'arrête aussi, et le dit (« ajoute --navigateur »).
+`--navigateur` s'arrête aussi, et le dit (« ajoute --navigateur ») ; sauf si la page charge ses lots par htmx et que le lot
+se lit en HTTP avec les en-têtes de la page : la recette est alors en HTTP (voir « Lots htmx »).
+
+### Lots htmx et en-têtes de recette
+
+Une page qui charge la suite par `hx-get` (défilement infini, bouton) annonce l'adresse du lot et les en-têtes qu'elle envoie
+(`hx-headers`). Le profil les relève, essaie le lot sans en-tête puis avec (et avec le `referer` de la page), retire un à un
+ceux dont le lot se passe et retrouve l'origine de chaque valeur gardée dans la page de départ : un jeton est relevé à chaque
+passe (`entetes: {x-secret-token: {script: appData, cle: …}}`), jamais écrit. Le type `lot` porte `suite` (numéro de page) et
+`statuts_de_fin: [403, 404]` ; l'étape 5 dit chaque en-tête nécessaire et d'où il vient, jamais sa valeur. Un en-tête
+d'identification d'un compte n'est jamais relevé ni rejoué. Voir « En-têtes de recette » dans `docs/recettes.md`.
+
+### Transport et concurrence
+
+L'étape 3 dit le transport choisi (`Transport nu (…)` ou `empreinte (…)`, avec la raison) et la recette l'écrit
+(`transport:`). `nu` seulement si le profil ne voit aucun signe de protection ; au premier refus pendant la récolte,
+l'hôte monte à l'empreinte et le rapport le dit (`monté de nu à empreinte …`). `--concurrence` sans valeur est **automatique** :
+6 pages à la fois quand le transport nu est prouvé (moteur `http`), 1 sinon ; `--concurrence N` l'emporte. Les lignes
+`Requêtes …` et `Durée par étape …` du rapport disent combien de requêtes sont parties (profil, essai, récolte) et le temps de
+chaque étape.
 
 ### Liste puis fiches (M9)
 
