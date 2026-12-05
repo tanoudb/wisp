@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, urlunsplit
 
 from . import qualite
 from .base import Driver
@@ -52,6 +52,7 @@ from .recettes import (
     _est_local,
     chemin_et_parametres,
     contenu_json,
+    corps_avec_valeur,
     extraire,
 )
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
@@ -2371,11 +2372,13 @@ class Parcours:
             self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
         conditionnel, anciens = self._conditionnel_de(page, changement)
-        corps_post = self._corps_post_de(page.type)
+        corps_post, adresse_lue = self._corps_post_de(page.type, page.adresse)
         if corps_post is not None:
             conditionnel = anciens = None  # un POST n'est jamais conditionnel
         try:
-            reponse = self._lire(page.adresse, conditionnel=conditionnel, corps_post=corps_post)
+            reponse = self._lire(adresse_lue, conditionnel=conditionnel, corps_post=corps_post)
+            if adresse_lue != page.adresse and reponse.statut is not None and 200 <= reponse.statut < 300:
+                reponse.adresse_finale = page.adresse  # la suite (`suivre: suite`) repart de l'adresse virtuelle
         except DestinationRefusee as erreur:
             etat.rendre(page)
             return Alerte("hors_site", f"hors périmètre : {erreur}", page.adresse), 0
@@ -2982,15 +2985,27 @@ class Parcours:
         self._etat.noter_hors_site_hotes(self._passe, par_hote)
         return self._sentinelle.noter(page.type, "ok", page.adresse)
 
-    def _corps_post_de(self, type_page: str) -> Any | None:
-        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, ou None (lecture en GET, comme
-        toujours : jamais un POST deviné). Un moteur qui ne sait pas rappeler une API est refusé."""
+    def _corps_post_de(self, type_page: str, adresse: str) -> tuple[Any | None, str]:
+        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, avec l'adresse à demander ; (None,
+        adresse) pour une lecture en GET, comme toujours : jamais un POST deviné. Un moteur qui ne sait pas rappeler une
+        API est refusé. Avec `post.variable`, la valeur du paramètre virtuel de l'adresse est écrite dans le corps, et
+        ce paramètre est retiré de l'adresse demandée : le site ne le voit jamais."""
         post = self.recette.pages[type_page].post
         if post is None:
-            return None
+            return None, adresse
         if not getattr(self.moteur, "accepte_post", False):
             raise RefusParcours("post (API en POST JSON) demande le moteur http ou auto")
-        return post.corps
+        variable = post.variable
+        if variable is None:
+            return post.corps, adresse
+        morceaux = urlsplit(adresse)
+        parametres = parse_qsl(morceaux.query, keep_blank_values=True)
+        valeur = next((v for k, v in parametres if k == variable.parametre), None)
+        if valeur is None:
+            return post.corps, adresse  # première page : le corps de la recette, tel qu'écrit
+        gardes = [(k, v) for k, v in parametres if k != variable.parametre]
+        reelle = urlunsplit(morceaux._replace(query=urlencode(gardes), fragment=""))
+        return corps_avec_valeur(post.corps, variable, valeur), reelle
 
     def _lire(
         self,

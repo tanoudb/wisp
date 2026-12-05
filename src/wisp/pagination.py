@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .json_embarque import analyser_chemin
 
-PROFONDEUR_MAX = 3  # niveaux d'objets lus pour chercher les signes de suite (`meta.pagination.has_next`)
+PROFONDEUR_MAX = 4  # niveaux d'objets lus pour chercher les signes de suite (`data.reviews.pageInfo.hasNextPage`)
 _RE_CLE = re.compile(r"[^.\[\]\s]+")
 
 PARAMETRES_PAGE = frozenset(
@@ -175,3 +175,30 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0) -> Suivi | None:
             fin = "jusqu'au premier lot vide"
         return Suivi({"suite": suite}, f"numéro de page « {page} » de 1 en 1, {fin}")
     return None
+
+
+def drapeau_de_suite(valeur: Any) -> str | None:
+    """Le chemin du drapeau « il y a une suite » (`pageInfo.hasNextPage`) que porte la réponse, ou None."""
+    if not isinstance(valeur, dict):
+        return None
+    return next(
+        (c for c, k, v in _scalaires(valeur) if k in CLES_SUITE_DRAPEAU and isinstance(v, bool) and _ecrivable(c)),
+        None,
+    )
+
+
+def variables_de_page(corps: Any) -> list[tuple[str, str, Any]]:
+    """Les valeurs du corps d'un POST qui peuvent porter la page : (chemin, genre, valeur), genre `curseur`, `page` ou
+    `decalage`. Les listes ne sont pas lues."""
+    genres = (
+        ("curseur", PARAMETRES_CURSEUR | frozenset(CLES_CURSEUR)),
+        ("page", PARAMETRES_PAGE),
+        ("decalage", PARAMETRES_DECALAGE),
+    )
+    trouves = []
+    for chemin, cle, valeur in _scalaires(corps):
+        for genre, noms in genres:
+            if cle in noms:
+                trouves.append((chemin, genre, valeur))
+                break
+    return trouves

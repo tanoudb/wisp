@@ -505,6 +505,9 @@ def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str
     if isinstance(valeur, list):
         if any(isinstance(e, dict) for e in valeur):
             yield [e for e in valeur if isinstance(e, dict)]
+            noeuds = [e["node"] for e in valeur if isinstance(e, dict) and isinstance(e.get("node"), dict)]
+            if noeuds and len(noeuds) == len(valeur):
+                yield noeuds  # une connexion GraphQL (`edges[*].node`) : les données sont dans les nœuds
         for e in valeur[:3]:
             yield from _listes_de_dicts(e, profondeur + 1)
     elif isinstance(valeur, dict):
