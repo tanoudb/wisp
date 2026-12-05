@@ -60,6 +60,8 @@ from .reglages import RACINE, argument_position_fenetre
 from .rythme import lire_retry_after
 from .sentinelle import MOTIF_NON_LU, RefusRessource, detecter_defi_ressource, motif_de_refus
 
+CORPS_REQUETE_MAX = 20_000  # le corps d'un POST relevé n'est gardé que s'il tient dans une recette (`post.corps`)
+
 log = logging.getLogger(__name__)
 
 _VERSION_CHROMIUM = re.compile(r"(\d+)\.\d+\.\d+\.\d+")
@@ -863,9 +865,25 @@ class DriverWisp(Driver):
                     corps = r.body()
                 except Exception:  # noqa: BLE001 — corps oublié par le navigateur, redirection : décrite sans corps
                     corps = None
+            corps_requete = None
+            if r.request.method.upper() == "POST":
+                try:
+                    envoye = r.request.post_data  # le corps de la requête, tel que la page l'a envoyé
+                except Exception:  # noqa: BLE001 — corps binaire ou oublié : le POST est décrit sans corps (pas rejoué)
+                    envoye = None
+                if isinstance(envoye, str) and envoye.strip() and len(envoye) <= CORPS_REQUETE_MAX:
+                    corps_requete = envoye
             decrites.append(
                 replace(
-                    decrire(r.url, r.request.method, r.status, genre, corps, octets=taille if corps is None else None),
+                    decrire(
+                        r.url,
+                        r.request.method,
+                        r.status,
+                        genre,
+                        corps,
+                        octets=taille if corps is None else None,
+                        corps_requete=corps_requete,
+                    ),
                     sous_domaine=sous_domaine,
                 )
             )

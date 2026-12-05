@@ -370,6 +370,9 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     if not 1 <= args.concurrence <= CONCURRENCE_MAX:
         _err(f"Refus : --concurrence : de 1 à {CONCURRENCE_MAX} pages à la fois")
         return USAGE
+    if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
+        _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
+        return USAGE
     morceaux = urlsplit(adresse)
     recette = _recette_de_profil(adresse)
     compteur = Compteur()
@@ -437,6 +440,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         rythme=args.rythme,
         compteur=compteur,
         concurrence=args.concurrence,
+        cliquer=args.cliquer,
     )
     interactif = sys.stdin.isatty() and not args.oui
     try:
@@ -2336,6 +2340,12 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         "--navigateur",
         action="store_true",
         help="le profil lit aussi la page rendue par Chrome et relève les appels d'API (jamais de clic sur un défi)",
+    )
+    parser.add_argument(
+        "--cliquer",
+        metavar="SÉLECTEUR",
+        help="avec --navigateur : UN clic sur cet élément de la page (bouton « voir plus »), pour relever l'appel "
+        "d'API qu'il déclenche ; une API lisible évite alors de cliquer à chaque lot (jamais un défi ni un autre site)",
     )
     parser.add_argument("--nom", metavar="NOM", help="nom de la recette et du dossier (défaut : l'hôte)")
     parser.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues")
