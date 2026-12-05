@@ -44,10 +44,24 @@ def recette(rythme=""):
 # --- Rythmes nommés --------------------------------------------------------------------------------
 
 
-def test_les_trois_rythmes_nommes_existent_et_normal_est_le_defaut():
+def test_les_trois_rythmes_nommes_existent_et_rapide_est_le_defaut():
     assert set(RYTHMES_NOMMES) == {"prudent", "normal", "rapide"}
-    assert RYTHME_PAR_DEFAUT == "normal"
+    assert RYTHME_PAR_DEFAUT == "rapide"
     assert set(NOMS_DE_RYTHME) == {"libre", *RYTHMES_NOMMES}  # la liste de recettes.py suit celle de rythme.py
+
+
+def test_la_commande_sert_le_rythme_rapide_sans_option_et_l_ecrit_dans_la_recette():
+    from pathlib import Path
+
+    from wisp.boucle import Cible, Options, rythme_servi
+    from wisp.cli import construire_parser_demande
+
+    cible = Cible("exemple.fr", "autorisation écrite", "ligne de commande")
+    parser = construire_parser_demande()
+    assert parser.parse_args(["prix", "https://exemple.fr/"]).rythme == "rapide"
+    assert parser.parse_args(["prix", "https://exemple.fr/", "--rythme", "normal"]).rythme == "normal"
+    assert rythme_servi(cible, Options(sortie=Path("."))) == "rapide"  # c'est ce nom que la recette fabriquée porte
+    assert rythme_servi(cible, Options(sortie=Path("."), rythme="normal")) == "normal"
 
 
 @pytest.mark.parametrize("nom", ["prudent", "normal", "rapide"])
