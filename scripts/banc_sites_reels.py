@@ -153,11 +153,12 @@ SITES = [
         "avis",
         ("texte", "texte"),
         {"texte": "texte", "date": "date"},
+        8,
         1,
-        1,
-        "M7 : le HTML servi n'a aucun avis (un JavaScript les écrit, 20 par lot, bouton « Load More ») ; la commande clique "
-        "le bouton jusqu'à la fin (96 avis). Référence : le POST GraphQL du site lu lot par lot hors de Wisp",
-        ("--navigateur",),
+        "M3 : le HTML servi n'a aucun avis (un JavaScript les écrit, 20 par lot, bouton « Load More ») ; `--cliquer` "
+        "montre à Wisp le POST GraphQL que le bouton déclenche, la recette le rejoue de curseur en curseur par HTTP "
+        "(96 avis). Référence : le même POST lu lot par lot hors de Wisp",
+        ("--navigateur", "--cliquer", "button#page-load-more"),
         "web-scraping-dev-avis.jsonl",
     ),
     Site(

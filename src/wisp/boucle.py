@@ -128,6 +128,7 @@ class Options:
     )
     compteur: Compteur | None = None  # les requêtes envoyées, par étape (le rapport les donne)
     concurrence: int = 1  # des pages lues à la fois (écrit dans la recette, avec le moteur http)
+    cliquer: str | None = None  # UN clic demandé par la personne, pour relever l'appel d'API qu'il déclenche
 
 
 def _etape(options: Options, nom: str) -> None:
@@ -307,6 +308,7 @@ def _produire(
         services.http,
         services.rendu,
         observateur=services.observateur,
+        cliquer=options.cliquer,
         lire_borne=services.lire_borne,
         lecteur_robots=services.lecteur_robots,
         champs=tuple(c.nom for c in demande.champs),

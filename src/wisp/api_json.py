@@ -61,11 +61,41 @@ def meme_site(hote_page: str, hote: str) -> bool:
     return autre.endswith("." + base) and autre != base
 
 
+PROFONDEUR_LISTE = 3  # niveaux d'objets descendus pour trouver la liste d'une réponse sans liste à la racine
+
+
+def _liste_imbriquee(valeur: Any, chemin: str = "", profondeur: int = 0) -> tuple[str, list[Any]] | None:
+    """La plus longue liste d'objets qu'on atteint en descendant par des clés simples (`data.reviews.edges[*].node` :
+    une connexion GraphQL se lit par ses nœuds), avec son chemin de recette ; None s'il n'y en a pas."""
+    if not isinstance(valeur, dict) or profondeur >= PROFONDEUR_LISTE:
+        return None
+    meilleure: tuple[str, list[Any]] | None = None
+    for cle, v in valeur.items():
+        if not isinstance(cle, str) or not _RE_CLE_SIMPLE.fullmatch(cle):
+            continue
+        ici = f"{chemin}.{cle}" if chemin else cle
+        if isinstance(v, list):
+            if not v or not all(isinstance(e, dict) for e in v):
+                continue
+            if all(isinstance(e.get("node"), dict) for e in v):
+                trouve = (f"{ici}[*].node", [e["node"] for e in v])
+            else:
+                trouve = (f"{ici}[*]", v)
+        else:
+            trouve = _liste_imbriquee(v, ici, profondeur + 1)
+        if trouve is not None and (meilleure is None or len(trouve[1]) > len(meilleure[1])):
+            meilleure = trouve
+    return meilleure
+
+
 def _champs(valeur: Any) -> tuple[str, ...]:
     """Toutes les clés de l'objet, ou du premier objet d'un tableau, ou de la liste principale d'un objet."""
     if isinstance(valeur, dict):
         listes = [v for v in valeur.values() if isinstance(v, list) and v]
         premier = next((v for v in max(listes, key=len) if isinstance(v, dict)), None) if listes else None
+        if premier is None and not listes:
+            imbriquee = _liste_imbriquee(valeur)
+            premier = imbriquee[1][0] if imbriquee else None
         valeur = premier if premier is not None else valeur
     elif isinstance(valeur, list):
         valeur = next((v for v in valeur if isinstance(v, dict)), None)
@@ -81,6 +111,9 @@ def _liste_principale(valeur: Any) -> tuple[int | None, str | None, tuple[str, .
     if isinstance(valeur, dict):
         listes = [(cle, v) for cle, v in valeur.items() if isinstance(v, list)]
         if not listes:
+            imbriquee = _liste_imbriquee(valeur)
+            if imbriquee is not None:
+                return len(imbriquee[1]), imbriquee[0], tuple(list(imbriquee[1][0])[:CLES_MAX])
             return None, None, tuple(list(valeur)[:CLES_MAX])
         cle, liste = max(listes, key=lambda paire: len(paire[1]))
         return len(liste), (f"{cle}[*]" if _RE_CLE_SIMPLE.fullmatch(cle) else None), tuple(list(valeur)[:CLES_MAX])
