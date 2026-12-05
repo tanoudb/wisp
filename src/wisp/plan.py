@@ -480,7 +480,23 @@ def _typer(valeur: Any, champ: SpecChamp) -> Any:
     return valeur
 
 
-def _cle_json(champ: SpecChamp, cles: Any) -> str | None:
+def _du_type(valeur: Any, type_: str) -> bool:
+    """La valeur a-t-elle le type demandé ? Un booléen n'est jamais un nombre ni un texte ; un nombre peut s'écrire en
+    texte (`"769 500 €"`) sans que ce soit le type préféré (voir `_cle_json`)."""
+    if isinstance(valeur, bool) or valeur is None:
+        return False
+    if type_ in ("entier", "nombre", "duree_ms"):
+        return isinstance(valeur, (int, float))
+    return isinstance(valeur, str)
+
+
+def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None = None) -> str | None:
+    """La clé JSON d'un champ, jamais devinée entre deux candidates. Dans l'ordre : l'égalité exacte avec le nom du
+    champ, avec un synonyme de lien, puis avec un mot direct du concept (`price` pour `prix`) ; ensuite le repli
+    par jetons (`priceNet`), où l'on écarte les jetons qui excluent le champ (`oldPrice`), les booléens et les clés dont
+    les valeurs n'ont pas le type demandé (`exemples` : les premiers éléments), puis on exige une seule candidate.
+    Sur l'API de bienici.com, `price` gagne ainsi sur `priceHasDecreased`, `pricePerSquareMeter`, `priceWithoutFees`."""
+    cles = list(cles)
     cible = _norm(champ.nom)
     for cle in cles:
         if _norm(str(cle)) == cible:
@@ -489,13 +505,24 @@ def _cle_json(champ: SpecChamp, cles: Any) -> str | None:
         for cle in cles:
             if _norm(str(cle)) in _SYNONYMES_LIEN:
                 return str(cle)
-    concept = CONCEPTS.get(champ.nom)  # le mot de l'autre langue (`text` pour `texte`) : s'il n'y en a qu'une, sûre
-    if concept is not None:
+    concept = CONCEPTS.get(champ.nom)  # le mot de l'autre langue (`text` pour `texte`) : un mot direct d'abord
+    if concept is None:
+        return None
+    directs = {_norm(mot) for mot in concept.mots}
+    trouvees = [str(cle) for cle in cles if _norm(str(cle)) in directs]  # `price`, `title` : le mot même du concept
+    if not trouvees:  # le repli par jetons : `priceNet`, `product_title`
         voulus = {jeton(i) for i in concept.indices}
-        trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle)))]
-        if len(trouvees) == 1:
-            return trouvees[0]
-    return None
+        ecartes = {jeton(c) for c in concept.contre}
+        trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle))) and not ecartes & set(jetons(str(cle)))]
+    if exemples:
+
+        def valeurs(cle: str) -> list[Any]:
+            return [e[cle] for e in exemples if cle in e and e[cle] is not None]
+
+        sans_booleen = [c for c in trouvees if not any(isinstance(v, bool) for v in valeurs(c))]
+        du_type = [c for c in sans_booleen if any(_du_type(v, champ.type) for v in valeurs(c))]
+        trouvees = du_type or sans_booleen  # un nombre écrit en texte reste une candidate si rien n'est mieux typé
+    return trouvees[0] if len(trouvees) == 1 else None
 
 
 _SOUS_CLES = ("name", "nom", "title", "titre", "label", "value")  # l'objet qui porte le texte (`author.name`)
@@ -505,7 +532,7 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] |
     """Le chemin du champ dans un élément JSON (`prix`, `author.name`, `tags[*]`), et s'il rend une liste.
     Rien n'est deviné : la clé vient du nom du champ ou de son synonyme ; un objet n'est lu que par une sous-clé de
     texte connue, une liste que pour un champ qui en attend une (étiquettes)."""
-    cle = _cle_json(champ, element.keys())
+    cle = _cle_json(champ, element.keys(), [element])
     if cle is None:
         return None
     valeur = element[cle]
@@ -572,7 +599,7 @@ def _meilleure_liste(valeur: Any, champs: list[SpecChamp]) -> list[Any]:
     score_max = (0, 0)
     for liste in _listes_de_dicts(valeur):
         cles = {k for e in liste[:3] for k in e}
-        score = (sum(_cle_json(c, cles) is not None for c in champs), len(liste))
+        score = (sum(_cle_json(c, cles, liste[:3]) is not None for c in champs), len(liste))
         if score[0] and score > score_max:
             meilleure, score_max = liste, score
     return meilleure
