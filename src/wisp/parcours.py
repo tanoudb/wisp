@@ -2416,14 +2416,18 @@ class Parcours:
         # La durée de lecture se tire ici, pour une page vraiment demandée : une fiche évitée (passe incrémentale) ne
         # prend rien au plan, sinon les blocs de trois de la lecture humaine ne valent plus pour les pages lues.
         self._regler_lecture()
-        if page.adresse not in self._prelues:  # une lecture déjà lancée (concurrence) a passé la cadence à son départ
-            self._ralentir_selon_les_faits(page.adresse)
-            self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
-        debut = self._horloge()
         conditionnel, anciens = self._conditionnel_de(page, changement)
         corps_post, adresse_lue = self._corps_post_de(page.type, page.adresse)
         if corps_post is not None:
             conditionnel = anciens = None  # un POST n'est jamais conditionnel
+        # Une lecture déjà lancée (concurrence) a passé la cadence à son départ ; une page déjà en mémoire (lue par le
+        # profil ou l'essai) ne part pas vers le site : rien à ménager, donc aucune attente de Crawl-delay.
+        en_memoire = getattr(self.moteur, "en_memoire", None)
+        deja_lue = bool(en_memoire is not None and not conditionnel and en_memoire(adresse_lue, corps_post))
+        if page.adresse not in self._prelues and not deja_lue:
+            self._ralentir_selon_les_faits(page.adresse)
+            self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
+        debut = self._horloge()
         try:
             reponse = self._lire(adresse_lue, conditionnel=conditionnel, corps_post=corps_post)
             if adresse_lue != page.adresse and reponse.statut is not None and 200 <= reponse.statut < 300:

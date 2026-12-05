@@ -1112,6 +1112,7 @@ class DriverWisp(Driver):
         """Page parcourue vite (`lecture_legere`) : l'interaction légère, mesurée à 2,8 s au lieu de 7,2 s ; sinon
         l'interaction complète."""
         if self.lecture_sans_geste:
+            self._attendre_le_calme()  # aucun geste, mais les appels que la page lance après son chargement arrivent
             return
         if self.lecture_legere:
             self._interaction_post_clic_navigation()

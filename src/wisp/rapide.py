@@ -299,6 +299,13 @@ class MoteurRapide:
             self.compteur.envoyee()
         return self._lire_empreinte(adresse, conditionnel, corps_post)
 
+    def en_memoire(self, adresse: str, corps_post: Any | None = None) -> bool:
+        """La page est-elle déjà dans la mémoire des pages (`lire` la rendrait sans requête) ?"""
+        if self.cache is None:
+            return False
+        cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post)
+        return self.cache.prendre(cle) is not None
+
     def lire(
         self, adresse: str, conditionnel: Mapping[str, str] | None = None, *, corps_post: Any | None = None
     ) -> Reponse:
