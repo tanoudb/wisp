@@ -98,6 +98,32 @@ def test_une_page_ordinaire_avec_la_balise_de_mesure_n_est_pas_un_defi():
     assert juger(200, {}, PAGE_ORDINAIRE).etat == "ok"
 
 
+# Une grande page de contenu (200, 827,9 Ko) qui porte un jeton ou un script `cf-chl` passif.
+PAGE_RICHE_AVEC_CF_CHL = (
+    "<html><head><title>Offres d'emploi</title>"
+    '<script>window.cf_chl_prog = "x"; var jeton = "cf-chl-widget-ab12";</script></head><body>'
+    + "".join(
+        f"<article><h2>Offre {i}</h2><p>Un descriptif de poste assez long pour peser dans la page ({i}).</p></article>"
+        for i in range(400)
+    )
+    + '<input type="hidden" name="cf-chl-widget-ab12_response"></body></html>'
+)
+
+
+def test_un_jeton_cf_chl_passif_sur_une_grande_page_de_contenu_n_est_pas_un_defi():
+    assert len(PAGE_RICHE_AVEC_CF_CHL) > 40_000
+    assert juger(200, {}, PAGE_RICHE_AVEC_CF_CHL).etat == "ok"
+
+
+def test_un_jeton_cf_chl_sur_une_vraie_page_de_defi_reste_un_defi():
+    court = (
+        "<html><head><title>x</title></head><body><p>Un instant, vérification en cours.</p>"
+        '<script>window.cf_chl_prog = "x"; var jeton = "cf-chl-widget-ab12";</script></body></html>'
+    )
+    assert juger(200, {}, court).etat == "defi"
+    assert juger(403, {}, PAGE_RICHE_AVEC_CF_CHL).etat == "defi"  # un refus (403) garde le jeton comme signe
+
+
 def test_la_table_est_datee_et_chaque_marqueur_a_un_fournisseur():
     assert MARQUEURS_DEFI.date and MARQUEURS_DEFI.fortes and MARQUEURS_DEFI.faibles
     for fournisseur, _motif, _expression in (*MARQUEURS_DEFI.fortes, *MARQUEURS_DEFI.faibles):
@@ -110,19 +136,39 @@ def site():
         yield s
 
 
-@pytest.mark.parametrize(("statut", "html"), [(200, CDISCOUNT), (200, DATADOME_DD), (404, AMAZON_404)])
-def test_le_profil_s_arrete_sur_un_defi_et_le_plan_est_vide(site, monkeypatch, statut, html):
+DEFIS = [(200, CDISCOUNT), (200, DATADOME_DD)]
+
+
+@pytest.mark.parametrize(("statut", "html"), DEFIS)
+def test_le_profil_recommande_chrome_sur_un_defi_par_defaut(site, monkeypatch, statut, html):
+    """Le passage par Chrome est le défaut ; le plan essaie M7 puis M8, jamais un bloc JSON du défi."""
     monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(lambda nom: (statut, html, {})))
     profil = profil_de(site, "/profil/defi")
+    assert profil.recommandation == "navigateur", profil.raison
+    assert profil.bloc is None
+    assert [e.methode.value for e in dresser_plan(profil)] == ["M7", "M8"]
+
+
+@pytest.mark.parametrize(("statut", "html"), [*DEFIS, (404, AMAZON_404)])
+def test_le_profil_s_arrete_sur_un_defi_avec_defis_non_et_nomme_l_option(site, monkeypatch, statut, html):
+    monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(lambda nom: (statut, html, {})))
+    profil = profil_de(site, "/profil/defi", resoudre_defis=False)
     assert profil.recommandation == "arret", profil.raison
     assert profil.bloc is None
     assert dresser_plan(profil) == []
 
 
+@pytest.mark.parametrize(("statut", "html"), DEFIS)
+def test_le_message_d_arret_d_un_defi_nomme_l_option(site, monkeypatch, statut, html):
+    monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(lambda nom: (statut, html, {})))
+    profil = profil_de(site, "/profil/defi", resoudre_defis=False)
+    assert "--defis oui" in profil.raison and "--defis non" in profil.raison
+
+
 def test_le_profil_ne_propose_pas_le_bloc_json_du_defi(site, monkeypatch):
     monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(lambda nom: (200, CDISCOUNT, {})))
     profil = profil_de(site, "/profil/defi")
-    assert profil.recommandation == "arret" and profil.bloc is None
+    assert profil.bloc is None
 
 
 def test_le_profil_d_un_vrai_404_dit_pas_une_page_lisible(site, monkeypatch):

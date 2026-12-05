@@ -14,7 +14,7 @@ Ce que Wisp fait aujourd'hui :
 - une lecture en parallèle sur demande (`concurrence: N`, moteur `http`), bornée par le rythme et ramenée à une page à la fois au premier 429 ou 503 ;
 - une lecture humaine des pages par défaut, que la recette peut réduire (`flanerie: reduite`) sur un site sans protection ;
 - des identités persistantes (un profil Chrome par visiteur, avec son proxy) qui peuvent se partager une récolte ;
-- des garde-fous : `robots.txt` respecté, aucune redirection suivie vers un autre hôte, arrêt au premier signe d'alerte,
+- des garde-fous : `robots.txt` respecté sur option (`--robots`), ralentissement sur 429, 503 et `Retry-After` toujours actif, aucune redirection suivie vers un autre hôte, arrêt au premier signe d'alerte,
   arrêt de l'hôte sur un refus explicite d'accès (401, 451, bannissement) ;
 - une **mémoire des sites** : chaque tentative de lecture est notée (nombres, codes et empreintes seulement, jamais le
   contenu), contrôlable, figeable et exportable ; deux règles simples la lisent sur demande (`--cerveau`). Voir
@@ -86,7 +86,7 @@ wisp modele entrainer|evaluer|activer|lister|revenir             la décision ap
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
 `--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
 `--renouveler N`, `--seuil-usure S` (avec `--identites`), `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
-`--ignorer-robots`, `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--user-agent-robots TEXTE`, `--sortie DOSSIER`, `--hote NOM`.
+`--robots` (respecter robots.txt), `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--user-agent-robots TEXTE`, `--sortie DOSSIER`, `--hote NOM`.
 (`--proxy-robots`, `--user-agent-robots` et `--sans-cache` existent aussi sur `wisp profiler`, `wisp recette proposer` et `wisp recolte essayer`.)
 Mémoire des sites (sur `lancer` et `reprendre`) : `--sans-memoire`, `--cerveau` ou `--sans-cerveau`, `--sensible [NOM]`,
 et `--source reel|synthetique|labo|rejeu` (sur `lancer`).
@@ -117,13 +117,15 @@ sans recette est peu sûre ; sans `--llm`, rien n'est jamais envoyé à un modè
 ## Profiler un site avant d'écrire la recette
 
 `wisp profiler <url>` dit à quoi on a affaire, en lecture seule et **en trois requêtes au plus** : `robots.txt`, la page
-(moteur HTTP ; un 301 ou 308 qui reste sur le même hôte est suivi, trois sauts au plus, chacun sous `robots.txt` ;
+(moteur HTTP ; un 301 ou 308 qui reste sur le même hôte est suivi, trois sauts au plus, chacun sous `robots.txt` avec
+`--robots` ;
 jamais une redirection vers un autre hôte, ni un 302), puis le premier sitemap annoncé s'il y en a un, **sauf après un
 refus ou une page de défi** (le premier fichier seulement :
 combien de `<loc>`, et la part qui porte un `lastmod` ; un index : le nombre de fichiers qu'il annonce, plus la lecture
 de son premier enfant pour cette part, soit **quatre requêtes** dans ce seul cas). Il rend :
 
-- `robots.txt` : présent ou non, règles du groupe de l'agent `wisp` qui touchent l'adresse, `Crawl-delay`, `Sitemap:` ;
+- `robots.txt` : sans `--robots`, « ignoré » et ses lignes `Sitemap:` seules ; avec `--robots` : présent ou non, règles du
+  groupe de l'agent `wisp` qui touchent l'adresse, `Crawl-delay`, `Sitemap:` ;
 - la page : statut, taille, durée, fournisseurs reconnus par leurs en-têtes (Cloudflare, Akamai, DataDome…), verdict du
   détecteur de blocage (`ok`, `bloque`, `defi`, `limite`, `vide`) et son motif ;
 - le JSON embarqué : chaque bloc trouvé (`ld+json` avec ses `@type`, `next_data`, `etat:NOM`, `variable:NOM`), sa taille
@@ -141,7 +143,7 @@ liens, le contenu apparaît-il ?), et le **relevé des réponses JSON** que la p
 « Trouver l'API JSON d'une page »). `--json` écrit le profil pour un programme, en ASCII échappé : un texte hostile venu
 de la page (caractère de contrôle C1, de direction) n'arrive jamais brut dans le terminal. Jamais de contournement :
 aucune résolution de défi, aucun nouvel essai après un refus ; le seul clic possible est celui que la personne demande
-(`--cliquer`, un seul) ; si `robots.txt` interdit l'adresse, la page n'est pas demandée ; après un refus, ni sitemap ni
+(`--cliquer`, un seul) ; avec `--robots`, si `robots.txt` interdit l'adresse, la page n'est pas demandée ; après un refus, ni sitemap ni
 navigateur. La commande rend `0` dès que le profil est établi (c'est la recommandation qui décide) et `2` pour une
 adresse qui n'en est pas une, ou pour `--cliquer` sans `--navigateur`. Limite : sans `--cliquer`, un contenu chargé après
 un clic ou un défilement n'apparaît ni dans le HTML ni dans un bloc JSON, et la recommandation reste `http`. Exemples
@@ -324,12 +326,17 @@ exports sont réécrits en entier à chaque arrêt.
 
 ## Garde-fous
 
-- **`robots.txt` est respecté par défaut.** Une page qu'il interdit n'est pas demandée ; un `robots.txt` illisible ou
-  qui répond une erreur serveur interdit tout. `--ignorer-robots` le désactive (à réserver à ses propres sites).
-- **`robots.txt` est lu à part, jamais par le navigateur ni par une identité.** Aucun visiteur humain n'ouvre ce
+- **`robots.txt` est ignoré par défaut** (comme Scrapling, Crawl4AI et Crawlee, décision du 05/12) : ni `Disallow`, ni
+  `Crawl-delay`. Seules les lignes `Sitemap:` en sont lues quand le profil ou `sitemap: robots` en ont besoin. **`--robots`
+  le fait respecter** (ou `robots: {respecter: true}` dans la recette) : une page qu'il interdit n'est pas demandée, un
+  `robots.txt` illisible ou en erreur serveur interdit tout, et le `Crawl-delay` est strict (chaque requête vers l'hôte,
+  dès la première, depuis la fin de la réponse précédente). Le rapport de la commande dit ce qui s'applique (« robots.txt
+  ignoré » ou le groupe, les règles qui touchent le chemin, le `Crawl-delay`), `resume.json` garde les règles.
+  **Dans les deux cas** le ralentissement sur 429, 503 et `Retry-After` reste actif : aucune option ne le coupe.
+- **`robots.txt`, quand il est lu, l'est à part, jamais par le navigateur ni par une identité.** Aucun visiteur humain n'ouvre ce
   fichier : le lire avec Chrome, ses cookies et la sortie réseau d'une identité aurait dit « robot » et permis au site
   de lier la lecture à l'identité. Un lecteur unique (`src/wisp/robots_lecteur.py`) le lit pour toute la récolte, le
-  sitemap annoncé (même avec `--ignorer-robots`), `wisp profiler`, `wisp recette proposer`, `wisp recolte essayer` et
+  sitemap annoncé (même sans `--robots`), `wisp profiler`, `wisp recette proposer`, `wisp recolte essayer` et
   le repli `sans_recette` : le client HTTP de Wisp (empreinte Chrome, jamais une empreinte Python), **sans cookie ni profil d'identité** (`User-Agent` de
   Chrome, jamais le nom du produit ; réglable :
   `robots: {user_agent: …}` ou `--user-agent-robots`), avant
@@ -340,7 +347,7 @@ exports sont réécrits en entier à chaque arrêt.
   tous les processus des identités (une seule lecture pour N identités) : `outputs/robots/`, ignoré par git, dossier
   changé par `WISP_CACHE_ROBOTS`. `--sans-cache` force une nouvelle lecture. `resume.json` et `wisp recolte etat`
   disent, par origine, « lu le … » ou « cache de N min », et la sortie (« direct » ou « proxy robots »). Les règles de
-  `robots.txt` sont appliquées comme avant. Mesures : `docs/essais/robots-discret-2026-12-02.md`.
+  `robots.txt` sont appliquées comme avant, avec `--robots`. Mesures : `docs/essais/robots-discret-2026-12-02.md`.
 - **Aucune redirection n'est suivie vers un autre hôte.** Chaque saut est contrôlé avant d'être demandé (moteur
   `http`) ; avec Chrome, l'adresse d'arrivée est contrôlée ensuite et la passe s'arrête sur une alerte `hors_site`.
 - **Les sites autorisés ne s'écrivent pas en dur, mais ne s'ouvrent pas tout seuls.** `hotes` d'une recette reconnaît un

@@ -10,6 +10,7 @@ est contrôlé par `verifier_url`, jamais suivi à l'aveugle.
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import socket
 import threading
@@ -23,12 +24,28 @@ from .extraction import Signatures
 from .parcours import Reponse
 from .perimetre import verifier_url
 from .reglages import charger
-from .requetes import CachePages, Compteur
+from .requetes import CachePages, Compteur, HorlogeHote
 from .rythme import STATUTS_LIMITE, DebitHote
 from .transport import EMPREINTE, NU, TRANSPORTS, agent_du_client_nu, refus_du_client_nu
 
 IMPERSONATE_DEFAUT = "chrome"
 REDIRECTIONS_MAX = 10
+
+
+def _selon_le_crawl_delay(envoi: Callable[..., Any]) -> Callable[..., Any]:
+    """Un envoi qui part vraiment vers le site (jamais une page en mémoire) attend l'horloge de son hôte, puis la
+    remet à la fin de la réponse : l'écart compte depuis la FIN de la requête précédente, jamais sous le Crawl-delay."""
+
+    @functools.wraps(envoi)
+    def envoyer(self: MoteurRapide, adresse: str, *reste: Any, **options: Any) -> Any:
+        hote = urlsplit(adresse).hostname or ""
+        self.horloge.attendre(hote)
+        try:
+            return envoi(self, adresse, *reste, **options)
+        finally:
+            self.horloge.terminer(hote)
+
+    return envoyer
 
 
 def options_de_connexion() -> dict[Any, Any]:
@@ -144,6 +161,7 @@ class MoteurRapide:
         entetes: Mapping[str, str] | None = None,
         cache: CachePages | None = None,
         compteur: Compteur | None = None,
+        horloge: HorlogeHote | None = None,
         transport: str = EMPREINTE,
         resoudre: Callable[[str, int], list[str]] = resolution_systeme,
     ) -> None:
@@ -154,6 +172,8 @@ class MoteurRapide:
         self._epingles: dict[tuple[str, int], tuple[float, bytes | None]] = {}
         self._verrou_dns = threading.Lock()
         self.cache, self.compteur = cache, compteur  # débit : pages déjà lues reprises, requêtes comptées
+        # Le `Crawl-delay` de chaque hôte : une seule horloge pour tous les départs de la commande (voir `HorlogeHote`).
+        self.horloge = horloge if horloge is not None else HorlogeHote()
         self._fins: frozenset[int] = frozenset()  # `statuts_de_fin` de la recette (pas de montée sur ces statuts)
         self._transport = transport  # nu : client HTTP simple d'abord ; il monte à l'empreinte au premier refus
         self.montees: list[dict[str, Any]] = []  # les montées de transport : adresse, statut, raison (rapport)
@@ -169,6 +189,25 @@ class MoteurRapide:
         self._local = threading.local()
         self._verrou_sessions = threading.Lock()
         self.identite = None
+
+    def regler_crawl_delay(self, hote: str, secondes: float | None) -> None:
+        """Le `Crawl-delay` du robots.txt de `hote` : dès lors, chaque requête vers lui part au plus tôt ce délai
+        après la précédente, quelle que soit l'étape qui la demande."""
+        self.horloge.regler_delai(hote, secondes)
+
+    def en_cadence(self, lire: Callable[..., Any]) -> Callable[..., Any]:
+        """Une lecture qui ne passe pas par ce moteur (le Chrome du profil) sous la même horloge d'hôte."""
+
+        @functools.wraps(lire)
+        def lue(adresse: str, *reste: Any, **options: Any) -> Any:
+            hote = urlsplit(adresse).hostname or ""
+            self.horloge.attendre(hote)
+            try:
+                return lire(adresse, *reste, **options)
+            finally:
+                self.horloge.terminer(hote)
+
+        return lue
 
     def regler_statuts_de_fin(self, statuts: Iterable[int]) -> None:
         """Les statuts que la recette lit comme « plus de page » (`statuts_de_fin`) : un 403 qui ferme une suite n'est
@@ -224,6 +263,7 @@ class MoteurRapide:
             self.compteur.envoyee()
         return self._lire_nu(adresse, None, None)
 
+    @_selon_le_crawl_delay
     def _lire_nu(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         client = self._client()
         debut = time.perf_counter()
@@ -351,6 +391,7 @@ class MoteurRapide:
             rendus.append(rendu)
         return rendus
 
+    @_selon_le_crawl_delay
     def _lire_empreinte(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
@@ -428,6 +469,7 @@ class MoteurRapide:
             self.cache.garder(cle, rendue)
         return rendue
 
+    @_selon_le_crawl_delay
     def _flux_empreinte(self, adresse: str, octets: int) -> tuple[int, dict[str, str], float, list[bytes], bool]:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
@@ -449,6 +491,7 @@ class MoteurRapide:
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return reponse.status_code, entetes, (time.perf_counter() - debut) * 1000, morceaux, tronque
 
+    @_selon_le_crawl_delay
     def _flux_nu(self, adresse: str, octets: int) -> tuple[int, dict[str, str], float, list[bytes], bool]:
         debut = time.perf_counter()
         morceaux: list[bytes] = []

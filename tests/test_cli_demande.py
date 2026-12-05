@@ -104,7 +104,7 @@ def test_robots_txt_interdit_arrete_avant_toute_page(tmp_path, capsys):
         return dataclasses.replace(html_ssr(racine, 1), robots="User-agent: *\nDisallow: /\n")
 
     with Serveur(ferme) as serveur:
-        code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path)])
+        code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path), "--robots"])
         requetes = list(serveur.requetes)
     assert code == 2 and "robots.txt interdit" in capsys.readouterr().err
     assert {c for _, c in requetes} <= {"/robots.txt"}, requetes

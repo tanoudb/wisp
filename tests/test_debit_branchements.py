@@ -188,7 +188,7 @@ def lancer(tmp_path, moteur, h):
         "essai.yaml",
         moteur,
         tmp_path / "recolte",
-        Options(ignorer_robots=True),
+        Options(),
         ecran=lambda _m: None,
         horloge=h,
         dormir=h.dormir,

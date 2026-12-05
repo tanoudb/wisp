@@ -119,6 +119,15 @@ def hotes_du_site(adresse: str) -> list[str]:
     return [base, f"{JOKER}{base}"]
 
 
+def meme_site(origine: str, cible: str) -> bool:
+    """`cible` est-il un hôte du même site que `origine` ? Le site est celui de `hotes_du_site` : l'hôte sans `www.`
+    et ses sous-domaines. Jamais un domaine tiers, ni un autre site d'un suffixe partagé (`*.github.io`), ni un hôte
+    voisin d'une adresse IP. Ce n'est PAS un contrôle de périmètre : il se fait à part (`perimetre.verifier_url`)."""
+    if not normaliser(origine):
+        return False
+    return correspond(cible, hotes_du_site(f"https://{origine}/"))
+
+
 def _est_adresse_ip(hote: str) -> bool:
     try:
         ipaddress.ip_address(hote)

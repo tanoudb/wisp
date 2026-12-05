@@ -342,3 +342,39 @@ def test_qualite_csv_neutralise_les_formules(tmp_path: Path):
 
 def test_le_resume_est_du_json():
     json.dumps(controler(liste(100)).resume())
+
+
+# --- Une devise identique partout est normale (boutique à une seule devise) -----------------------------------------
+
+
+def test_une_devise_identique_sur_toutes_les_lignes_n_alerte_pas_mais_une_ville_identique_oui():
+    spec = SpecCollection(
+        champs=[SpecChamp("ref"), SpecChamp("devise"), SpecChamp("ville")],
+        cle=("ref",),
+    )
+    lignes = [ligne(i, devise="EUR", ville="Lyon") for i in range(30)]
+    c = qualite.controler({"fiches": lignes}, {"fiches": spec}, hotes=HOTES)
+    assert not any("fiches.devise" in a for a in c.alertes), c.alertes
+    assert any("fiches.ville" in a and "champ identique" in a for a in c.alertes), c.alertes
+
+
+# --- Une image est une donnée : elle peut vivre sur un CDN hors périmètre -------------------------------------------
+
+
+def test_une_image_hebergee_hors_perimetre_garde_sa_ligne_mais_une_image_relative_l_ecarte():
+    spec = SpecCollection(
+        champs=[SpecChamp("ref"), SpecChamp("image", "lien"), SpecChamp("lien", "lien", obligatoire=False)],
+        cle=("ref",),
+    )
+    cdn = "https://cdn.autre.test/a.jpg"
+    lignes = [
+        ligne(0, image=cdn),
+        ligne(1, image="/media/b.jpg"),
+        ligne(2, image=cdn, lien="https://ailleurs.test/x"),
+        *[ligne(i, image=cdn) for i in range(3, 20)],
+    ]
+    c = qualite.controler({"fiches": lignes}, {"fiches": spec}, hotes=HOTES)
+    raisons = sorted(m.raison for m in c.mises_de_cote)
+    assert raisons == ["adresse hors périmètre", "adresse relative"], raisons
+    assert c.chiffres["fiches"]["adresses_ecartees"] == 2  # le lien de la ligne 2 et l'image relative de la ligne 1
+    assert any(ligne["image"] == cdn for ligne in c.retenues["fiches"])

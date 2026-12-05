@@ -35,7 +35,7 @@ def lancer(tmp_path: Path, site: SiteFactice, texte_depart: str, *options: str, 
         return cli.main(["recolte", "reprendre", "annonces-sitemap", *sortie, *options])
     recette = tmp_path / "recette.yaml"
     recette.write_text(site.recette_sitemap("{" + texte_depart + "}"), encoding="utf-8")
-    return cli.main(["recolte", "lancer", str(recette), *sortie, *options])
+    return cli.main(["recolte", "lancer", str(recette), *sortie, "--robots", *options])
 
 
 def resume(tmp_path: Path, passe: int = 1) -> dict:

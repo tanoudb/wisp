@@ -1,6 +1,7 @@
 """Défaut 12 de l'étude réelle : quand rien n'est à prendre (les autres identités tiennent les dernières pages), une
 identité n'attend plus 30 s fixes : elle se réveille à l'événement (une page est revenue en file, ou plus personne ne
-tient rien), avec 30 s en plafond. Horloge simulée : aucun vrai sommeil."""
+tient rien) ; sans événement, l'attente est progressive (0,5 s, 1 s, 2 s… 5 s au plus).
+Horloge simulée : aucun vrai sommeil."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from wisp import identite as ident
-from wisp.gestionnaire import ATTENTE_FILE_S, PAS_REVEIL_S, Rythme, vie_d_une_identite
+from wisp.gestionnaire import ATTENTE_FILE_MIN_S, ATTENTE_FILE_S, PAS_REVEIL_S, Rythme, vie_d_une_identite
 
 RYTHME = Rythme(pages=5, ecart_min=0.001, plage=(0, 24))
 
@@ -55,12 +56,54 @@ def vivre(horloge: Horloge, reveil, arret=lambda: False):
     return fin, visites
 
 
-def test_sans_evenement_l_attente_va_jusqu_au_plafond():
+def vivre_a_vide(horloge: Horloge, vides: int, reveil):
+    """`vides` visites qui ne prennent rien, puis une qui finit tout. Rend les instants des visites."""
+    visites: list[float] = []
+
+    def visiter(_pages, _alea):
+        visites.append(horloge.dormi)
+        return bilan("attente", 0) if len(visites) <= vides else bilan("finie", 5, fini=True)
+
+    vie_d_une_identite(
+        "ident-a", 1, visiter, RYTHME, horloge=horloge, dormir=horloge.dormir, seuil_usure=None, reveil=reveil
+    )
+    return visites
+
+
+def test_le_plafond_de_l_attente_de_la_file_est_de_5_secondes():
+    assert ATTENTE_FILE_S == 5.0 and ATTENTE_FILE_MIN_S == 0.5  # plus de 30 s qui endorment les autres Chrome
+
+
+def test_sans_evenement_l_attente_est_progressive_de_0_5_s_a_5_s():
     horloge = Horloge()
-    fin, visites = vivre(horloge, reveil=lambda: False)
-    assert fin == "fini" and len(visites) == 2
-    attente = visites[1] - visites[0]
-    assert ATTENTE_FILE_S <= attente < ATTENTE_FILE_S + 1  # le plafond, pas davantage
+    visites = vivre_a_vide(horloge, vides=8, reveil=lambda: False)
+    pauses = [apres - avant for avant, apres in zip(visites, visites[1:], strict=False)]
+    assert pauses[0] == pytest.approx(0.5, abs=0.01)
+    assert pauses[1] == pytest.approx(1.0, abs=0.01) and pauses[2] == pytest.approx(2.0, abs=0.01)
+    assert all(a <= b + 0.01 for a, b in zip(pauses, pauses[1:], strict=False))  # jamais décroissante
+    assert max(pauses) <= ATTENTE_FILE_S + 0.01  # jamais plus de 5 s
+    assert pauses[-1] == pytest.approx(5.0, abs=0.01)
+
+
+def test_une_visite_qui_prend_des_pages_remet_l_attente_a_0_5_s():
+    horloge = Horloge()
+    visites: list[float] = []
+
+    def visiter(_pages, _alea):
+        visites.append(horloge.dormi)
+        n = len(visites)
+        if n in (1, 2, 3, 5):
+            return bilan("attente", 0)  # à vide
+        if n == 4:
+            return bilan("attente", 3)  # des pages prises : la série à vide est rompue
+        return bilan("finie", 5, fini=True)
+
+    vie_d_une_identite(
+        "ident-a", 1, visiter, RYTHME, horloge=horloge, dormir=horloge.dormir, seuil_usure=None, reveil=lambda: False
+    )
+    pauses = [apres - avant for avant, apres in zip(visites, visites[1:], strict=False)]
+    assert pauses[2] > 1.5  # la 3e attente à vide : 2 s
+    assert pauses[4] == pytest.approx(0.5, abs=0.05)  # la pause après la visite à vide qui suit les pages prises
 
 
 def test_un_evenement_reveille_l_identite_bien_avant_le_plafond():
@@ -68,20 +111,29 @@ def test_un_evenement_reveille_l_identite_bien_avant_le_plafond():
     fin, visites = vivre(horloge, reveil=lambda: horloge.dormi >= 2.0)  # l'événement arrive 2 s après le départ
     assert fin == "fini" and len(visites) == 2
     attente = visites[1] - visites[0]
-    assert attente < 2.0 + 2 * PAS_REVEIL_S and attente < ATTENTE_FILE_S / 5
+    assert attente < 2.0 + 2 * PAS_REVEIL_S
 
 
 def test_la_demande_d_arret_coupe_l_attente():
     horloge = Horloge()
-    fin, visites = vivre(horloge, reveil=lambda: False, arret=lambda: horloge.dormi > 3.0)
-    assert fin == "interrompue" and len(visites) == 1
-    assert horloge.dormi < 5.0
+    visites: list[float] = []
+
+    def visiter(_pages, _alea):
+        visites.append(horloge.dormi)
+        return bilan("attente", 0)  # toujours à vide
+
+    fin = vie_d_une_identite(
+        "ident-a", 1, visiter, RYTHME, horloge=horloge, dormir=horloge.dormir, seuil_usure=None,
+        reveil=lambda: False, arret=lambda: horloge.dormi > 3.0,
+    )  # fmt: skip
+    assert fin == "interrompue" and horloge.dormi < 3.0 + 2 * ATTENTE_FILE_S
 
 
-def test_sans_reveil_fourni_le_comportement_reste_l_attente_au_plafond():
+def test_sans_reveil_fourni_l_attente_est_aussi_progressive():
     horloge = Horloge()
-    fin, visites = vivre(horloge, reveil=None)
-    assert fin == "fini" and visites[1] - visites[0] >= ATTENTE_FILE_S
+    visites = vivre_a_vide(horloge, vides=8, reveil=None)
+    pauses = [apres - avant for avant, apres in zip(visites, visites[1:], strict=False)]
+    assert pauses[0] == pytest.approx(0.5, abs=0.01) and max(pauses) <= ATTENTE_FILE_S + 0.01
 
 
 def test_une_identite_verrouillee_par_un_autre_processus_attend_sa_liberation_sans_boucle_a_vide():

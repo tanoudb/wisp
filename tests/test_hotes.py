@@ -10,7 +10,15 @@ import socket
 import pytest
 
 from wisp.base import liste_directe, proxy_verrou
-from wisp.hotes import SUFFIXES_PARTAGES, controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
+from wisp.hotes import (
+    SUFFIXES_PARTAGES,
+    controler_motif,
+    correspond,
+    hotes_du_site,
+    lignes_hors_site,
+    meme_site,
+    normaliser,
+)
 from wisp.perimetre import DestinationRefusee, est_autorisee, verifier_url
 from wisp.proxy_identite import ProxyIdentite, RelaisProxy
 from wisp.recettes import RecetteInvalide, lire_texte
@@ -306,6 +314,27 @@ def test_sitemap_garde_les_sous_domaines_reconnus_et_compte_les_autres_par_hote(
     assert [e.adresse for e in resultat.entrees] == ["https://exemple.fr/a", "https://www.exemple.fr/b"]
     assert resultat.hors_hotes == 3
     assert resultat.hors_hotes_par_hote == {"malexemple.fr": 1, "autre.fr": 2}
+
+
+@pytest.mark.parametrize(
+    ("origine", "cible", "attendu"),
+    [
+        ("www.exemple.fr", "wwws.exemple.fr", True),  # un sous-domaine du même site
+        ("www.exemple.fr", "exemple.fr", True),  # le domaine nu du même site
+        ("www.exemple.fr", "WWW.Exemple.fr.", True),  # la casse et le point final ne comptent pas
+        ("exemple.fr", "a.b.exemple.fr", True),
+        ("www.exemple.fr", "exemple.com", False),  # un autre domaine
+        ("www.exemple.fr", "malexemple.fr", False),  # le suffixe se compare entier
+        ("www.exemple.fr", "exemple.fr.pirate.test", False),
+        ("monsite.github.io", "autre.github.io", False),  # un suffixe partagé n'est pas un site
+        ("www.github.io", "x.github.io", False),
+        ("exemple.co.uk", "autre.co.uk", False),
+        ("127.0.0.1", "127.0.0.2", False),  # une adresse IP n'a pas de sous-domaines
+        ("", "exemple.fr", False),
+    ],
+)
+def test_meme_site(origine, cible, attendu):
+    assert meme_site(origine, cible) is attendu
 
 
 def test_phrase_a_copier():

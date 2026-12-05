@@ -61,7 +61,7 @@ def test_refus_explicite_l_emporte_sur_les_regles_de_memoire(tmp_path):
     def recolter(dossier, rapide, nav, cerveau):
         return Parcours(
             recette(), TEXTE, "essai.yaml", auto(rapide, nav, Cran("navigateur-identite", [(200, BONNE)])),
-            tmp_path / dossier, Options(ignorer_robots=True, cerveau=cerveau), ecran=lambda _m: None,
+            tmp_path / dossier, Options(cerveau=cerveau), ecran=lambda _m: None,
             dormir=lambda _s: None, alea=random.Random(1),
         ).lancer()  # fmt: skip
 

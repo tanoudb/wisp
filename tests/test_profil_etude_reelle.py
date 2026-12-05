@@ -35,7 +35,7 @@ def profil_de(site: SiteFactice, chemin: str, **options) -> Profil:
     moteur.ouvrir()
     try:
         lecteur = LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True)
-        return profiler(f"{site.racine}{chemin}", moteur.lire, lecteur_robots=lecteur, **options)
+        return profiler(f"{site.racine}{chemin}", moteur.lire, lecteur_robots=lecteur, respecter_robots=True, **options)
     finally:
         moteur.fermer()
 
@@ -128,6 +128,6 @@ def test_apres_un_403_de_defi_le_sitemap_n_est_pas_demande(site, monkeypatch):
     page += '<script src="https://x.captcha-delivery.com/c.js"></script></body></html>'
     monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(lambda nom: (403, page, {})))
     profil = profil_de(site, "/profil/defi403")
-    assert profil.recommandation == "arret" and profil.page.verdict == "defi"
+    assert profil.recommandation == "navigateur" and profil.page.verdict == "defi"  # Chrome par défaut
     assert profil.sitemap is None
     assert "/sitemap.xml" not in site.requetes

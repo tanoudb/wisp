@@ -61,7 +61,7 @@ def parcours(tmp_path: Path, site: SiteFactice, dossier: str = "r", extra: str =
     texte = site.recette(extra=extra)
     return Parcours(
         lire_texte(texte), texte, "essai.yaml", MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False),
-        tmp_path / dossier, Options(**options),
+        tmp_path / dossier, Options(respecter_robots=True, **options),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     )  # fmt: skip
 
@@ -162,7 +162,8 @@ def test_proxy_robots_invalide_refuse_a_la_lecture_de_la_recette():
 
 def lancer_cli(tmp_path: Path, site: SiteFactice, *options: str) -> int:
     (tmp_path / "recette.yaml").write_text(site.recette(), encoding="utf-8")
-    return cli.main(["recolte", "lancer", str(tmp_path / "recette.yaml"), "--sortie", str(tmp_path / "s"), *options])
+    recette, sortie = str(tmp_path / "recette.yaml"), str(tmp_path / "s")
+    return cli.main(["recolte", "lancer", recette, "--sortie", sortie, "--robots", *options])
 
 
 def test_etat_dit_lu_puis_cache_et_la_sortie(tmp_path, capsys):

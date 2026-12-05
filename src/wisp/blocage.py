@@ -154,12 +154,11 @@ class TableMarqueurs(NamedTuple):
 
 
 MARQUEURS_DEFI = TableMarqueurs(
-    date="2026-12-04",
+    date="2026-12-05",
     fortes=(
         ("cloudflare", "défi Cloudflare (__blnChallengeStore)", _re(r"__blnChallengeStore", 0)),
         ("cloudflare", "défi Cloudflare (checkChallengeParams)", _re(r"checkChallengeParams", 0)),
         ("cloudflare", "défi Cloudflare (_cf_chl_opt)", _re(r"_cf_chl_opt\b", 0)),
-        ("cloudflare", "défi Cloudflare (jeton cf-chl)", _re(r"\bcf[-_]chl[-_][a-z]")),
         (
             "cloudflare",
             "page « Just a moment » de Cloudflare",
@@ -169,6 +168,9 @@ MARQUEURS_DEFI = TableMarqueurs(
         ("amazon", "formulaire de CAPTCHA d'Amazon (/errors/validateCaptcha)", _re(r"/errors/validateCaptcha")),
     ),
     faibles=(
+        # Un jeton ou un script `cf-chl` passif se pose aussi sur des pages pleines (une page de contenu :
+        # 200, 827,9 Ko) : il ne compte que sur une page courte, en erreur ou sans son contenu attendu (05/12/2026).
+        ("cloudflare", "défi Cloudflare (jeton cf-chl)", _re(r"\bcf[-_]chl[-_][a-z]")),
         ("cloudflare", "script de mesure Cloudflare (__CF$cv$params)", _re(r"__CF\$cv\$params", 0)),
         (
             "cloudflare",
