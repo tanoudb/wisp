@@ -131,7 +131,7 @@ def test_la_completude_de_la_recette_passe_le_seuil(banc):
         assert set(r["fabrication"].par_champ) == set(NOMS_CHAMPS), nom
 
 
-@pytest.mark.parametrize("methode", [Methode.M3, Methode.M8])
+@pytest.mark.parametrize("methode", [Methode.M8])
 def test_les_autres_methodes_ne_sont_pas_fabriquees(methode):
     from wisp.plan import Etape
 

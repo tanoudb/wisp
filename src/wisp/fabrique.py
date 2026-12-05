@@ -22,7 +22,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 
 import yaml
 from parsel import Selector
@@ -30,7 +30,7 @@ from parsel import Selector
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
-from .pagination import Suivi, reconnaitre
+from .pagination import Suivi, drapeau_de_suite, reconnaitre, variables_de_page
 from .parcours import Reponse
 from .plan import (
     Etape,
@@ -45,18 +45,18 @@ from .plan import (
     chemin_json,
 )
 from .qualite import SpecChamp
-from .recettes import Recette, RecetteInvalide, extraire, lire_texte
+from .recettes import CORPS_POST_MAX, Recette, RecetteInvalide, corps_avec_valeur, extraire, lire_texte
 from .recettes import chemin_et_parametres as _chemin_et_parametres
 from .reperage import Repere, Signature, Vide, blocs_comme, blocs_pour_champs, corps_de, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
-FABRIQUEES = (Methode.M1, Methode.M2, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M9)
+FABRIQUEES = (Methode.M1, Methode.M2, Methode.M3, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M9)
 PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
+PARAMETRE_SUITE = "_suite"  # le paramètre d'adresse virtuel qui porte la page d'une API en POST (`post.variable`)
 _RE_CLASSE = re.compile(r"[A-Za-z_][\w-]*")
 _MOTIFS = {
-    Methode.M3: "l'API en POST rejoue un corps relevé : la fabrique ne l'écrit pas encore (étape 5 de la conception)",
     Methode.M8: "la page demande le navigateur à identité : la recette n'est pas fabriquée à cette étape",
 }
 
@@ -115,6 +115,9 @@ def _chemins_de_listes(
         dicts = [e for e in valeur if isinstance(e, dict)]
         if dicts:
             yield elements, dicts
+            noeuds = [e["node"] for e in dicts if isinstance(e.get("node"), dict)]
+            if noeuds and len(noeuds) == len(valeur):
+                yield f"{elements}.node", noeuds  # une connexion GraphQL (`edges[*].node`)
         for e in valeur[:3]:
             yield from _chemins_de_listes(e, elements, profondeur + 1)
     elif isinstance(valeur, dict):
@@ -383,6 +386,170 @@ def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[
         pages,
         avertissements,
     )
+
+
+def _poster(post: Callable[[str, str], Reponse], adresse: str, corps: str, compte: list[int]) -> Reponse:
+    compte[0] += 1
+    return post(adresse, corps)
+
+
+def _api_post(
+    etape: Etape,
+    champs: list[SpecChamp],
+    collection: str,
+    post: Callable[[str, str], Reponse] | None,
+    n: list[int],
+) -> _Plan:
+    """M3 : l'API en POST JSON dont le corps a été relevé. Le corps est écrit tel que relevé ; si une de ses valeurs
+    porte la page (curseur GraphQL `after`, `page`, `offset`), que la réponse donne la suite et que la page suivante,
+    demandée ainsi, apporte des éléments neufs, la suite est écrite (`post.variable` et `suivre: suite`)."""
+    assert etape.adresse is not None
+    if post is None:
+        raise Infabricable(
+            "l'API est en POST : la fabrique ne peut pas la rappeler pour la vérifier (accès POST absent)"
+        )
+    texte = etape.corps or ""
+    try:
+        corps = json.loads(texte)
+    except ValueError:
+        corps = None
+    if not isinstance(corps, dict):
+        raise Infabricable("le corps relevé de l'API en POST n'est pas un objet JSON : il n'est pas rejoué")
+    if len(json.dumps(corps, ensure_ascii=False)) > CORPS_POST_MAX:
+        raise Infabricable(f"le corps relevé de l'API en POST dépasse {CORPS_POST_MAX} caractères")
+    reponse = _poster(post, etape.adresse, texte, n)
+    valeur = _json_de(reponse)
+    if valeur is None:
+        raise Infabricable(f"l'API {etape.adresse} ne répond plus en JSON")
+    chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
+    avertissements: list[str] = []
+    ecrits = _champs_json(elements, champs, avertissements)
+    hote_api = urlsplit(etape.adresse).hostname or ""
+    enregistrement = {
+        "collection": collection,
+        "cle": _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500)),
+        "json": {"bloc": "reponse", "elements": chemin},
+        "champs": ecrits,
+    }
+
+    def recette_essai(post_ecrit: dict[str, Any], suivre: list[dict[str, Any]]) -> Recette:
+        page = {
+            "url": "^/",
+            "reponse": "json",
+            "post": post_ecrit,
+            "enregistrements": [enregistrement],
+            "suivre": suivre,
+        }
+        return lire_texte(
+            yaml.safe_dump(
+                {
+                    "recette": 1, "nom": "essai", "autorisation": "essai de la suite, aucune récolte",
+                    "hotes": [hote_api] if hote_api else ["*"],
+                    "depart": [{"url": etape.adresse, "type": "api"}], "pages": {"api": page},
+                },
+                allow_unicode=True,
+            ),
+            "essai de la suite",
+        )  # fmt: skip
+
+    def verifier(variable: dict[str, str], regle: dict[str, Any]) -> list[tuple[str, str]] | None:
+        """Les pages lues avec cette règle (la première comprise), ou None : la suivante ne vient pas ou répète."""
+        recette = recette_essai({"corps": corps, "variable": variable}, [regle])
+        pages = [(etape.adresse, reponse.html)]
+        lignes_vues = _cles_de_lignes(elements)
+        while len(pages) < PAGES_MODELES:
+            adresse, lu = pages[-1]
+            resultat = extraire(recette, lu, adresse, "api")
+            if not resultat.liens:
+                break
+            suivante = resultat.liens[0].adresse
+            valeur_page = next((v for k, v in parse_qsl(urlsplit(suivante).query) if k == PARAMETRE_SUITE), None)
+            if valeur_page is None:
+                return None
+            nouveau = corps_avec_valeur(corps, _variable_de(variable), valeur_page)
+            try:
+                suite = _poster(post, etape.adresse, json.dumps(nouveau, ensure_ascii=False), n)
+            except Exception as erreur:  # noqa: BLE001 — refus de périmètre ou de robots.txt, réseau : non prouvée
+                avertissements.append(f"la suite de l'API n'est pas écrite : la page suivante ne se lit pas ({erreur})")
+                return None
+            suite_json = _json_de(suite)
+            if suite_json is None:
+                return None
+            try:
+                trouves = [e for e in evaluer(suite_json, chemin) if isinstance(e, dict)]
+            except ValueError:
+                return None
+            if not trouves or _cles_de_lignes(trouves) <= lignes_vues:
+                return None  # vide, ou rien de neuf : la valeur changée n'est pas la pagination
+            lignes_vues |= _cles_de_lignes(trouves)
+            pages.append((suivante, suite.html))
+        return pages
+
+    pages = [(etape.adresse, reponse.html)]
+    post_ecrit: dict[str, Any] = {"corps": corps}
+    suivre: list[dict[str, Any]] = []
+    reconnue = False
+    for chemin_variable, _genre, _valeur in variables_de_page(corps):
+        cle = chemin_variable.rsplit(".", 1)[-1]
+        # l'adresse virtuelle porte la valeur du corps sous son nom : `reconnaitre` la lit comme une adresse
+        suivi = reconnaitre(f"{etape.adresse}?{cle}={_valeur}", valeur, len(elements))
+        if suivi is None or "suite" not in suivi.regle:
+            continue
+        reconnue = True
+        regle_suite = {**suivi.regle["suite"], "parametre": PARAMETRE_SUITE}
+        if "jeton" in regle_suite and "tant_que" not in regle_suite:
+            drapeau = drapeau_de_suite(valeur)
+            if drapeau is not None:
+                regle_suite["tant_que"] = drapeau
+        variable = {"chemin": chemin_variable, "parametre": PARAMETRE_SUITE}
+        regle = {"suite": regle_suite, "vers": "api"}
+        trouvees = verifier(variable, regle)
+        if trouvees is not None:
+            pages, suivre = trouvees, [regle]
+            post_ecrit = {"corps": corps, "variable": variable}
+            if len(pages) > 1:
+                avertissements.append(f"suite de l'API écrite (POST, « {chemin_variable} ») : {suivi.raison}")
+            break
+    if not suivre:
+        avertissements.append(
+            "aucune suite vérifiée pour l'API en POST (curseur, page ou décalage dans le corps) : une seule page est "
+            "lue ; si l'API est paginée, la suite s'écrit à la main dans la recette (docs/recettes.md)"
+            if not reconnue
+            else "la suite reconnue de l'API en POST n'a pas pu être vérifiée sur la page suivante : elle n'est pas "
+            "écrite, une seule page est lue"
+        )
+    lots = [[e for e in evaluer(json.loads(lu), chemin) if isinstance(e, dict)] for _, lu in pages]
+    page_ecrite: dict[str, Any] = {
+        "url": f"^{re.escape(urlsplit(etape.adresse).path)}(?:\\?.*)?$",
+        "reponse": "json",
+        "post": post_ecrit,
+        "enregistrements": [
+            {
+                **enregistrement,
+                "cle": _cle_de(
+                    champs, ecrits, _lignes_json([e for lot in lots for e in lot], champs, etape.adresse, 500)
+                ),
+            }
+        ],
+    }
+    if suivre:
+        page_ecrite["suivre"] = suivre
+    return _Plan(
+        {"url": etape.adresse, "type": "api"},
+        [hote_api],
+        "api",
+        [a for a, _ in pages],
+        {"api": page_ecrite},
+        "http",
+        pages,
+        avertissements,
+    )
+
+
+def _variable_de(variable: dict[str, str]) -> Any:
+    from .recettes import VariablePost
+
+    return VariablePost(**variable)
 
 
 def _json_embarque(
@@ -841,6 +1008,7 @@ def fabriquer(
     seuils: dict[str, Any] | None = None,
     rythme: str | None = None,
     concurrence: int = 1,
+    post: Callable[[str, str], Reponse] | None = None,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
     rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours).
@@ -855,6 +1023,8 @@ def fabriquer(
         raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
     if m in (Methode.M1, Methode.M2):
         preparation = _api(etape, champs, collection, lire, n)
+    elif m is Methode.M3:
+        preparation = _api_post(etape, champs, collection, post, n)
     elif m is Methode.M4:
         preparation = _json_embarque(etape, champs, collection, lire, n)
     elif m is Methode.M5:

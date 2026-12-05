@@ -331,6 +331,7 @@ def _produire(
                 collection=demande.collection,
                 autorisation=cible.autorisation,
                 lire=services.acces.http,
+                post=services.acces.post,
                 rendu=services.acces.rendu,
                 rendu_charge=services.acces.rendu_charge,
                 seuils=options.seuils,

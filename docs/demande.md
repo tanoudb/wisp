@@ -72,7 +72,9 @@ Pendant l'essai, une page déjà lue (profil, méthode précédente, fabrique) n
 | M7 (page rendue par Chrome) | comme M6, avec `moteur: navigateur` et `requis` (le bloc répété) ; demande `--navigateur` |
 | M9 (liste puis fiches) | deux types de page, `liste` et `fiche` (voir « Liste puis fiches ») |
 
-M3 (POST) et M8 (navigateur à identité) **ne sont pas fabriquées** : la commande s'arrête et dit pourquoi. M7 sans
+M3 (API en POST JSON) rejoue le corps relevé ; si une de ses valeurs porte la page (`after`, `cursor`, `page`, `offset`) et que
+la réponse donne la suite, la recette l'écrit (`post.variable`, voir `docs/recettes.md`). M8 (navigateur à identité) **n'est pas
+fabriquée** : la commande s'arrête et dit pourquoi. M7 sans
 `--navigateur` s'arrête aussi, et le dit (« ajoute --navigateur »).
 
 ### Liste puis fiches (M9)

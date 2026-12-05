@@ -105,8 +105,8 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `src/wisp/demande.py` : `comprendre(texte)` → `Demande` (champs typés, `ambigus` jamais devinés, `inconnus` dits, collection) ;
   vocabulaire et règles, aucun modèle de langue.
 - `src/wisp/fabrique.py` : `fabriquer(etape, champs, …)` → `Fabrication` (recette YAML relisible, relue sur l'échantillon par
-  `recettes.extraire` et les seuils du plan) pour M1, M2, M4, M5, M6, M7 (page rendue par Chrome, `moteur: navigateur`) et M9 (liste puis fiches, `liste_fiches`) ;
-  `Infabricable` pour les autres (M3, M8).
+  `recettes.extraire` et les seuils du plan) pour M1, M2, M3 (API en POST, suite par `post.variable`), M4, M5, M6, M7 (page rendue par Chrome, `moteur: navigateur`) et M9 (liste puis fiches, `liste_fiches`) ;
+  `Infabricable` pour M8.
 - `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt, avant toute page) et `lancer` (la commande
   entière, avec `Services`, `permis`, `recolter` donnés : le même code tourne sur le vrai moteur et sur le banc).
 - Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé

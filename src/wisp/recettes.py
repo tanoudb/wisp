@@ -15,6 +15,7 @@ Format : `docs/recherche/recolte-generale-2026-11-12.md` § 4. Rappels qui compt
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -436,11 +437,67 @@ class RegleSuivre(_Modele):
 CORPS_POST_MAX = 20_000  # caractères du corps d'un POST JSON écrit dans une recette
 
 
+class VariablePost(_Modele):
+    """Où la page suivante d'une API en POST met sa valeur : `chemin` (clés séparées par des points) désigne, dans le
+    corps, la variable de page (`variables.after`), `parametre` le paramètre d'adresse virtuel que la `suite` de la
+    recette fait avancer (`_suite`). La valeur lue y est écrite avant l'envoi ; le paramètre ne part jamais au site."""
+
+    chemin: str
+    parametre: str
+
+    @field_validator("chemin")
+    @classmethod
+    def chemin_de_cles(cls, valeur: str) -> str:
+        if not valeur or any(not cle for cle in valeur.split(".")):
+            raise ValueError("variable.chemin : des clés séparées par des points (variables.after)")
+        return valeur
+
+    @field_validator("parametre")
+    @classmethod
+    def parametre_lisible(cls, valeur: str) -> str:
+        if not _RE_PARAMETRE.match(valeur):
+            raise ValueError("variable.parametre : un nom de paramètre d'adresse (lettres, chiffres, _ - . [ ])")
+        return valeur
+
+
+def _pere_de(corps: Any, chemin: str) -> tuple[dict[str, Any], str] | None:
+    """Le dictionnaire qui porte la dernière clé de `chemin` dans `corps`, avec cette clé ; None si absente."""
+    *debut, derniere = chemin.split(".")
+    courant = corps
+    for cle in debut:
+        if not isinstance(courant, dict) or cle not in courant:
+            return None
+        courant = courant[cle]
+    if not isinstance(courant, dict) or derniere not in courant:
+        return None
+    return courant, derniere
+
+
+def corps_avec_valeur(corps: Any, variable: VariablePost, valeur: str) -> Any:
+    """Une copie du corps où la variable de page vaut `valeur` (un nombre reste un nombre) ; le corps de la recette
+    n'est jamais modifié."""
+    copie = copy.deepcopy(corps)
+    trouve = _pere_de(copie, variable.chemin)
+    if trouve is None:
+        return copie
+    pere, cle = trouve
+    if isinstance(pere[cle], int) and not isinstance(pere[cle], bool):
+        try:
+            valeur = int(valeur)  # type: ignore[assignment]
+        except ValueError:
+            pass
+    pere[cle] = valeur
+    return copie
+
+
 class PostJson(_Modele):
     """L'API de ce type de page se lit en POST JSON : `corps` est le corps de la requête, écrit dans la recette (jamais
-    deviné), envoyé tel quel avec `Content-Type: application/json`. Une seule requête par adresse de départ."""
+    deviné), envoyé tel quel avec `Content-Type: application/json`. Une seule requête par adresse de départ, sauf si
+    `variable` dit où la page suivante met sa valeur (pagination par le corps : curseur GraphQL, numéro de page) et si
+    une règle `suivre: suite` de même `parametre` la fournit."""
 
     corps: dict[str, Any] | list[Any]
+    variable: VariablePost | None = None
 
     @field_validator("corps")
     @classmethod
@@ -448,6 +505,14 @@ class PostJson(_Modele):
         if len(json.dumps(valeur, ensure_ascii=False)) > CORPS_POST_MAX:
             raise ValueError(f"post.corps : {CORPS_POST_MAX} caractères au plus")
         return valeur
+
+    @model_validator(mode="after")
+    def variable_dans_le_corps(self) -> PostJson:
+        if self.variable is not None and (
+            not isinstance(self.corps, dict) or _pere_de(self.corps, self.variable.chemin) is None
+        ):
+            raise ValueError(f"post.variable : « {self.variable.chemin} » est absent du corps (un objet JSON)")
+        return self
 
 
 class Chargement(_Modele):
