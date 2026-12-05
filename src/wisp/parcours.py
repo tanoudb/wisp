@@ -1224,6 +1224,9 @@ class Parcours:
             robots = lecture.robots(self.recette.robots.agent)
             self._robots_texte[origine] = lecture.texte_permis() if robots.etat == "lu" else ""
             self._robots[origine] = robots
+            regler = getattr(self.moteur, "regler_crawl_delay", None)
+            if regler is not None and robots.crawl_delay:  # l'horloge de l'hôte vaut pour toutes les étapes
+                regler(urlsplit(origine).hostname or "", robots.crawl_delay)
             self._robots_resume[origine] = {**robots.resume(f"{origine}/robots.txt"), **lecture.resume()}
             self._noter_sortie_robots()
         return self._robots[origine]

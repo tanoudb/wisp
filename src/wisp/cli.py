@@ -397,6 +397,8 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     def permis(url: str) -> bool:
         if not regles:  # robots.txt est lu une fois, et seulement après l'autorisation (la garde le veut ainsi)
             regles.append(lecteur.lire(f"{morceaux.scheme}://{morceaux.netloc}").robots(AGENT_PROFIL))
+            # Le Crawl-delay vaut dès la première page : profil, essai et récolte partagent l'horloge de l'hôte.
+            http.regler_crawl_delay(morceaux.hostname or "", regles[0].crawl_delay)
         return regles[0].permis(chemin_et_requete(url))
 
     def choisir_transport(profil: Any) -> Choix:
@@ -419,17 +421,20 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
             navigateur.ouvrir()
         try:
             lire_http = http.lire  # sa mémoire de pages sert le profil, l'essai et la récolte
+            # Chrome (profil, essai) n'attend pas moins que le client HTTP : même horloge d'hôte, donc même Crawl-delay.
+            rendu = http.en_cadence(navigateur.lire) if navigateur is not None else None
+            rendu_charge = http.en_cadence(navigateur.lire_charge) if navigateur is not None else None
             acces = Acces(
                 http=lire_http,
                 post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
-                rendu=navigateur.lire if navigateur is not None else None,
-                rendu_charge=navigateur.lire_charge if navigateur is not None else None,
+                rendu=rendu,
+                rendu_charge=rendu_charge,
                 lire_entetes=lambda url, entetes: http.lire(url, entetes=entetes),
             )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
             yield boucle.Services(
                 http=lire_http,
                 acces=sous_garde(acces, permis),
-                rendu=navigateur.lire if navigateur is not None else None,
+                rendu=rendu,
                 observateur=navigateur,
                 lire_borne=http.lire_borne,
                 lecteur_robots=lecteur,
