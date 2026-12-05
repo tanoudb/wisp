@@ -92,9 +92,8 @@ class Fabrication:
 
 def motif_d_adresses(adresses: list[str]) -> str:
     """Le motif `url` d'un type de page : le chemin et les paramètres vus, chaque suite de chiffres devenue `\\d+`.
-    Quand
-    les adresses n'ont ni paramètre ni autre différence que des segments de même rang (le nom d'un produit dans son
-    adresse : `/produit/sac-cabas`, `/produit/lampe`), ce segment devient « n'importe quel segment » : la liste des
+    Quand les adresses n'ont ni paramètre ni autre différence que des segments de même rang (le nom d'un produit dans
+    son adresse : `/produit/sac-cabas`, `/produit/lampe`), ce segment devient « n'importe quel segment » : la liste des
     exemples vus ne dit rien des produits qu'on n'a pas encore lus."""
     cibles = [_chemin_et_parametres(adresse) for adresse in adresses]
     formes: list[str] = []
@@ -113,7 +112,11 @@ def motif_d_adresses(adresses: list[str]) -> str:
                     "".join(r"\d+" if m.isdigit() else re.escape(m) for m in re.split(r"(\d+)", segment))
                     for segment in rang
                 }
-                morceaux.append(next(iter(formes_du_rang)) if len(formes_du_rang) == 1 else "[^/?#]+")
+                if len(formes_du_rang) == 1:
+                    morceaux.append(next(iter(formes_du_rang)))
+                else:
+                    # Un segment vide (l'accueil `/` à côté de `/liste`) doit aussi passer.
+                    morceaux.append("[^/?#]*" if "" in rang else "[^/?#]+")
             return "^/" + "/".join(morceaux) + "$"
     return f"^(?:{'|'.join(formes)})$"
 

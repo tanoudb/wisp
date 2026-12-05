@@ -45,3 +45,9 @@ def test_des_adresses_de_longueurs_differentes_gardent_la_liste_des_formes():
 def test_une_adresse_avec_parametres_garde_la_forme_litterale():
     motif = motif_d_adresses([f"{RACINE}/liste?page=1", f"{RACINE}/liste?page=2"])
     assert accepte(motif, "/liste?page=7")
+
+
+def test_l_accueil_et_une_page_de_meme_rang_passent_tous_les_deux():
+    motif = motif_d_adresses([f"{RACINE}/", f"{RACINE}/liste"])
+    assert accepte(motif, "/") and accepte(motif, "/liste") and accepte(motif, "/autre")
+    assert not accepte(motif, "/a/b")
