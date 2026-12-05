@@ -40,6 +40,7 @@ from . import memoire as memoire_des_sites
 from .entetes_locaux import entetes_du_chrome_local
 from .escalade import moteur_auto_de
 from .etat import Etat
+from .fabrique import CONCURRENCE_AUTO
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
 from .ia import commandes as commandes_modele
 from .identite import IdentiteRefusee, lire_etat
@@ -371,7 +372,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.pages_max is not None and args.pages_max < 1:
         _err("Refus : --pages-max : au moins 1")
         return USAGE
-    if not 1 <= args.concurrence <= CONCURRENCE_MAX:
+    if args.concurrence is not None and not 1 <= args.concurrence <= CONCURRENCE_MAX:
         _err(f"Refus : --concurrence : de 1 à {CONCURRENCE_MAX} pages à la fois")
         return USAGE
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
@@ -2381,11 +2382,12 @@ def construire_parser_demande() -> argparse.ArgumentParser:
     parser.add_argument(
         "--concurrence",
         type=int,
-        default=1,
+        default=None,
         metavar="N",
-        help=f"lire N pages à la fois (1 à {CONCURRENCE_MAX}, défaut 1). Écrit `concurrence` et le moteur `http` dans "
-        "la recette : pas d'escalade vers Chrome si le site bloque. Le rythme (`--rythme`) et le ralentissement "
-        "sur 429 ou 503 s'appliquent toujours",
+        help=f"lire N pages à la fois (1 à {CONCURRENCE_MAX}). Sans cette option : {CONCURRENCE_AUTO} pages à la fois "
+        "quand le profil a prouvé que le site ne se protège pas (client HTTP nu), une à la fois sinon. Écrit "
+        "`concurrence` et le moteur `http` dans la recette : pas d'escalade vers Chrome si le site bloque. Le rythme "
+        "(`--rythme`) et le ralentissement sur 429 ou 503 s'appliquent toujours",
     )
     parser.add_argument(
         "--reparer",

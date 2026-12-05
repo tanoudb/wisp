@@ -113,4 +113,6 @@ def test_le_premier_refus_pendant_la_recolte_monte_a_l_empreinte_sans_rien_perdr
     journal = json.loads((tmp_path / "essai.json").read_text(encoding="utf-8"))
     assert journal["transport"]["choisi"] == "nu" and len(journal["transport"]["montees"]) == 1
     apres = site.lus_par(nu=True)
-    assert len(apres) == 6  # cinq lectures acceptées, une refusée, puis plus de nu
+    # cinq lectures acceptées, une refusée, puis plus de nu ; des lectures déjà parties en parallèle peuvent avoir été
+    # refusées en même temps (une seule montée est notée)
+    assert 6 <= len(apres) <= 6 + 5

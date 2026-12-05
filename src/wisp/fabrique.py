@@ -53,6 +53,7 @@ from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 from .transport import Choix
 
+CONCURRENCE_AUTO = 6  # pages lues à la fois quand le profil a prouvé le transport nu et que rien n'est demandé
 FABRIQUEES = (Methode.M1, Methode.M2, Methode.M3, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M9)
 PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
 PARAMETRE_SUITE = "_suite"  # le paramètre d'adresse virtuel qui porte la page d'une API en POST (`post.variable`)
@@ -1009,7 +1010,7 @@ def fabriquer(
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
     seuils: dict[str, Any] | None = None,
     rythme: str | None = None,
-    concurrence: int = 1,
+    concurrence: int | None = None,
     post: Callable[[str, str], Reponse] | None = None,
     transport: Choix | None = None,
 ) -> Fabrication:
@@ -1040,13 +1041,20 @@ def fabriquer(
     else:
         preparation = _html(etape, champs, collection, lire, n)
     hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
+    auto = concurrence is None
+    if (
+        concurrence is None
+    ):  # sans demande : en parallèle seulement quand le profil a prouvé que le site ne se protège pas
+        concurrence = CONCURRENCE_AUTO if transport is not None and transport.transport == "nu" else 1
     en_parallele = concurrence > 1 and preparation.moteur == "auto"
     if en_parallele:
         preparation.moteur = "http"
+        raison = "transport nu prouvé, aucune protection vue" if auto else "demandé"
         preparation.avertissements.append(
-            f"{concurrence} pages lues à la fois : moteur http (pas d'escalade vers Chrome si le site bloque)"
+            f"{concurrence} pages lues à la fois ({raison}) : moteur http, le transport monte à l'empreinte au premier "
+            "refus, mais pas d'escalade vers Chrome si le site bloque"
         )
-    elif concurrence > 1:
+    elif concurrence > 1 and not auto:
         preparation.avertissements.append(
             f"--concurrence {concurrence} sans effet : la méthode {m} lit par le navigateur, une page à la fois"
         )
