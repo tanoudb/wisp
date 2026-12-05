@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
 from .hotes import controler_motif, correspond
-from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, valider_bloc
+from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, sous_elements, valider_bloc
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
 from .robots_lecteur import CACHE_H_DEFAUT, controler_cache_h, controler_proxy, controler_user_agent
 from .sitemap import FICHIERS_MAX
@@ -1473,7 +1473,7 @@ def _elements_json(valeur: Any, source: SourceJson) -> list[Any]:
     elements = [valeur] if source.elements is None else evaluer(valeur, source.elements)
     if source.dans is None:
         return elements
-    return [{**sous, "parent": e} for e in elements for sous in evaluer(e, source.dans) if isinstance(sous, dict)]
+    return sous_elements(elements, source.dans)
 
 
 class ContenuJson:

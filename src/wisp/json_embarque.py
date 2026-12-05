@@ -40,7 +40,8 @@ _ETOILE = "*"
 
 BLOC_REPONSE = "reponse"  # le corps de la réponse est lui-même le JSON (type de page `reponse: json`)
 REPONSE_MAX = 20_000_000  # caractères d'un corps JSON lu en entier (une réponse de données, pas une page)
-_RE_BLOC = re.compile(rf"ld\+json|next_data|{BLOC_REPONSE}|(?:etat|variable):[A-Za-z_$][\w$]*")
+BLOC_MICRODONNEES = "microdata"  # les `itemscope` de la page, lus comme des objets (`microdonnees.py`)
+_RE_BLOC = re.compile(rf"ld\+json|next_data|{BLOC_REPONSE}|{BLOC_MICRODONNEES}|(?:etat|variable):[A-Za-z_$][\w$]*")
 _RE_SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
 _RE_FIN_SCRIPT = re.compile(r"</script", re.IGNORECASE)
 _RE_TYPE = re.compile(r"""(?<![\w-])type\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
@@ -86,10 +87,10 @@ class Lecture:
 
 
 def valider_bloc(bloc: str) -> str:
-    """Contrôle la désignation d'un bloc : `ld+json`, `next_data`, `etat:NOM`, `variable:NOM` ou `reponse`."""
+    """Contrôle la désignation d'un bloc : `ld+json`, `microdata`, `next_data`, `etat:NOM`, `variable:NOM` ou `reponse`."""
     if not isinstance(bloc, str) or not _RE_BLOC.fullmatch(bloc):
         raise ValueError(
-            f"bloc « {bloc} » : ld+json, next_data, etat:NOM (window.NOM = …), variable:NOM (var NOM = …) "
+            f"bloc « {bloc} » : ld+json, microdata, next_data, etat:NOM (window.NOM = …), variable:NOM (var NOM = …) "
             f"ou {BLOC_REPONSE} (le corps de la réponse) attendu"
         )
     return bloc
@@ -149,6 +150,12 @@ def evaluer(valeur: Any, chemin: str | tuple[str | int, ...]) -> list[Any]:
                 suivants.append(noeud[etape])
         courants = suivants
     return [v for v in courants if v is not None]
+
+
+def sous_elements(elements: list[Any], chemin: str) -> list[dict[str, Any]]:
+    """Les sous-éléments que `chemin` désigne dans chaque élément (`variants[*]`), chacun gardant son élément sous la clé
+    `parent` : un enregistrement par variante, qui lit le titre de son produit (`parent.title`) et son propre prix."""
+    return [{**sous, "parent": e} for e in elements for sous in evaluer(e, chemin) if isinstance(sous, dict)]
 
 
 # ═══ Décodage d'un bloc ═══════════════════════════════════════════════════════════════════════════
@@ -398,6 +405,11 @@ def lire_bloc(html: str, bloc: str) -> Lecture:
     valider_bloc(bloc)
     if bloc == BLOC_REPONSE:
         return lire_reponse(html)
+    if bloc == BLOC_MICRODONNEES:
+        from .microdonnees import lire_microdonnees
+
+        objets = lire_microdonnees(html)
+        return Lecture(objets or None, bool(objets))
     coupee = len(html) > TAILLE_MAX
     scripts = _scripts(html[:TAILLE_MAX])
     budget = _Budget(min(len(html), TAILLE_MAX))
