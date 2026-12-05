@@ -707,7 +707,7 @@ HTTP) ou `SSLCertVerificationError` (lecteur de `robots.txt`), et `wisp profiler
 
 ### `robots.txt` lu à part
 
-**Par défaut, `robots.txt` est ignoré** (comme Scrapling, Crawl4AI et Crawlee) : ni `Disallow`, ni `Crawl-delay`. Seules
+**Par défaut, `robots.txt` est ignoré** (comme Scrapling et Crawl4AI) : ni `Disallow`, ni `Crawl-delay`. Seules
 les lignes `Sitemap:` en sont lues, quand `sitemap: robots` ou le profil en ont besoin. **`--robots`** (sur la commande,
 `recolte lancer`, `recolte essayer`, `recette proposer`, `profiler`) ou **`robots: {respecter: true}`** dans la recette
 le fait respecter. Le ralentissement sur 429, 503 et `Retry-After` ne dépend pas de ce réglage : il est toujours actif.

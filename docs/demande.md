@@ -42,7 +42,7 @@ ou un refus, monte de moitié quand une réponse est deux fois plus lente que la
 le plafond par hôte ; sans l'option (le défaut) robots.txt n'est pas lu. Le `Retry-After`, le ralentissement sur 429 et 503
 et l'attente après un blocage restent ceux de `DebitHote`, **toujours actifs**.
 
-`robots.txt` (décision du 05/12) : ignoré par défaut, comme Scrapling, Crawl4AI et Crawlee. `--robots` ou `robots: {respecter: true}`
+`robots.txt` (décision du 05/12) : ignoré par défaut, comme Scrapling et Crawl4AI. `--robots` ou `robots: {respecter: true}`
 dans la recette l'applique (pages interdites, `Crawl-delay` strict dès la première requête). La ligne « Cible » du rapport dit
 lequel des deux s'est produit et, avec `--robots`, le groupe retenu, les règles qui touchent l'adresse et le `Crawl-delay`.
 
