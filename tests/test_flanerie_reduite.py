@@ -58,7 +58,7 @@ def lancer(tmp_path, extra: str = "", lecture: LectureHumaine | None = None):
         "essai.yaml",
         moteur,
         tmp_path / "recolte",
-        Options(ignorer_robots=True, lecture=lecture or LectureHumaine(p_retour=0.0, p_revoir=0.0)),
+        Options(lecture=lecture or LectureHumaine(p_retour=0.0, p_revoir=0.0)),
         ecran=lambda _message: None,
         dormir=lambda _s: None,
         alea=random.Random(7),
@@ -85,7 +85,7 @@ def test_flanerie_reduite_raccourcit_les_pages_et_garde_l_interaction_legere(tmp
 def test_flanerie_reduite_ne_s_applique_pas_sans_lecture_humaine_demandee(tmp_path):
     texte = TEXTE + "flanerie: reduite\n"
     parcours = Parcours(
-        lire_texte(texte), texte, "essai.yaml", MoteurFactice(), tmp_path / "r", Options(ignorer_robots=True),
+        lire_texte(texte), texte, "essai.yaml", MoteurFactice(), tmp_path / "r", Options(),
         ecran=lambda _m: None, dormir=lambda _s: None,
     )  # fmt: skip
     assert parcours._plan is None

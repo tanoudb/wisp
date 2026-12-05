@@ -35,7 +35,7 @@ def ecarts(serveur: Serveur) -> list[float]:
 )
 def test_aucun_ecart_sous_le_crawl_delay_toutes_etapes_confondues(tmp_path, fabrique):
     with Serveur(avec_delai(fabrique)) as serveur:
-        code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path)])
+        code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path), "--robots"])
         mesures = ecarts(serveur)
     assert code == 0
     assert len(mesures) >= 2, serveur.requetes

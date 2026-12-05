@@ -69,7 +69,8 @@ def parcourir(tmp_path: Path, site: SiteFactice, nom: str, nom_dossier: str, **o
     faux = Faux(nom)
     texte = site.recette()
     parcours = Parcours(
-        lire_texte(texte), texte, "essai.yaml", faux.moteur, tmp_path / nom_dossier, Options(pages_max=3, **options),
+        lire_texte(texte), texte, "essai.yaml", faux.moteur, tmp_path / nom_dossier,
+        Options(pages_max=3, respecter_robots=True, **options),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     )  # fmt: skip
     bilan = parcours.lancer()
@@ -122,7 +123,7 @@ def test_robots_txt_relu_apres_vingt_quatre_heures(tmp_path):
         assert lectures_de_robots(site) == 2
 
 
-def test_ignorer_robots_lit_quand_meme_les_lignes_sitemap_par_le_lecteur_a_part(tmp_path):
+def test_sans_robots_lit_quand_meme_les_lignes_sitemap_par_le_lecteur_a_part(tmp_path):
     with SiteFactice(annonces=12, par_page=5) as site:
         site.sitemaps_annonces = ["/sm/tout.xml"]
         texte = site.recette_sitemap(
@@ -130,7 +131,7 @@ def test_ignorer_robots_lit_quand_meme_les_lignes_sitemap_par_le_lecteur_a_part(
         )
         faux = Faux("http")
         parcours = Parcours(
-            lire_texte(texte), texte, "essai.yaml", faux.moteur, tmp_path / "s", Options(ignorer_robots=True),
+            lire_texte(texte), texte, "essai.yaml", faux.moteur, tmp_path / "s", Options(),
             ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
         )  # fmt: skip
         assert parcours.lancer().code == 0
@@ -151,7 +152,8 @@ def test_aucun_cookie_ni_identite_dans_la_lecture_de_robots_txt(tmp_path):
         faux.moteur.ouvrir = ouvrir_avec_cookie
         texte = site.recette()
         Parcours(
-            lire_texte(texte), texte, "essai.yaml", faux.moteur, tmp_path / "k", Options(pages_max=2),
+            lire_texte(texte), texte, "essai.yaml", faux.moteur, tmp_path / "k",
+            Options(pages_max=2, respecter_robots=True),
             ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
         ).lancer()  # fmt: skip
         visiteurs = {v for v, chemin, _ in site.journal_visiteurs if chemin == "/robots.txt"}

@@ -240,7 +240,7 @@ def test_une_montee_passe_par_le_meme_etat_de_debit_et_attend_ce_qu_il_impose():
 def parcours(tmp_path, moteur, **kwargs):
     r = recette(kwargs.pop("porte", ""))
     return Parcours(
-        r, TEXTE, "essai.yaml", moteur, tmp_path / "recolte", Options(ignorer_robots=True),
+        r, TEXTE, "essai.yaml", moteur, tmp_path / "recolte", Options(),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     )  # fmt: skip
 

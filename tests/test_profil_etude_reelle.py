@@ -35,7 +35,7 @@ def profil_de(site: SiteFactice, chemin: str, **options) -> Profil:
     moteur.ouvrir()
     try:
         lecteur = LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True)
-        return profiler(f"{site.racine}{chemin}", moteur.lire, lecteur_robots=lecteur, **options)
+        return profiler(f"{site.racine}{chemin}", moteur.lire, lecteur_robots=lecteur, respecter_robots=True, **options)
     finally:
         moteur.fermer()
 

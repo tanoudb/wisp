@@ -91,7 +91,7 @@ _LIEN = re.compile(r"<a\b[^>]{0,500}\bhref\s*=", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class ProfilRobots:
-    etat: str  # « lu », « absent » (tout permis), « inaccessible » (rien de permis)
+    etat: str  # « lu », « absent » (tout permis), « inaccessible » (rien de permis), « ignoré » (défaut : non appliqué)
     statut: int | None
     permis: bool
     groupe: str | None = None
@@ -436,7 +436,12 @@ def _profil_page(reponse: Reponse) -> ProfilPage:
 
 
 def _suivre_les_sauts_internes(
-    adresse: str, reponse: Reponse, lire: Lecteur, regles: Robots | None, lecteur: LecteurRobots | None = None
+    adresse: str,
+    reponse: Reponse,
+    lire: Lecteur,
+    regles: Robots | None,
+    lecteur: LecteurRobots | None = None,
+    appliquer: bool = True,
 ) -> tuple[Reponse, int, str | None]:
     """Suit les 301 et 308 qui restent sur le même hôte (une page déplacée : `/achat` devient `/acheter`), au plus
     `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un autre hôte (le profil le signale : « profiler l'adresse
@@ -451,7 +456,9 @@ def _suivre_les_sauts_internes(
         morceaux = urlsplit(cible)
         if morceaux.scheme not in ("http", "https") or (morceaux.hostname or "").lower() != hote:
             break
-        if origine(cible) != origine_des_regles:
+        if not appliquer:  # robots.txt ignoré (le défaut) : le saut est suivi sans lire aucun fichier
+            origine_des_regles = origine(cible)
+        elif origine(cible) != origine_des_regles:
             # Même hôte mais autre schéma ou autre port (http vers https) : c'est le robots.txt de l'ORIGINE D'ARRIVÉE
             # qui s'applique, jamais celui du départ.
             if lecteur is None:
@@ -610,6 +617,7 @@ def profiler(
     lire_borne: Callable[[str, int], Reponse] | None = None,
     lecteur_robots: LecteurRobots | None = None,
     champs: tuple[str, ...] = (),
+    respecter_robots: bool = False,
 ) -> Profil:
     """Le profil de `adresse`. `lire(url)` rend une `Reponse` HTTP SANS suivre de redirection et SANS nouvel essai ;
     `lire_navigateur(url)` (facultatif) rend la page rendue par le navigateur. Les requêtes au site : robots.txt, la
@@ -623,6 +631,9 @@ def profiler(
         [urlsplit(adresse).hostname or ""], charger().hotes_autorises, agent=AGENT
     )
     robots, regles_robots, requetes = _lire_robots(adresse, lecteur)
+    if not respecter_robots:  # le défaut : du fichier, seules les lignes `Sitemap:` restent ; aucune règle appliquée
+        robots = replace(robots, etat="ignoré", permis=True, groupe=None, regles=(), crawl_delay=None, erreur=None)
+        regles_robots = Robots(lecteur.agent, "absent", None, [], None, None)
     if robots.etat == "inaccessible" or not robots.permis:
         recommandation, raison, _ = recommander(robots, None, ProfilJson(), None)
         return Profil(adresse, robots, None, ProfilJson(), None, None, recommandation, raison, requetes=requetes)
@@ -639,7 +650,7 @@ def profiler(
     requetes += 1
     if reponse is not None:
         reponse, requetes_sauts, arret_robots = _suivre_les_sauts_internes(
-            adresse, reponse, lire, regles_robots, lecteur
+            adresse, reponse, lire, regles_robots, lecteur, appliquer=respecter_robots
         )
         requetes += requetes_sauts
         if requetes_sauts:
@@ -801,6 +812,8 @@ def texte(profil: Profil) -> str:
     if r.etat == "inaccessible":
         cause = f" ({r.erreur}){explication_certificat(r.erreur)}" if r.statut is None and r.erreur else ""
         lignes.append(f"robots.txt : inaccessible (statut {r.statut or 'aucune réponse'}){cause} : rien n'est permis")
+    elif r.etat == "ignoré":
+        lignes.append("robots.txt : ignoré (sans `--robots`) : aucune règle ni Crawl-delay appliqué")
     elif r.etat == "absent":
         lignes.append(f"robots.txt : absent (statut {r.statut}) : tout est permis")
     else:

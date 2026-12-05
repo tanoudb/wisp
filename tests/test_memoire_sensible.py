@@ -44,7 +44,7 @@ def identites(tmp_path, monkeypatch):
 
 def recolter(tmp_path, moteur, dossier="recolte", **options):
     return Parcours(
-        recette(), TEXTE, "essai.yaml", moteur, tmp_path / dossier, Options(ignorer_robots=True, **options),
+        recette(), TEXTE, "essai.yaml", moteur, tmp_path / dossier, Options(**options),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     ).lancer()  # fmt: skip
 
@@ -89,7 +89,7 @@ def test_sensible_ouvre_la_partagee_en_lecture_seule(tmp_path, _memoire_isolee, 
     monkeypatch.setattr(base, "ouvrir", espion)
     parcours = Parcours(
         recette(), TEXTE, "essai.yaml", Cran("rapide", [(200, BONNE)]), tmp_path / "b",
-        Options(ignorer_robots=True, sensible="secret"), ecran=lambda _m: None, dormir=lambda _s: None,
+        Options(sensible="secret"), ecran=lambda _m: None, dormir=lambda _s: None,
     )  # fmt: skip
     assert parcours.lancer().code == 0
     partagee, privee = parcours._memoires_lues()
@@ -127,7 +127,7 @@ def test_une_passe_ne_change_pas_de_memoire_en_route():
 def test_gestionnaire_transmet_le_mode_aux_processus(tmp_path):
     modele = Parcours(
         recette(), TEXTE, "essai.yaml", Cran("rapide", [(200, BONNE)]), tmp_path / "r",
-        Options(ignorer_robots=True, sensible="secret"),
+        Options(sensible="secret"),
     )  # fmt: skip
     args = argparse.Namespace(sortie=None)
     tache = cli._tache_de(

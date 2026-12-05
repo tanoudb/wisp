@@ -107,7 +107,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `src/wisp/fabrique.py` : `fabriquer(etape, champs, …)` → `Fabrication` (recette YAML relisible, relue sur l'échantillon par
   `recettes.extraire` et les seuils du plan) pour M1, M2, M3 (API en POST, suite par `post.variable`), M4, M5, M6, M7 (page rendue par Chrome, `moteur: navigateur`) et M9 (liste puis fiches, `liste_fiches`) ;
   `Infabricable` pour M8.
-- `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt, avant toute page) et `lancer` (la commande
+- `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt avec `--robots` seulement, avant toute page) et `lancer` (la commande
   entière, avec `Services`, `permis`, `recolter` donnés : le même code tourne sur le vrai moteur et sur le banc).
 - Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé
   d'accord avec le parser par un test) ; `cli._demande` fournit les vrais moteurs et le registre `autorisations.yaml` (`wisp.autorisations`, à part des expériences).
@@ -179,7 +179,15 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   parcours (le tri par recherche coûtait le carré du nombre de blocs : pays 1,9 → 1,2 fois le plancher).
 
 ## Carte du code : politesse stricte et plateformes marchandes (branche `marchands`, 05/12/2026)
-- **Crawl-delay strict** : `requetes.HorlogeHote` (une horloge par hôte et par commande, départs réservés sous verrou, la fin
+- **`robots.txt` ignoré par défaut, respecté sur option** (05/12, révise le point 1 de « marchands ») : `Options.respecter_robots`
+  (`parcours.py` ; la propriété `ignorer_robots` en est le contraire, lue par le code existant), `--robots` (`cli._ajouter_robots`,
+  sur la commande, `profiler`, `recette proposer`, `recolte lancer|essayer`), `robots: {respecter: true}` (`recettes.Robots`),
+  `boucle.Options.respecter_robots` et `robots_dit` (la ligne « Cible » du rapport : `Robots.dire`), `profil.profiler(respecter_robots=)`
+  (état « ignoré », seules les lignes `Sitemap:` gardées). Sans l'option : ni `Disallow`, ni `Crawl-delay` (`cli._demande.permis`
+  rend vrai sans rien lire). **Le ralentissement sur 429, 503 et `Retry-After` (`DebitHote`) ne dépend pas de ce réglage.**
+  `parcours.robots_respecte_dans` : une passe d'avant le 05/12 (clé `ignorer_robots`) garde sa conduite à la reprise.
+  Test : `tests/test_robots_option.py`.
+- **Crawl-delay strict** (avec `--robots` seulement) : `requetes.HorlogeHote` (une horloge par hôte et par commande, départs réservés sous verrou, la fin
   de chaque réponse repousse le suivant) ; `rapide.MoteurRapide` y passe **chaque** envoi (`_selon_le_crawl_delay` sur
   `_lire_nu`, `_lire_empreinte`, `_flux_nu`, `_flux_empreinte`) et `en_cadence` y met aussi Chrome (profil, essai). Le délai est
   réglé par `cli._demande.permis` (robots.txt de l'adresse donnée) et `Parcours._robots_de` (autres hôtes). Une page en mémoire
@@ -212,7 +220,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `tests/test_reparation.py`, `tests/test_cli_reparation.py`. Rapport : `docs/essais/reparation-2026-12-04.md`.
 
 ## Pièges
-- Le `Crawl-delay` d'un site fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
+- Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.
   Minimum d'une commande = (requêtes réellement envoyées − 1) × Crawl-delay : produits M9 de web-scraping.dev (18 requêtes,
   `scripts/trace_requetes.py`) = 34 s pour 35,8 s mesurés ; seules la requête du sitemap (essai M5) et les pages de liste

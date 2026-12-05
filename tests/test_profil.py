@@ -41,7 +41,13 @@ def profil_de(site: SiteFactice, chemin: str, **options) -> Profil:
     moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
     moteur.ouvrir()
     try:
-        return profiler(f"{site.racine}{chemin}", lire_sans_robots(moteur), lecteur_robots=lecteur_neuf(), **options)
+        return profiler(
+            f"{site.racine}{chemin}",
+            lire_sans_robots(moteur),
+            lecteur_robots=lecteur_neuf(),
+            respecter_robots=True,
+            **options,
+        )
     finally:
         moteur.fermer()
 
@@ -135,7 +141,7 @@ def test_robots_inaccessible_recommande_l_arret(tmp_path):
         raise AssertionError("ni robots.txt ni la page ne se demandent au moteur du profil")
 
     lecteur = lecteur_de(lambda requete: httpx.Response(503), tmp_path)
-    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur)
+    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur, respecter_robots=True)
     assert profil.recommandation == "arret" and profil.robots.etat == "inaccessible"
 
 
@@ -146,7 +152,9 @@ def test_robots_sans_reponse_recommande_l_arret(tmp_path):
     def lire(adresse: str) -> Reponse:
         raise AssertionError("la page ne doit pas être demandée")
 
-    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur_de(coupe, tmp_path))
+    profil = profiler(
+        "https://exemple.test/page", lire, lecteur_robots=lecteur_de(coupe, tmp_path), respecter_robots=True
+    )
     assert profil.recommandation == "arret" and "ConnectError" in profil.robots.erreur
 
 
@@ -189,6 +197,7 @@ def profil_borne(site: SiteFactice, chemin: str) -> Profil:
             lire_sans_robots(moteur),
             lire_borne=moteur.lire_borne,
             lecteur_robots=lecteur_neuf(),
+            respecter_robots=True,
         )
     finally:
         moteur.fermer()
@@ -326,10 +335,17 @@ def test_le_texte_dit_la_recommandation_et_le_bloc(site):
 
 
 def test_commande_json(site, capsys):
-    code = cli.main(["profiler", f"{site.racine}/json/variable", "--json"])
+    code = cli.main(["profiler", f"{site.racine}/json/variable", "--json", "--robots"])
     sortie = json.loads(capsys.readouterr().out)
     assert code == 0 and sortie["recommandation"] == "json" and sortie["bloc"] == "variable:data"
     assert sortie["requetes"] == 2 and sortie["robots"]["etat"] == "lu"
+
+
+def test_commande_json_sans_robots_dit_ignore(site, capsys):
+    code = cli.main(["profiler", f"{site.racine}/json/variable", "--json"])
+    sortie = json.loads(capsys.readouterr().out)
+    assert code == 0 and sortie["recommandation"] == "json" and sortie["robots"]["etat"] == "ignoré"
+    assert sortie["robots"]["permis"] is True and sortie["robots"]["crawl_delay"] is None
 
 
 def test_commande_json_n_ecrit_jamais_de_caractere_de_controle_brut(site, capsys):

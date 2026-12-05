@@ -12,7 +12,7 @@ uv run wisp "titre, prix et lien" https://exemple.fr/annonces --essai
 
 | Étape | Ce qui se passe | Code |
 |---|---|---|
-| 0. Garde | l'hôte est local, ou au registre `autorisations.yaml`, ou `--autorisation « … »` ; puis `robots.txt` doit permettre l'adresse. **Avant toute page** | `boucle.verifier_cible` |
+| 0. Garde | l'hôte est local, ou au registre `autorisations.yaml`, ou `--autorisation « … »` ; avec `--robots` seulement, `robots.txt` doit permettre l'adresse (sans l'option il est ignoré). **Avant toute page** | `boucle.verifier_cible` |
 | 1. Demande | la phrase devient des champs : nom, type, obligatoire ou non | `demande.comprendre` |
 | 2. Profil, plan, essai | le profil du site, la liste ordonnée des méthodes M1 à M9, l'essai sur échantillon (étape 2, `docs/plan.md`) | `plan` |
 | 3. Recette | la recette de la méthode retenue, relue sur l'échantillon, écrite dans `<sortie>/recette.yaml` | `fabrique.fabriquer` |
@@ -38,8 +38,13 @@ lequel a servi. Sur un hôte local, la recette ne dit rien (aucun délai). Défi
 
 Rythme adaptatif : le délai tiré est multiplié par un facteur propre à l'hôte, entre 0,5 et 8. Il double sur un 429, un 503
 ou un refus, monte de moitié quand une réponse est deux fois plus lente que la moyenne (et dépasse 0,5 s), et redescend de
-15 % à chaque succès. Le `Crawl-delay` de robots.txt passe toujours avant (le délai n'est jamais plus court), de même que
-le plafond par hôte ; le `Retry-After` et l'attente après un blocage restent ceux de `DebitHote`.
+15 % à chaque succès. Avec `--robots`, le `Crawl-delay` de robots.txt passe avant (le délai n'est jamais plus court), de même que
+le plafond par hôte ; sans l'option (le défaut) robots.txt n'est pas lu. Le `Retry-After`, le ralentissement sur 429 et 503
+et l'attente après un blocage restent ceux de `DebitHote`, **toujours actifs**.
+
+`robots.txt` (décision du 05/12) : ignoré par défaut, comme Scrapling, Crawl4AI et Crawlee. `--robots` ou `robots: {respecter: true}`
+dans la recette l'applique (pages interdites, `Crawl-delay` strict dès la première requête). La ligne « Cible » du rapport dit
+lequel des deux s'est produit et, avec `--robots`, le groupe retenu, les règles qui touchent l'adresse et le `Crawl-delay`.
 
 Pendant l'essai, une page déjà lue (profil, méthode précédente, fabrique) n'est pas redemandée au site
 (`plan.lectures_gardees_en_memoire`).

@@ -203,6 +203,24 @@ class Robots:
                 meilleure = regle
         return meilleure is None or meilleure.autorise
 
+    def dire(self, chemin_et_requete: str) -> str:
+        """Les règles appliquées, en une ligne pour le rapport : le groupe, le nombre de règles, celles qui touchent
+        ce chemin, le `Crawl-delay`."""
+        if self.etat == "inaccessible":
+            return f"robots.txt inaccessible (statut {self.statut}) : rien n'est permis"
+        if self.etat == "absent":
+            return f"robots.txt absent (statut {self.statut}) : tout est permis, aucun Crawl-delay"
+        correspondantes = self.regles_correspondantes(chemin_et_requete)
+        morceaux = [
+            f"groupe « {self.groupe or 'aucun'} »",
+            f"{len(self._regles)} règle(s)",
+            f"touchent ce chemin : {', '.join(correspondantes) if correspondantes else 'aucune'}",
+            f"Crawl-delay {self.crawl_delay:g} s, strict dès la première requête"
+            if self.crawl_delay
+            else "pas de Crawl-delay",
+        ]
+        return "robots.txt respecté : " + " ; ".join(morceaux)
+
     def resume(self, adresse: str) -> dict[str, object]:
         """Ce que `resume.json` garde du robots.txt de cette passe."""
         return {
@@ -213,6 +231,7 @@ class Robots:
             "etat": self.etat,
             "groupe": self.groupe,
             "crawl_delay": self.crawl_delay,
+            "regles": [f"{'Allow' if r.autorise else 'Disallow'}: {r.motif}" for r in self._regles[:50]],
             "ignore": {
                 "fichier_tronque": self.ignore.fichier_tronque,
                 "lignes_trop_longues": self.ignore.lignes_trop_longues,
