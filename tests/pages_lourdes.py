@@ -1,5 +1,5 @@
-"""Une page d'annonces lourde, comme celle de laforet.com le 05/12/2026 (près de 1 Mo, 196 s de repérage) : beaucoup
-de blocs répétés (cartes d'annonces, vignettes, filtres), des cartes profondément imbriquées avec des dizaines
+"""Une page d'annonces lourde, comme celle d'un site d'annonces le 05/12/2026 (près de 1 Mo, 196 s de repérage) :
+beaucoup de blocs répétés (cartes d'annonces, vignettes, filtres), des cartes profondément imbriquées avec des dizaines
 d'éléments, du JSON volumineux. Écrite d'après la trace ; servie par les tests, jamais téléchargée."""
 
 from __future__ import annotations

@@ -1,9 +1,9 @@
 """Audit d'Ethan du 05/12/2026 (traces `outputs/benchmark-antibots-2026-12-05/`), côté profil :
 
-- une redirection interne (301, 302, 307, 308) vers le même site est suivie, trois sauts au plus (nike.com vers `/fr/`,
-  foncia.com/achat vers `/acheter`, data.gouv.fr/fr/datasets/ vers `/datasets`) ;
-- HTTP n'est pas recommandé quand la page est écrite par JavaScript ou n'a presque aucun texte visible (bienici.com,
-  archive.org).
+- une redirection interne (301, 302, 307, 308) vers le même site est suivie, trois sauts au plus (l'accueil vers `/fr/`,
+  `/achat` vers `/acheter`, `/fr/datasets/` vers `/datasets`) ;
+- HTTP n'est pas recommandé quand la page est écrite par JavaScript ou n'a presque aucun texte visible (une application
+  d'annonces, une archive).
 
 Pages écrites d'après les traces ; aucun réseau : un lecteur de faux sites (`Reponse` écrites à la main)."""
 

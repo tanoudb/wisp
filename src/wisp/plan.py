@@ -495,7 +495,8 @@ def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None
     champ, avec un synonyme de lien, puis avec un mot direct du concept (`price` pour `prix`) ; ensuite le repli
     par jetons (`priceNet`), où l'on écarte les jetons qui excluent le champ (`oldPrice`), les booléens et les clés dont
     les valeurs n'ont pas le type demandé (`exemples` : les premiers éléments), puis on exige une seule candidate.
-    Sur l'API de bienici.com, `price` gagne ainsi sur `priceHasDecreased`, `pricePerSquareMeter`, `priceWithoutFees`."""
+    Sur l'API d'un site d'annonces, `price` gagne ainsi sur `priceHasDecreased`, `pricePerSquareMeter` et
+    `priceWithoutFees`."""
     cles = list(cles)
     cible = _norm(champ.nom)
     for cle in cles:

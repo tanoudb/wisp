@@ -98,7 +98,7 @@ def test_une_page_ordinaire_avec_la_balise_de_mesure_n_est_pas_un_defi():
     assert juger(200, {}, PAGE_ORDINAIRE).etat == "ok"
 
 
-# Une grande page de contenu (200, comme fr.indeed.com : 827,9 Ko) qui porte un jeton ou un script `cf-chl` passif.
+# Une grande page de contenu (200, 827,9 Ko) qui porte un jeton ou un script `cf-chl` passif.
 PAGE_RICHE_AVEC_CF_CHL = (
     "<html><head><title>Offres d'emploi</title>"
     '<script>window.cf_chl_prog = "x"; var jeton = "cf-chl-widget-ab12";</script></head><body>'
