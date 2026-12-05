@@ -10,6 +10,7 @@ chacun, rythme `rapide` (le Crawl-delay de robots.txt passe avant), plus 3 s ent
 
     uv run python scripts/banc_sites_reels.py            # tous les sites
     uv run python scripts/banc_sites_reels.py books quotes
+    uv run python scripts/banc_sites_reels.py debit --empreinte   # le cas de débit avec le cran à empreinte forcé
 
 Définitions (écrites avant toute mesure) :
 - **complétude** : part des valeurs remplies, sur les champs de la demande, dans toutes les lignes lues par la commande ;
@@ -672,8 +673,20 @@ def _section_debit(d: MesureDebit) -> list[str]:
     ]
 
 
+def forcer_l_empreinte() -> None:
+    """Mesure du cran à empreinte seul : la commande n'a plus le choix du client nu (patch en mémoire, rien d'écrit)."""
+    from wisp import cli
+    from wisp.transport import EMPREINTE, Choix
+
+    cli.choisir = lambda *_args, **_kw: Choix(EMPREINTE, ("forcé par le banc (--empreinte)",))
+
+
 def main(argv: list[str]) -> int:
     date = datetime.date.today().isoformat()
+    if "--empreinte" in argv:
+        argv = [a for a in argv if a != "--empreinte"]
+        forcer_l_empreinte()
+        print("cran à empreinte forcé (le client nu n'est pas choisi)", flush=True)
     voulus = [s for s in SITES if not argv or any(a in s.nom for a in argv)]
     avec_debit = not argv or "debit" in argv
     # Un dossier neuf par lancement : sinon la récolte reprend la passe d'un lancement précédent (code 2) et le banc

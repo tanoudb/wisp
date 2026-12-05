@@ -89,6 +89,8 @@ def httpx_async(adresses: list[str], clients: int) -> tuple[list[float], float]:
 
 
 def main() -> None:
+    from wisp.rapide import options_de_connexion
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--pages", type=int, default=60)
     parser.add_argument("--fils", type=int, default=8)
@@ -98,6 +100,14 @@ def main() -> None:
     essais: list[tuple[str, Callable[[], tuple[list[float], float]]]] = [
         ("httpx asynchrone (HTTP/1.1)", lambda: httpx_async(adresses, n)),
         ("curl_cffi, fils, empreinte chrome", lambda: curl_fils(adresses, n, impersonate="chrome")),
+        (
+            "curl_cffi, fils, chrome + options de Wisp",
+            lambda: curl_fils(adresses, n, impersonate="chrome", curl_options=options_de_connexion()),
+        ),
+        (
+            "curl_cffi, fils, chrome + options de Wisp, HTTP/1.1",
+            lambda: curl_fils(adresses, n, impersonate="chrome", curl_options=options_de_connexion(), http_version="v1"),
+        ),
         ("curl_cffi, fils, sans empreinte", lambda: curl_fils(adresses, n)),
         ("curl_cffi, asynchrone, empreinte chrome", lambda: curl_async(adresses, n, impersonate="chrome")),
         ("curl_cffi, asynchrone, sans empreinte", lambda: curl_async(adresses, n)),
