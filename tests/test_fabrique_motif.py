@@ -1,4 +1,5 @@
-"""Le motif d'adresses d'un type de page : des numéros deviennent `\\d+`, et un segment qui change d'une adresse à l'autre
+"""Le motif d'adresses d'un type de page : des numéros deviennent `\\d+`, et un segment qui change d'une adresse à
+l'autre
 (le nom d'un produit dans son adresse) devient « n'importe quel segment », jamais la liste des six exemples vus."""
 
 import re

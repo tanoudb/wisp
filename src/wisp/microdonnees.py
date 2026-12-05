@@ -5,7 +5,8 @@ Chaque `itemscope` sans `itemprop` est un objet de premier niveau : `{"@type": "
 produit). La valeur suit la balise, comme la spécification : `meta` → `content`, `a`, `area`, `link` → `href`, `img`,
 `audio`, `video`, `source`, `embed`, `iframe`, `track` → `src`, `object` → `data`, `data`, `meter` → `value`, `time` →
 `datetime` ; sinon l'attribut `content` quand il existe (un prix « 49.90 » derrière le texte « 49,90 € »), sinon le
-texte. Une propriété répétée donne une liste. Mêmes objets que le JSON-LD : les mêmes chemins les lisent (`offers.price`).
+texte. Une propriété répétée donne une liste. Mêmes objets que le JSON-LD : les mêmes chemins les lisent
+(`offers.price`).
 Le HTML est hostile par hypothèse : page lue sur `TAILLE_MAX` caractères, imbrication plafonnée.
 """
 

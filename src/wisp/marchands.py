@@ -3,16 +3,20 @@
 Les sites marchands tournent souvent sur une plateforme qui publie ses produits sous une forme documentée. Plutôt que de
 lire les pages, le profil la reconnaît et la voie la plus directe est choisie :
 
-- **Shopify** : `/products.json` (`limit`, `page`) ; chaque produit porte ses variantes (`variants[*]`), chacune avec son
-  prix (une chaîne « 19.99 »), son code-barres, sa disponibilité. La devise n'est pas dans le JSON : elle est lue dans la
+- **Shopify** : `/products.json` (`limit`, `page`) ; chaque produit porte ses variantes (`variants[*]`), chacune
+avec son
+  prix (une chaîne « 19.99 »), son code-barres, sa disponibilité. La devise n'est pas dans le JSON : elle est lue
+  dans la
   page (`Shopify.currency`). Une ligne par variante, avec son propre prix.
-- **WooCommerce** : la Store API, `/wp-json/wc/store/v1/products` (`page`, `per_page`) ; le prix est en plus petite unité
+- **WooCommerce** : la Store API, `/wp-json/wc/store/v1/products` (`page`, `per_page`) ; le prix est en plus petite
+unité
   (`prices.price` = « 1999 » avec `currency_minor_unit` = 2) et la devise est dans chaque produit.
 - **JSON-LD** (`ld+json`) : `Product` (aussi dans un `ItemList` ou un `@graph`), son `Offer` ou `AggregateOffer`.
 - **Microdonnées** : `itemscope itemtype=…/Product` et leurs `itemprop` (`content` avant le texte affiché).
 
 Rien ici ne touche au réseau, sauf `reconnaitre` qui fait UNE requête de preuve quand la page porte la signature d'une
-plateforme : une page sans signature ne coûte aucune requête de plus. Les formats viennent de la documentation publique ;
+plateforme : une page sans signature ne coûte aucune requête de plus. Les formats viennent de la documentation
+publique ;
 aucun site marchand réel n'est visité. Un champ que la plateforme ne publie pas n'est pas écrit : la fabrique le dit
 (avertissement), il n'est jamais deviné. Le prix est toujours un nombre, la devise un champ à part.
 """
@@ -156,7 +160,8 @@ _STOCK = {"true": "en_stock", "false": "rupture"}
 
 
 def elements_de(valeur: Any, plateforme: Plateforme) -> list[dict[str, Any]]:
-    """Les enregistrements que la recette lira : un par produit, ou un par variante (qui garde son produit sous `parent`)."""
+    """Les enregistrements que la recette lira : un par produit, ou un par variante (qui garde son produit sous
+    `parent`)."""
     produits = [p for p in evaluer(valeur, plateforme.liste) if isinstance(p, dict)]
     if plateforme.dans is None:
         return produits
@@ -204,7 +209,8 @@ def _champs_woocommerce(p: Plateforme) -> dict[str, dict[str, Any]]:
 
 def champs_de(plateforme: Plateforme, demandes: list[SpecChamp], avertissements: list[str]) -> dict[str, Any]:
     """Les champs de la recette pour les champs demandés, ceux que la plateforme documente. Un champ qu'elle ne publie
-    pas n'est pas écrit : l'avertissement le dit, rien n'est deviné. `etiquettes` et `reference` ne sont lus que sur demande."""
+    pas n'est pas écrit : l'avertissement le dit, rien n'est deviné. `etiquettes` et `reference` ne sont lus que
+    sur demande."""
     table = _champs_shopify(plateforme) if plateforme.nom == SHOPIFY else _champs_woocommerce(plateforme)
     ecrits: dict[str, Any] = {}
     for champ in demandes:
@@ -238,7 +244,8 @@ def correspondance_stock() -> dict[str, str]:
     return table
 
 
-# Les chemins où se lit chaque champ d'un `Product`, du plus courant au plus rare ; le premier qui donne une valeur sur la
+# Les chemins où se lit chaque champ d'un `Product`, du plus courant au plus rare ; le premier qui donne une valeur
+# sur la
 # plupart des produits d'un échantillon est écrit (`champs_schema`).
 CHEMINS_PRODUIT: dict[str, tuple[str, ...]] = {
     "titre": ("name",),
@@ -305,7 +312,8 @@ def liste_de_produits(valeur: Any) -> tuple[str, list[dict[str, Any]]] | None:
 def champs_schema(
     produits: list[dict[str, Any]], demandes: list[SpecChamp], avertissements: list[str]
 ) -> dict[str, Any]:
-    """Les champs de la recette (un `Product` par enregistrement) : pour chaque champ demandé, le premier chemin schema.org
+    """Les champs de la recette (un `Product` par enregistrement) : pour chaque champ demandé, le premier chemin
+    schema.org
     qui donne une valeur sur au moins la moitié des produits de l'échantillon. Un champ sans chemin n'est pas écrit."""
     echantillon = produits[:5]
     ecrits: dict[str, Any] = {}
@@ -342,8 +350,10 @@ def lignes_de_recette(
     dans: str | None,
     ecrits: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Les lignes que les champs écrits donneraient sur cette page : une recette d'essai, jamais écrite sur disque. `bloc`
-    est `reponse` (le corps est du JSON) ou `ld+json` (un bloc de la page). Sert à l'essai du plan, avant la fabrique."""
+    """Les lignes que les champs écrits donneraient sur cette page : une recette d'essai, jamais écrite sur disque.
+    `bloc`
+    est `reponse` (le corps est du JSON) ou `ld+json` (un bloc de la page). Sert à l'essai du plan, avant la
+    fabrique."""
     import yaml
 
     from .recettes import extraire, lire_texte
