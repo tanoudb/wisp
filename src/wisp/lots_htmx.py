@@ -43,6 +43,7 @@ class EntetesProuves:
     """Les en-têtes qu'il faut pour que le lot réponde, chacun avec sa source (`str` fixe ou `ReleveEntete`)."""
 
     sources: dict[str, str | ReleveEntete] = field(default_factory=dict)
+    valeurs: dict[str, str] = field(default_factory=dict)  # les valeurs qui ont servi à la preuve (jamais écrites)
     lectures: int = 0
     dit: list[str] = field(default_factory=list)  # ce que le profil écrit dans le rapport (jamais une valeur relevée)
 
@@ -130,6 +131,8 @@ def prouver_les_entetes(
     html: str,
     lire: Callable[[str, dict[str, str]], Any],
     bon: Callable[[Any], bool],
+    *,
+    sans_deja_refuse: bool = False,
 ) -> EntetesProuves | None:
     """Essaie le lot sans en-tête, puis avec tous ceux que la page envoie (et le `referer` de la page), puis retire un à
     un ceux dont le lot se passe. `bon(reponse)` : le lot est servi (statut 2xx et des éléments). `None` : même avec
@@ -144,7 +147,7 @@ def prouver_les_entetes(
             preuves.dit.append(f"lot non essayé : {erreur}")
             return False
 
-    if essayer({}):
+    if not sans_deja_refuse and essayer({}):
         preuves.dit.append("le lot est servi sans en-tête")
         return preuves
     candidats = {**appel.entetes, "referer": base}
@@ -163,6 +166,7 @@ def prouver_les_entetes(
             )
             return None
         preuves.sources[nom] = origine
+        preuves.valeurs[nom] = valeur
         quoi = "fixe" if isinstance(origine, str) else source_de(origine)
         preuves.dit.append(f"en-tête « {nom} » nécessaire ({quoi})")
     return preuves
