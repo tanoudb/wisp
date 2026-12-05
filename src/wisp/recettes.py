@@ -115,6 +115,8 @@ class Champ(_Modele):
     format: Literal["texte", "entier", "nombre", "duree_ms"] = "texte"
     decimale: Literal["virgule", "point"] = "virgule"
     montant: Literal["seul", "premier"] = "seul"
+    # Un prix en plus petite unité (centimes) : la valeur lue est divisée (`diviseur: 100`). Nombre seulement.
+    diviseur: int | None = Field(default=None, ge=2)
     correspondance: dict[str, Any] | None = None
     adresse_page: bool = False
     # `json` : chemin dans l'élément du bloc JSON de l'enregistrement (json_embarque.py) ; `json` est pris par pydantic
@@ -225,6 +227,8 @@ class Champ(_Modele):
             raise ValueError("decimale demande un format numérique (entier ou nombre)")
         if "montant" in self.model_fields_set and self.format not in ("entier", "nombre"):
             raise ValueError("montant demande un format numérique (entier ou nombre)")
+        if self.diviseur is not None and self.format != "nombre":
+            raise ValueError("diviseur demande le format nombre (un prix en centimes devient un nombre à virgule)")
         if self.lien and self.attribut is None and self.chemin_json is None:
             raise ValueError("lien demande un attribut (href, src…) : c'est son adresse qu'on rend absolue")
         return self
@@ -239,13 +243,16 @@ class SourceJson(_Modele):
 
     bloc: str
     elements: str | None = None
+    # Chemin, dans chaque élément, de ses sous-éléments (`variants[*]`) : un enregistrement par sous-élément, qui garde
+    # son parent sous la clé `parent` (`parent.title`). Un élément sans sous-élément ne donne aucune ligne.
+    dans: str | None = None
 
     @field_validator("bloc")
     @classmethod
     def bloc_lisible(cls, valeur: str) -> str:
         return valider_bloc(valeur)
 
-    @field_validator("elements")
+    @field_validator("elements", "dans")
     @classmethod
     def elements_lisibles(cls, valeur: str | None) -> str | None:
         if valeur is not None:
@@ -1431,7 +1438,10 @@ class _Portee:
 
 
 def _elements_json(valeur: Any, source: SourceJson) -> list[Any]:
-    return [valeur] if source.elements is None else evaluer(valeur, source.elements)
+    elements = [valeur] if source.elements is None else evaluer(valeur, source.elements)
+    if source.dans is None:
+        return elements
+    return [{**sous, "parent": e} for e in elements for sous in evaluer(e, source.dans) if isinstance(sous, dict)]
 
 
 class ContenuJson:
@@ -1696,7 +1706,14 @@ class _Lecteur:
             return None
         if converti is None:
             self.alerter(f"champ « {nom} » : « {valeur[:60]} » n'est pas lisible en {champ.format}")
+        elif champ.format == "nombre":
+            converti = self._echelle(champ, converti)
         return converti
+
+    @staticmethod
+    def _echelle(champ: Champ, nombre: float) -> float:
+        """Le nombre lu, divisé par `diviseur` (centimes → unités), arrondi pour ne garder aucun reste binaire."""
+        return nombre if champ.diviseur is None else round(nombre / champ.diviseur, 6)
 
     def _convertir_natif(self, champ: Champ, nom: str, brut: bool | int | float) -> Any:
         """Un nombre ou un booléen JSON, sans passer par du texte. `NotImplemented` : à lire par son texte."""
@@ -1705,7 +1722,7 @@ class _Lecteur:
         if isinstance(brut, bool) or champ.format == "duree_ms":
             return NotImplemented
         if champ.format == "nombre":
-            return float(brut)
+            return self._echelle(champ, float(brut))
         if isinstance(brut, int) or float(brut).is_integer():
             return int(brut)
         self.alerter(f"champ « {nom} » : « {json.dumps(brut)} » n'est pas lisible en entier")
