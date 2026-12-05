@@ -181,6 +181,7 @@ def test_resume_pour_resume_json():
         "etat": "absent",
         "groupe": None,
         "crawl_delay": None,
+        "regles": [],
         "ignore": {"fichier_tronque": False, "lignes_trop_longues": 0, "regles_en_trop": 0},
     }
 

@@ -136,6 +136,8 @@ class Options:
     # `fabrique.CONCURRENCE_AUTO`) quand le profil a prouvé le transport nu, une page à la fois sinon
     concurrence: int | None = None
     cliquer: str | None = None  # UN clic demandé par la personne, pour relever l'appel d'API qu'il déclenche
+    respecter_robots: bool = False  # `--robots` : pages interdites et Crawl-delay strict (sinon robots.txt est ignoré)
+    robots_dit: Callable[[str], str] | None = None  # avec `--robots` : les règles appliquées à ce chemin, en une ligne
 
 
 def _etape(options: Options, nom: str) -> None:
@@ -244,7 +246,12 @@ def lancer(
     except Refus as refus:
         return _refuser(str(refus))
     chemin = chemin_et_requete(adresse)
-    _dire(f"[1/6] Cible        {cible.hote} : {cible.autorisation} ({cible.origine}) ; robots.txt permet {chemin}")
+    if options.respecter_robots:
+        regles = options.robots_dit(chemin) if options.robots_dit is not None else "robots.txt respecté"
+        robots = f"{regles} ; permis : {chemin}"
+    else:
+        robots = "robots.txt ignoré (sans --robots) : ni pages interdites ni Crawl-delay ; ralentissement sur 429 actif"
+    _dire(f"[1/6] Cible        {cible.hote} : {cible.autorisation} ({cible.origine}) ; {robots}")
     _dire(f"[2/6] Demande      {demande.texte()}")
     for ligne in demande.avertissements():
         _dire(f"                   {ligne}")
@@ -332,6 +339,7 @@ def _produire(
         lire_borne=services.lire_borne,
         lecteur_robots=services.lecteur_robots,
         champs=tuple(c.nom for c in demande.champs),
+        respecter_robots=options.respecter_robots,
     )
     plan = dresser_plan(profil, tuple(c.nom for c in demande.champs))
     choix = services.choisir_transport(profil) if services.choisir_transport is not None and plan else None

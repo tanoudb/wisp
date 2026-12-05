@@ -304,7 +304,7 @@ class MoteurAvecIdentite:
 def passe(tmp_path, identite, refus):
     parcours = Parcours(
         lire_texte(TEXTE), TEXTE, "essai.yaml", MoteurAvecIdentite(identite, refus), tmp_path / "recolte",
-        Options(ignorer_robots=True), ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
+        Options(), ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     )  # fmt: skip
     return parcours.lancer()
 

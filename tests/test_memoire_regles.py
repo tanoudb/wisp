@@ -91,7 +91,7 @@ def recolter(tmp_path, dossier, *, cerveau=None, porte="", journal=None):
     nav = Cran("navigateur", [(200, BONNE)])
     bilan = Parcours(
         recette(porte), TEXTE, "essai.yaml", auto(rapide, nav), tmp_path / dossier,
-        Options(ignorer_robots=True, cerveau=cerveau), ecran=lambda _m: None, dormir=lambda _s: None,
+        Options(cerveau=cerveau), ecran=lambda _m: None, dormir=lambda _s: None,
         alea=random.Random(1),
     ).lancer()  # fmt: skip
     if journal is not None:
@@ -157,7 +157,7 @@ def test_cerveau_sans_memoire_ne_lit_rien(tmp_path):
     recolter(tmp_path, "a")
     bilan = Parcours(
         recette(), TEXTE, "essai.yaml", auto(Cran("rapide", [(200, COQUILLE)]), Cran("navigateur", [(200, BONNE)])),
-        tmp_path / "b", Options(ignorer_robots=True, cerveau=True, memoire=False), ecran=lambda _m: None,
+        tmp_path / "b", Options(cerveau=True, memoire=False), ecran=lambda _m: None,
         dormir=lambda _s: None,
     ).lancer()  # fmt: skip
     assert bilan.resume["memoire"]["cerveau"] is False  # --sans-memoire coupe aussi la lecture

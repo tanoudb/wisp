@@ -54,7 +54,7 @@ def test_essayer_respecte_robots_txt(capsys, journal):
         return c
 
     with Serveur(interdit) as site:
-        cli.main(["profiler", f"{site.racine}/", "--essayer", "--champs", CHAMPS])
+        cli.main(["profiler", f"{site.racine}/", "--essayer", "--champs", CHAMPS, "--robots"])
         assert not [c for _, c in site.requetes if c.startswith("/fiche/")]
     assert "robots.txt interdit" in capsys.readouterr().out
 

@@ -94,7 +94,8 @@ def commande(action: str, tmp_path: Path, *options: str) -> list[str]:
 
 def recolter(tmp_path, site, identites, *options, extra="", rythme=RYTHME) -> int:
     (tmp_path / "recette.yaml").write_text(site.recette(extra=extra), encoding="utf-8")
-    return cli.main(commande("lancer", tmp_path, "--moteur", "navigateur", "--identites", identites, *rythme, *options))
+    ligne = ("--moteur", "navigateur", "--identites", identites, "--robots", *rythme, *options)
+    return cli.main(commande("lancer", tmp_path, *ligne))
 
 
 def reprendre(tmp_path, *options, rythme=RYTHME) -> int:

@@ -785,6 +785,9 @@ class Robots(_Modele):
     jamais un proxy d'identité) ; sans lui, la lecture sort directement (même adresse IP que la récolte)."""
 
     agent: str = "wisp"
+    respecter: bool = (
+        False  # vrai : pages interdites et `Crawl-delay` strict, comme `--robots` (sinon robots.txt ignoré)
+    )
     user_agent: str | None = None
     cache_h: int = CACHE_H_DEFAUT
     proxy: str | None = None

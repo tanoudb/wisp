@@ -27,7 +27,7 @@ def test_page_a_chaine_incomplete_recommande_l_arret_avec_l_explication():
         def lire(adresse: str) -> Reponse:
             raise CertificateVerifyError(MESSAGE_CURL)
 
-        profil = profiler(f"{site.racine}/profil/texte", lire, lecteur_robots=lecteur)
+        profil = profiler(f"{site.racine}/profil/texte", lire, lecteur_robots=lecteur, respecter_robots=True)
     assert profil.recommandation == "arret"
     assert "certificat" in profil.raison and "intermédiaire" in profil.raison
     assert "CertificateVerifyError" in profil.raison  # l'erreur d'origine reste visible
@@ -44,7 +44,7 @@ def test_robots_a_chaine_incomplete_recommande_l_arret_avec_l_explication(tmp_pa
         raise AssertionError("la page ne doit pas être demandée")
 
     lecteur = LecteurRobots(["exemple.test"], dossier=tmp_path / "c", transport=httpx.MockTransport(coupe))
-    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur)
+    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur, respecter_robots=True)
     assert profil.recommandation == "arret"
     assert "certificat" in profil.raison and "intermédiaire" in profil.raison
     assert "SSLCertVerificationError" in profil.robots.erreur
@@ -59,7 +59,7 @@ def test_une_autre_panne_n_a_pas_l_explication_du_certificat(tmp_path):
         raise AssertionError("la page ne doit pas être demandée")
 
     lecteur = LecteurRobots(["exemple.test"], dossier=tmp_path / "c", transport=httpx.MockTransport(coupe))
-    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur)
+    profil = profiler("https://exemple.test/page", lire, lecteur_robots=lecteur, respecter_robots=True)
     assert "certificat" not in profil.raison
 
 

@@ -6,8 +6,8 @@ par une clé). Le rapport (`docs/essais/sites-reels-AAAA-MM-JJ.md`) donne, par s
 méthode, temps, pages.
 
 Ces sites sont publiés pour s'entraîner à la récolte : ce sont les **seules adresses extérieures permises**. Une passe
-chacun, au rythme par défaut de la commande (`rapide` ; le Crawl-delay de robots.txt passe avant), plus 3 s entre deux sites ;
-robots.txt est lu par la commande elle-même.
+chacun, au rythme par défaut de la commande (`rapide`), plus 3 s entre deux sites ; robots.txt est ignoré par défaut (décision
+du 05/12 : ni Disallow ni Crawl-delay), le ralentissement sur 429 et Retry-After reste actif.
 
     uv run python scripts/banc_sites_reels.py            # tous les sites
     uv run python scripts/banc_sites_reels.py books quotes
@@ -579,8 +579,8 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str, debit: MesureDe
     lignes = [
         f'# Sites d\'entraînement réels : `wisp "<demande>" <adresse>` contre les recettes écrites à la main ({date})',
         "",
-        "Banc reproductible : `uv run python scripts/banc_sites_reels.py` (une passe par site, petit débit, robots.txt lu par la",
-        "commande). Sites : ceux de `exemples/`, publiés pour s'entraîner à la récolte, seules adresses extérieures permises.",
+        "Banc reproductible : `uv run python scripts/banc_sites_reels.py` (une passe par site, petit débit, robots.txt ignoré par",
+        "défaut). Sites : ceux de `exemples/`, publiés pour s'entraîner à la récolte, seules adresses extérieures permises.",
         "",
         "## Résultat",
         "",

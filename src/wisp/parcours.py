@@ -25,7 +25,7 @@ import zlib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -310,7 +310,9 @@ class Options:
     pages_max: int | None = None
     sans: tuple[str, ...] = ()
     tout_refaire: bool = False
-    ignorer_robots: bool = False
+    # `--robots` : respecter robots.txt (pages interdites, `Crawl-delay` strict). Par défaut il est ignoré, comme dans
+    # Scrapling, Crawl4AI et Crawlee ; la recette peut le demander aussi (`robots: {respecter: true}`).
+    respecter_robots: bool = False
     sans_cache: bool = False  # `--sans-cache` : aucune requête conditionnelle (ETag, Last-Modified), robots.txt relu
     proxy_robots: str | None = (
         None  # `--proxy-robots` : sortie de la lecture de robots.txt (sinon la recette, sinon direct)
@@ -345,6 +347,11 @@ class Options:
     exploration: float | None = None
     sans_modele: bool = False
 
+    @property
+    def ignorer_robots(self) -> bool:
+        """Le défaut : robots.txt n'est pas lu (ni `Disallow`, ni `Crawl-delay`). Seul `--robots` le fait respecter."""
+        return not self.respecter_robots
+
 
 @dataclass
 class Bilan:
@@ -354,6 +361,17 @@ class Bilan:
     arret: dict[str, Any] | None
     resume: dict[str, Any]
     dossier_passe: Path
+
+
+SANS_ROBOTS = "défaut : robots.txt non appliqué (sans --robots)"
+
+
+def robots_respecte_dans(gardees: Mapping[str, Any]) -> bool:
+    """Le réglage robots.txt d'une passe déjà écrite. Une passe d'avant le 05/12 ne dit que `ignorer_robots` (alors
+    absent = respecté) : elle garde sa conduite à la reprise."""
+    if "respecter_robots" in gardees:
+        return bool(gardees["respecter_robots"])
+    return not bool(gardees.get("ignorer_robots", False))
 
 
 def _empreinte(texte: str) -> str:
@@ -523,6 +541,8 @@ class Parcours:
         self.moteur = moteur
         self.dossier = dossier
         self.options = options or Options()
+        if recette.robots.respecter and not self.options.respecter_robots:  # la recette peut le demander aussi
+            self.options = replace(self.options, respecter_robots=True)
         self._ecran = lambda message: ecran(nettoyer(message))
         self._horloge = horloge
         self._dormir = dormir
@@ -645,7 +665,7 @@ class Parcours:
                 tranche=dict(gardees.get("tranche", {})),
                 pages_max=pages_max,
                 sans=tuple(gardees.get("sans", ())),
-                ignorer_robots=bool(gardees.get("ignorer_robots", False)),
+                respecter_robots=robots_respecte_dans(gardees),
                 sans_cache=bool(gardees.get("sans_cache", False)),
                 proxy_robots=gardees.get("proxy_robots"),
                 user_agent_robots=gardees.get("user_agent_robots"),
@@ -1166,7 +1186,7 @@ class Parcours:
             "tranche": o.tranche,
             "pages_max": o.pages_max,
             "sans": list(o.sans),
-            "ignorer_robots": o.ignorer_robots,
+            "respecter_robots": o.respecter_robots,
             "sans_cache": o.sans_cache,
             "proxy_robots": o.proxy_robots,
             "user_agent_robots": o.user_agent_robots,
@@ -1265,7 +1285,7 @@ class Parcours:
             if robots.etat == "inaccessible":
                 raise RefusParcours(
                     f"robots.txt inaccessible (statut {robots.statut}) pour {_origine(adresse)} : "
-                    "rien n'est permis pour cette passe (`--ignorer-robots` pour passer outre)"
+                    "rien n'est permis pour cette passe (sans `--robots`, robots.txt est ignoré)"
                 )
             interdit = depart.sitemap != SITEMAP_ROBOTS and not robots.permis(_chemin_et_requete(adresse))
             if not reprise and interdit:
@@ -1362,12 +1382,12 @@ class Parcours:
         return None
 
     def _texte_robots(self, origine: str) -> str:
-        """Le texte du robots.txt de l'origine (lignes `Sitemap:`), lu même avec `--ignorer-robots`."""
+        """Le texte du robots.txt de l'origine (lignes `Sitemap:`), lu même quand robots.txt est ignoré."""
         if not self.options.ignorer_robots:
             self._robots_de(origine)
             return self._robots_texte.get(origine, "")
         lecture = self._lecteur_robots().lire(origine)  # le lecteur à part, jamais le moteur : aucune règle appliquée
-        resume = self._robots_resume.setdefault(origine, {"respecte": False, "ignore_par": "--ignorer-robots"})
+        resume = self._robots_resume.setdefault(origine, {"respecte": False, "ignore_par": SANS_ROBOTS})
         resume.update(lecture.resume())
         self._noter_sortie_robots()
         return lecture.texte_permis()
@@ -1779,9 +1799,9 @@ class Parcours:
                 self._robots_resume[_origine(_adresse_du_depart(depart))] = {
                     "respecte": False,
                     "agent": agent,
-                    "ignore_par": "--ignorer-robots",
+                    "ignore_par": SANS_ROBOTS,
                 }
-            self._ecran("ATTENTION : robots.txt IGNORÉ (--ignorer-robots), écrit dans resume.json.")
+            self._ecran("robots.txt ignoré (sans `--robots`) : ni pages interdites ni Crawl-delay.")
         else:
             for depart in recette.depart:
                 self._robots_de(_adresse_du_depart(depart))
@@ -3554,7 +3574,7 @@ def essayer(
     *,
     type_page: str | None = None,
     tranche: Mapping[str, str] | None = None,
-    ignorer_robots: bool = False,
+    respecter_robots: bool = False,
     html: str | None = None,
     lecteur_robots: LecteurRobots | None = None,
 ) -> Essai:
@@ -3565,12 +3585,12 @@ def essayer(
     if html is not None:
         return Essai(adresse, type_page, None, adresse, extraire(recette, html, adresse, type_page, tranche))
     assert moteur is not None
-    if not ignorer_robots:  # lu par le lecteur à part, avant que le moteur ne s'ouvre
+    if respecter_robots or recette.robots.respecter:  # lu par le lecteur à part, avant que le moteur ne s'ouvre
         lecteur = lecteur_robots or lecteur_de_recette(recette)
         robots = lecteur.lire(adresse).robots(recette.robots.agent)
         if robots.etat == "inaccessible" or not robots.permis(_chemin_et_requete(adresse)):
             raise RefusParcours(
-                f"robots.txt ne permet pas cette page : {adresse} (`--ignorer-robots` pour passer outre)"
+                f"robots.txt ne permet pas cette page : {adresse} (sans `--robots`, robots.txt est ignoré)"
             )
     moteur.ouvrir()
     try:

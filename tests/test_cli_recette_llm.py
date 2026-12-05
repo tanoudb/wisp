@@ -75,6 +75,7 @@ def lancer(site: SiteFactice, llm: FauxLLM, sortie, *options: str) -> int:
             str(sortie),
             "--point",
             llm.point,
+            "--robots",
             *options,
         ]
     )
@@ -120,6 +121,7 @@ def test_proposer_une_liste_seule(site, tmp_path, capsys):
                 str(tmp_path / "liste.yaml"),
                 "--point",
                 llm.point,
+                "--robots",
             ]
         )
     assert code == 0
@@ -208,7 +210,7 @@ def test_hote_permet_une_fiche_sur_un_autre_hote_sans_changer_les_hotes_du_broui
         code = cli.main(
             [
                 "recette", "proposer", f"{site.racine}/annonces?page=1", "--fiche", fiche,
-                "--hote", "localhost", "--sortie", str(sortie), "--point", llm.point,
+                "--hote", "localhost", "--sortie", str(sortie), "--point", llm.point, "--robots",
             ]
         )  # fmt: skip
     assert code == 0
