@@ -1,4 +1,4 @@
-"""Audit du 05/12/2026, lot 3.2 : le repérage d'une page lourde (laforet.com : près de 1 Mo, `lxml` à 100 % de
+"""Audit du 05/12/2026, lot 3.2 : le repérage d'une page lourde (un site d'annonces : près de 1 Mo, `lxml` à 100 % de
 processeur pendant 196 s dans `xmlXPathRunEval`). La page est construite en local d'après la trace
 (`tests/pages_lourdes.py` : blocs répétés, imbrication profonde, dizaines d'éléments par bloc).
 

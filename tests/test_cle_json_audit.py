@@ -1,8 +1,8 @@
-"""Audit du 05/12/2026, lot 3.1 : `plan._cle_json` sur la ligne de l'API de bienici.com (`/realEstateAds.json`).
+"""Audit du 05/12/2026, lot 3.1 : `plan._cle_json` sur la ligne de l'API d'un site d'annonces (`/realEstateAds.json`).
 
 La ligne porte `price` et trois clés voisines qui partagent le jeton `price` (`priceHasDecreased`,
 `pricePerSquareMeter`, `priceWithoutFees`) : avant, aucune n'était retenue et le prix restait vide à 0 %.
-Lignes écrites d'après la trace (`outputs/essais-2026-12-05/bienici`), sans réseau."""
+Lignes écrites d'après la trace de l'essai du 05/12/2026, sans réseau."""
 
 from __future__ import annotations
 
@@ -64,9 +64,9 @@ def test_la_surface_est_lue_par_sa_cle_surfacearea():
     assert chemin_json(SURFACE, ANNONCE) == ("surfaceArea", False)
 
 
-def test_la_meilleure_liste_compte_le_prix_de_bienici():
+def test_la_meilleure_liste_compte_le_prix_d_un_site_d_annonces():
     reponse = {"realEstateAds": [ANNONCE, {**ANNONCE, "id": "x2", "price": 400000}], "total": 2}
     liste = _meilleure_liste(reponse, [PRIX, SURFACE, TITRE])
     assert len(liste) == 2
-    lignes = _lignes_json(liste, [PRIX, SURFACE, TITRE], "https://www.bienici.com/", 20)
+    lignes = _lignes_json(liste, [PRIX, SURFACE, TITRE], "https://www.exemple.test/", 20)
     assert [ligne.get("prix") for ligne in lignes] == [769500, 400000]

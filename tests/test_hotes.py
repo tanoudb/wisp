@@ -319,18 +319,18 @@ def test_sitemap_garde_les_sous_domaines_reconnus_et_compte_les_autres_par_hote(
 @pytest.mark.parametrize(
     ("origine", "cible", "attendu"),
     [
-        ("www.airfrance.fr", "wwws.airfrance.fr", True),  # un sous-domaine du même site
-        ("www.airfrance.fr", "airfrance.fr", True),  # le domaine nu du même site
-        ("www.airfrance.fr", "WWW.AirFrance.fr.", True),  # la casse et le point final ne comptent pas
-        ("airfrance.fr", "a.b.airfrance.fr", True),
-        ("www.airfrance.fr", "airfrance.com", False),  # un autre domaine
-        ("www.airfrance.fr", "malairfrance.fr", False),  # le suffixe se compare entier
-        ("www.airfrance.fr", "airfrance.fr.pirate.test", False),
+        ("www.exemple.fr", "wwws.exemple.fr", True),  # un sous-domaine du même site
+        ("www.exemple.fr", "exemple.fr", True),  # le domaine nu du même site
+        ("www.exemple.fr", "WWW.Exemple.fr.", True),  # la casse et le point final ne comptent pas
+        ("exemple.fr", "a.b.exemple.fr", True),
+        ("www.exemple.fr", "exemple.com", False),  # un autre domaine
+        ("www.exemple.fr", "malexemple.fr", False),  # le suffixe se compare entier
+        ("www.exemple.fr", "exemple.fr.pirate.test", False),
         ("monsite.github.io", "autre.github.io", False),  # un suffixe partagé n'est pas un site
         ("www.github.io", "x.github.io", False),
         ("exemple.co.uk", "autre.co.uk", False),
         ("127.0.0.1", "127.0.0.2", False),  # une adresse IP n'a pas de sous-domaines
-        ("", "airfrance.fr", False),
+        ("", "exemple.fr", False),
     ],
 )
 def test_meme_site(origine, cible, attendu):

@@ -50,9 +50,9 @@ TEXTE_COQUILLE = 1_000  # une coquille de SPA avec bandeau et pied de page : moi
 SCRIPTS_COQUILLE = 5  # ... au moins autant de scripts...
 PART_TEXTE_COQUILLE = 20  # ... et un texte qui pèse moins d'un vingtième de la page
 REDIRECTIONS_INTERNES_MAX = 3  # sauts suivis vers le même site (jamais un domaine tiers)
-STATUTS_DE_SAUT = (301, 302, 307, 308)  # redirections que le profil suit (nike.com vers /fr/, foncia.com/achat…)
+STATUTS_DE_SAUT = (301, 302, 307, 308)  # redirections que le profil suit (l'accueil vers /fr/, /achat vers /acheter…)
 # Sous ce texte visible, une page servie n'est pas recommandée en HTTP : elle se remplit sans doute par JavaScript
-# (bienici.com, archive.org : quelques centaines de caractères, aucun signe plus net).
+# (une application d'annonces, archive.org : quelques centaines de caractères, aucun signe plus net).
 TEXTE_LISIBLE_MIN = 500
 
 
@@ -478,7 +478,7 @@ def _suivre_les_sauts_internes(
     lecteur: LecteurRobots | None = None,
     appliquer: bool = True,
 ) -> tuple[Reponse, int, str | None]:
-    """Suit les 301, 302, 307 et 308 qui restent sur le même site (`/achat` devient `/acheter`, `nike.com` va à `/fr/`,
+    """Suit les 301, 302, 307 et 308 qui restent sur le même site (`/achat` devient `/acheter`, l'accueil va à `/fr/`,
     le domaine nu va à son `www`), au plus `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un domaine tiers ni un suffixe
     partagé (`hotes.meme_site` ; le profil le signale : « profiler l'adresse d'arrivée »). Le saut est demandé comme
     toute page, sous les règles de `robots.txt` (déjà lu) : s'il est interdit il n'est pas demandé et la règle est

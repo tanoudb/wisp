@@ -369,7 +369,7 @@ class LecteurRobots:
                         except DestinationRefusee as erreur:
                             return lecture(None, erreur=f"redirection refusée : {erreur}")
                         # Le même site (schéma et port peuvent changer : http vers https ; un sous-domaine passe :
-                        # `www.airfrance.fr` vers `wwws.airfrance.fr`), jamais un domaine tiers ni un suffixe partagé.
+                        # `www.exemple.test` vers `wwws.exemple.test`), jamais un domaine tiers ni un suffixe partagé.
                         # Le périmètre, lui, est contrôlé juste au-dessus et reste entier.
                         if not meme_site(urlsplit(origine).hostname or "", urlsplit(courante).hostname or ""):
                             return lecture(None, erreur="redirection vers un autre hôte")

@@ -149,7 +149,7 @@ def test_redirection_vers_un_autre_hote_refusee_rien_n_est_permis(tmp_path):
 
 
 def test_redirection_vers_un_sous_domaine_du_meme_site_suivie(tmp_path):
-    """www.airfrance.fr redirige son robots.txt vers un sous-domaine du même site : lu, règles appliquées."""
+    """Un site redirige son robots.txt vers un sous-domaine du même site : lu, règles appliquées."""
     serveur = Serveur(
         {
             f"{ORIGINE}/robots.txt": (301, "", {"location": "http://api.exemple.test/robots.txt"}),

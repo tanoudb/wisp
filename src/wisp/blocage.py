@@ -168,8 +168,8 @@ MARQUEURS_DEFI = TableMarqueurs(
         ("amazon", "formulaire de CAPTCHA d'Amazon (/errors/validateCaptcha)", _re(r"/errors/validateCaptcha")),
     ),
     faibles=(
-        # Un jeton ou un script `cf-chl` passif se pose aussi sur des pages pleines (fr.indeed.com : 200, 827,9 Ko) :
-        # il ne compte que sur une page courte, en erreur ou sans son contenu attendu (05/12/2026).
+        # Un jeton ou un script `cf-chl` passif se pose aussi sur des pages pleines (une page de contenu :
+        # 200, 827,9 Ko) : il ne compte que sur une page courte, en erreur ou sans son contenu attendu (05/12/2026).
         ("cloudflare", "défi Cloudflare (jeton cf-chl)", _re(r"\bcf[-_]chl[-_][a-z]")),
         ("cloudflare", "script de mesure Cloudflare (__CF$cv$params)", _re(r"__CF\$cv\$params", 0)),
         (
