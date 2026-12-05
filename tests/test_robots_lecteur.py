@@ -148,18 +148,51 @@ def test_redirection_vers_un_autre_hote_refusee_rien_n_est_permis(tmp_path):
     assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]  # l'autre hôte n'a jamais été demandé
 
 
-def test_redirection_vers_un_autre_hote_du_perimetre_refusee(tmp_path):
-    """Le périmètre `*.exemple.test` admet les deux hôtes, mais la redirection ne sort jamais de l'hôte initial."""
+def test_redirection_vers_un_sous_domaine_du_meme_site_suivie(tmp_path):
+    """www.airfrance.fr redirige son robots.txt vers un sous-domaine du même site : lu, règles appliquées."""
+    serveur = Serveur(
+        {
+            f"{ORIGINE}/robots.txt": (301, "", {"location": "http://api.exemple.test/robots.txt"}),
+            "http://api.exemple.test/robots.txt": (200, "User-agent: *\nDisallow: /z\n"),
+        }
+    )
+    lec, _ = lecteur(tmp_path, serveur, hotes=["exemple.test", "*.exemple.test"])
+    lu = lec.lire(ORIGINE)
+    assert lu.statut == 200 and not lu.robots("wisp").permis("/z")
+    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt", "http://api.exemple.test/robots.txt"]
+
+
+def test_redirection_vers_un_sous_domaine_du_meme_site_hors_du_perimetre_refusee(tmp_path, monkeypatch):
+    """Le contrôle de périmètre reste entier : un sous-domaine du même site que le périmètre refuse est refusé."""
     serveur = Serveur(
         {
             f"{ORIGINE}/robots.txt": (301, "", {"location": "http://api.exemple.test/robots.txt"}),
             "http://api.exemple.test/robots.txt": (200, "User-agent: *\nAllow: /\n"),
         }
     )
-    lec, _ = lecteur(tmp_path, serveur, hotes=["exemple.test", "*.exemple.test"])
+
+    def verifier(url, hotes):
+        if "api." in url:
+            raise DestinationRefusee("hôte hors périmètre : api.exemple.test")
+
+    monkeypatch.setattr("wisp.robots_lecteur.verifier_url", verifier)
+    lec, _ = lecteur(tmp_path, serveur)
     lu = lec.lire(ORIGINE)
     assert lu.statut is None and lu.robots("wisp").etat == "inaccessible"
-    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]  # l'autre hôte n'a jamais été demandé
+    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]  # le sous-domaine n'a jamais été demandé
+
+
+def test_redirection_vers_un_domaine_tiers_refusee_meme_dans_le_perimetre(tmp_path):
+    serveur = Serveur(
+        {
+            f"{ORIGINE}/robots.txt": (301, "", {"location": "http://exemple.test.pirate.test/robots.txt"}),
+            "http://exemple.test.pirate.test/robots.txt": (200, "User-agent: *\nAllow: /\n"),
+        }
+    )
+    lec, _ = lecteur(tmp_path, serveur)
+    lu = lec.lire(ORIGINE)
+    assert lu.statut is None and "autre hôte" in (lu.erreur or "")
+    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]
 
 
 def test_trop_de_redirections(tmp_path):
