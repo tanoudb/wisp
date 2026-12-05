@@ -35,7 +35,11 @@ def resultat(tmp_path_factory):
         site = serveur.site
         code = cli.main([DEMANDE, f"{serveur.racine}{site.depart}", "--sortie", str(sortie)])
         fichiers = sorted(sortie.glob("passe-*/*.jsonl"))
-        lignes = [json.loads(x) for x in fichiers[-1].read_text(encoding="utf-8").splitlines() if x.strip()] if fichiers else []
+        lignes = (
+            [json.loads(x) for x in fichiers[-1].read_text(encoding="utf-8").splitlines() if x.strip()]
+            if fichiers
+            else []
+        )
         return {
             "code": code,
             "lignes": lignes,

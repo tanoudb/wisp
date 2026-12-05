@@ -37,7 +37,7 @@ def annonces() -> list[dict[str, Any]]:
                 "id": numero,
                 "titre": f"Mini PC {MODELES[k % len(MODELES)]} {k + 1} 16 Go",
                 "prix": 90 + 13 * k,
-                "description": f"Machine {k + 1} révisée, alimentation fournie, remise en main propre. Référence {numero}.",
+                "description": f"Machine {k + 1} révisée, alimentation fournie, remise en main propre. Réf. {numero}.",
                 "ville": VILLES[k % len(VILLES)],
                 "date": f"2026-11-{10 + k:02d} 1{k % 10}:0{k % 6}:2{k % 10}",
                 "mise_en_avant": f"2026-12-0{1 + k % 4} 08:15:00",
@@ -123,7 +123,12 @@ def nextdata(racine: str) -> Site:
         a = next((x for x in toutes if x["id"] == numero), None)
         if a is None:
             return 404, "text/html", "<html><body>introuvable</body></html>", {}
-        return 200, "text/html", f"<html><head><title>{a['titre']}</title></head><body><h1>{a['titre']}</h1></body></html>", {}
+        return (
+            200,
+            "text/html",
+            f"<html><head><title>{a['titre']}</title></head><body><h1>{a['titre']}</h1></body></html>",
+            {},
+        )
 
     routes = {"/recherche": recherche}
     routes.update({f"/annonce/{a['id']}": fiche for a in toutes})
