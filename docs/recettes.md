@@ -337,8 +337,25 @@ page ou une recette par corps). `tant_que`, `dernier`, `total` et `jeton` lisent
 jamais ses en-têtes (`Link:`).
 
 **Sur une page HTML** (lots servis comme des fragments HTML, `hx-get` d'htmx), `suite` n'avance qu'un numéro
-(`parametre`, `premier`, `pas`) et s'arrête au premier lot sans enregistrement ; `tant_que`, `dernier`, `total` et
-`jeton` lisent du JSON et sont refusés. Le `statuts_de_fin` du type dit quel refus ferme la suite (voir plus bas).
+(`parametre`, `premier`, `pas`) et s'arrête au premier lot sans enregistrement ; `jeton` est refusé, et `tant_que`,
+`dernier` et `total` ne s'écrivent qu'avec `bloc` (voir ci-dessous). Le `statuts_de_fin` du type dit quel refus ferme la
+suite (voir plus bas).
+
+**Suite lue dans le JSON embarqué de la page (`bloc`, `lot`).** Une page de recherche Next.js porte ses annonces et la
+fin de sa liste dans le même `__NEXT_DATA__` : `suite` y lit `tant_que`, `dernier` ou `total` quand `bloc` désigne ce bloc
+(`next_data`, `etat:NOM`…). `lot` (avec `total`) dit combien d'éléments tient une page : la dernière page est `total / lot`
+arrondi au-dessus.
+
+```yaml
+suivre:
+  - {suite: {parametre: page, dernier: props.pageProps.searchData.max_pages, bloc: next_data}, vers: liste}
+  - {suite: {parametre: page, total: props.pageProps.searchData.total, lot: 35, bloc: next_data}, vers: liste}
+```
+
+La commande l'écrit seule quand la page n'a pas de lien « page suivante » : `pagination.reconnaitre(…, bloc=…)` reconnaît
+`max_pages`, `total` ou un drapeau dans le bloc, et la fabrique **lit la page suivante** (son bloc doit porter d'autres
+éléments) avant d'écrire la règle. Sans signe de fin dans le bloc, rien n'est deviné : une seule page est lue, et
+l'avertissement le dit.
 
 ### En-têtes de recette (`entetes`) et fin de suite (`statuts_de_fin`)
 
