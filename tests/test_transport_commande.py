@@ -1,6 +1,6 @@
-"""Le transport de la commande `wisp "<demande>" <adresse>` : le profil choisit le client nu quand le site ne montre aucune
-protection, l'écrit dans la recette avec sa raison, et la récolte monte à l'empreinte au premier refus (page lue deux
-fois, rien perdu). Un site qui refuse le client nu dès le profil reçoit l'empreinte d'emblée. Faux site local."""
+"""Le transport de la commande `wisp "<demande>" <adresse>` : le profil choisit le client nu quand le site ne montre
+aucune protection, l'écrit dans la recette avec sa raison, et la récolte monte à l'empreinte au premier refus (page
+relue, rien perdu). Un site qui refuse le client nu dès le profil reçoit l'empreinte d'emblée. Faux site local."""
 
 from __future__ import annotations
 
