@@ -24,12 +24,12 @@ import uuid
 import zlib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, urlunsplit
 
 from . import qualite
 from .base import Driver
@@ -52,6 +52,7 @@ from .recettes import (
     _est_local,
     chemin_et_parametres,
     contenu_json,
+    corps_avec_valeur,
     extraire,
 )
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
@@ -1843,13 +1844,28 @@ class Parcours:
         if self._reservee is not None:
             page, self._reservee = self._reservee, None
             return page
-        if not self._lot and self._largeur > 1:
-            self._remplir_lot(restant)
+        if self._largeur > 1:
+            self._remplir_lot(
+                restant
+            )  # fenêtre glissante : complétée à chaque page prise, pas seulement quand elle est vide
         if self._lot:
-            return self._lot.popleft()
+            return self._prochaine_du_lot()
         if self._largeur > 1:
             return None  # la file est vide
         return self._etat.prochaine(self._passe, identite=self._identite_partage)
+
+    def _prochaine_du_lot(self) -> Page:
+        """La page du lot dont la lecture est finie (la plus ancienne d'abord) ; si aucune ne l'est, on attend
+        la première qui finit. Une lecture lente (une page qui traîne, une connexion à refaire) ne retient donc jamais
+        les autres pages du lot. Une page dont aucune lecture n'est partie est prise telle quelle (lue plus tard, comme
+        sans concurrence)."""
+        while True:
+            for i, page in enumerate(self._lot):
+                futur = self._prelues.get(page.adresse)
+                if futur is None or futur.done():
+                    del self._lot[i]
+                    return page
+            wait([self._prelues[p.adresse] for p in self._lot], return_when=FIRST_COMPLETED)
 
     # ── Concurrence (`concurrence` de la recette) ───────────────────────
     def _largeur_voulue(self) -> int:
@@ -1926,11 +1942,19 @@ class Parcours:
             pass
 
     def _remplir_lot(self, restant: int | None) -> None:
-        """Prend jusqu'à `_largeur` pages et lance la lecture de chacune. Le départ de chaque requête passe par la
-        cadence de la recette (délai, plafond par heure, attente d'un 429) : la concurrence recouvre les durées de
-        réponse, elle n'accélère jamais le rythme que la recette fixe."""
-        place = self._largeur if restant is None else min(self._largeur, restant)
-        for _ in range(max(place, 1)):
+        """Complète le lot jusqu'à `_largeur` pages en lecture et lance la lecture de chacune des nouvelles. Une place
+        libérée est reprise tout de suite : une lecture lente ne retient pas les autres (un lot qui attendrait sa plus
+        lente avant le suivant rendrait le quart du débit du réseau). Le départ de chaque requête passe par la cadence
+        de la recette (délai, plafond par heure, attente d'un 429) : la concurrence recouvre les durées de réponse, elle
+        n'accélère jamais le rythme que la recette fixe. `restant` : pages encore permises par la limite, celles du
+        lot déjà comptées."""
+        en_cours = len(self._lot)
+        place = self._largeur - en_cours
+        if restant is not None:
+            place = min(place, restant - en_cours)
+        if not self._lot:
+            place = max(place, 1)
+        for _ in range(place):
             page = self._etat.prochaine(self._passe)
             if page is None:
                 break
@@ -2348,11 +2372,13 @@ class Parcours:
             self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
         conditionnel, anciens = self._conditionnel_de(page, changement)
-        corps_post = self._corps_post_de(page.type)
+        corps_post, adresse_lue = self._corps_post_de(page.type, page.adresse)
         if corps_post is not None:
             conditionnel = anciens = None  # un POST n'est jamais conditionnel
         try:
-            reponse = self._lire(page.adresse, conditionnel=conditionnel, corps_post=corps_post)
+            reponse = self._lire(adresse_lue, conditionnel=conditionnel, corps_post=corps_post)
+            if adresse_lue != page.adresse and reponse.statut is not None and 200 <= reponse.statut < 300:
+                reponse.adresse_finale = page.adresse  # la suite (`suivre: suite`) repart de l'adresse virtuelle
         except DestinationRefusee as erreur:
             etat.rendre(page)
             return Alerte("hors_site", f"hors périmètre : {erreur}", page.adresse), 0
@@ -2959,15 +2985,27 @@ class Parcours:
         self._etat.noter_hors_site_hotes(self._passe, par_hote)
         return self._sentinelle.noter(page.type, "ok", page.adresse)
 
-    def _corps_post_de(self, type_page: str) -> Any | None:
-        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, ou None (lecture en GET, comme
-        toujours : jamais un POST deviné). Un moteur qui ne sait pas rappeler une API est refusé."""
+    def _corps_post_de(self, type_page: str, adresse: str) -> tuple[Any | None, str]:
+        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, avec l'adresse à demander ; (None,
+        adresse) pour une lecture en GET, comme toujours : jamais un POST deviné. Un moteur qui ne sait pas rappeler une
+        API est refusé. Avec `post.variable`, la valeur du paramètre virtuel de l'adresse est écrite dans le corps, et
+        ce paramètre est retiré de l'adresse demandée : le site ne le voit jamais."""
         post = self.recette.pages[type_page].post
         if post is None:
-            return None
+            return None, adresse
         if not getattr(self.moteur, "accepte_post", False):
             raise RefusParcours("post (API en POST JSON) demande le moteur http ou auto")
-        return post.corps
+        variable = post.variable
+        if variable is None:
+            return post.corps, adresse
+        morceaux = urlsplit(adresse)
+        parametres = parse_qsl(morceaux.query, keep_blank_values=True)
+        valeur = next((v for k, v in parametres if k == variable.parametre), None)
+        if valeur is None:
+            return post.corps, adresse  # première page : le corps de la recette, tel qu'écrit
+        gardes = [(k, v) for k, v in parametres if k != variable.parametre]
+        reelle = urlunsplit(morceaux._replace(query=urlencode(gardes), fragment=""))
+        return corps_avec_valeur(post.corps, variable, valeur), reelle
 
     def _lire(
         self,
@@ -3330,10 +3368,13 @@ def lecteur_de_recette(
     user_agent: str | None = None,
     sans_cache: bool = False,
     alerte: Callable[[str], None] | None = None,
+    session: Callable[[], Any] | None = None,
+    compteur: Any | None = None,
 ) -> LecteurRobots:
     """Le lecteur de robots.txt d'une recette : ses hôtes, son en-tête `User-Agent` (`user_agent`, sinon
     `robots.user_agent`, sinon celui de httpx), son cache (`robots.cache_h`) et sa sortie (`proxy`, sinon
-    `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours."""
+    `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours. `session` : la session de la
+    commande, pour lire sur la même connexion que les pages (sans proxy)."""
     r = recette.robots
     return LecteurRobots(
         recette.hotes,
@@ -3345,6 +3386,8 @@ def lecteur_de_recette(
         sans_cache=sans_cache,
         verifier_tls=not all(_est_local(h) for h in recette.hotes),
         alerte=alerte,
+        session=session,
+        compteur=compteur,
     )
 
 

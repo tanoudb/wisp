@@ -265,8 +265,34 @@ pages:
         - {collection: annonces, cle: id, json: {bloc: reponse, elements: "hits[*]"}, champs: {id: {json: id}}}
   ```
 
-  Limites : une requête par adresse de départ (la pagination par le corps se fait avec un type par page, ou une
-  recette par corps) ; moteur `http` ou `auto` (jamais `navigateur`, refusé à la lecture de la recette) ; avec `auto`,
+  **Pagination par le corps** (curseur GraphQL, numéro de page, décalage) : `post.variable` dit quelle valeur du corps
+  porte la page, et une règle `suivre: suite` de même `parametre` dit d'où vient la valeur suivante (voir « Pagination
+  d'une API »). Le `parametre` est virtuel : il n'existe que dans l'adresse suivie par Wisp, jamais envoyé au site.
+
+  ```yaml
+  pages:
+    avis:
+      url: '^/api/graphql(?:\?.*)?$'
+      reponse: json
+      post:
+        corps: {query: "query ($first: Int, $after: String) { … }", variables: {first: 20, after: ""}}
+        variable: {chemin: variables.after, parametre: _suite}
+      suivre:
+        - suite: {parametre: _suite, jeton: data.reviews.pageInfo.endCursor, tant_que: data.reviews.pageInfo.hasNextPage}
+          vers: avis
+      enregistrements:
+        - {collection: avis, cle: rid, json: {bloc: reponse, elements: "data.reviews.edges[*].node"}, champs: {…}}
+  ```
+
+  La première page envoie le corps tel qu'écrit ; les suivantes, une copie où `chemin` vaut la valeur lue (un nombre
+  reste un nombre). `wisp "<demande>" <adresse>` écrit cette forme tout seul quand le corps relevé porte `after`,
+  `cursor`, `page` ou `offset`, que la réponse donne la suite, et que la page suivante apporte des éléments neufs.
+  Les connexions GraphQL (`edges[*].node`) sont reconnues.
+
+  Limites : sans `post.variable`, une requête par adresse de départ ; avec lui, une seule variable de page, un seul
+  corps relevé (pas de requêtes enchaînées dont le corps dépend de la réponse autrement que par cette valeur), et les
+  pages se lisent l'une après l'autre (la lecture en avance de `concurrence` ne rejoue pas les POST) ; moteur `http`
+  ou `auto` (jamais `navigateur`, refusé à la lecture de la recette) ; avec `auto`,
   le POST reste au cran HTTP et ne monte pas (un navigateur ne rejoue pas un POST) ; une redirection d'un POST n'est
   pas suivie ; corps de 20 000 caractères au plus ; `robots.txt`, périmètre et rythme s'appliquent comme à toute page.
 

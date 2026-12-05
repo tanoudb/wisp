@@ -277,7 +277,7 @@ def commande(tmp_path, monkeypatch):
     moteurs: list[MoteurMultiHotes] = []
     recettes_vues: list[list[str]] = []
 
-    def faux_moteur(nom, recette, reglages, identite=None, defis=None):
+    def faux_moteur(nom, recette, reglages, identite=None, defis=None, rapide_prete=None):
         recettes_vues.append(list(recette.hotes))
         moteur = MoteurMultiHotes()
         moteurs.append(moteur)

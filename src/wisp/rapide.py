@@ -10,6 +10,7 @@ est contrôlé par `verifier_url`, jamais suivi à l'aveugle.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -20,6 +21,7 @@ from .extraction import Signatures
 from .parcours import Reponse
 from .perimetre import verifier_url
 from .reglages import charger
+from .requetes import CachePages, Compteur
 from .rythme import STATUTS_LIMITE, DebitHote
 
 IMPERSONATE_DEFAUT = "chrome"
@@ -107,20 +109,61 @@ class MoteurRapide:
         timeout: float = 30.0,
         verifier_tls: bool = True,
         entetes: Mapping[str, str] | None = None,
+        cache: CachePages | None = None,
+        compteur: Compteur | None = None,
     ) -> None:
+        self.cache, self.compteur = cache, compteur  # débit : pages déjà lues reprises, requêtes comptées
         self.hotes_autorises = tuple(hotes_autorises)
         self.hotes_recette = tuple(hotes_recette)
         self._impersonate, self._timeout, self._verifier_tls = impersonate, timeout, verifier_tls
         self._entetes = dict(entetes or {})  # l'identité à présenter à la place de celle du client (moteur `auto`)
         self._session: Any = None
+        self._fil_principal: int | None = None  # le fil qui a ouvert la session : il garde `_session`
+        self._sessions_des_fils: list[Any] = []  # une session par fil de lecture parallèle (fermées ensemble)
+        self._local = threading.local()
+        self._verrou_sessions = threading.Lock()
         self.identite = None
 
+    @property
+    def session(self) -> Any:
+        """La session (une connexion gardée par hôte) : la même sert à tous les accès de la commande."""
+        if self._session is None:
+            self.ouvrir()
+        return self._session
+
     def ouvrir(self) -> None:
+        if self._session is not None:
+            return  # déjà ouverte : la connexion gardée est réutilisée
         from curl_cffi import requests
 
         self._session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
+        self._fil_principal = threading.get_ident()
+
+    def _session_du_fil(self) -> Any:
+        """La session du fil qui lit. Une session `curl_cffi` n'a qu'une poignée libcurl : elle ne sert qu'un fil à la
+        fois. Le fil qui a ouvert garde la sienne ; chaque fil de lecture parallèle (`concurrence` de la recette) a la
+        sienne, créée au premier besoin avec les cookies déjà posés, donc une connexion gardée par fil."""
+        if self._session is None:
+            self.ouvrir()
+        if threading.get_ident() == self._fil_principal:
+            return self._session
+        session = getattr(self._local, "session", None)
+        if session is None or session not in self._sessions_des_fils:
+            from curl_cffi import requests
+
+            session = requests.Session(impersonate=self._impersonate, headers=self._entetes or None)
+            for cookie in self._session.cookies.jar:
+                session.cookies.jar.set_cookie(cookie)
+            self._local.session = session
+            with self._verrou_sessions:
+                self._sessions_des_fils.append(session)
+        return session
 
     def fermer(self) -> None:
+        with self._verrou_sessions:
+            fils, self._sessions_des_fils = self._sessions_des_fils, []
+        for session in fils:
+            session.close()
         if self._session is not None:
             self._session.close()
             self._session = None
@@ -153,11 +196,20 @@ class MoteurRapide:
         répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
         recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET."""
         verifier_url(adresse, self.hotes_autorises)
-        if self._session is None:
-            self.ouvrir()
+        cle = None
+        if self.cache is not None and not conditionnel:
+            cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post)
+            gardee = self.cache.prendre(cle)
+            if gardee is not None:
+                if self.compteur is not None:
+                    self.compteur.evitee()
+                return gardee
+        session = self._session_du_fil()
+        if self.compteur is not None:
+            self.compteur.envoyee()
         debut = time.perf_counter()
         if corps_post is not None:
-            reponse = self._session.post(
+            reponse = session.post(
                 adresse,
                 json=corps_post,
                 timeout=self._timeout,
@@ -165,7 +217,7 @@ class MoteurRapide:
                 allow_redirects=False,
             )
         else:
-            reponse = self._session.get(
+            reponse = session.get(
                 adresse,
                 timeout=self._timeout,
                 verify=self._verifier_tls,
@@ -174,7 +226,10 @@ class MoteurRapide:
             )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
-        return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
+        rendue = Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
+        if cle is not None and self.cache is not None:
+            self.cache.garder(cle, rendue)
+        return rendue
 
     def lire_borne(self, adresse: str, octets: int) -> Reponse:
         """Comme `lire`, mais le corps est lu en flux et jamais au-delà de `octets` (`Reponse.tronque` : il y avait
@@ -182,10 +237,18 @@ class MoteurRapide:
         `corps` : les octets reçus ; compressés par le site (`Content-Encoding`), ils arrivent déjà décompressés, et la
         borne les compte tels que lus."""
         verifier_url(adresse, self.hotes_autorises)
-        if self._session is None:
-            self.ouvrir()
+        cle = CachePages.cle("GET", adresse, None, octets) if self.cache is not None else None
+        if cle is not None and self.cache is not None:
+            gardee = self.cache.prendre(cle)
+            if gardee is not None:
+                if self.compteur is not None:
+                    self.compteur.evitee()
+                return gardee
+        session = self._session_du_fil()
+        if self.compteur is not None:
+            self.compteur.envoyee()
         debut = time.perf_counter()
-        reponse = self._session.get(
+        reponse = session.get(
             adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
         )
         try:
@@ -206,7 +269,12 @@ class MoteurRapide:
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         apercu = "" if corps.startswith(b"\x1f\x8b") else corps[:4000].decode("utf-8", errors="replace")
-        return Reponse(reponse.status_code, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque)
+        rendue = Reponse(
+            reponse.status_code, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque
+        )
+        if cle is not None and self.cache is not None:
+            self.cache.garder(cle, rendue)
+        return rendue
 
     def relire(self) -> Reponse | None:
         return None  # pas de JavaScript : la page ne change pas seule
@@ -218,3 +286,21 @@ class MoteurRapide:
             "perimetre": list(self.hotes_autorises),
             "hotes_recette": list(self.hotes_recette),
         }
+
+
+class MoteurPrete:
+    """Le moteur rapide d'une commande, prêté à la récolte : `ouvrir` et `fermer` ne font rien (la commande ferme la
+    session à la fin), tout le reste est celui du moteur prêté. C'est ainsi que la récolte réutilise la connexion et la
+    mémoire des pages du profil et de l'essai."""
+
+    def __init__(self, moteur: MoteurRapide) -> None:
+        self._moteur = moteur
+
+    def ouvrir(self) -> None:
+        self._moteur.ouvrir()
+
+    def fermer(self) -> None:
+        return None
+
+    def __getattr__(self, nom: str) -> Any:
+        return getattr(self._moteur, nom)
