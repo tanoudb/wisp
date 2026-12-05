@@ -130,6 +130,7 @@ class Site:
     demande: str = DEMANDE
     champs: tuple[str, ...] = ("titre", "prix", "devise", "marque", "ean", "stock", "image", "lien")
     requetes: list[str] = field(default_factory=list)
+    robots: str = "User-agent: *\nAllow: /\n"
 
 
 class ServeurMarchand:
@@ -141,7 +142,7 @@ class ServeurMarchand:
                 serveur.site.requetes.append(self.path)
                 chemin = self.path.split("?")[0]
                 if chemin == "/robots.txt":
-                    reponse: Reponse = 200, "text/plain", "User-agent: *\nAllow: /\n", {}
+                    reponse: Reponse = 200, "text/plain", serveur.site.robots, {}
                 elif chemin in serveur.site.routes:
                     reponse = serveur.site.routes[chemin](self.path)
                 else:
@@ -447,6 +448,60 @@ def microdonnees(racine: str) -> Site:
         "/catalogue",
         {"/catalogue": _page_structuree(racine, rendre)},
         lambda: _verite_structure(racine),
+    )
+
+
+DEMANDE_SITEMAP = "titre, prix et lien de chaque produit"
+
+
+def sitemap_produits(racine: str, avec_index: bool) -> Site:
+    """Une boutique sans liste ni API : un sitemap de produits (ou un index dont le fichier des produits vient en premier,
+    suivi d'un fichier de pages) annonce les fiches. L'accueil ne dit rien des produits."""
+    liste = produits(avec_variantes=False)
+
+    def fiche(p: Produit) -> str:
+        v = p.variantes[0]
+        euros = f"{v.prix:.2f}".replace(".", ",")
+        return (
+            f"<html><head><title>{p.titre} | Boutique</title></head><body><header>Boutique en ligne</header>"
+            f'<main><h1 class="product-title">{p.titre}</h1><div class="product-price">'
+            f'<span class="price">{euros} €</span></div></main></body></html>'
+        )
+
+    urlset = "".join(f"<url><loc>{racine}/produit/{p.handle}</loc><lastmod>2026-11-20</lastmod></url>" for p in liste)
+    produits_xml = f'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urlset}</urlset>'
+    pages_xml = (
+        '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"<url><loc>{racine}/a-propos</loc></url><url><loc>{racine}/contact</loc></url></urlset>"
+    )
+    index = (
+        '<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"<sitemap><loc>{racine}/sitemap_products_1.xml</loc></sitemap>"
+        f"<sitemap><loc>{racine}/sitemap_pages_1.xml</loc></sitemap></sitemapindex>"
+    )
+    accueil = (
+        "<html><head><title>Boutique</title></head><body><h1>Boutique</h1><p>"
+        + "Bienvenue dans notre boutique en ligne, retrouvez nos produits. " * 8
+        + "</p></body></html>"
+    )
+    routes: dict[str, Callable[[str], Reponse]] = {
+        "/": lambda _: (200, "text/html", accueil, {}),
+        "/sitemap.xml": lambda _: (200, "application/xml", index if avec_index else produits_xml, {}),
+        "/sitemap_products_1.xml": lambda _: (200, "application/xml", produits_xml, {}),
+        "/sitemap_pages_1.xml": lambda _: (200, "application/xml", pages_xml, {}),
+    }
+    for p in liste:
+        routes[f"/produit/{p.handle}"] = lambda _, p=p: (200, "text/html", fiche(p), {})
+    return Site(
+        "sitemap_index" if avec_index else "sitemap_produits",
+        "/",
+        routes,
+        lambda: [
+            {"titre": p.titre, "prix": p.variantes[0].prix, "lien": f"{racine}/produit/{p.handle}"} for p in liste
+        ],
+        DEMANDE_SITEMAP,
+        ("titre", "prix", "lien"),
+        robots=f"User-agent: *\nAllow: /\nSitemap: {racine}/sitemap.xml\n",
     )
 
 

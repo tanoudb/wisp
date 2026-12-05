@@ -48,7 +48,9 @@ def test_l_offre_garde_son_prix_son_contenu_avant_le_texte_et_sa_disponibilite()
 
 
 def test_plusieurs_produits_sont_plusieurs_objets_et_un_scope_sans_itemprop_n_est_pas_une_propriete():
-    page = CARTE.replace("</body>", CARTE.split("<body>")[1].split("</body>")[0].replace("Sac cabas", "Lampe") + "</body>")
+    page = CARTE.replace(
+        "</body>", CARTE.split("<body>")[1].split("</body>")[0].replace("Sac cabas", "Lampe") + "</body>"
+    )
     produits = lire_microdonnees(page)
     assert [p["name"] for p in produits] == ["Sac cabas", "Lampe"]
 

@@ -35,7 +35,15 @@ from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
-from .marchands import BLOCS_SCHEMA_ORG, Plateforme, champs_de, champs_schema, elements_de, liste_de_produits, lignes_de_recette
+from .marchands import (
+    BLOCS_SCHEMA_ORG,
+    Plateforme,
+    champs_de,
+    champs_schema,
+    elements_de,
+    liste_de_produits,
+    lignes_de_recette,
+)
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ

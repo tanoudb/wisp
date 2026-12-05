@@ -178,6 +178,21 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   Crawl-delay. Repérage : `reperage.blocs_repetes` garde les blocs d'une page (même racine) et relève l'ordre du document en un
   parcours (le tri par recherche coûtait le carré du nombre de blocs : pays 1,9 → 1,2 fois le plancher).
 
+## Carte du code : politesse stricte et plateformes marchandes (branche `marchands`, 05/12/2026)
+- **Crawl-delay strict** : `requetes.HorlogeHote` (une horloge par hôte et par commande, départs réservés sous verrou, la fin
+  de chaque réponse repousse le suivant) ; `rapide.MoteurRapide` y passe **chaque** envoi (`_selon_le_crawl_delay` sur
+  `_lire_nu`, `_lire_empreinte`, `_flux_nu`, `_flux_empreinte`) et `en_cadence` y met aussi Chrome (profil, essai). Le délai est
+  réglé par `cli._demande.permis` (robots.txt de l'adresse donnée) et `Parcours._robots_de` (autres hôtes). Une page en mémoire
+  n'envoie rien et n'attend pas. Premier envoi après robots.txt : immédiat. Test : `tests/test_crawl_delay_strict.py`.
+- **Plateformes marchandes** : `src/wisp/marchands.py` (`reconnaitre` : Shopify, WooCommerce, prouvées par leur API sous la
+  garde de robots.txt ; `champs_de`, `champs_schema`, `liste_de_produits`, `CHEMINS_PRODUIT`), `src/wisp/microdonnees.py` (bloc
+  `microdata`), `Profil.plateforme` et `Profil.microdonnees`, `plan.Etape.plateforme` (M1 en tête), `fabrique._plateforme`.
+  Gestes de recette : `dans`, `diviseur`, `gabarit`. Guide et limites : `docs/marchands.md`. Banc : `tests/banc_marchands.py`
+  (faux sites Shopify, WooCommerce, JSON-LD, microdonnées, sitemaps de produits), `tests/test_marchands_banc.py` (affiche
+  complétude, exactitude, rappel), `tests/test_marchands_sitemap.py`, `tests/test_recettes_marchandes.py`,
+  `tests/test_microdonnees.py`, `tests/test_fabrique_motif.py`.
+- Qualité : `qualite.CHAMPS_MEDIA` (une image hors périmètre garde sa ligne) et `CHAMPS_CONSTANTS` (une devise identique n'alerte pas).
+
 ## Carte du code : auto-réparation (étape 6 de la boucle produit)
 - `src/wisp/reparation.py` : `memoriser` / `actualiser` (la **signature** de chaque champ : forme des valeurs, place, balise, voisinage,
   clé JSON, complétude ; `signatures.json` à côté de la recette), `detecter` (complétude qui perd 20 points, forme des valeurs,
