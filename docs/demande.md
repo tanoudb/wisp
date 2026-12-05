@@ -76,7 +76,7 @@ Pendant l'essai, une page déjà lue (profil, méthode précédente, fabrique) n
 | Méthode retenue | Recette écrite |
 |---|---|
 | M1, M2 (API GET) | type `reponse: json`, `json: {bloc: reponse, elements: <chemin de la liste>}` ; M2 ajoute l'hôte de l'API à `hotes` |
-| M4 (JSON embarqué) | `json: {bloc: <next_data, ld+json…>, elements: <chemin>}` |
+| M4 (JSON embarqué) | `json: {bloc: <next_data, ld+json…>, elements: <chemin>}` ; le tableau est celui qui porte le plus de champs demandés (jamais le premier ni le plus long), les champs se lisent à plat, imbriqués (`location.city`) ou en liste (`price[0]`) ; sans lien « page suivante », la suite `page=N` est lue dans le bloc (`max_pages`, `total`) et prouvée sur la page 2 |
 | M5 (sitemap) | départ `sitemap:`, un type `fiche`, un enregistrement par fiche |
 | M6 (HTML servi) | blocs répétés (`similaires`), liens « page suivante » suivis |
 | M7 (page rendue par Chrome) | comme M6, avec `moteur: navigateur` et `requis` (le bloc répété) ; demande `--navigateur` |
