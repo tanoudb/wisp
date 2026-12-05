@@ -2113,6 +2113,18 @@ class Parcours:
             self._etat.terminer_passe(self._passe, "limitee", None, self._horodatage())
         return "limitee"
 
+    def _identite_tombee(self) -> str | None:
+        """Récolte partagée : pourquoi l'identité de cette visite ne peut plus servir (bannie, retirée), ou None. Une
+        page lue par une identité qui tombe n'est jamais un échec de la page : elle revient en file."""
+        if self._identite_partage is None:
+            return None
+        from .identite import lire_etat
+
+        donnees = lire_etat(self._identite_partage) or {}
+        if donnees.get("etat") in ("banni", "retiree"):
+            return f"identité {self._identite_partage} {donnees['etat']} : {donnees.get('raison', '')}"
+        return None
+
     def _noter_rendue(self, page: Page, alerte: Alerte | None) -> None:
         """Récolte partagée : la page que tenait l'identité est revenue en file sans être lue (elle tombe, ou la visite
         est interrompue) ; une autre identité la lira. Tracé (événement `rendue`)."""
@@ -2484,6 +2496,12 @@ class Parcours:
             etat.rendre(page)  # rien n'a été lu : la page reste à faire pour la reprise
             raise
         except Exception as erreur:  # noqa: BLE001 — panne réseau qui dure : échec noté, la passe continue
+            tombee = self._identite_tombee()
+            if (
+                tombee is not None
+            ):  # l'identité tombe : la panne est la sienne, pas celle de la page ; une autre la lira
+                etat.rendre(page)
+                return Alerte("identite_tombee", tombee, page.adresse), 0
             etat.terminer_page(page, etat="echec", decision="echec", quand=quand())
             self._evenement(etat, self._passe, "echec", {"adresse": page.adresse, "erreur": str(erreur)})
             return self._sentinelle.noter(page.type, "echec", page.adresse), 1
@@ -3292,8 +3310,8 @@ class Parcours:
             except Exception:
                 if memoire is not None:
                     memoire.apres(avant, None, None)
-                if essai >= NOUVEAUX_ESSAIS:
-                    raise
+                if essai >= NOUVEAUX_ESSAIS or self._identite_tombee() is not None:
+                    raise  # une identité tombée (bannie, retirée) ne redemande aucune page, même pour un nouvel essai
             except BaseException:
                 if memoire is not None:
                     memoire.interrompue(avant)  # Ctrl-C pendant la requête : tentative sans issue

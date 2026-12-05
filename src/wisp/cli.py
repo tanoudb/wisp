@@ -88,6 +88,7 @@ OK, ALERTE, USAGE = 0, 1, 2
 # Récolte partagée entre identités (`--identites`).
 EN_FILS = False  # tests : les identités dans des fils au lieu de processus neufs
 ATTENTE_FILE_S = gestionnaire.ATTENTE_FILE_S  # rien à prendre : la file est relue après
+PLAFOND_VISITE_S = gestionnaire.PLAFOND_VISITE_S  # une visite qui dure plus longtemps est coupée, avec un message
 LECTURE_PARTAGEE = LectureHumaine()  # chaque visite lit avec des durées de page dispersées et des retours à la liste
 
 
@@ -1140,6 +1141,7 @@ def _tache_de(
         reglages,
         _options_reprise(args),
         politique.seuil_usure,
+        None if EN_FILS else PLAFOND_VISITE_S,  # en fils (tests) sortir tuerait le processus de test
     )
 
 
@@ -1199,6 +1201,7 @@ def _travailleur_identite(
     reglages: Reglages,
     options_reprise: str,
     seuil_usure: float | None = None,
+    plafond_visite_s: float | None = None,
 ) -> str:
     """La vie d'une identité (dans son processus) : chaque visite construit SON moteur (son profil Chrome, son proxy) et
     lit la file commune ; ses hasards viennent de SA graine. Usée (`seuil_usure`), elle est retirée avant le site."""
@@ -1220,7 +1223,8 @@ def _travailleur_identite(
             alea=alea,
             options_reprise=options_reprise,
         )
-        return parcours.visiter_partage(nom, pages)
+        with gestionnaire.garde_de_visite(nom, plafond_visite_s, ecran):
+            return parcours.visiter_partage(nom, pages)
 
     retrait, fermer_journal = _retrait_appris(options, recette, texte, nom, ecran)
     try:
