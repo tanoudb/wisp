@@ -32,7 +32,18 @@ PARAMETRES_TAILLE = frozenset(
 CLES_SUITE_ADRESSE = frozenset({"next", "nexturl", "nextlink", "nextpageurl", "href"})
 CLES_SUITE_DRAPEAU = frozenset({"hasnext", "hasmore", "hasnextpage", "more", "morepages", "hasmoreresults", "nextpage"})
 CLES_DERNIERE_PAGE = frozenset(
-    {"totalpages", "pages", "lastpage", "pagecount", "numpages", "nbpages", "numberofpages", "totalpagecount"}
+    {
+        "totalpages",
+        "pages",
+        "lastpage",
+        "pagecount",
+        "numpages",
+        "nbpages",
+        "numberofpages",
+        "totalpagecount",
+        "maxpages",
+        "maxpage",
+    }
 )
 CLES_TOTAL = frozenset(
     {
@@ -107,8 +118,13 @@ def _entier(valeur: Any) -> int | None:
     return None
 
 
-def reconnaitre(adresse: str, valeur: Any, elements: int = 0) -> Suivi | None:
-    """La suite de l'API qui a répondu `valeur` à `adresse` (`elements` : la taille du lot lu), ou `None`."""
+def reconnaitre(adresse: str, valeur: Any, elements: int = 0, *, bloc: str | None = None) -> Suivi | None:
+    """La suite de l'API qui a répondu `valeur` à `adresse` (`elements` : la taille du lot lu), ou `None`.
+
+    `bloc` : `valeur` est le JSON embarqué d'une page HTML (`next_data`…) et non une réponse d'API. La règle écrite le
+    désigne (`suite.bloc`) et ne suit que des numéros ou des décalages, jamais une adresse ni un curseur du corps (une
+    page ne les fait pas lire). Le paramètre `page` n'est alors posé que si le bloc dit où finit la liste
+    (`max_pages`, `total`, un drapeau) : la fabrique lit la page suivante pour le prouver avant d'écrire la règle."""
     if not isinstance(valeur, dict):
         return None  # un tableau à la racine ne porte aucun signe de suite : l'adresse seule ne suffit pas
     champs = [c for c in _scalaires(valeur) if _ecrivable(c[0])]
@@ -117,12 +133,12 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0) -> Suivi | None:
     valeurs = {_norme(k): v for k, v in parametres}
 
     # 1. une adresse suivante dans le corps : la plus sûre, le site dit lui-même où aller
-    for chemin, cle, v in champs:
+    for chemin, cle, v in [] if bloc else champs:
         if cle in CLES_SUITE_ADRESSE and isinstance(v, str) and re.match(r"(https?://|/|\?)", v.strip()):
             return Suivi({"json": chemin}, f"le corps donne l'adresse suivante (« {chemin} »)")
 
     # 2. un curseur dans le corps, renvoyé dans un paramètre
-    for chemin, cle, v in champs:
+    for chemin, cle, v in [] if bloc else champs:
         if cle in CLES_CURSEUR and isinstance(v, str | int) and not isinstance(v, bool) and str(v).strip():
             existant = next((noms[n] for n in noms if n in PARAMETRES_CURSEUR), None)
             parametre = existant or CLES_CURSEUR[cle]
@@ -137,6 +153,13 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0) -> Suivi | None:
     derniere = next((c for c, k, v in champs if k in CLES_DERNIERE_PAGE and _entier(v) is not None), None)
     total = next(
         (c for c, k, v in champs if k in CLES_TOTAL and (n := _entier(v)) is not None and n >= max(elements, 1)), None
+    )
+
+    # un total d'éléments qui dépasse le lot lu : il y a d'autres pages (un total égal au lot n'en annonce aucune)
+    total_en_pages = (
+        elements > 0
+        and total is not None
+        and (next((_entier(v) for c, _, v in champs if c == total), 0) or 0) > elements
     )
 
     # 3. un décalage : `offset` avec sa taille de lot
@@ -154,12 +177,16 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0) -> Suivi | None:
                 fin = f"tant que « {drapeau} »"
             else:
                 fin = "jusqu'au premier lot vide"
+            if bloc and ("total" in suite or "tant_que" in suite):
+                suite["bloc"] = bloc
             return Suivi({"suite": suite}, f"décalage « {decalage} » de {taille} en {taille}, {fin}")
 
     # 4. un numéro de page
     page = next((noms[n] for n in noms if n in PARAMETRES_PAGE), None)
     if page is None and any(k in ("page", "currentpage") and _entier(v) is not None for _, k, v in champs):
         page = "page"  # l'adresse ne dit pas la page, le corps la dit : le paramètre usuel (vérifié par la fabrique)
+    if page is None and bloc and (drapeau or derniere or (total and total_en_pages)):
+        page = "page"  # le bloc dit où finit la liste : le paramètre usuel, que la fabrique prouve sur la page suivante
     if page is not None:
         suite = {"parametre": page}
         lu = _entier(valeurs.get(_norme(page)))
@@ -171,8 +198,16 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0) -> Suivi | None:
         elif derniere is not None:
             suite["dernier"] = derniere
             fin = f"jusqu'à la page « {derniere} »"
+        elif bloc and total is not None and total_en_pages:
+            suite["total"] = total
+            suite["lot"] = elements
+            fin = f"jusqu'au total d'éléments (« {total} », {elements} par page)"
         else:
+            if bloc:
+                return None  # la page de la liste ne dit pas où elle finit : le numéro de page seul ne se prouve pas
             fin = "jusqu'au premier lot vide"
+        if bloc:
+            suite["bloc"] = bloc
         return Suivi({"suite": suite}, f"numéro de page « {page} » de 1 en 1, {fin}")
     return None
 

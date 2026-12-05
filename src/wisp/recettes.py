@@ -386,6 +386,10 @@ class Suite(_Modele):
       des trois ; sans eux, la suite s'arrête au premier lot vide ;
     - un curseur : `jeton` (chemin de la valeur que le corps donne) devient la valeur du paramètre ; absent, nul ou
       vide, c'est la fin.
+    Sur une page HTML, `bloc` (`next_data`, `etat:NOM`…) désigne le JSON embarqué où `tant_que`, `dernier` et `total`
+    se lisent (une page de recherche dont `props.pageProps.searchData.max_pages` dit où finit la liste). `lot` : le
+    nombre d'éléments par page, pour un `total` d'éléments avec un numéro de page (`pas` 1) : la dernière page est
+    `total / lot` arrondi à l'entier du dessus.
     Dans tous les cas, une page sans enregistrement n'ouvre pas de suite, et `PAGES_SUITE_MAX` pages au plus."""
 
     parametre: str
@@ -395,6 +399,24 @@ class Suite(_Modele):
     dernier: str | None = None
     total: str | None = None
     jeton: str | None = None
+    bloc: str | None = None
+    lot: int | None = None
+
+    @field_validator("bloc")
+    @classmethod
+    def bloc_lisible(cls, valeur: str | None) -> str | None:
+        if valeur is not None:
+            valider_bloc(valeur)
+            if valeur == BLOC_REPONSE:
+                raise ValueError(f"bloc : « {BLOC_REPONSE} » est le type de page reponse: json, pas un bloc embarqué")
+        return valeur
+
+    @field_validator("lot")
+    @classmethod
+    def lot_positif(cls, valeur: int | None) -> int | None:
+        if valeur is not None and valeur < 1:
+            raise ValueError("lot : au moins 1")
+        return valeur
 
     @field_validator("parametre")
     @classmethod
@@ -427,6 +449,10 @@ class Suite(_Modele):
             raise ValueError(f"{' et '.join(fins)} : un seul signe de fin (tant_que, dernier ou total)")
         if self.jeton is not None and ((fins and fins != ["tant_que"]) or "pas" in self.model_fields_set):
             raise ValueError("jeton : un curseur ne se combine pas avec pas, dernier ni total")
+        if self.bloc is not None and not fins:
+            raise ValueError("bloc : le JSON embarqué ne sert qu'à lire tant_que, dernier ou total (aucun n'est écrit)")
+        if self.lot is not None and self.total is None:
+            raise ValueError("lot : n'a de sens qu'avec total (les éléments par page)")
         return self
 
 
@@ -1088,14 +1114,24 @@ def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
                     plein=True,
                 )
             )
+        if json_ and regle.suite is not None and regle.suite.bloc is not None:
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "suivre", i, "suite", "bloc"),
+                    "bloc désigne le JSON embarqué d'une page HTML : une réponse JSON se lit sans bloc",
+                    plein=True,
+                )
+            )
         if not json_ and regle.suite is not None:
             s = regle.suite
-            if s.jeton or s.tant_que or s.dernier or s.total:
+            lit_un_json = s.jeton or s.tant_que or s.dernier or s.total
+            if s.jeton or (lit_un_json and s.bloc is None):
                 fautes.append(
                     _Faute(
                         ("pages", nom, "suivre", i, "suite"),
                         "sur une page HTML, suite avance un numéro (premier, pas) et s'arrête au premier lot sans "
-                        "enregistrement : jeton, tant_que, dernier et total lisent une réponse JSON (reponse: json)",
+                        "enregistrement ; tant_que, dernier et total lisent le JSON embarqué de la page quand bloc le "
+                        "désigne (next_data…), sinon une réponse JSON (reponse: json) ; jeton demande reponse: json",
                         plein=True,
                     )
                 )
@@ -1820,12 +1856,14 @@ class _Lecteur:
         if not self.nb_enregistrements:
             return []
         json_ = self.recette.pages[self.type].reponse == "json"
-        corps = lire_bloc(self.html, BLOC_REPONSE) if json_ else None
+        # Une réponse JSON, ou le bloc que la règle désigne dans la page HTML ; sinon seule la progression numérique est
+        # permise (`_controles_reponse`).
+        corps = lire_bloc(self.html, BLOC_REPONSE if json_ else suite.bloc) if json_ or suite.bloc else None
         if corps is not None and not corps.trouve:
             return []
 
         def valeur(chemin: str) -> Any:
-            if corps is None:  # page HTML : seule la progression numérique est permise (`_controles_reponse`)
+            if corps is None:
                 return None
             trouvees = evaluer(corps.valeur, chemin)
             return trouvees[0] if trouvees else None
@@ -1857,9 +1895,17 @@ class _Lecteur:
                 self.suites_max[suite.parametre] = int(derniere)
             if suite.total is not None:
                 total = valeur(suite.total)
-                if isinstance(total, bool) or not isinstance(total, int | float) or suivant - suite.premier >= total:
+                unite = (
+                    suite.lot or 1
+                )  # éléments par pas : 1 pour un décalage (le pas est le lot), `lot` pour des pages
+                if (
+                    isinstance(total, bool)
+                    or not isinstance(total, int | float)
+                    or (suivant - suite.premier) * unite >= total
+                ):
                     return []
-                self.suites_max[suite.parametre] = suite.premier + int(total) - 1
+                dernier_pas = -(-int(total) // unite)  # arrondi au-dessus : 13 éléments, 5 par page → 3 pages
+                self.suites_max[suite.parametre] = suite.premier + (dernier_pas if suite.lot else int(total)) - 1
             nouveau = str(suivant)
         if any(k == suite.parametre for k, _ in parametres):
             parametres = [(k, nouveau if k == suite.parametre else v) for k, v in parametres]

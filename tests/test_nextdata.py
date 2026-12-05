@@ -241,7 +241,9 @@ def test_une_page_sans_annonce_n_ouvre_pas_de_suite():
 
 
 def test_une_page_sans_le_bloc_n_ouvre_pas_de_suite():
-    resultat = extraire(lire_texte(RECETTE.format(suite=DERNIER)), "<html></html>", "http://localhost/recherche", "liste")
+    resultat = extraire(
+        lire_texte(RECETTE.format(suite=DERNIER)), "<html></html>", "http://localhost/recherche", "liste"
+    )
     assert resultat.liens == []
 
 
