@@ -17,6 +17,7 @@ Règles :
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections.abc import Callable, Iterator
@@ -31,6 +32,7 @@ from .bouton import bouton_de_chargement
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
+from .lots_htmx import appel_htmx, prouver_les_entetes
 from .pagination import Suivi, drapeau_de_suite, reconnaitre, variables_de_page
 from .parcours import Reponse
 from .plan import (
@@ -248,6 +250,8 @@ class _Plan:
     # Liste puis fiches : les pages modèles de chaque type (type de page → [(adresse, corps)]) ; la recette est relue
     # sur les deux, les lignes rassemblées par la clé.
     niveaux: dict[str, list[tuple[str, str]]] | None = None
+    # Départs en plus du premier (les lots d'une page htmx : l'adresse du lot 2, de type `lot`).
+    departs_en_plus: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _cles_de_lignes(elements: list[dict[str, Any]]) -> set[str]:
@@ -723,6 +727,63 @@ def _chargement_prouve(
     return None
 
 
+def _lots_http(
+    racine: Any,
+    base: str,
+    html_liste: str,
+    selecteur: str,
+    page_liste: dict[str, Any],
+    lire_entetes: Callable[[str, dict[str, str]], Reponse],
+    n: list[int],
+    avertissements: list[str],
+) -> tuple[dict[str, Any], dict[str, Any], str] | None:
+    """Une page qui charge ses lots par htmx (`hx-get`, `hx-headers`) se lit en HTTP : le départ du lot 2, le type de
+    page `lot` (en-têtes nécessaires, fixes ou relevés sur la page de départ, fin sur 403 ou 404, suite numérique) et
+    le lot lu. `None` si la page n'annonce pas de lots, ou si le lot n'est pas servi même avec les en-têtes de la
+    page."""
+    appel = appel_htmx(racine, base)
+    if appel is None:
+        return None
+    lot_lu: list[str] = []
+
+    def bon(reponse: Reponse) -> bool:
+        servi = reponse.statut is not None and 200 <= reponse.statut < 300
+        if servi and len(Selector(text=reponse.html).css(selecteur)) >= 1:
+            lot_lu[:] = [reponse.html]
+            return True
+        return False
+
+    def lire(adresse: str, entetes: dict[str, str]) -> Reponse:
+        n[0] += 1
+        return lire_entetes(adresse, entetes)
+
+    preuves = prouver_les_entetes(appel, base, html_liste, lire, bon)
+    if preuves is None or not lot_lu:
+        avertissements.append(
+            f"la page charge ses lots par htmx ({appel.adresse}) mais le lot n'est pas servi en HTTP, même avec les "
+            "en-têtes de la page : lots non lus en HTTP"
+        )
+        return None
+    avertissements.extend(preuves.dit)
+    ecrits = {
+        nom: source if isinstance(source, str) else source.model_dump(exclude_none=True)
+        for nom, source in preuves.sources.items()
+    }
+    lot: dict[str, Any] = {
+        "url": "^" + re.escape(urlsplit(appel.adresse).path),
+        **({"entetes": ecrits} if ecrits else {}),
+        "statuts_de_fin": [403, 404],
+        "enregistrements": copy.deepcopy(page_liste["enregistrements"]),
+        "suivre": [{"suite": {"parametre": appel.parametre}, "vers": "lot"}],
+    }
+    avertissements.append(
+        f"lots lus en HTTP ({appel.adresse}, paramètre « {appel.parametre} ») : la suite s'arrête au premier lot sans "
+        "élément, ou sur un 403 ou 404 (le site refuse la page qui n'existe pas) ; chaque passe relève de nouveau les "
+        "jetons sur la page de départ"
+    )
+    return {"url": appel.adresse, "type": "lot"}, lot, lot_lu[0]
+
+
 def _html(
     etape: Etape,
     champs: list[SpecChamp],
@@ -732,6 +793,8 @@ def _html(
     *,
     navigateur: bool = False,
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
+    lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
+    exiger_lots: bool = False,
 ) -> _Plan:
     """M6 (HTML servi) ou, avec `navigateur`, M7 (la page est lue rendue par Chrome : moteur `navigateur`, `requis`)."""
     assert etape.adresse is not None
@@ -792,8 +855,15 @@ def _html(
         ],
     }
     suivre = _regle_page_suivante(racines[0], modeles[0][0], avertissements)
+    lots: tuple[dict[str, Any], dict[str, Any], str] | None = None
     if suivre:
         page["suivre"] = [{"liens": suivre, "vers": "liste"}]
+    elif lire_entetes is not None and (
+        lots := _lots_http(racines[0], modeles[0][0], modeles[0][1], selecteur, page, lire_entetes, n, avertissements)
+    ):
+        pass  # les lots se lisent en HTTP : ni Chrome ni défilement
+    elif exiger_lots:
+        raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
     elif navigateur and rendu_charge is not None:
         prouve = _chargement_prouve(
             etape.adresse, selecteur, len(Selector(text=modeles[0][1]).css(selecteur)), racines[0], rendu_charge, n,
@@ -804,6 +874,20 @@ def _html(
             modeles[0] = (modeles[0][0], charge)  # la recette est relue sur la page chargée
     elif navigateur:
         avertissements.append(_limite_du_rendu(racines[0]))
+    if lots is not None:
+        depart_lot, page_lot, html_lot = lots
+        return _Plan(
+            {"url": etape.adresse, "type": "liste"},
+            hotes_du_site(etape.adresse),
+            "liste",
+            [*adresses, depart_lot["url"]],
+            {"liste": page, "lot": page_lot},
+            "auto",
+            [*modeles, (depart_lot["url"], html_lot)],
+            avertissements,
+            reperes,
+            departs_en_plus=[depart_lot],
+        )
     if navigateur:  # la page n'est lue qu'une fois le JavaScript passé : sans ses blocs, ce n'est pas la bonne page
         page = {"url": page["url"], "requis": selecteur, **{k: v for k, v in page.items() if k != "url"}}
     return _Plan(
@@ -993,6 +1077,7 @@ def fabriquer(
     concurrence: int | None = None,
     post: Callable[[str, str], Reponse] | None = None,
     transport: Choix | None = None,
+    lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
     rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours).
@@ -1003,7 +1088,7 @@ def fabriquer(
     seuils = seuils if seuils is not None else charger_seuils()
     n = [0]
     m = etape.methode
-    if m is Methode.M7 and rendu is None:
+    if m is Methode.M7 and rendu is None and lire_entetes is None:
         raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
     if m in (Methode.M1, Methode.M2):
         preparation = _api(etape, champs, collection, lire, n)
@@ -1015,11 +1100,14 @@ def fabriquer(
         preparation = _sitemap(etape, champs, collection, lire, n)
     elif m is Methode.M9:
         preparation = _liste_puis_fiches(etape, champs, collection, lire, n)
+    elif m is Methode.M7 and rendu is None:  # sans Chrome : seulement si les lots se lisent en HTTP (htmx)
+        preparation = _html(etape, champs, collection, lire, n, lire_entetes=lire_entetes, exiger_lots=True)
     elif m is Methode.M7:
-        assert rendu is not None
-        preparation = _html(etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge)
+        preparation = _html(
+            etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge, lire_entetes=lire_entetes
+        )
     else:
-        preparation = _html(etape, champs, collection, lire, n)
+        preparation = _html(etape, champs, collection, lire, n, lire_entetes=lire_entetes)
     hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
     auto = concurrence is None
     if (
@@ -1047,7 +1135,7 @@ def fabriquer(
         "moteur": preparation.moteur,
         **({"transport": transport.transport} if transport is not None else {}),
         "hotes": hotes,
-        "depart": [preparation.depart],
+        "depart": [preparation.depart, *preparation.departs_en_plus],
         **({"rythme": rythme} if rythme else {}),
         **({"concurrence": concurrence} if en_parallele else {}),
         "pages": preparation.pages,

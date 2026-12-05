@@ -170,12 +170,13 @@ SITES = [
         "temoignages",
         ("texte", "texte"),
         {"texte": "texte"},
-        1,
-        1,
-        "M7 : défilement infini (htmx, 10 témoignages par lot, 60 en tout) ; les lots sont des fragments HTML que le site ne "
-        "sert qu'avec des en-têtes (aucune API lisible par une recette) : la commande défile. Référence : les 6 lots lus "
-        "hors de Wisp avec les en-têtes du site",
-        ("--navigateur",),
+        8,
+        6,
+        "défilement infini htmx (10 témoignages par lot, 60 en tout) : les lots sont des fragments HTML que le site ne "
+        "sert qu'avec un `referer` ; le profil relève l'appel (hx-get, hx-headers), essaie sans puis avec les en-têtes, "
+        "écrit les nécessaires : les 6 lots se lisent en HTTP, sans Chrome (le Crawl-delay de 2 s du site fixe le "
+        "plancher : 5 requêtes de récolte = 10 s). Référence : les 6 lots lus hors de Wisp avec les en-têtes du site",
+        (),
         "web-scraping-dev-temoignages.jsonl",
     ),
     Site(
