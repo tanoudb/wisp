@@ -266,6 +266,16 @@ CHEMINS_PRODUIT: dict[str, tuple[str, ...]] = {
     "lien": ("url", "offers.url", "offers[0].url"),
     "description": ("description",),
     "categorie": ("category",),
+    # Un bien immobilier décrit en schema.org (annonce) : surface, adresse, pièces.
+    "surface": ("floorSize.value", "floorSize", "itemOffered.floorSize.value", "offers.itemOffered.floorSize.value"),
+    "ville": (
+        "address.addressLocality",
+        "itemOffered.address.addressLocality",
+        "offers.availableAtOrFrom.address.addressLocality",
+        "location.address.addressLocality",
+    ),
+    "code_postal": ("address.postalCode", "itemOffered.address.postalCode", "location.address.postalCode"),
+    "pieces": ("numberOfRooms", "numberOfBedrooms", "itemOffered.numberOfRooms"),
 }
 
 # Où se trouvent les `Product` dans le bloc `ld+json` (la liste des contenus des scripts) : l'un après l'autre.
