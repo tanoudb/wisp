@@ -34,7 +34,7 @@ REDIRECTIONS_MAX = 10
 
 def _selon_le_crawl_delay(envoi: Callable[..., Any]) -> Callable[..., Any]:
     """Un envoi qui part vraiment vers le site (jamais une page en mémoire) attend l'horloge de son hôte, puis la
-    remet à la fin de la réponse : l'écart compte depuis la FIN de la requête précédente, jamais moins que le `Crawl-delay`."""
+    remet à la fin de la réponse : l'écart compte depuis la FIN de la requête précédente, jamais sous le Crawl-delay."""
 
     @functools.wraps(envoi)
     def envoyer(self: MoteurRapide, adresse: str, *reste: Any, **options: Any) -> Any:
