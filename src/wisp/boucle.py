@@ -357,6 +357,7 @@ def _produire(
                 post=services.acces.post,
                 rendu=services.acces.rendu,
                 rendu_charge=services.acces.rendu_charge,
+                lire_entetes=services.acces.lire_entetes,
                 seuils=options.seuils,
                 rythme=rythme_servi(cible, options),
                 concurrence=options.concurrence,
