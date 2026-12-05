@@ -19,6 +19,7 @@ Le résultat est une liste de sélecteurs relisibles (`Repere.detail()` est un c
 from __future__ import annotations
 
 import re
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from statistics import fmean, median
@@ -200,10 +201,29 @@ def _groupes_notes(racine: Any, contenu_min: int) -> list[tuple[float, float, li
     return notes
 
 
+_MEMOIRE_BLOCS: dict[int, tuple[Any, list[Any]]] = {}  # id de la racine → (racine gardée vivante, ses blocs)
+_MEMOIRE_BLOCS_MAX = 8  # quelques pages : le repérage, l'essai et la fabrique relisent la même
+_VERROU_BLOCS = threading.Lock()
+
+
 def blocs_repetes(racine: Any) -> list[Any]:
     """Les blocs répétés de la page, dans l'ordre du document : le groupe qui porte le plus de contenu ; quand ses
     blocs en contiennent d'autres, aussi nombreux et qui gardent l'essentiel du contenu, le plus fin (la ligne de
-    trois pays n'est pas le pays)."""
+    trois pays n'est pas le pays). Une même page (la même racine) n'est cherchée qu'une fois : la recherche note des
+    milliers de groupes candidats."""
+    with _VERROU_BLOCS:
+        gardee = _MEMOIRE_BLOCS.get(id(racine))
+    if gardee is not None and gardee[0] is racine:
+        return list(gardee[1])
+    blocs = _chercher_les_blocs_repetes(racine)
+    with _VERROU_BLOCS:  # la récolte en parallèle lit plusieurs pages à la fois
+        while len(_MEMOIRE_BLOCS) >= _MEMOIRE_BLOCS_MAX:
+            _MEMOIRE_BLOCS.pop(next(iter(_MEMOIRE_BLOCS)), None)
+        _MEMOIRE_BLOCS[id(racine)] = (racine, blocs)
+    return list(blocs)
+
+
+def _chercher_les_blocs_repetes(racine: Any) -> list[Any]:
     notes = _groupes_notes(racine, CONTENU_MIN)
     if not notes:
         return []
@@ -219,7 +239,9 @@ def blocs_repetes(racine: Any) -> list[Any]:
             if dedans == len(autre):
                 meilleur, total, changement = autre, total_b, True
                 break
-    return sorted(meilleur, key=lambda e: next(i for i, x in enumerate(racine.iter()) if x is e))
+    voulus = set(map(id, meilleur))  # le rang dans le document est relevé en un seul parcours, pas bloc par bloc
+    rang = {id(x): i for i, x in enumerate(racine.iter()) if id(x) in voulus}
+    return sorted(meilleur, key=lambda e: rang[id(e)])
 
 
 Signature = tuple[str, str]  # (balise, attribut class) du premier bloc d'un groupe
