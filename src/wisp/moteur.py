@@ -250,6 +250,9 @@ class DriverWisp(Driver):
         # Lecture rapide de la prochaine page (réglée par le parcours, `lecture.py`) : l'interaction légère au lieu de
         # l'interaction complète. Faux par défaut : aucun autre appelant ne change.
         self.lecture_legere = False
+        # Aucun geste de visiteur pour la prochaine page (le profil d'un site sans protection) : ni souris, ni
+        # défilement, ni pause. Réglé par `profil.profiler`, jamais pendant une récolte.
+        self.lecture_sans_geste = False
         # Une page défilable a-t-elle déjà été défilée pendant cette visite (`_nouvelle_visite`) ? Tant que non, la page
         # défilable suivante l'est, même parcourue vite (`pas_de_scroll`).
         self._defile_dans_la_visite = False
@@ -1108,6 +1111,8 @@ class DriverWisp(Driver):
     def _interaction_selon_lecture(self) -> None:
         """Page parcourue vite (`lecture_legere`) : l'interaction légère, mesurée à 2,8 s au lieu de 7,2 s ; sinon
         l'interaction complète."""
+        if self.lecture_sans_geste:
+            return
         if self.lecture_legere:
             self._interaction_post_clic_navigation()
         else:

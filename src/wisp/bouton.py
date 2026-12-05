@@ -1,7 +1,8 @@
 """Trouver le bouton « voir plus » d'une page : par son texte (français et anglais), son rôle (`a`, `button`, un
-élément `role="button"`, un `input` de type bouton). Sert au profil (cliquer une fois, sans `--cliquer`) et à la fabrique
-(prouver un chargement par lots). Le sélecteur rendu est sûr : balise et identifiant, sinon balise et classes, sinon
-balise et `data-testid` ; sans l'un des trois, le bouton n'est pas rendu (jamais un sélecteur inventé)."""
+élément `role="button"`, un `input` de type bouton). Sert au profil (cliquer une fois, sans `--cliquer`) et à la
+fabrique (prouver un chargement par lots). Le sélecteur rendu est sûr : balise et identifiant, sinon balise et
+classes, sinon balise et `data-testid` ; sans l'un des trois, le bouton n'est pas rendu (jamais un sélecteur
+inventé)."""
 
 from __future__ import annotations
 
