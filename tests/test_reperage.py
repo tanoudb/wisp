@@ -136,3 +136,35 @@ def test_un_prix_barre_n_est_pas_le_prix(classe):
     blocs = blocs_repetes(Selector(text=html).root)
     reperes = reperer(blocs, comprendre("titre et prix").champs)
     assert lire_bloc(blocs[0], reperes["prix"], "https://x.fr/") == 10
+
+
+def test_les_blocs_d_une_meme_page_ne_sont_cherches_qu_une_fois(monkeypatch):
+    """Le repérage, l'essai et la fabrique relisent la même page : les blocs répétés de cette page sont trouvés une fois
+    (la recherche note des milliers de groupes candidats)."""
+    from wisp import reperage
+
+    appels = []
+    vrai = reperage._groupes_notes
+    monkeypatch.setattr(reperage, "_groupes_notes", lambda racine, mini: appels.append(1) or vrai(racine, mini))
+    html = "<div>" + "".join(f"<div class='c'><h3>Objet {i}</h3><b>{i},00 €</b></div>" for i in range(5)) + "</div>"
+    racine = Selector(text=html).root
+    premiers = blocs_repetes(racine)
+    assert blocs_repetes(racine) == premiers and len(appels) == 1
+    assert blocs_repetes(Selector(text=html).root) and len(appels) == 2  # une autre page : une autre recherche
+
+
+def test_les_blocs_sortent_dans_l_ordre_du_document_et_le_tri_ne_croit_pas_comme_le_carre_du_nombre_de_blocs():
+    """Une liste de 6 000 blocs (une page de 250 pays en fait déjà 250 × tout le document) : l'ordre du document est
+    relevé en un seul parcours. Le tri par recherche de chaque bloc dans le document coûtait des millions de lectures."""
+    import time
+
+    html = (
+        "<html><body><div id='liste'>"
+        + "".join(f"<div class='carte'><h3>Objet {i}</h3><span class='prix'>{i},00 €</span></div>" for i in range(6000))
+        + "</div></body></html>"
+    )
+    debut = time.perf_counter()
+    blocs = blocs_repetes(Selector(text=html).root)
+    duree = time.perf_counter() - debut
+    assert [b.xpath("string(h3)") for b in blocs] == [f"Objet {i}" for i in range(6000)]
+    assert duree < 2.0, f"{duree:.1f} s pour 6 000 blocs"
