@@ -35,6 +35,7 @@ from . import qualite
 from .base import Driver
 from .blocage import contenu_attendu_present, juger
 from .devinette import deviner_la_suite, valeur_du_parametre
+from .entetes import relever, source_de, valeur_valide
 from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
@@ -49,6 +50,7 @@ from .recettes import (
     SITEMAP_ROBOTS,
     Depart,
     Recette,
+    ReleveEntete,
     Resultat,
     _est_local,
     chemin_et_parametres,
@@ -554,6 +556,10 @@ class Parcours:
         # 429 ou 503 (une rafale de refus compte pour un seul, `_epoque`), jamais remonté, retenu par la mémoire.
         self._lot: deque[Page] = deque()
         self._prelues: dict[str, Future[Reponse | None]] = {}
+        # En-têtes de recette résolus, par type de page, une fois par passe (un jeton relevé change à chaque passe).
+        self._entetes_passe: dict[str, dict[str, str]] = {}
+        # Statuts que la recette lit comme « plus de page » (tous types) : jamais un refus, jamais une alerte.
+        self._fins = frozenset(s for p in self.recette.pages.values() for s in p.statuts_de_fin)
         # Barrière : posée par le fil de lecture dès qu'un refus (429, 503, 401, 403 de refus, verdict limite ou bloque)
         # est REÇU ; aucune lecture anticipée ne part tant que le fil principal ne l'a pas examiné et levée.
         self._refus_recu = threading.Event()
@@ -595,7 +601,7 @@ class Parcours:
         try:
             derniere = self._refus_lancer(etat)
             self._verifier_le_depart()  # robots.txt est lu par le lecteur à part, avant que le moteur ne s'ouvre
-            self.moteur.ouvrir()
+            self._ouvrir_le_moteur()
             if self.options.tout_refaire and derniere:
                 if derniere["statut"] in PASSES_NON_FINIES:
                     etat.terminer_passe(derniere["numero"], "abandonnee", derniere["arret"], self._horodatage())
@@ -673,7 +679,7 @@ class Parcours:
                 etat.noter_options(passe["numero"], {**gardees, "hotes_en_plus": list(self.options.hotes_en_plus)})
             self._controles(reprise=True)
             self._verifier_le_depart(reprise=True)
-            self.moteur.ouvrir()
+            self._ouvrir_le_moteur()
             remises = etat.reprendre_passe(passe["numero"])
             if recette_modifiee and passe["empreinte"] != self.empreinte:
                 etat.changer_recette(passe["numero"], self.empreinte, self.texte_recette)
@@ -783,7 +789,7 @@ class Parcours:
             self._ouvrir_memoire()  # chaque visite, dans son processus, a son écrivain et sa passe de la mémoire
             self._brancher_memoire()
             ouvert = True
-            self.moteur.ouvrir()
+            self._ouvrir_le_moteur()
             self._annoncer(etat, passe, reprise)
             statut, arret = self._boucle_gardee()
             return self._finir_visite_partagee(etat, passe, statut, arret)
@@ -1992,6 +1998,9 @@ class Parcours:
             if not robots.permis(_chemin_et_requete(adresse)):
                 return False
             crawl_delay = robots.crawl_delay
+        entetes = self._entetes_de(
+            type_page
+        )  # relevés une fois, ici dans le fil principal ; jamais dans un fil de lecture
         self._ralentir_selon_les_faits(adresse)
         self._cadence.attendre(crawl_delay, hote=_hote(adresse))
         if self._refus_recu.is_set():
@@ -1999,7 +2008,7 @@ class Parcours:
         if self._fils is None:
             self._fils = ThreadPoolExecutor(max_workers=self._largeur, thread_name_prefix="wisp-lecture")
         self._epoques[adresse] = self._epoque
-        self._prelues[adresse] = self._fils.submit(self._lire_en_avance, adresse)
+        self._prelues[adresse] = self._fils.submit(self._lire_en_avance, adresse, entetes)
         return True
 
     def _deviner_la_suite(self, page: Page, liens: Sequence[tuple[str, str]], suites_max: Mapping[str, int]) -> None:
@@ -2034,13 +2043,13 @@ class Parcours:
                     continue
                 self._lancer_la_lecture_de(devinee, page.type)
 
-    def _lire_en_avance(self, adresse: str) -> Reponse | None:
+    def _lire_en_avance(self, adresse: str, entetes: Mapping[str, str] | None = None) -> Reponse | None:
         """Dans le fil de lecture : ne part pas si un refus a été reçu (rend None : la page sera lue normalement) ; pose
         la barrière dès qu'une réponse est un refus, sans attendre que le fil principal l'examine."""
         if self._refus_recu.is_set():
             return None
-        reponse = self.moteur.lire(adresse)
-        if _est_un_refus(reponse):
+        reponse = self.moteur.lire(adresse, entetes=entetes) if entetes else self.moteur.lire(adresse)
+        if self._refus_en_avance(reponse):
             self._refus_recu.set()
         return reponse
 
@@ -2422,14 +2431,19 @@ class Parcours:
             conditionnel = anciens = None  # un POST n'est jamais conditionnel
         # Une lecture déjà lancée (concurrence) a passé la cadence à son départ ; une page déjà en mémoire (lue par le
         # profil ou l'essai) ne part pas vers le site : rien à ménager, donc aucune attente de Crawl-delay.
+        entetes = self._entetes_de(
+            page.type
+        )  # les en-têtes de recette (relevés une fois par passe) ; vide sans `entetes`
         en_memoire = getattr(self.moteur, "en_memoire", None)
-        deja_lue = bool(en_memoire is not None and not conditionnel and en_memoire(adresse_lue, corps_post))
+        deja_lue = bool(
+            en_memoire is not None and not conditionnel and en_memoire(adresse_lue, corps_post, entetes or None)
+        )
         if page.adresse not in self._prelues and not deja_lue:
             self._ralentir_selon_les_faits(page.adresse)
             self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
         debut = self._horloge()
         try:
-            reponse = self._lire(adresse_lue, conditionnel=conditionnel, corps_post=corps_post)
+            reponse = self._lire(adresse_lue, conditionnel=conditionnel, corps_post=corps_post, entetes=entetes or None)
             if adresse_lue != page.adresse and reponse.statut is not None and 200 <= reponse.statut < 300:
                 reponse.adresse_finale = page.adresse  # la suite (`suivre: suite`) repart de l'adresse virtuelle
         except DestinationRefusee as erreur:
@@ -2458,12 +2472,16 @@ class Parcours:
             gardes = etat.liens_gardes(page.canon)
             if gardes is not None:
                 return self._page_non_modifiee(page, reponse, gardes, anciens, debut), 1
-            reponse = self._lire(page.adresse)  # liens perdus : la page est relue, jamais ses liens perdus
+            reponse = self._lire(page.adresse, entetes=entetes or None)  # liens perdus : la page est relue en entier
+
+        fins = recette.pages[page.type].statuts_de_fin
 
         def juger_la_reponse(rep: Reponse) -> Alerte | None:
             refus = _alerte_refus_explicite(page.adresse, rep)  # avant tout : jamais contourné (`gardes`)
             if refus is not None:
                 return refus
+            if rep.statut in fins:
+                return None  # `statuts_de_fin` : le site dit « plus de page » ; la page est faite, sans alerte
             dans_le_motif = True
             if rep.statut is not None and 200 <= rep.statut < 300:
                 cible = chemin_et_parametres(rep.adresse_finale, self._ignores)
@@ -2482,7 +2500,7 @@ class Parcours:
             ) or self._alerte_escalade(page, rep)
 
         alerte = juger_la_reponse(reponse)
-        if not self.reglage_defis.resoudre:
+        if not self.reglage_defis.resoudre and reponse.statut not in fins:
             if alerte is None:  # un défi que la sentinelle ne reconnaît pas, mais le détecteur de blocage si
                 alerte = self._defi_du_detecteur(page, reponse)
             if alerte is not None and self._est_un_defi(reponse, alerte):
@@ -2493,7 +2511,7 @@ class Parcours:
         reussie = reponse.statut is not None and 200 <= reponse.statut < 300
 
         total_ms = lambda: (self._horloge() - debut) * 1000  # noqa: E731
-        if reponse.statut in (404, 410):
+        if reponse.statut in (404, 410) or reponse.statut in fins:
             decision = "introuvable"
             etat.terminer_page(
                 page, etat="faite", statut=reponse.statut, decision=decision, quand=quand(),
@@ -3061,19 +3079,92 @@ class Parcours:
         reelle = urlunsplit(morceaux._replace(query=urlencode(gardes), fragment=""))
         return corps_avec_valeur(post.corps, variable, valeur), reelle
 
+    def _ouvrir_le_moteur(self) -> None:
+        """Ouvre le moteur et lui dit les statuts de fin de la recette (sinon il les lirait comme un refus)."""
+        self.moteur.ouvrir()
+        regler = getattr(self.moteur, "regler_statuts_de_fin", None)
+        if self._fins and regler is not None:
+            regler(self._fins)
+
+    def _refus_en_avance(self, reponse: Reponse) -> bool:
+        """`_est_un_refus`, sauf pour un statut que la recette lit comme « plus de page » (`statuts_de_fin`)."""
+        if reponse.statut in self._fins and not refus_explicite(reponse.statut, reponse.entetes, reponse.html):
+            return False
+        return _est_un_refus(reponse)
+
+    def _entetes_de(self, type_page: str) -> dict[str, str]:
+        """Les en-têtes de recette de ce type de page, valeurs prêtes à partir : les fixes telles qu'écrites, les
+        relevés sur la page de départ (une lecture, avec robots.txt et cadence, une fois par passe). Vide sans
+        `entetes`. Un moteur qui ne sait pas les envoyer, ou une source introuvable, arrête la passe avant toute page
+        lue."""
+        voulus = self.recette.pages[type_page].entetes
+        if not voulus:
+            return {}
+        if type_page in self._entetes_passe:
+            return self._entetes_passe[type_page]
+        if not getattr(self.moteur, "accepte_entetes", False):
+            raise RefusParcours("entetes (en-têtes de recette) demande le moteur http ou auto")
+        resolus: dict[str, str] = {}
+        pages: dict[str, Reponse] = {}
+        for nom, contenu in voulus.items():
+            if not isinstance(contenu, ReleveEntete):
+                resolus[nom] = contenu
+                continue
+            depart = self._depart_des_entetes(contenu)
+            if depart not in pages:
+                pages[depart] = self._lire_la_page_de_depart(depart)
+            lire_cookies = getattr(self.moteur, "cookies", None)
+            valeur = relever(contenu, pages[depart].html, lire_cookies() if lire_cookies else [])
+            if valeur is None or valeur_valide(valeur) is None:
+                raise RefusParcours(
+                    f"en-tête « {nom} » : introuvable sur la page de départ {depart} ({source_de(contenu)}) ; "
+                    "la page a changé, ou la source est à refaire"
+                )
+            resolus[nom] = valeur
+        self._entetes_passe[type_page] = resolus
+        return resolus
+
+    def _depart_des_entetes(self, releve: ReleveEntete) -> str:
+        """L'adresse de la page où un en-tête se relève : le premier départ du type `page`, sinon le premier départ."""
+        departs = [d for d in self.recette.depart if d.url is not None]
+        voulus = [d for d in departs if releve.page is None or d.type == releve.page]
+        if not voulus:
+            raise RefusParcours(f"entetes : aucun départ de type « {releve.page} » où relever l'en-tête")
+        return voulus[0].url or ""
+
+    def _lire_la_page_de_depart(self, adresse: str) -> Reponse:
+        """Lit la page de départ d'un jeton, comme toute page : périmètre, robots.txt, cadence. Une page déjà en
+        mémoire (lue par le profil ou l'essai) ne repart pas vers le site."""
+        if not self.options.ignorer_robots:
+            robots = self._robots_de(adresse)
+            if not robots.permis(_chemin_et_requete(adresse)):
+                raise RefusParcours(f"en-tête relevé sur {adresse} : page interdite par robots.txt")
+            crawl_delay = robots.crawl_delay
+        else:
+            crawl_delay = None
+        en_memoire = getattr(self.moteur, "en_memoire", None)
+        if not (en_memoire is not None and en_memoire(adresse)):
+            self._cadence.attendre(crawl_delay, hote=_hote(adresse))
+        reponse = self._lire(adresse)
+        if reponse.statut is None or not 200 <= reponse.statut < 300:
+            raise RefusParcours(f"en-tête relevé sur {adresse} : la page répond {reponse.statut}")
+        return reponse
+
     def _lire(
         self,
         adresse: str,
         borne: int | None = None,
         conditionnel: Mapping[str, str] | None = None,
         corps_post: Any | None = None,
+        entetes: Mapping[str, str] | None = None,
     ) -> Reponse:
         """Lit une page. Les redirections sont suivies une à une, chacune contrôlée AVANT d'être demandée. `borne` :
         lire le corps en octets bruts, jamais au-delà (fichier de sitemap : `Moteur.lire_borne`). `conditionnel` : les
-        en-têtes `If-None-Match` / `If-Modified-Since` (le serveur peut répondre 304)."""
+        en-têtes `If-None-Match` / `If-Modified-Since` (le serveur peut répondre 304). `entetes` : les en-têtes de
+        recette du type de page."""
         courante = adresse
         for saut in range(REDIRECTIONS_MAX + 1):
-            reponse = self._lire_une(courante, borne, conditionnel, corps_post)
+            reponse = self._lire_une(courante, borne, conditionnel, corps_post, entetes)
             if corps_post is not None and reponse.statut in REDIRECTIONS:
                 return reponse  # une redirection d'un POST n'est pas suivie : la page est notée telle qu'elle est
             if reponse.statut not in REDIRECTIONS or not reponse.location:
@@ -3110,7 +3201,9 @@ class Parcours:
         verdict = juger(reponse.statut, reponse.entetes, reponse.html)
         if reponse.statut in STATUTS_LIMITE or verdict.etat == "limite":
             self._reduire_le_plafond(hote)  # le site demande de ralentir : moitié moins de pages ensemble, gelé
-        elif verdict.etat == "bloque":
+        elif verdict.etat == "bloque" and not (
+            reponse.statut in self._fins and not refus_explicite(reponse.statut, reponse.entetes, reponse.html)
+        ):
             self._largeur = 1  # un refus n'est pas une limite de débit : une page à la fois, jusqu'à la fin de la passe
         if memoire is not None:
             memoire.apres(avant, verdict, reponse)
@@ -3135,6 +3228,7 @@ class Parcours:
         borne: int | None = None,
         conditionnel: Mapping[str, str] | None = None,
         corps_post: Any | None = None,
+        entetes: Mapping[str, str] | None = None,
     ) -> Reponse:
         """Une requête, avec 2 nouveaux essais (attente croissante) sur panne réseau, 500, 502 ou 504, et 2 sur un 429
         ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
@@ -3159,6 +3253,8 @@ class Parcours:
                     reponse = self.moteur.lire(adresse, corps_post=corps_post)
                 elif borne is not None:
                     reponse = self.moteur.lire_borne(adresse, borne)
+                elif entetes:
+                    reponse = self.moteur.lire(adresse, conditionnel, entetes=entetes)
                 elif conditionnel:
                     reponse = self.moteur.lire(adresse, conditionnel)
                 else:
@@ -3179,7 +3275,7 @@ class Parcours:
                     penalite = self.moteur.derniere_penalite  # le moteur `auto` a déjà noté chacune de ses requêtes
                 else:
                     penalite = self._noter_debit(hote, reponse, memoire, avant)
-                if self._refus_recu.is_set() and _est_un_refus(reponse):
+                if self._refus_recu.is_set() and self._refus_en_avance(reponse):
                     self._refus_recu.clear()  # refus examiné (débit noté) : la barrière des lectures anticipées tombe
                 if limites < NOUVEAUX_ESSAIS and self._reprendre_apres_limite(reponse, penalite):
                     limites += 1

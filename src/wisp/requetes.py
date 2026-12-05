@@ -12,7 +12,7 @@ import json
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 DUREE_S = 300.0  # « quelques minutes » : assez pour une commande entière, trop peu pour servir une page périmée
@@ -83,8 +83,17 @@ class CachePages:
         self._verrou = threading.Lock()
 
     @staticmethod
-    def cle(methode: str, adresse: str, corps: Any = None, borne: int | None = None) -> str:
-        return json.dumps([methode, adresse, corps, borne], sort_keys=True, default=str)
+    def cle(
+        methode: str,
+        adresse: str,
+        corps: Any = None,
+        borne: int | None = None,
+        en_tetes: Mapping[str, str] | None = None,
+    ) -> str:
+        base: list[Any] = [methode, adresse, corps, borne]
+        if en_tetes:  # la clé d'une lecture sans en-tête de recette ne change pas
+            base.append(sorted((k.lower(), v) for k, v in en_tetes.items()))
+        return json.dumps(base, sort_keys=True, default=str)
 
     def prendre(self, cle: str) -> Any | None:
         with self._verrou:

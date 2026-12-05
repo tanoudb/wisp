@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -99,6 +99,7 @@ class MoteurRapide:
     reessaie_les_limites = False
     accepte_conditionnel = True  # `lire(adresse, conditionnel)` : le parcours peut demander « inchangée ? » (304)
     accepte_post = True  # `lire(adresse, corps_post=…)` : une API en POST JSON déclarée par la recette
+    accepte_entetes = True  # `lire(adresse, entetes=…)` : les en-têtes de recette du type de page (fixes ou relevés)
     lecture_parallele = True  # `lire` peut être appelé par plusieurs fils à la fois (`concurrence` de la recette)
 
     def __init__(
@@ -117,6 +118,7 @@ class MoteurRapide:
         if transport not in TRANSPORTS:
             raise ValueError(f"transport inconnu : « {transport} » (disponibles : {', '.join(TRANSPORTS)})")
         self.cache, self.compteur = cache, compteur  # débit : pages déjà lues reprises, requêtes comptées
+        self._fins: frozenset[int] = frozenset()  # `statuts_de_fin` de la recette (pas de montée sur ces statuts)
         self._transport = transport  # nu : client HTTP simple d'abord ; il monte à l'empreinte au premier refus
         self.montees: list[dict[str, Any]] = []  # les montées de transport : adresse, statut, raison (rapport)
         self._client_nu: Any = None
@@ -131,6 +133,11 @@ class MoteurRapide:
         self._local = threading.local()
         self._verrou_sessions = threading.Lock()
         self.identite = None
+
+    def regler_statuts_de_fin(self, statuts: Iterable[int]) -> None:
+        """Les statuts que la recette lit comme « plus de page » (`statuts_de_fin`) : un 403 qui ferme une suite n'est
+        pas un refus du client nu, il ne fait pas monter le transport."""
+        self._fins = frozenset(statuts)
 
     @property
     def transport(self) -> str:
@@ -291,7 +298,9 @@ class MoteurRapide:
             if self.compteur is not None:
                 self.compteur.envoyee()
             rendue = self._lire_nu(adresse, conditionnel, corps_post)
-            pourquoi = refus_du_client_nu(rendue.statut, rendue.entetes, rendue.html)
+            pourquoi = (
+                None if rendue.statut in self._fins else refus_du_client_nu(rendue.statut, rendue.entetes, rendue.html)
+            )
             if pourquoi is None:
                 return rendue
             self._monter(adresse, rendue.statut, pourquoi)
@@ -299,29 +308,39 @@ class MoteurRapide:
             self.compteur.envoyee()
         return self._lire_empreinte(adresse, conditionnel, corps_post)
 
-    def en_memoire(self, adresse: str, corps_post: Any | None = None) -> bool:
+    def en_memoire(self, adresse: str, corps_post: Any | None = None, entetes: Mapping[str, str] | None = None) -> bool:
         """La page est-elle déjà dans la mémoire des pages (`lire` la rendrait sans requête) ?"""
         if self.cache is None:
             return False
-        cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post)
+        cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post, en_tetes=entetes or None)
         return self.cache.prendre(cle) is not None
 
     def lire(
-        self, adresse: str, conditionnel: Mapping[str, str] | None = None, *, corps_post: Any | None = None
+        self,
+        adresse: str,
+        conditionnel: Mapping[str, str] | None = None,
+        *,
+        corps_post: Any | None = None,
+        entetes: Mapping[str, str] | None = None,
     ) -> Reponse:
         """`conditionnel` : les en-têtes `If-None-Match` / `If-Modified-Since` d'une page déjà lue ; le serveur peut
         répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
-        recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET."""
+        recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET. `entetes` : les
+        en-têtes de recette du type de page, envoyés avec la requête (le conditionnel l'emporte) ; ils entrent dans la
+        clé de la mémoire des pages : la même adresse lue avec d'autres en-têtes peut répondre autrement."""
         verifier_url(adresse, self.hotes_autorises)
         cle = None
+        supplementaires = {**(entetes or {}), **(conditionnel or {})}
         if self.cache is not None and not conditionnel:
-            cle = CachePages.cle("POST" if corps_post is not None else "GET", adresse, corps_post)
+            cle = CachePages.cle(
+                "POST" if corps_post is not None else "GET", adresse, corps_post, en_tetes=entetes or None
+            )
             gardee = self.cache.prendre(cle)
             if gardee is not None:
                 if self.compteur is not None:
                     self.compteur.evitee()
                 return gardee
-        rendue = self._envoyer(adresse, conditionnel, corps_post)
+        rendue = self._envoyer(adresse, supplementaires or None, corps_post)
         if cle is not None and self.cache is not None:
             self.cache.garder(cle, rendue)
         return rendue

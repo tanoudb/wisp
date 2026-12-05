@@ -26,7 +26,7 @@ mécanisme : `PROVENANCE.md`.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -60,6 +60,7 @@ class MoteurAuto:
     reessaie_les_limites = False  # c'est le parcours qui possède la reprise sur 429 (voir `Parcours._lire_une`)
     accepte_conditionnel = True  # transmis au cran `rapide` seulement
     accepte_post = True  # une API en POST JSON déclarée par la recette : lue par le cran `rapide` seul, sans montée
+    accepte_entetes = True  # les en-têtes de recette d'un type de page : envoyés par le cran `rapide` seulement
 
     def __init__(
         self,
@@ -77,6 +78,7 @@ class MoteurAuto:
     ) -> None:
         if not crans:
             raise ValueError("au moins un cran")
+        self._fins: frozenset[int] = frozenset()  # `statuts_de_fin` des types de la recette (`regler_statuts_de_fin`)
         self._usines = list(crans)
         self._noms = [nom for nom, _ in self._usines]
         self._attendu_de = attendu_de or (lambda adresse: None)
@@ -180,11 +182,31 @@ class MoteurAuto:
         self.dernier_verdict, self.derniere_reponse = verdict, reponse
         return reponse
 
+    def regler_statuts_de_fin(self, statuts: Iterable[int]) -> None:
+        """Les statuts que la recette lit comme « plus de page » (`statuts_de_fin`) : une réponse à l'un d'eux ne fait
+        monter ni le transport ni le cran, et n'est pas prise pour une protection."""
+        self._fins = frozenset(statuts)
+        for cran in self._ouverts.values():
+            regler = getattr(cran, "regler_statuts_de_fin", None)
+            if regler is not None:
+                regler(self._fins)
+
+    def cookies(self) -> list[dict[str, Any]]:
+        """Les cookies posés par le cran `rapide` (la source d'un en-tête relevé dans un cookie de la page)."""
+        lire = getattr(self._ouverts.get(CRAN_RAPIDE), "cookies", None)
+        return list(lire()) if lire is not None else []
+
     def lire(
-        self, adresse: str, conditionnel: Mapping[str, str] | None = None, *, corps_post: Any | None = None
+        self,
+        adresse: str,
+        conditionnel: Mapping[str, str] | None = None,
+        *,
+        corps_post: Any | None = None,
+        entetes: Mapping[str, str] | None = None,
     ) -> Reponse:
-        """`conditionnel` n'est envoyé que par un cran qui le sait (le cran `rapide`) ; un cran navigateur lit comme
-        toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il ne fait jamais monter. `corps_post` : une
+        """`conditionnel` et `entetes` (les en-têtes de recette) ne sont envoyés que par un cran qui les sait (le cran
+        `rapide`) ; un cran navigateur lit comme toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il
+        ne fait jamais monter. `corps_post` : une
         API en POST JSON (`_lire_post`)."""
         if corps_post is not None:
             return self._lire_post(adresse, corps_post)
@@ -244,7 +266,9 @@ class MoteurAuto:
                 instant = None  # figé pour la première tentative seulement
             try:
                 a_lire = sans_parametres(adresse, self._parametres_ignores) if self._niveau >= 1 else adresse
-                if conditionnel and getattr(cran, "accepte_conditionnel", False):
+                if entetes and getattr(cran, "accepte_entetes", False):
+                    reponse = cran.lire(a_lire, conditionnel, entetes=entetes)
+                elif conditionnel and getattr(cran, "accepte_conditionnel", False):
                     reponse = cran.lire(a_lire, conditionnel)
                 else:
                     reponse = cran.lire(a_lire)
@@ -270,6 +294,11 @@ class MoteurAuto:
             trop_longue = self.derniere_penalite is not None and self.derniere_penalite.trop_longue
             # Un refus explicite d'accès (`gardes`) n'est jamais contourné : le parcours arrête l'hôte.
             refus = refus_explicite(reponse.statut, reponse.entetes, reponse.html)
+            if refus is None and reponse.statut in self._fins:
+                # `statuts_de_fin` : la recette dit que ce statut veut dire « plus de page » : ni protection, ni montée.
+                self.dernier_verdict, self.derniere_reponse = verdict, reponse
+                self._pages[self._noms[self._niveau]] += 1
+                return reponse
             if refus is not None or verdict.fournisseur or verdict.etat not in ("ok", "vide"):
                 self._voir_une_protection()  # avant la montée éventuelle : elle se fait alors pour tous les types
             if refus is not None and self._exploration is not None:
@@ -526,6 +555,9 @@ class MoteurAuto:
             regler = getattr(cran, "regler_lecture", None)
             if self._legere is not None and regler is not None:
                 regler(self._legere)
+            fins = getattr(cran, "regler_statuts_de_fin", None)
+            if self._fins and fins is not None:
+                fins(self._fins)
         return self._ouverts[nom]
 
     def _verdict_avec_blocs(self, adresse: str, reponse: Reponse, verdict: Verdict) -> Verdict:
