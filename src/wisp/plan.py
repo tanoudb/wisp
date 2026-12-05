@@ -40,9 +40,8 @@ from .marchands import (
     Plateforme,
     champs_de,
     champs_schema,
-    elements_de,
-    liste_de_produits,
     lignes_de_recette,
+    liste_de_produits,
 )
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence

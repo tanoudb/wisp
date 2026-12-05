@@ -11,7 +11,8 @@ Les formats viennent de la documentation publique de chaque plateforme :
   `X-WP-Total` et `X-WP-TotalPages` ; une page hors limites rend `[]` ;
 - JSON-LD : un `ItemList` de `ListItem` portant un `Product` (`offers.price`, `priceCurrency`, `availability`),
   `gtin13`, `brand.name`, `image` ;
-- microdonnées : `itemscope itemtype=…/Product` avec `itemprop`, le prix lu dans `content` (le texte affiche « 49,90 € »).
+- microdonnées : `itemscope itemtype=…/Product` avec `itemprop`, le prix lu dans `content` (le texte affiche «
+49,90 € »).
 
 Les serveurs plafonnent la page à `TAILLE_PAGE` : la récolte doit suivre la pagination jusqu'au bout.
 """
@@ -455,7 +456,8 @@ DEMANDE_SITEMAP = "titre, prix et lien de chaque produit"
 
 
 def sitemap_produits(racine: str, avec_index: bool) -> Site:
-    """Une boutique sans liste ni API : un sitemap de produits (ou un index dont le fichier des produits vient en premier,
+    """Une boutique sans liste ni API : un sitemap de produits (ou un index dont le fichier des produits vient en
+    premier,
     suivi d'un fichier de pages) annonce les fiches. L'accueil ne dit rien des produits."""
     liste = produits(avec_variantes=False)
 

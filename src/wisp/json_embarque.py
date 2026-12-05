@@ -87,7 +87,8 @@ class Lecture:
 
 
 def valider_bloc(bloc: str) -> str:
-    """Contrôle la désignation d'un bloc : `ld+json`, `microdata`, `next_data`, `etat:NOM`, `variable:NOM` ou `reponse`."""
+    """Contrôle la désignation d'un bloc : `ld+json`, `microdata`, `next_data`, `etat:NOM`, `variable:NOM` ou
+    `reponse`."""
     if not isinstance(bloc, str) or not _RE_BLOC.fullmatch(bloc):
         raise ValueError(
             f"bloc « {bloc} » : ld+json, microdata, next_data, etat:NOM (window.NOM = …), variable:NOM (var NOM = …) "
@@ -153,7 +154,8 @@ def evaluer(valeur: Any, chemin: str | tuple[str | int, ...]) -> list[Any]:
 
 
 def sous_elements(elements: list[Any], chemin: str) -> list[dict[str, Any]]:
-    """Les sous-éléments que `chemin` désigne dans chaque élément (`variants[*]`), chacun gardant son élément sous la clé
+    """Les sous-éléments que `chemin` désigne dans chaque élément (`variants[*]`), chacun gardant son élément sous
+    la clé
     `parent` : un enregistrement par variante, qui lit le titre de son produit (`parent.title`) et son propre prix."""
     return [{**sous, "parent": e} for e in elements for sous in evaluer(e, chemin) if isinstance(sous, dict)]
 

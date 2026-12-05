@@ -91,7 +91,8 @@ class Fabrication:
 
 
 def motif_d_adresses(adresses: list[str]) -> str:
-    """Le motif `url` d'un type de page : le chemin et les paramètres vus, chaque suite de chiffres devenue `\\d+`. Quand
+    """Le motif `url` d'un type de page : le chemin et les paramètres vus, chaque suite de chiffres devenue `\\d+`.
+    Quand
     les adresses n'ont ni paramètre ni autre différence que des segments de même rang (le nom d'un produit dans son
     adresse : `/produit/sac-cabas`, `/produit/lampe`), ce segment devient « n'importe quel segment » : la liste des
     exemples vus ne dit rien des produits qu'on n'a pas encore lus."""
@@ -476,7 +477,8 @@ def _api(
 
 
 def _page_suivante_de(adresse: str, parametre: str = "page") -> str:
-    """L'adresse de la page suivante d'une API paginée par numéro : le même paramètre, un de plus (comme la règle `suite`)."""
+    """L'adresse de la page suivante d'une API paginée par numéro : le même paramètre, un de plus (comme la règle
+    `suite`)."""
     morceaux = urlsplit(adresse)
     parametres = parse_qsl(morceaux.query, keep_blank_values=True)
     nouveaux = [(k, str(int(v) + 1) if k == parametre and v.isdigit() else v) for k, v in parametres]
@@ -514,7 +516,8 @@ def _plateforme(
             {"collection": collection, "cle": _cle_de(champs, ecrits, None), "json": source, "champs": ecrits}
         ],
     }
-    # La suite : le numéro de page, jusqu'au premier lot vide. Écrite seulement si la page suivante, lue, apporte du neuf.
+    # La suite : le numéro de page, jusqu'au premier lot vide. Écrite seulement si la page suivante, lue, apporte
+    # du neuf.
     pages = [(reponse.adresse_finale or etape.adresse, reponse.html)]
     vus = _cles_de_lignes(elements)
     suite = {"suite": {"parametre": "page"}, "vers": "api"}
@@ -811,7 +814,8 @@ def _sitemap(
     depart: dict[str, Any] = {"sitemap": etape.adresse, "type": "fiche"}
     if r"\d+" in page["url"] or "[^/?#]+" in page["url"]:
         # Un index de sitemap rend aussi ses pages, ses collections : seules les adresses de la forme des fiches lues
-        # (un numéro, un nom de produit dans l'adresse) sont gardées. Un motif qui n'est que la liste des exemples vus ne
+        # (un numéro, un nom de produit dans l'adresse) sont gardées. Un motif qui n'est que la liste des exemples
+        # vus ne
         # filtre rien : il écarterait les fiches qu'on n'a pas encore lues.
         depart["filtre"] = page["url"]
     return _Plan(
