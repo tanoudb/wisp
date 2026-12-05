@@ -34,6 +34,7 @@ from .parcours import Reponse, nettoyer
 from .plan import Acces, Essai, Methode, dresser_plan, essayer
 from .profil import Profil, chemin_et_requete, profiler
 from .recettes import _est_local, lire_texte
+from .requetes import Compteur
 from .robots_lecteur import LecteurRobots
 from .rythme import RYTHME_PAR_DEFAUT
 
@@ -125,6 +126,22 @@ class Options:
     rythme: str = (
         RYTHME_PAR_DEFAUT  # le rythme nommé écrit dans la recette (`rythme.py`) ; sans objet sur un hôte local
     )
+    compteur: Compteur | None = None  # les requêtes envoyées, par étape (le rapport les donne)
+    concurrence: int = 1  # des pages lues à la fois (écrit dans la recette, avec le moteur http)
+    cliquer: str | None = None  # UN clic demandé par la personne, pour relever l'appel d'API qu'il déclenche
+
+
+def _etape(options: Options, nom: str) -> None:
+    if options.compteur is not None:
+        options.compteur.passer_a(nom)
+
+
+def _requetes(options: Options) -> dict[str, Any]:
+    """La ligne « Requêtes » du rapport (dite à l'écran) et ses chiffres pour le journal ; vide sans compteur."""
+    if options.compteur is None:
+        return {}
+    _dire(f"Requêtes           {options.compteur.ligne()}")
+    return {"requetes": options.compteur.en_dict()}
 
 
 def _dire(texte: str) -> None:
@@ -252,6 +269,7 @@ def lancer(
     if options.essai:
         return _essai(demande, fabrication, recette, options, recolter, journal, base, essai, debut, horloge)
     t0 = horloge()
+    _etape(options, "récolte")
     code = recolter(recette, options.sortie, options.pages_max)
     recolte_s = horloge() - t0
     return _fin(demande, fabrication, code, options, journal, base, essai, debut, recolte_s, horloge)
@@ -284,11 +302,13 @@ def _produire(
 ) -> _Produit:
     """Du profil à la recette fabriquée : le profil, le plan de méthodes, l'essai sur échantillon, la fabrique. Sert
     à la première fabrication et, avec `--reparer`, à la réparation d'une méthode entière."""
+    _etape(options, "profil")
     profil = profiler(
         adresse,
         services.http,
         services.rendu,
         observateur=services.observateur,
+        cliquer=options.cliquer,
         lire_borne=services.lire_borne,
         lecteur_robots=services.lecteur_robots,
         champs=tuple(c.nom for c in demande.champs),
@@ -298,6 +318,7 @@ def _produire(
         _dire(f"[3/6] Profil       {_ligne_de_profil(profil)}")
     if not plan:
         return _Produit(None, None, f"le profil dit d'arrêter ({profil.raison}) : aucune méthode à essayer")
+    _etape(options, "essai")
     essai = essayer(plan, demande.champs, services.acces, seuils=options.seuils)
     fabrication: Fabrication | None = None
     motif = _motif_d_arret(essai)
@@ -312,10 +333,12 @@ def _produire(
                 collection=demande.collection,
                 autorisation=cible.autorisation,
                 lire=services.acces.http,
+                post=services.acces.post,
                 rendu=services.acces.rendu,
                 rendu_charge=services.acces.rendu_charge,
                 seuils=options.seuils,
                 rythme=rythme_servi(cible, options),
+                concurrence=options.concurrence,
             )
         except Infabricable as erreur:
             motif = str(erreur)
@@ -416,6 +439,7 @@ def _reprendre(
         signatures = rep.signatures or signatures
         methode = Methode(rep.methode_refaite) if rep.methode_refaite else methode
     t0 = horloge()
+    _etape(options, "récolte")
     code = recolter(recette, options.sortie, options.pages_max, tout_refaire=True)
     resume = _resume_de(options.sortie)
     externe = _arret_externe(resume) if code != OK else None
@@ -437,6 +461,7 @@ def _reprendre(
             if rep is not None:
                 signatures = rep.signatures or signatures
                 methode = Methode(rep.methode_refaite) if rep.methode_refaite else methode
+                _etape(options, "récolte")
                 code = recolter(recette, options.sortie, options.pages_max, tout_refaire=True)
             else:
                 _dire(
@@ -499,6 +524,7 @@ def _essai(
     horloge: Callable[[], float],
 ) -> int:
     dossier = options.sortie / "essai"
+    _etape(options, "récolte")
     code = recolter(recette, dossier, PAGES_ESSAI)
     lignes = _lignes_de(dossier, demande.collection)[:LIGNES_ESSAI]
     _dire(f"Essai : {LIGNES_ESSAI} premières lignes (récolte limitée à {PAGES_ESSAI} pages, dans {dossier})")
@@ -506,10 +532,12 @@ def _essai(
         _dire("  " + " | ".join(f"{k} = {v}" for k, v in ligne.items() if not k.startswith("_")))
     if not lignes:
         _dire("  aucune ligne lue")
+    requetes = _requetes(options)
     _journal(
         journal,
         {
             **base,
+            **requetes,
             "essai": essai.en_dict(),
             "methode": fabrication.methode.value,
             "avertissements": fabrication.avertissements,
@@ -549,10 +577,12 @@ def _fin(
     fichiers = sorted(p.name for p in dossier_passe.iterdir() if p.suffix in (".csv", ".jsonl", ".md"))
     _dire(f"Sorties            {dossier_passe} : {' · '.join(fichiers)}")
     _dire(f"Temps              {total:.1f} s au total (récolte {recolte_s:.1f} s)")
+    requetes = _requetes(options)
     _journal(
         options.sortie / "essai.json",
         {
             **base,
+            **requetes,
             "essai": essai.en_dict() if essai is not None else None,
             "methode": fabrication.methode.value,
             "avertissements": fabrication.avertissements,

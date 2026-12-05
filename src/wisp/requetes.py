@@ -1,0 +1,83 @@
+"""Débit : ne jamais demander deux fois la même page au site dans une commande, et savoir combien on en demande.
+
+- `CachePages` : la réponse 200 d'une page déjà lue (même méthode, même adresse, même corps) est reprise pendant
+  `DUREE_S` secondes au lieu d'être retéléchargée. Le profil, l'essai et la récolte d'une même commande se la passent.
+  Une réponse d'erreur n'est jamais gardée ; une lecture conditionnelle (« inchangée ? ») ne passe jamais par lui.
+- `Compteur` : les requêtes réellement envoyées, par étape (robots.txt, profil, essai, récolte), et celles que le
+  cache a évitées. Sûr entre fils (la récolte lit en parallèle)."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections import Counter
+from collections.abc import Callable
+from typing import Any
+
+DUREE_S = 300.0  # « quelques minutes » : assez pour une commande entière, trop peu pour servir une page périmée
+ETAPES = ("robots.txt", "profil", "essai", "récolte")
+
+
+class Compteur:
+    def __init__(self) -> None:
+        self.etape = "profil"
+        self._envoyees: Counter[str] = Counter()
+        self._evitees: Counter[str] = Counter()
+        self._verrou = threading.Lock()
+
+    def passer_a(self, etape: str) -> None:
+        self.etape = etape
+
+    def envoyee(self, etape: str | None = None) -> None:
+        with self._verrou:
+            self._envoyees[etape or self.etape] += 1
+
+    def evitee(self) -> None:
+        with self._verrou:
+            self._evitees[self.etape] += 1
+
+    @property
+    def total(self) -> int:
+        return sum(self._envoyees.values())
+
+    @property
+    def total_evitees(self) -> int:
+        return sum(self._evitees.values())
+
+    def par_etape(self) -> dict[str, int]:
+        return {e: self._envoyees[e] for e in (*ETAPES, *(k for k in self._envoyees if k not in ETAPES))}
+
+    def ligne(self) -> str:
+        etapes = " · ".join(f"{e} {n}" for e, n in self.par_etape().items())
+        evitees = f", {self.total_evitees} évitée(s) par la mémoire des pages" if self.total_evitees else ""
+        return f"{etapes} — {self.total} au total{evitees}"
+
+    def en_dict(self) -> dict[str, Any]:
+        return {"par_etape": self.par_etape(), "total": self.total, "evitees": self.total_evitees}
+
+
+class CachePages:
+    def __init__(self, duree_s: float = DUREE_S, horloge: Callable[[], float] = time.monotonic) -> None:
+        self._duree, self._horloge = duree_s, horloge
+        self._pages: dict[str, tuple[float, Any]] = {}
+        self._verrou = threading.Lock()
+
+    @staticmethod
+    def cle(methode: str, adresse: str, corps: Any = None, borne: int | None = None) -> str:
+        return json.dumps([methode, adresse, corps, borne], sort_keys=True, default=str)
+
+    def prendre(self, cle: str) -> Any | None:
+        with self._verrou:
+            gardee = self._pages.get(cle)
+            if gardee is None:
+                return None
+            if self._horloge() - gardee[0] >= self._duree:
+                del self._pages[cle]
+                return None
+            return gardee[1]
+
+    def garder(self, cle: str, reponse: Any) -> None:
+        if getattr(reponse, "statut", None) == 200:
+            with self._verrou:
+                self._pages[cle] = (self._horloge(), reponse)

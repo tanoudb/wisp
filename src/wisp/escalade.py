@@ -658,10 +658,16 @@ def sans_parametres(adresse: str, noms: Sequence[str]) -> str:
 
 
 def moteur_auto_de(
-    recette: Recette, reglages: Reglages, identite: str | None = None, *, defis: ReglageDefis | None = None
+    recette: Recette,
+    reglages: Reglages,
+    identite: str | None = None,
+    *,
+    defis: ReglageDefis | None = None,
+    rapide_prete: Any | None = None,
 ) -> MoteurAuto:
     """Le moteur `auto` d'une recette : `rapide`, `navigateur`, puis `navigateur-identite` si une identité est donnée.
-    Les crans navigateur suivent l'option des défis (`defis`, sinon celle de la recette : vraie par défaut)."""
+    Les crans navigateur suivent l'option des défis (`defis`, sinon celle de la recette : vraie par défaut).
+    `rapide_prete` : le moteur rapide de la commande (connexion et pages lues partagées), pris pour le cran rapide."""
     defis = defis or defis_effectifs(recette)
     local = all(_est_local(h) for h in recette.hotes)
 
@@ -696,6 +702,8 @@ def moteur_auto_de(
         return nom, ", ".join(str(r.similaires or r.lignes) for r in regles)
 
     def rapide() -> MoteurRapide:
+        if rapide_prete is not None:
+            return rapide_prete
         # Le même visiteur que le Chrome de la montée : même identité HTTP (lue sans lancer Chrome).
         return MoteurRapide(
             reglages.hotes_autorises,

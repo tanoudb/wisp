@@ -233,3 +233,46 @@ def test_un_refus_recu_arrete_l_envoi_des_requetes_suivantes_du_lot(tmp_path, st
         assert moteur.appels[0] == "http://exemple.test/a/1"
         for adresse, deja in zip(moteur.appels[1:], avant_les_requetes[1:], strict=True):
             assert any(s >= 100 for s in sommeils[avant_les_requetes[0] : deja]), adresse
+
+
+def test_une_lecture_lente_ne_retient_pas_les_autres_fenetre_glissante(tmp_path):
+    """Les lectures se relancent une à une dès qu'une place se libère : une fiche lente (n° 30, 0,8 s) ne fait pas
+    attendre un lot entier. Pendant qu'elle se lit, les autres fiches continuent d'être demandées (sinon : un lot de 8
+    attend la plus lente avant le suivant, et le débit tombe au quart de ce que le réseau permet)."""
+    from banc_methodes import Serveur, liste_vers_fiches
+
+    debuts: dict[str, float] = {}
+    fins: dict[str, float] = {}
+    with Serveur(lambda r: liste_vers_fiches(r, 80)) as serveur:
+        gestionnaire = serveur._http.RequestHandlerClass
+        origine = gestionnaire._repondre
+
+        def lent(self, methode):
+            debuts[self.path] = time.monotonic()
+            if self.path == "/fiche/30":
+                time.sleep(0.8)
+            elif self.path.startswith("/fiche/"):
+                time.sleep(0.05)
+            try:
+                return origine(self, methode)
+            finally:
+                fins[self.path] = time.monotonic()
+
+        gestionnaire._repondre = lent
+        code = cli.main(
+            [
+                "titre, prix, ville et lien de chaque annonce",
+                f"{serveur.racine}/",
+                "--sortie",
+                str(tmp_path),
+                "--concurrence",
+                "8",
+            ]
+        )
+    assert code == 0
+    pendant = [
+        p
+        for p, t in debuts.items()
+        if p.startswith("/fiche/") and p != "/fiche/30" and debuts["/fiche/30"] < t < fins["/fiche/30"]
+    ]
+    assert len(pendant) >= 12, f"seules {len(pendant)} fiches ont démarré pendant la lecture lente"
