@@ -53,6 +53,7 @@ from .qualite import SpecChamp
 from .recettes import RecetteInvalide, extraire, lire_texte
 from .reperage import (
     _DATE,
+    _budget_de,
     _classes,
     _lire_source,
     _selecteur_unique,
@@ -612,20 +613,24 @@ def _choisir(signature: SignatureChamp, candidats: list[_Candidat], pris: set[tu
 def _candidats_html(blocs: list[Any], fiche: bool) -> list[_Candidat]:
     echantillon = blocs[:40]
     css_blocs = [Selector(root=b) for b in echantillon]
-    premier, css_premier = echantillon[0], css_blocs[0]
+    premier = echantillon[0]
     classes_par_bloc = Counter(
         c for b in echantillon for c in {x for e in b.iter() if isinstance(e.tag, str) for x in _classes(e)}
     )
     retenues = {c for c, k in classes_par_bloc.items() if k >= 0.8 * len(echantillon)}
     elements = _elements_du_bloc(premier, fiche)
+    budget = [_budget_de(premier, elements)]  # les recherches XPath permises (un bloc profond en demande des milliers)
     candidats: list[_Candidat] = []
     for el in elements:
-        selecteur = _selecteur_unique(el, premier, retenues, css_premier)
+        selecteur = _selecteur_unique(el, premier, retenues, budget)
         if selecteur is None:
             continue
         structure = _structure(el, premier, elements)
         profondeur = len(list(el.iterancestors()))
         for attribut in _sources_utiles(el):
+            if budget[0] < len(css_blocs):
+                break
+            budget[0] -= len(css_blocs)
             valeurs, _ = _lire_source(css_blocs, selecteur, attribut, False)
             if any(valeurs):
                 candidats.append(_Candidat(selecteur, attribut, valeurs, structure, profondeur))

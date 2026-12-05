@@ -22,16 +22,18 @@ import re
 import threading
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from statistics import fmean, median
 from typing import Any
-from urllib.parse import urldefrag, urljoin
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 from parsel import Selector
+from parsel.csstranslator import HTMLTranslator
 
 from . import recettes
 from .lexique import CONCEPTS, Concept, jeton, jetons
 from .qualite import SpecChamp
-from .sans_recette import EXCLUS, _groupes, _masque, cellules
+from .sans_recette import EXCLUS, _groupes, _masque, _texte_direct, typer
 
 SEUIL_CONFIANCE = 0.6  # sous ce score, le champ reste vide (écrit ici, jamais ajusté après une mesure)
 ECART_AMBIGU = 0.08  # deux candidats typés à moins de cet écart, aux valeurs différentes : ambigu, champ vide
@@ -141,8 +143,46 @@ def _classes(el: Any) -> list[str]:
     return [c for c in (el.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
 
 
-def _contenu(el: Any) -> int:
-    return len(cellules(el))
+def _compter_cellules(racine: Any) -> tuple[dict[int, int], list[Any]]:
+    """(comptes, éléments) : pour chaque élément de l'arbre, le nombre de ses cellules : le compte de
+    `len(cellules(el))`, sans construire une cellule ni revisiter un sous-arbre (un parcours de bas en haut). Sur une
+    page de 1 Mo aux blocs profonds, relire le sous-arbre de chaque candidat coûtait des millions de visites. Les
+    comptes sont rangés par `id` : les éléments sont rendus aussi, à garder vivants (lxml recrée l'objet d'un élément
+    que plus rien ne retient, et son `id` change)."""
+    compte: dict[int, int] = {}
+    elements = list(racine.iter())
+    for el in reversed(elements):
+        if not isinstance(el.tag, str):
+            continue
+        if _masque(el):
+            compte[id(el)] = 0
+            continue
+        n = 1 if _texte_direct(el) else 0
+        for nom, valeur in el.attrib.items():
+            if nom == "href" or nom.startswith("data-"):
+                brut = urlsplit(valeur).path.rstrip("/").rsplit("/", 1)[-1] if nom == "href" else valeur
+                n += bool(typer(brut))
+        compte[id(el)] = n + sum(compte.get(id(c), 0) for c in el if isinstance(c.tag, str))
+    return compte, elements
+
+
+# id de la racine → (racine, ses comptes, ses éléments : tous gardés vivants, les `id` des comptes en dépendent)
+_MEMOIRE_COMPTES: dict[int, tuple[Any, dict[int, int], list[Any]]] = {}
+
+
+def _comptes_de(racine: Any) -> dict[int, int]:
+    """Les comptes de cellules de la page (la même racine : calculés une fois, le repérage relit la page plusieurs
+    fois)."""
+    with _VERROU_BLOCS:
+        gardee = _MEMOIRE_COMPTES.get(id(racine))
+    if gardee is not None and gardee[0] is racine:
+        return gardee[1]
+    compte, elements = _compter_cellules(racine)
+    with _VERROU_BLOCS:
+        while len(_MEMOIRE_COMPTES) >= _MEMOIRE_BLOCS_MAX:
+            _MEMOIRE_COMPTES.pop(next(iter(_MEMOIRE_COMPTES)), None)
+        _MEMOIRE_COMPTES[id(racine)] = (racine, compte, elements)
+    return compte
 
 
 def _candidats_de_blocs(racine: Any) -> list[list[Any]]:
@@ -173,9 +213,9 @@ CONTENU_MIN = (
 )
 
 
-def _note_de_groupe(groupe: list[Any], contenu_min: int = CONTENU_MIN) -> tuple[float, float]:
+def _note_de_groupe(groupe: list[Any], comptes: dict[int, int], contenu_min: int = CONTENU_MIN) -> tuple[float, float]:
     """(score, contenu total) : le nombre de blocs fois leur contenu moyen, pondéré par l'homogénéité."""
-    contenus = [_contenu(g) for g in groupe[:8]]
+    contenus = [comptes[id(g)] for g in groupe[:8]]
     moyenne = fmean(contenus)
     if moyenne < contenu_min:
         return 0.0, 0.0
@@ -189,12 +229,13 @@ def _groupes_notes(racine: Any, contenu_min: int) -> list[tuple[float, float, li
     écartés."""
     notes: list[tuple[float, float, list[Any]]] = []
     vus: set[tuple[int, ...]] = set()
+    comptes = _comptes_de(racine)
     for groupe in _candidats_de_blocs(racine):
         cle = tuple(map(id, groupe))
         if cle in vus:
             continue
         vus.add(cle)
-        score, total = _note_de_groupe(groupe, contenu_min)
+        score, total = _note_de_groupe(groupe, comptes, contenu_min)
         if score > 0:
             notes.append((score, total, groupe))
     notes.sort(key=lambda n: -n[0])
@@ -301,9 +342,40 @@ def _etape(el: Any, classes: list[str], rang: bool) -> str:
     return f"{el.tag}{''.join('.' + c for c in classes)}{nth}"
 
 
-def _selecteur_unique(el: Any, bloc: Any, retenues: set[str], racine_css: Selector) -> str | None:
+_TRADUCTEUR = HTMLTranslator()
+# Recherches de sélecteurs (XPath) par appel de `reperer`, au plus ; au-delà, les éléments restants sont laissés.
+REQUETES_MAX = 2500
+REQUETES_MIN = 300  # même pour un bloc très lourd : de quoi lire les champs qui portent un indice
+TRAVAIL_MAX = 3_000_000  # éléments × profondeur d'un bloc, par recherche : le coût d'une recherche XPath dans le bloc
+SANS_INDICE_MAX = 150  # candidats sans indice lus par champ (les candidats qui ont un indice sont tous lus)
+
+
+def _budget_de(premier: Any, elements: list[Any]) -> int:
+    """Le nombre de recherches XPath permises pour un repérage : une recherche coûte (éléments du bloc × profondeur) ;
+    un bloc de 1 400 éléments sur 60 niveaux en coûte cent mille, un bloc ordinaire quelques centaines."""
+    base = sum(1 for _ in premier.iterancestors())
+    profondeur = max((sum(1 for _ in e.iterancestors()) - base for e in elements), default=1)
+    return max(REQUETES_MIN, min(REQUETES_MAX, TRAVAIL_MAX // max(1, len(elements) * max(1, profondeur))))
+
+
+@lru_cache(maxsize=8192)
+def _xpath_de(selecteur: str) -> str:
+    """Le sélecteur CSS traduit une fois en XPath (le même texte revient à chaque bloc de l'échantillon)."""
+    return _TRADUCTEUR.css_to_xpath(selecteur)
+
+
+def _trouver(racine: Any, selecteur: str) -> list[Any]:
+    """Les éléments du sous-arbre de `racine` (lui compris) que désigne `selecteur` : le même résultat que
+    `Selector(root=racine).css(...)`, sans envelopper chaque élément trouvé dans un `Selector` ; la recherche reste
+    dans le sous-arbre de `racine`, jamais dans la page entière. Lève ce que cssselect lève sur un sélecteur refusé."""
+    return racine.xpath(_xpath_de(selecteur))
+
+
+def _selecteur_unique(el: Any, bloc: Any, retenues: set[str], budget: list[int] | None = None) -> str | None:
     """Le plus court sélecteur relatif au bloc qui ne désigne que `el` dans le premier bloc : d'abord la balise
-    seule, puis une classe, puis toutes ; les classes de mise en page (`col-2`, `mb-0`) en dernier recours."""
+    seule, puis une classe, puis toutes ; les classes de mise en page (`col-2`, `mb-0`) en dernier recours. `budget` :
+    le nombre de recherches encore permises (un seul élément d'un bloc profond en demande des centaines) ; épuisé,
+    l'élément n'a pas de sélecteur."""
     chemin = []
     courant = el
     while courant is not None and courant is not bloc:
@@ -324,20 +396,30 @@ def _selecteur_unique(el: Any, bloc: Any, retenues: set[str], racine_css: Select
                 debut = [_etape(e, classes_de(e, False) if prefixe_avec_classes else [], rang) for e in suite[:-1]]
                 for classes in variantes:
                     sel = " ".join([*debut, _etape(dernier, classes, rang)])
+                    if budget is not None:
+                        if budget[0] <= 0:
+                            return None
+                        budget[0] -= 1
                     try:
-                        trouves = racine_css.css(sel)
+                        trouves = _trouver(bloc, sel)
                     except Exception:  # noqa: BLE001 — un sélecteur que cssselect refuse : candidat écarté
                         return None
-                    if len(trouves) == 1 and trouves[0].root is el:
+                    if len(trouves) == 1 and trouves[0] is el:
                         return sel
     return None
 
 
-def _selecteur_multiple(el: Any, racine_css: Selector) -> str | None:
+def _enveloppe(el: Any) -> bool:
+    """Un élément qui n'enveloppe qu'un seul élément et ne porte aucun texte à lui : l'enfant a le même texte."""
+    enfants = [c for c in el if isinstance(c.tag, str) and not _masque(c)]
+    return len(enfants) == 1 and not _texte_direct(el)
+
+
+def _selecteur_multiple(el: Any, bloc: Any) -> str | None:
     for classe in _classes(el):
         sel = f"{el.tag}.{classe}"
-        trouves = racine_css.css(sel)
-        if len(trouves) >= 2 and any(t.root is el for t in trouves):
+        trouves = _trouver(bloc, sel)
+        if len(trouves) >= 2 and any(t is el for t in trouves):
             return sel
     return None
 
@@ -472,15 +554,15 @@ def _lire_source(
     valeurs, listes = [], []
     for s in css_blocs:
         try:
-            trouves = s.css(sel)
+            trouves = _trouver(s.root, sel)
         except Exception:  # noqa: BLE001
             trouves = []
         if multiple:
-            liste = [v for t in trouves if (v := _valeur(t.root, attribut))]
+            liste = [v for t in trouves if (v := _valeur(t, attribut))]
             listes.append(liste)
             valeurs.append("\n".join(liste))
         else:
-            valeurs.append(_valeur(trouves[0].root, attribut) if trouves else "")
+            valeurs.append(_valeur(trouves[0], attribut) if trouves else "")
     return valeurs, listes
 
 
@@ -722,8 +804,8 @@ def _note_en_mots(
             sel = f"{el.tag}.{base}"
             valeurs = []
             for s in css_blocs:
-                trouves = s.css(sel)
-                classes = (trouves[0].root.get("class") or "").split() if trouves else []
+                trouves = _trouver(s.root, sel)
+                classes = (trouves[0].get("class") or "").split() if trouves else []
                 valeurs.append(next((c for c in classes if c != base and c.lower() in _MOTS_NOMBRES), ""))
             if sum(bool(v) for v in valeurs) < 0.9 * len(valeurs):
                 continue
@@ -813,7 +895,7 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
         return {c.nom: Vide(c.nom, "aucun bloc répété dans la page") for c in champs}
     echantillon = blocs[:ECHANTILLON]
     css_blocs = [Selector(root=b) for b in echantillon]
-    premier, css_premier = echantillon[0], css_blocs[0]
+    premier = echantillon[0]
     classes_par_bloc = Counter(
         c for b in echantillon for c in {x for e in b.iter() if isinstance(e.tag, str) for x in _classes(e)}
     )
@@ -829,21 +911,27 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
     ]
     selecteurs: dict[int, str | None] = {}
     sources_par_cle: dict[tuple[int, str | None, bool], _Source] = {}
+    budget = [_budget_de(premier, elements)]  # les recherches XPath qui restent pour tout ce repérage (tous champs)
+    enveloppes = {id(e) for e in elements if _enveloppe(e)}
+    rang_des_elements = {id(e): i for i, e in enumerate(elements)}
 
     def source(el: Any, attribut: str | None, multiple: bool) -> _Source | None:
         cle = (id(el), attribut, multiple)
         if cle in sources_par_cle:
             return sources_par_cle[cle]
         if multiple:
-            sel = _selecteur_multiple(el, css_premier)
+            sel = _selecteur_multiple(el, premier)
         else:
             if id(el) not in selecteurs:
-                selecteurs[id(el)] = _selecteur_unique(el, premier, retenues, css_premier)
+                selecteurs[id(el)] = _selecteur_unique(el, premier, retenues, budget)
             sel = selecteurs[id(el)]
         if sel is None:
             return None
+        if budget[0] < len(css_blocs):  # lire la source demande une recherche par bloc de l'échantillon
+            return None
+        budget[0] -= len(css_blocs)
         valeurs, listes = _lire_source(css_blocs, sel, attribut, multiple)
-        src = _Source(el, attribut, sel, valeurs, elements.index(el), multiple, listes)
+        src = _Source(el, attribut, sel, valeurs, rang_des_elements[id(el)], multiple, listes)
         sources_par_cle[cle] = src
         return src
 
@@ -855,11 +943,14 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
             continue
         notes: list[_Note] = []
         plusieurs = bool(concept and concept.plusieurs)
+        candidats: list[tuple[Any, str | None, float, str, bool]] = []
         for el in elements:
             for attribut in _sources_utiles(el):
                 if plusieurs and attribut is not None:
                     continue
                 hint, origine, contre = _indice(el, premier, attribut, ind)
+                if attribut is None and id(el) in enveloppes and hint < 0.45:
+                    continue  # une enveloppe sans indice : son seul enfant porte le même texte
                 if champ.nom == "lien" or champ.nom == "image":
                     if (champ.nom == "lien") != (el.tag == "a") and champ.nom != "image":
                         continue
@@ -873,17 +964,27 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                     and hint < 0.45
                 ):
                     continue
-                src = source(el, attribut, plusieurs)
-                if src is None or not src.remplies:
+                candidats.append((el, attribut, hint, origine, contre))
+        # Un bloc profond porte des milliers de candidats sans le moindre indice (des `div` sans classe parlante) : on
+        # lit d'abord ceux qui ont un indice, puis les SANS_INDICE_MAX premiers des autres (ordre du document). Les
+        # notes sont ensuite remises dans l'ordre du document : la même liste qu'en lisant tout, si rien n'est écarté.
+        a_lire = [c for c in candidats if c[2] >= 0.45] + [c for c in candidats if c[2] < 0.45][:SANS_INDICE_MAX]
+        notes_rangees: list[tuple[int, _Note]] = []
+        for el, attribut, hint, origine, contre in a_lire:
+            src = source(el, attribut, plusieurs)
+            if src is None or not src.remplies:
+                continue
+            ordre = rang_des_elements[id(el)]
+            if plusieurs:
+                if sum(len(x) >= 2 for x in src.listes) < 0.6 * len(src.listes):
                     continue
-                if plusieurs:
-                    if sum(len(x) >= 2 for x in src.listes) < 0.6 * len(src.listes):
-                        continue
-                    notes.append(_Note(min(1.0, src.support * (0.25 + 0.65 * hint)), origine, src, {"tous": True}))
-                    continue
-                note = _noter(champ, concept, src, hint, contre, origine, premier)
-                if note is not None:
-                    notes.append(note)
+                note_tous = _Note(min(1.0, src.support * (0.25 + 0.65 * hint)), origine, src, {"tous": True})
+                notes_rangees.append((ordre, note_tous))
+                continue
+            note = _noter(champ, concept, src, hint, contre, origine, premier)
+            if note is not None:
+                notes_rangees.append((ordre, note))
+        notes = [n for _, n in sorted(notes_rangees, key=lambda x: x[0])]
         if not plusieurs:
             for origine, src in _sources_par_libelle(ind, css_blocs, elements):
                 note = _noter(champ, concept, src, FORCE_LIBELLE, False, origine, premier)
@@ -1050,8 +1151,8 @@ def lire_bloc(bloc: Any, repere: Repere | Vide | None, base: str) -> Any:
         return None
     if repere.adresse_page:
         return base
-    trouves = Selector(root=bloc).css(repere.css)
+    trouves = _trouver(bloc, repere.css)
     if repere.tous:
-        valeurs = [v for t in trouves if (v := convertir(_valeur(t.root, repere.attribut), repere, base)) is not None]
+        valeurs = [v for t in trouves if (v := convertir(_valeur(t, repere.attribut), repere, base)) is not None]
         return valeurs or None
-    return convertir(_valeur(trouves[0].root, repere.attribut), repere, base) if trouves else None
+    return convertir(_valeur(trouves[0], repere.attribut), repere, base) if trouves else None
