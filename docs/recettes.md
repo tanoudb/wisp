@@ -41,6 +41,7 @@ pages:
 | `parametres_ignores` | Paramètres d'adresse sans effet sur le contenu (`utm_source`…) : retirés pour reconnaître qu'une page est déjà vue. | aucun |
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
 | `concurrence` | De 1 à 8 : pages lues en parallèle (moteur `http` seulement ; voir « Pages lues en parallèle » plus bas). | `1` |
+| `transport` | `nu` ou `empreinte` : comment le cran rapide parle au site (voir « Transport » plus bas). | `empreinte` |
 | `niveau_par_type` | `true` ou `false` (moteur `auto`) : une montée due à un contenu vide, sans protection vue sur l'hôte, ne vaut que pour le type de page concerné (voir « Niveau par type de page » plus bas). `false` : le cran atteint vaut pour toute la passe. | `true` |
 | `flanerie` | `humaine` ou `reduite` : durée de lecture des pages (voir « Flânerie » plus bas). | `humaine` |
 | `robots` | `{agent: nom, cache_h: N, proxy: http://hote:port}` : `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
@@ -67,6 +68,8 @@ Chaque entrée de `pages` porte le nom du type (minuscules, chiffres, `_`) et :
 | `requis` | Sélecteur CSS qui doit se trouver dans une vraie page de ce type. Absent : page « anormale ». Il sert aussi au détecteur de blocage du moteur `auto` : une page sans lui peut être une coquille vide. Pour un type dont les enregistrements se lisent en JSON, le bloc JSON vaut contenu attendu (voir « Enregistrements lus en JSON ») : n'y mettre `requis` que si ce sélecteur est vraiment dans la page reçue, car une page sans lui est « anormale ». |
 | `enregistrements` | Les enregistrements à lire dans la page (voir plus bas). |
 | `suivre` | Les liens à suivre (voir plus bas). |
+| `entetes` | En-têtes envoyés avec chaque lecture de ce type, fixes ou relevés sur la page de départ (voir « En-têtes de recette »). |
+| `statuts_de_fin` | Statuts (403, 404, 410) qui ferment une suite sans alerte (voir « En-têtes de recette »). |
 | `chargement` | Défilement infini ou bouton « voir plus » d'une page rendue : le navigateur défile ou clique jusqu'à ce qu'aucun élément nouveau n'arrive. Voir « Défilement infini et bouton « voir plus » ». |
 | `revisiter` | `toujours`, `jamais` ou `7j` : quand relire une page déjà lue pendant une passe suivante. Par défaut `toujours` si le type a des `suivre` (une liste change), `jamais` sinon. |
 | `attendre` | Sélecteur CSS accepté par la recette, **mais pas branché** : rien n'attend encore cet élément. |
@@ -333,6 +336,55 @@ nombre (pour un numéro ou un décalage) est une alerte et la fin de la suite.
 page ou une recette par corps). `tant_que`, `dernier`, `total` et `jeton` lisent la réponse JSON de la page courante,
 jamais ses en-têtes (`Link:`).
 
+**Sur une page HTML** (lots servis comme des fragments HTML, `hx-get` d'htmx), `suite` n'avance qu'un numéro
+(`parametre`, `premier`, `pas`) et s'arrête au premier lot sans enregistrement ; `tant_que`, `dernier`, `total` et
+`jeton` lisent du JSON et sont refusés. Le `statuts_de_fin` du type dit quel refus ferme la suite (voir plus bas).
+
+### En-têtes de recette (`entetes`) et fin de suite (`statuts_de_fin`)
+
+Certains sites ne servent un lot que si la requête porte les en-têtes que leur page envoie elle-même (un `referer`, un
+jeton posé dans la page). Un type de page les écrit (moteurs `http` et `auto`, cran rapide ; un navigateur lit comme
+toujours) :
+
+```yaml
+pages:
+  lot:
+    url: '^/api/testimonials'
+    entetes:
+      referer: https://web-scraping.dev/testimonials          # fixe : aucune information de compte
+      x-secret-token: {script: appData, cle: x-secret-token}   # relevé sur la page de départ à chaque passe
+    statuts_de_fin: [403, 404]                                 # le site refuse la page qui n'existe pas : fin de suite
+```
+
+| Valeur d'un en-tête | Rôle |
+|---|---|
+| un texte | Valeur fixe (`referer`, `accept-language`…). Une ligne, 2 000 caractères au plus. |
+| `{script: id, cle: chemin}` | Valeur d'une clé du JSON du `<script id="…">` de la page de départ. |
+| `{selecteur: css, attribut: nom}` | Attribut du premier élément qui correspond (`meta[name=csrf]` → `content`). |
+| `{cookie: nom}` | Cookie posé par la page de départ. Un cookie de session ou de compte (`sessionid`, `auth_token`…) est refusé. |
+| `{motif: regex}` | Groupe 1 d'une expression régulière sur le HTML de la page de départ. |
+
+`page: type` (dans un relevé) choisit le départ où relever (sinon le premier départ de la recette). Les relevés sont faits
+**une fois par passe**, avant la première page du type, avec `robots.txt` et le rythme comme pour toute page : un jeton
+qui change d'une visite à l'autre n'est donc jamais écrit dans la recette. Source introuvable : la passe s'arrête avant
+toute page lue, avec le nom de l'en-tête et sa source.
+
+**Jamais d'identification d'un compte en clair.** `authorization`, `proxy-authorization`, `cookie`, `set-cookie` sont
+refusés, et toute valeur **fixe** d'un en-tête dont le nom dit un jeton, une clé, un secret ou une session
+(`x-api-key`, `x-session-token`…) aussi : ces valeurs se relèvent sur la page, elles ne s'écrivent pas.
+
+`statuts_de_fin` (parmi 403, 404, 410) : un de ces statuts sur ce type veut dire « plus de page » ; la page est faite
+(décision `introuvable`), sans alerte de la sentinelle, sans montée de transport ni de cran, et sans réduire la largeur de
+lecture. Un refus **explicite** (401, 451, 403 qui dit « banni ») reste une alerte. À n'écrire que pour une suite dont on
+a vu le site refuser la page d'après : un vrai blocage au milieu de la suite arrêterait la récolte plus tôt, sans alerte
+(le rapport compte les pages « introuvables »).
+
+**Écrite par la commande.** Quand une page charge ses lots par htmx (`hx-get` + `hx-trigger`, `hx-headers`), le profil
+relève l'appel, lit le lot **sans** en-tête puis avec ceux de la page (et le `referer` de la page), retire un à un ceux
+dont le lot se passe, retrouve l'origine de chaque valeur gardée dans la page de départ (script JSON, sinon motif) et
+écrit le type `lot` avec ces en-têtes ; une valeur qui ne se retrouve pas dans la page n'est jamais rejouée : la méthode
+n'est pas fabriquée. Seul htmx déclaratif est relevé : un appel `fetch` écrit en JavaScript ne l'est pas encore.
+
 **Écrite par la commande.** `wisp "<demande>" <adresse>` reconnaît ces formes (`pagination.py`) : une adresse suivante dans
 le corps (`next`, `links.next`, `_links.next.href`), un curseur (`nextPageToken`, `nextCursor`, `endCursor`), un décalage
 (`offset`, `skip`, `start`, avec `limit`, `rows`, `size`), un numéro de page (`page`, `p`, `pg`…) et le signe de fin
@@ -517,6 +569,24 @@ du client permet.
 rythme: libre
 concurrence: 4
 ```
+
+**Lecture d'avance.** Quand la suite d'une liste se devine (une adresse suivante qui n'avance que d'un seul numéro de
+page, avec un total connu ou jusqu'à 4 pages d'avance), les pages d'après sont demandées sans attendre la fin de la
+lecture de la page courante, dans le même rythme et le même `Crawl-delay`. Le garde-fou ne change pas : une page vide
+ou déjà vue arrête la suite, et une page qui n'aurait pas dû exister n'est jamais comptée.
+
+### Transport (`transport`)
+
+Le cran rapide parle au site de deux façons. `empreinte` (défaut) : `curl_cffi` avec l'empreinte TLS d'un Chrome. `nu` :
+un client HTTP simple (`httpx`, agent « Wisp/… (client HTTP nu) », en-têtes de ce client : jamais un agent Chrome sur une
+poignée qui n'en est pas une), plus léger. La commande `wisp "<demande>" <adresse>` choisit `nu` seulement quand le profil
+ne voit **aucun** signe de protection (marqueurs de défi, fournisseur anti-robot, cookie de défi, réponse du nu différente
+de celle de l'empreinte à la même adresse) et l'écrit dans la recette, avec la raison, en commentaire d'en-tête.
+
+Au **premier refus** ou à la première réponse anormale (401, 403, 407, 451, défi, corps de refus), l'hôte monte à
+l'empreinte pour toute la passe : la page est relue à ce cran, rien n'est perdu, la montée est dite dans le rapport (adresse,
+statut, raison). Les 429 et 503 relèvent du rythme, pas du transport. Un statut de `statuts_de_fin` ne fait jamais monter.
+Revenir au nu après une montée est refusé.
 
 ### Flânerie (`flanerie`)
 

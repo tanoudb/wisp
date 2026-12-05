@@ -40,6 +40,7 @@ from . import memoire as memoire_des_sites
 from .entetes_locaux import entetes_du_chrome_local
 from .escalade import moteur_auto_de
 from .etat import Etat
+from .fabrique import CONCURRENCE_AUTO
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
 from .ia import commandes as commandes_modele
 from .identite import IdentiteRefusee, lire_etat
@@ -78,6 +79,7 @@ from .reglages import RACINE, Reglages, charger
 from .requetes import CachePages, Compteur
 from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
 from .rythme import RYTHME_PAR_DEFAUT
+from .transport import Choix, choisir
 
 MOTEURS = ("http", "navigateur", "auto")
 NOM_SENSIBLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -147,9 +149,12 @@ def construire_moteur(
     if nom == "auto":
         return moteur_auto_de(recette, reglages, identite, defis=defis, rapide_prete=rapide_prete)
     if rapide_prete is not None:
+        rapide_prete.regler_transport(recette.transport)
         return rapide_prete
     local = all(_est_local(h) for h in recette.hotes)
-    return MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
+    return MoteurRapide(
+        reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local, transport=recette.transport
+    )
 
 
 def identite_de_la_passe(passe: dict[str, Any]) -> str | None:
@@ -367,7 +372,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.pages_max is not None and args.pages_max < 1:
         _err("Refus : --pages-max : au moins 1")
         return USAGE
-    if not 1 <= args.concurrence <= CONCURRENCE_MAX:
+    if args.concurrence is not None and not 1 <= args.concurrence <= CONCURRENCE_MAX:
         _err(f"Refus : --concurrence : de 1 à {CONCURRENCE_MAX} pages à la fois")
         return USAGE
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
@@ -394,6 +399,18 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
             regles.append(lecteur.lire(f"{morceaux.scheme}://{morceaux.netloc}").robots(AGENT_PROFIL))
         return regles[0].permis(chemin_et_requete(url))
 
+    def choisir_transport(profil: Any) -> Choix:
+        """Le client nu seulement si le profil (lu par le cran à empreinte) ne voit aucune protection et que le
+        client nu lit la même chose à la même adresse ; sinon l'empreinte. Le choix règle le moteur partagé."""
+
+        def lire_nu(adresse: str) -> tuple[int | None, Any, str]:
+            lue = http.lire_nu(adresse)
+            return lue.statut, lue.entetes, lue.html
+
+        choix = choisir(profil.page, [c["name"] for c in http.cookies()], lire_nu)
+        http.regler_transport(choix.transport)
+        return choix
+
     @contextlib.contextmanager
     def ouvrir() -> Any:
         navigateur = MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False) if args.navigateur else None
@@ -407,6 +424,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
                 post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
                 rendu=navigateur.lire if navigateur is not None else None,
                 rendu_charge=navigateur.lire_charge if navigateur is not None else None,
+                lire_entetes=lambda url, entetes: http.lire(url, entetes=entetes),
             )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
             yield boucle.Services(
                 http=lire_http,
@@ -415,6 +433,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
                 observateur=navigateur,
                 lire_borne=http.lire_borne,
                 lecteur_robots=lecteur,
+                choisir_transport=choisir_transport,
             )
         finally:
             if navigateur is not None:
@@ -439,6 +458,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         reparer=args.reparer,
         rythme=args.rythme,
         compteur=compteur,
+        montees=lambda: list(http.montees),
         concurrence=args.concurrence,
         cliquer=args.cliquer,
     )
@@ -2363,11 +2383,12 @@ def construire_parser_demande() -> argparse.ArgumentParser:
     parser.add_argument(
         "--concurrence",
         type=int,
-        default=1,
+        default=None,
         metavar="N",
-        help=f"lire N pages à la fois (1 à {CONCURRENCE_MAX}, défaut 1). Écrit `concurrence` et le moteur `http` dans "
-        "la recette : pas d'escalade vers Chrome si le site bloque. Le rythme (`--rythme`) et le ralentissement "
-        "sur 429 ou 503 s'appliquent toujours",
+        help=f"lire N pages à la fois (1 à {CONCURRENCE_MAX}). Sans cette option : {CONCURRENCE_AUTO} pages à la fois "
+        "quand le profil a prouvé que le site ne se protège pas (client HTTP nu), une à la fois sinon. Écrit "
+        "`concurrence` et le moteur `http` dans la recette : pas d'escalade vers Chrome si le site bloque. Le rythme "
+        "(`--rythme`) et le ralentissement sur 429 ou 503 s'appliquent toujours",
     )
     parser.add_argument(
         "--reparer",

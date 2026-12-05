@@ -12,7 +12,7 @@ import json
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 DUREE_S = 300.0  # « quelques minutes » : assez pour une commande entière, trop peu pour servir une page périmée
@@ -20,14 +20,28 @@ ETAPES = ("robots.txt", "profil", "essai", "récolte")
 
 
 class Compteur:
-    def __init__(self) -> None:
+    def __init__(self, horloge: Callable[[], float] = time.perf_counter) -> None:
         self.etape = "profil"
         self._envoyees: Counter[str] = Counter()
         self._evitees: Counter[str] = Counter()
         self._verrou = threading.Lock()
+        self._horloge = horloge
+        self._passages: list[tuple[str, float]] = [("profil", horloge())]  # (étape, instant d'entrée)
 
     def passer_a(self, etape: str) -> None:
         self.etape = etape
+        self._passages.append((etape, self._horloge()))
+
+    def durees(self) -> dict[str, float]:
+        """Le temps passé dans chaque étape (la dernière court jusqu'à maintenant) : où part la durée de la commande."""
+        fin = self._horloge()
+        rendues: dict[str, float] = {}
+        for (nom, debut), (_, suivant) in zip(self._passages, [*self._passages[1:], ("", fin)], strict=True):
+            rendues[nom] = rendues.get(nom, 0.0) + (suivant - debut)
+        return {nom: round(s, 2) for nom, s in rendues.items()}
+
+    def ligne_des_durees(self) -> str:
+        return " · ".join(f"{nom} {s:.1f} s" for nom, s in self.durees().items())
 
     def envoyee(self, etape: str | None = None) -> None:
         with self._verrou:
@@ -54,7 +68,12 @@ class Compteur:
         return f"{etapes} — {self.total} au total{evitees}"
 
     def en_dict(self) -> dict[str, Any]:
-        return {"par_etape": self.par_etape(), "total": self.total, "evitees": self.total_evitees}
+        return {
+            "par_etape": self.par_etape(),
+            "total": self.total,
+            "evitees": self.total_evitees,
+            "secondes_par_etape": self.durees(),
+        }
 
 
 class CachePages:
@@ -64,8 +83,17 @@ class CachePages:
         self._verrou = threading.Lock()
 
     @staticmethod
-    def cle(methode: str, adresse: str, corps: Any = None, borne: int | None = None) -> str:
-        return json.dumps([methode, adresse, corps, borne], sort_keys=True, default=str)
+    def cle(
+        methode: str,
+        adresse: str,
+        corps: Any = None,
+        borne: int | None = None,
+        en_tetes: Mapping[str, str] | None = None,
+    ) -> str:
+        base: list[Any] = [methode, adresse, corps, borne]
+        if en_tetes:  # la clé d'une lecture sans en-tête de recette ne change pas
+            base.append(sorted((k.lower(), v) for k, v in en_tetes.items()))
+        return json.dumps(base, sort_keys=True, default=str)
 
     def prendre(self, cle: str) -> Any | None:
         with self._verrou:

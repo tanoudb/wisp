@@ -30,6 +30,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 
 from .api_json import Releve, ReponseJson, decrire
 from .blocage import Verdict, _texte_visible, juger
+from .bouton import bouton_de_chargement
 from .json_embarque import BlocTrouve, inventaire
 from .parcours import Reponse
 from .reglages import charger
@@ -170,8 +171,9 @@ class ProfilApi:
 
     au_chargement: tuple[ReponseJson, ...] = ()
     autres_hotes: int = 0  # réponses JSON d'un autre hôte que la page : comptées, jamais listées
-    selecteur: str | None = None  # le clic demandé
+    selecteur: str | None = None  # le clic demandé (ou le bouton que le profil a trouvé seul)
     clic: str | None = None  # « fait », ou pourquoi il n'a pas eu lieu
+    clic_auto: bool = False  # le bouton « voir plus » a été trouvé par le profil, pas demandé par `--cliquer`
     apres_clic: tuple[ReponseJson, ...] = ()
     autres_hotes_apres_clic: int = 0
     erreur: str | None = None
@@ -537,11 +539,25 @@ def _observer(observateur: Observateur, adresse: str, comparaison: Comparaison, 
     api = ProfilApi(au_chargement=releve.reponses, autres_hotes=releve.autres_hotes, selecteur=cliquer)
     if cliquer is None:
         return api
+    return _cliquer(observateur, hote, comparaison, api, cliquer)
+
+
+def _racine_html(html: str) -> Any:
+    from parsel import Selector
+
+    return Selector(text=html).root
+
+
+def _cliquer(
+    observateur: Observateur, hote: str, comparaison: Comparaison, api: ProfilApi, selecteur: str, auto: bool = False
+) -> ProfilApi:
+    """UN clic sur `selecteur` et le relevé de ce qu'il déclenche, ajoutés à `api`."""
+    api = replace(api, selecteur=selecteur, clic_auto=auto)
     verdict = comparaison.verdict_navigateur
     if verdict in ("defi", "bloque", "limite"):
         return replace(api, clic=f"non fait : la page rendue est {verdict} (jamais de clic sur un défi ou un refus)")
     try:
-        observateur.cliquer_une_fois(cliquer)
+        observateur.cliquer_une_fois(selecteur)
     except Exception as erreur:  # noqa: BLE001 — sélecteur introuvable, invisible, cadre, défi : le motif est dit
         return replace(api, clic=f"non fait : {erreur}")
     try:
@@ -656,10 +672,28 @@ def profiler(
         requetes += sitemap.requetes
 
     comparaison: Comparaison | None = None
+    html_rendu = ""
     if lire_navigateur is not None and reponse is not None and not refus:
         debut = time.perf_counter()
+        # Une page lue par HTTP sans aucun signe de protection : Chrome ne joue aucun geste de visiteur pour la seule
+        # lecture du profil (près de 7 s). Au moindre signe, ou sans jugement possible, la lecture reste complète.
+        regler = getattr(observateur, "regler_sans_geste", None)
+        sans_geste = (
+            regler is not None
+            and page is not None
+            and page.erreur is None
+            and page.verdict == "ok"
+            and not page.fournisseurs
+        )
         try:
-            rendu = lire_navigateur(adresse)
+            if sans_geste:
+                regler(True)
+            try:
+                rendu = lire_navigateur(adresse)
+            finally:
+                if sans_geste:
+                    regler(False)
+            html_rendu = rendu.html
             comparaison = comparer(reponse, rendu)
         except Exception as erreur:  # noqa: BLE001 — le navigateur est un bonus : son échec se dit, rien d'autre
             comparaison = Comparaison(
@@ -669,6 +703,12 @@ def profiler(
     api: ProfilApi | None = None
     if observateur is not None and comparaison is not None and comparaison.erreur is None:
         api = _observer(observateur, adresse, comparaison, cliquer)
+        if cliquer is None and _reponse_a_donnees(api, champs) is None:
+            # Aucun appel de données au chargement : la suite vient peut-être d'un bouton « voir plus ». Trouvé seul
+            # (texte, rôle), cliqué une fois, et on regarde ce qui arrive ; `--cliquer` garde la priorité.
+            bouton = bouton_de_chargement(_racine_html(html_rendu)) if html_rendu else None
+            if bouton is not None:
+                api = _cliquer(observateur, urlsplit(adresse).hostname or "", comparaison, api, bouton[0], auto=True)
     porteuse = _reponse_a_donnees(api, champs)
     if porteuse is not None and recommandation != "arret":
         forme = (
@@ -731,7 +771,8 @@ def _lignes_api(api: ProfilApi) -> list[str]:
         "aucune : la page ne fait aucun appel JSON au chargement",
     )
     if api.selecteur is not None:
-        lignes.append(f"Clic demandé sur « {api.selecteur} » : {api.clic or 'non fait'}")
+        qui = "Bouton « voir plus » trouvé seul" if api.clic_auto else "Clic demandé"
+        lignes.append(f"{qui} sur « {api.selecteur} » : {api.clic or 'non fait'}")
         if api.clic == "fait":
             lignes += _lignes_reponses(
                 "Réponses JSON après le clic :", api.apres_clic, api.autres_hotes_apres_clic, "aucune après le clic"

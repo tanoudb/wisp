@@ -37,6 +37,7 @@ from .recettes import _est_local, lire_texte
 from .requetes import Compteur
 from .robots_lecteur import LecteurRobots
 from .rythme import RYTHME_PAR_DEFAUT
+from .transport import Choix
 
 OK, ALERTE, USAGE = 0, 1, 2
 LIGNES_ESSAI = 5  # le mode `--essai` montre les 5 premières lignes
@@ -106,6 +107,9 @@ class Services:
     observateur: Any | None = None
     lire_borne: Callable[..., Any] | None = None
     lecteur_robots: LecteurRobots | None = None
+    # Le transport du cran HTTP : `choisir_transport(profil)` le règle sur le moteur (nu seulement si le profil le
+    # prouve) et en dit la raison.
+    choisir_transport: Callable[[Profil], Choix] | None = None
 
 
 # (recette, dossier de sortie, pages max, `tout_refaire` : repartir de zéro, pour `--reparer`) → code de sortie
@@ -127,7 +131,10 @@ class Options:
         RYTHME_PAR_DEFAUT  # le rythme nommé écrit dans la recette (`rythme.py`) ; sans objet sur un hôte local
     )
     compteur: Compteur | None = None  # les requêtes envoyées, par étape (le rapport les donne)
-    concurrence: int = 1  # des pages lues à la fois (écrit dans la recette, avec le moteur http)
+    montees: Callable[[], list[dict[str, Any]]] | None = None  # les montées de transport (le rapport les donne)
+    # des pages lues à la fois (écrit dans la recette, avec le moteur http) ; None : la fabrique décide (voir
+    # `fabrique.CONCURRENCE_AUTO`) quand le profil a prouvé le transport nu, une page à la fois sinon
+    concurrence: int | None = None
     cliquer: str | None = None  # UN clic demandé par la personne, pour relever l'appel d'API qu'il déclenche
 
 
@@ -136,12 +143,25 @@ def _etape(options: Options, nom: str) -> None:
         options.compteur.passer_a(nom)
 
 
-def _requetes(options: Options) -> dict[str, Any]:
-    """La ligne « Requêtes » du rapport (dite à l'écran) et ses chiffres pour le journal ; vide sans compteur."""
-    if options.compteur is None:
-        return {}
-    _dire(f"Requêtes           {options.compteur.ligne()}")
-    return {"requetes": options.compteur.en_dict()}
+def _requetes(options: Options, fabrication: Fabrication | None = None) -> dict[str, Any]:
+    """La ligne « Requêtes » du rapport (dite à l'écran) et ses chiffres pour le journal ; vide sans compteur. Avec la
+    fabrication : la ligne « Transport » (le cran choisi, pourquoi, et quand il est monté)."""
+    sortie: dict[str, Any] = {}
+    choix = fabrication.transport if fabrication is not None else None
+    if choix is not None:
+        montees = options.montees() if options.montees is not None else []
+        _dire(f"Transport          {choix.dire()}")
+        for montee in montees:
+            _dire(
+                f"                   monté de {montee['de']} à {montee['a']} à {montee['adresse']} "
+                f"(statut {montee['statut']} : {montee['raison']}) ; empreinte pour toute la suite"
+            )
+        sortie["transport"] = {"choisi": choix.transport, "raisons": list(choix.raisons), "montees": montees}
+    if options.compteur is not None:
+        _dire(f"Requêtes           {options.compteur.ligne()}")
+        _dire(f"Durée par étape    {options.compteur.ligne_des_durees()}")
+        sortie["requetes"] = options.compteur.en_dict()
+    return sortie
 
 
 def _dire(texte: str) -> None:
@@ -314,6 +334,7 @@ def _produire(
         champs=tuple(c.nom for c in demande.champs),
     )
     plan = dresser_plan(profil, tuple(c.nom for c in demande.champs))
+    choix = services.choisir_transport(profil) if services.choisir_transport is not None and plan else None
     if annoncer:
         _dire(f"[3/6] Profil       {_ligne_de_profil(profil)}")
     if not plan:
@@ -336,9 +357,11 @@ def _produire(
                 post=services.acces.post,
                 rendu=services.acces.rendu,
                 rendu_charge=services.acces.rendu_charge,
+                lire_entetes=services.acces.lire_entetes,
                 seuils=options.seuils,
                 rythme=rythme_servi(cible, options),
                 concurrence=options.concurrence,
+                transport=choix,
             )
         except Infabricable as erreur:
             motif = str(erreur)
@@ -532,7 +555,7 @@ def _essai(
         _dire("  " + " | ".join(f"{k} = {v}" for k, v in ligne.items() if not k.startswith("_")))
     if not lignes:
         _dire("  aucune ligne lue")
-    requetes = _requetes(options)
+    requetes = _requetes(options, fabrication)
     _journal(
         journal,
         {
@@ -577,7 +600,7 @@ def _fin(
     fichiers = sorted(p.name for p in dossier_passe.iterdir() if p.suffix in (".csv", ".jsonl", ".md"))
     _dire(f"Sorties            {dossier_passe} : {' · '.join(fichiers)}")
     _dire(f"Temps              {total:.1f} s au total (récolte {recolte_s:.1f} s)")
-    requetes = _requetes(options)
+    requetes = _requetes(options, fabrication)
     _journal(
         options.sortie / "essai.json",
         {

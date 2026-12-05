@@ -17,6 +17,7 @@ Règles :
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections.abc import Callable, Iterator
@@ -27,9 +28,11 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 import yaml
 from parsel import Selector
 
+from .bouton import bouton_de_chargement
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
+from .lots_htmx import appel_htmx, prouver_les_entetes
 from .pagination import Suivi, drapeau_de_suite, reconnaitre, variables_de_page
 from .parcours import Reponse
 from .plan import (
@@ -51,7 +54,9 @@ from .reperage import Repere, Signature, Vide, blocs_comme, blocs_pour_champs, c
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
+from .transport import Choix
 
+CONCURRENCE_AUTO = 6  # pages lues à la fois quand le profil a prouvé le transport nu et que rien n'est demandé
 FABRIQUEES = (Methode.M1, Methode.M2, Methode.M3, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M9)
 PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
 PARAMETRE_SUITE = "_suite"  # le paramètre d'adresse virtuel qui porte la page d'une API en POST (`post.variable`)
@@ -78,6 +83,7 @@ class Fabrication:
     modeles: list[tuple[str, str, str]] = field(
         default_factory=list
     )  # (type de page, adresse, corps) lus pour l'écrire
+    transport: Choix | None = None  # le transport écrit dans la recette (nu ou empreinte) et pourquoi
 
 
 # ── Outils communs ──────────────────────────────────────────────────────────────────────────────────
@@ -244,6 +250,8 @@ class _Plan:
     # Liste puis fiches : les pages modèles de chaque type (type de page → [(adresse, corps)]) ; la recette est relue
     # sur les deux, les lignes rassemblées par la clé.
     niveaux: dict[str, list[tuple[str, str]]] | None = None
+    # Départs en plus du premier (les lots d'une page htmx : l'adresse du lot 2, de type `lot`).
+    departs_en_plus: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _cles_de_lignes(elements: list[dict[str, Any]]) -> set[str]:
@@ -661,19 +669,15 @@ def _sitemap(
     )
 
 
-_PLUS = {"load more", "voir plus", "show more", "plus de resultats", "charger plus", "afficher plus", "see more"}
-
-
 def _limite_du_rendu(racine: Any) -> str:
     """Ce que la lecture d'une page rendue ne fait pas : suivre un défilement infini ou un bouton « voir plus ». Dit,
     jamais deviné : la recette ne lit que la page rendue au chargement (et les liens « page suivante »)."""
-    for bouton in racine.iter("a", "button"):
-        texte = " ".join("".join(bouton.itertext()).split())
-        if texte.lower() in _PLUS:
-            return (
-                f"un bouton « {texte} » charge la suite de la liste : Wisp ne clique pas pendant une récolte, "
-                "seule la première page rendue est lue (limite)"
-            )
+    trouve = bouton_de_chargement(racine)
+    if trouve is not None:
+        return (
+            f"un bouton « {trouve[1]} » charge la suite de la liste : Wisp ne clique pas pendant une récolte, "
+            "seule la première page rendue est lue (limite)"
+        )
     return (
         "aucun lien « page suivante » dans la page rendue : seule cette page est lue ; un défilement infini ou un "
         "bouton « voir plus » n'est pas suivi (Wisp ne défile pas et ne clique pas pendant une récolte : limite)"
@@ -683,24 +687,7 @@ def _limite_du_rendu(racine: Any) -> str:
 CHARGEMENT_ESSAI_LOTS = 3  # lots joués pour prouver qu'un défilement ou un bouton apporte des éléments (l'essai)
 
 
-def _bouton_de_chargement(racine: Any) -> tuple[str, str] | None:
-    """(sélecteur CSS, texte) du bouton « voir plus » de la page rendue, s'il y en a un : balise et identifiant, sinon
-    balise et classes, sinon balise et `data-testid`. `None` quand aucun bouton n'a de sélecteur sûr."""
-    for bouton in racine.iter("a", "button"):
-        texte = " ".join("".join(bouton.itertext()).split())
-        if texte.lower() not in _PLUS:
-            continue
-        balise = bouton.tag
-        identifiant = (bouton.get("id") or "").strip()
-        classes = [c for c in (bouton.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
-        testid = (bouton.get("data-testid") or "").strip()
-        if identifiant and _RE_CLASSE.fullmatch(identifiant):
-            return f"{balise}#{identifiant}", texte
-        if classes:
-            return balise + "".join(f".{c}" for c in classes), texte
-        if testid and re.fullmatch(r"[\w-]+", testid):
-            return f'{balise}[data-testid="{testid}"]', texte
-    return None
+_bouton_de_chargement = bouton_de_chargement  # la recherche du bouton est partagée avec le profil
 
 
 def _chargement_prouve(
@@ -740,6 +727,63 @@ def _chargement_prouve(
     return None
 
 
+def _lots_http(
+    racine: Any,
+    base: str,
+    html_liste: str,
+    selecteur: str,
+    page_liste: dict[str, Any],
+    lire_entetes: Callable[[str, dict[str, str]], Reponse],
+    n: list[int],
+    avertissements: list[str],
+) -> tuple[dict[str, Any], dict[str, Any], str] | None:
+    """Une page qui charge ses lots par htmx (`hx-get`, `hx-headers`) se lit en HTTP : le départ du lot 2, le type de
+    page `lot` (en-têtes nécessaires, fixes ou relevés sur la page de départ, fin sur 403 ou 404, suite numérique) et
+    le lot lu. `None` si la page n'annonce pas de lots, ou si le lot n'est pas servi même avec les en-têtes de la
+    page."""
+    appel = appel_htmx(racine, base)
+    if appel is None:
+        return None
+    lot_lu: list[str] = []
+
+    def bon(reponse: Reponse) -> bool:
+        servi = reponse.statut is not None and 200 <= reponse.statut < 300
+        if servi and len(Selector(text=reponse.html).css(selecteur)) >= 1:
+            lot_lu[:] = [reponse.html]
+            return True
+        return False
+
+    def lire(adresse: str, entetes: dict[str, str]) -> Reponse:
+        n[0] += 1
+        return lire_entetes(adresse, entetes)
+
+    preuves = prouver_les_entetes(appel, base, html_liste, lire, bon)
+    if preuves is None or not lot_lu:
+        avertissements.append(
+            f"la page charge ses lots par htmx ({appel.adresse}) mais le lot n'est pas servi en HTTP, même avec les "
+            "en-têtes de la page : lots non lus en HTTP"
+        )
+        return None
+    avertissements.extend(preuves.dit)
+    ecrits = {
+        nom: source if isinstance(source, str) else source.model_dump(exclude_none=True)
+        for nom, source in preuves.sources.items()
+    }
+    lot: dict[str, Any] = {
+        "url": "^" + re.escape(urlsplit(appel.adresse).path),
+        **({"entetes": ecrits} if ecrits else {}),
+        "statuts_de_fin": [403, 404],
+        "enregistrements": copy.deepcopy(page_liste["enregistrements"]),
+        "suivre": [{"suite": {"parametre": appel.parametre}, "vers": "lot"}],
+    }
+    avertissements.append(
+        f"lots lus en HTTP ({appel.adresse}, paramètre « {appel.parametre} ») : la suite s'arrête au premier lot sans "
+        "élément, ou sur un 403 ou 404 (le site refuse la page qui n'existe pas) ; chaque passe relève de nouveau les "
+        "jetons sur la page de départ"
+    )
+    return {"url": appel.adresse, "type": "lot"}, lot, lot_lu[0]
+
+
 def _html(
     etape: Etape,
     champs: list[SpecChamp],
@@ -749,6 +793,8 @@ def _html(
     *,
     navigateur: bool = False,
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
+    lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
+    exiger_lots: bool = False,
 ) -> _Plan:
     """M6 (HTML servi) ou, avec `navigateur`, M7 (la page est lue rendue par Chrome : moteur `navigateur`, `requis`)."""
     assert etape.adresse is not None
@@ -809,8 +855,15 @@ def _html(
         ],
     }
     suivre = _regle_page_suivante(racines[0], modeles[0][0], avertissements)
+    lots: tuple[dict[str, Any], dict[str, Any], str] | None = None
     if suivre:
         page["suivre"] = [{"liens": suivre, "vers": "liste"}]
+    elif lire_entetes is not None and (
+        lots := _lots_http(racines[0], modeles[0][0], modeles[0][1], selecteur, page, lire_entetes, n, avertissements)
+    ):
+        pass  # les lots se lisent en HTTP : ni Chrome ni défilement
+    elif exiger_lots:
+        raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
     elif navigateur and rendu_charge is not None:
         prouve = _chargement_prouve(
             etape.adresse, selecteur, len(Selector(text=modeles[0][1]).css(selecteur)), racines[0], rendu_charge, n,
@@ -821,6 +874,20 @@ def _html(
             modeles[0] = (modeles[0][0], charge)  # la recette est relue sur la page chargée
     elif navigateur:
         avertissements.append(_limite_du_rendu(racines[0]))
+    if lots is not None:
+        depart_lot, page_lot, html_lot = lots
+        return _Plan(
+            {"url": etape.adresse, "type": "liste"},
+            hotes_du_site(etape.adresse),
+            "liste",
+            [*adresses, depart_lot["url"]],
+            {"liste": page, "lot": page_lot},
+            "auto",
+            [*modeles, (depart_lot["url"], html_lot)],
+            avertissements,
+            reperes,
+            departs_en_plus=[depart_lot],
+        )
     if navigateur:  # la page n'est lue qu'une fois le JavaScript passé : sans ses blocs, ce n'est pas la bonne page
         page = {"url": page["url"], "requis": selecteur, **{k: v for k, v in page.items() if k != "url"}}
     return _Plan(
@@ -1007,8 +1074,10 @@ def fabriquer(
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
     seuils: dict[str, Any] | None = None,
     rythme: str | None = None,
-    concurrence: int = 1,
+    concurrence: int | None = None,
     post: Callable[[str, str], Reponse] | None = None,
+    transport: Choix | None = None,
+    lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
     rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours).
@@ -1019,7 +1088,7 @@ def fabriquer(
     seuils = seuils if seuils is not None else charger_seuils()
     n = [0]
     m = etape.methode
-    if m is Methode.M7 and rendu is None:
+    if m is Methode.M7 and rendu is None and lire_entetes is None:
         raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
     if m in (Methode.M1, Methode.M2):
         preparation = _api(etape, champs, collection, lire, n)
@@ -1031,29 +1100,42 @@ def fabriquer(
         preparation = _sitemap(etape, champs, collection, lire, n)
     elif m is Methode.M9:
         preparation = _liste_puis_fiches(etape, champs, collection, lire, n)
+    elif m is Methode.M7 and rendu is None:  # sans Chrome : seulement si les lots se lisent en HTTP (htmx)
+        preparation = _html(etape, champs, collection, lire, n, lire_entetes=lire_entetes, exiger_lots=True)
     elif m is Methode.M7:
-        assert rendu is not None
-        preparation = _html(etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge)
+        preparation = _html(
+            etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge, lire_entetes=lire_entetes
+        )
     else:
-        preparation = _html(etape, champs, collection, lire, n)
+        preparation = _html(etape, champs, collection, lire, n, lire_entetes=lire_entetes)
     hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
+    auto = concurrence is None
+    if (
+        concurrence is None
+    ):  # sans demande : en parallèle seulement quand le profil a prouvé que le site ne se protège pas
+        concurrence = CONCURRENCE_AUTO if transport is not None and transport.transport == "nu" else 1
     en_parallele = concurrence > 1 and preparation.moteur == "auto"
     if en_parallele:
         preparation.moteur = "http"
+        raison = "transport nu prouvé, aucune protection vue" if auto else "demandé"
         preparation.avertissements.append(
-            f"{concurrence} pages lues à la fois : moteur http (pas d'escalade vers Chrome si le site bloque)"
+            f"{concurrence} pages lues à la fois ({raison}) : moteur http, le transport monte à l'empreinte au premier "
+            "refus, mais pas d'escalade vers Chrome si le site bloque"
         )
-    elif concurrence > 1:
+    elif concurrence > 1 and not auto:
         preparation.avertissements.append(
             f"--concurrence {concurrence} sans effet : la méthode {m} lit par le navigateur, une page à la fois"
         )
+    if preparation.moteur == "navigateur":
+        transport = None  # Chrome lit lui-même : pas de transport HTTP à choisir
     brute = {
         "recette": 1,
         "nom": nom,
         "autorisation": autorisation,
         "moteur": preparation.moteur,
+        **({"transport": transport.transport} if transport is not None else {}),
         "hotes": hotes,
-        "depart": [preparation.depart],
+        "depart": [preparation.depart, *preparation.departs_en_plus],
         **({"rythme": rythme} if rythme else {}),
         **({"concurrence": concurrence} if en_parallele else {}),
         "pages": preparation.pages,
@@ -1063,6 +1145,8 @@ def fabriquer(
         f"# Méthode retenue : {m} — {etape.raison}\n"
         "# À relire si tu veux ; rien à remplir. Format : docs/recettes.md.\n"
     )
+    if transport is not None:
+        entete += f"# Transport : {transport.dire()}\n"
     for repere in preparation.reperes.values():  # chaque champ HTML : où, avec quelle confiance, pourquoi
         entete += f"# Repérage : {repere.decrire()}\n"
     texte = entete + yaml.safe_dump(brute, allow_unicode=True, sort_keys=False, width=110)
@@ -1085,4 +1169,6 @@ def fabriquer(
         modeles = [(type_page, a, c) for type_page, pages in preparation.niveaux.items() for a, c in pages]
     else:
         modeles = [(preparation.type_page, a, c) for a, c in preparation.modeles]
-    return Fabrication(m, recette, texte, avertissements, n[0], globale, par_champ, preparation.reperes, modeles)
+    return Fabrication(
+        m, recette, texte, avertissements, n[0], globale, par_champ, preparation.reperes, modeles, transport
+    )
