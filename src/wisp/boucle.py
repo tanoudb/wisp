@@ -159,6 +159,7 @@ def _requetes(options: Options, fabrication: Fabrication | None = None) -> dict[
         sortie["transport"] = {"choisi": choix.transport, "raisons": list(choix.raisons), "montees": montees}
     if options.compteur is not None:
         _dire(f"Requêtes           {options.compteur.ligne()}")
+        _dire(f"Durée par étape    {options.compteur.ligne_des_durees()}")
         sortie["requetes"] = options.compteur.en_dict()
     return sortie
 

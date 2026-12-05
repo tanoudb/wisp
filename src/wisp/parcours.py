@@ -263,6 +263,12 @@ class MoteurDriver:
         if hasattr(self.driver, "lecture_legere"):
             self.driver.lecture_legere = legere
 
+    def regler_sans_geste(self, sans: bool) -> None:
+        """Dit au pilote de ne jouer aucun geste de visiteur (souris, défilement, pauses) pour la page qu'il lit :
+        la lecture d'un profil sur un site sans protection. Sans effet pour un pilote qui n'a pas ce réglage."""
+        if hasattr(self.driver, "lecture_sans_geste"):
+            self.driver.lecture_sans_geste = sans
+
     def refus_ressources(self) -> list[tuple]:
         """Les 403 reçus pour des ressources de la page depuis le dernier appel (rien si le pilote ne les relève) :
         (adresse, statut, nature du défi ou None) pour le moteur `wisp`."""

@@ -675,8 +675,24 @@ def profiler(
     html_rendu = ""
     if lire_navigateur is not None and reponse is not None and not refus:
         debut = time.perf_counter()
+        # Une page lue par HTTP sans aucun signe de protection : Chrome ne joue aucun geste de visiteur pour la seule
+        # lecture du profil (près de 7 s). Au moindre signe, ou sans jugement possible, la lecture reste complète.
+        regler = getattr(observateur, "regler_sans_geste", None)
+        sans_geste = (
+            regler is not None
+            and page is not None
+            and page.erreur is None
+            and page.verdict == "ok"
+            and not page.fournisseurs
+        )
         try:
-            rendu = lire_navigateur(adresse)
+            if sans_geste:
+                regler(True)
+            try:
+                rendu = lire_navigateur(adresse)
+            finally:
+                if sans_geste:
+                    regler(False)
             html_rendu = rendu.html
             comparaison = comparer(reponse, rendu)
         except Exception as erreur:  # noqa: BLE001 — le navigateur est un bonus : son échec se dit, rien d'autre
