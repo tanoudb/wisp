@@ -28,7 +28,12 @@ def seulement_la_machine():
 
 
 def doublons(requetes):
-    return {cle: n for cle, n in collections.Counter(requetes).items() if n > 1}
+    """Les adresses demandées plus d'une fois. La page de départ part une seconde fois, voulue : la preuve du profil
+    (le client nu relit la même adresse que l'empreinte, pour dire s'il reçoit la même réponse)."""
+    plus = {cle: n for cle, n in collections.Counter(requetes).items() if n > 1}
+    if plus.get(("GET", "/")) == 2:
+        del plus[("GET", "/")]
+    return plus
 
 
 def test_aucune_adresse_n_est_demandee_deux_fois(tmp_path, capsys):

@@ -684,6 +684,10 @@ def _jouer(
     elif m is Methode.M7:
         # Sans navigateur, la page servie est essayée : si ses lots sont des appels htmx, la fabrique les lit en HTTP
         # (`fabrique._lots_http`) ; sinon elle refuse la méthode (« ajoute --navigateur »).
+        if acces.rendu is None:
+            page = mesure.http(etape.adresse)
+            if 'hx-get="' not in page.html:  # aucun lot htmx : sans navigateur, la page n'est pas lisible
+                raise RuntimeError("pas de navigateur disponible (ajoute --navigateur)")
         _lire_pages_liste(mesure.http if acces.rendu is None else mesure.rendu, etape.adresse, champs, n, sortie)
     elif m is Methode.M8:
         _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie)
