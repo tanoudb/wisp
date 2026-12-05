@@ -78,6 +78,7 @@ from .reglages import RACINE, Reglages, charger
 from .requetes import CachePages, Compteur
 from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
 from .rythme import RYTHME_PAR_DEFAUT
+from .transport import Choix, choisir
 
 MOTEURS = ("http", "navigateur", "auto")
 NOM_SENSIBLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -147,9 +148,12 @@ def construire_moteur(
     if nom == "auto":
         return moteur_auto_de(recette, reglages, identite, defis=defis, rapide_prete=rapide_prete)
     if rapide_prete is not None:
+        rapide_prete.regler_transport(recette.transport)
         return rapide_prete
     local = all(_est_local(h) for h in recette.hotes)
-    return MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
+    return MoteurRapide(
+        reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local, transport=recette.transport
+    )
 
 
 def identite_de_la_passe(passe: dict[str, Any]) -> str | None:
@@ -394,6 +398,18 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
             regles.append(lecteur.lire(f"{morceaux.scheme}://{morceaux.netloc}").robots(AGENT_PROFIL))
         return regles[0].permis(chemin_et_requete(url))
 
+    def choisir_transport(profil: Any) -> Choix:
+        """Le client nu seulement si le profil (lu par le cran à empreinte) ne voit aucune protection et que le
+        client nu lit la même chose à la même adresse ; sinon l'empreinte. Le choix règle le moteur partagé."""
+
+        def lire_nu(adresse: str) -> tuple[int | None, Any, str]:
+            lue = http.lire_nu(adresse)
+            return lue.statut, lue.entetes, lue.html
+
+        choix = choisir(profil.page, [c["name"] for c in http.cookies()], lire_nu)
+        http.regler_transport(choix.transport)
+        return choix
+
     @contextlib.contextmanager
     def ouvrir() -> Any:
         navigateur = MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False) if args.navigateur else None
@@ -415,6 +431,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
                 observateur=navigateur,
                 lire_borne=http.lire_borne,
                 lecteur_robots=lecteur,
+                choisir_transport=choisir_transport,
             )
         finally:
             if navigateur is not None:
@@ -439,6 +456,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         reparer=args.reparer,
         rythme=args.rythme,
         compteur=compteur,
+        montees=lambda: list(http.montees),
         concurrence=args.concurrence,
         cliquer=args.cliquer,
     )

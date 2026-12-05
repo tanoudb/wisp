@@ -51,6 +51,7 @@ from .reperage import Repere, Signature, Vide, blocs_comme, blocs_pour_champs, c
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
+from .transport import Choix
 
 FABRIQUEES = (Methode.M1, Methode.M2, Methode.M3, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M9)
 PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
@@ -78,6 +79,7 @@ class Fabrication:
     modeles: list[tuple[str, str, str]] = field(
         default_factory=list
     )  # (type de page, adresse, corps) lus pour l'écrire
+    transport: Choix | None = None  # le transport écrit dans la recette (nu ou empreinte) et pourquoi
 
 
 # ── Outils communs ──────────────────────────────────────────────────────────────────────────────────
@@ -1009,6 +1011,7 @@ def fabriquer(
     rythme: str | None = None,
     concurrence: int = 1,
     post: Callable[[str, str], Reponse] | None = None,
+    transport: Choix | None = None,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
     rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours).
@@ -1047,11 +1050,14 @@ def fabriquer(
         preparation.avertissements.append(
             f"--concurrence {concurrence} sans effet : la méthode {m} lit par le navigateur, une page à la fois"
         )
+    if preparation.moteur == "navigateur":
+        transport = None  # Chrome lit lui-même : pas de transport HTTP à choisir
     brute = {
         "recette": 1,
         "nom": nom,
         "autorisation": autorisation,
         "moteur": preparation.moteur,
+        **({"transport": transport.transport} if transport is not None else {}),
         "hotes": hotes,
         "depart": [preparation.depart],
         **({"rythme": rythme} if rythme else {}),
@@ -1063,6 +1069,8 @@ def fabriquer(
         f"# Méthode retenue : {m} — {etape.raison}\n"
         "# À relire si tu veux ; rien à remplir. Format : docs/recettes.md.\n"
     )
+    if transport is not None:
+        entete += f"# Transport : {transport.dire()}\n"
     for repere in preparation.reperes.values():  # chaque champ HTML : où, avec quelle confiance, pourquoi
         entete += f"# Repérage : {repere.decrire()}\n"
     texte = entete + yaml.safe_dump(brute, allow_unicode=True, sort_keys=False, width=110)
@@ -1085,4 +1093,6 @@ def fabriquer(
         modeles = [(type_page, a, c) for type_page, pages in preparation.niveaux.items() for a, c in pages]
     else:
         modeles = [(preparation.type_page, a, c) for a, c in preparation.modeles]
-    return Fabrication(m, recette, texte, avertissements, n[0], globale, par_champ, preparation.reperes, modeles)
+    return Fabrication(
+        m, recette, texte, avertissements, n[0], globale, par_champ, preparation.reperes, modeles, transport
+    )

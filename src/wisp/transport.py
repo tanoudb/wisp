@@ -6,7 +6,7 @@
 - `EMPREINTE` : `curl_cffi` rejoue la poignée TLS et HTTP/2 de Chrome, avec les en-têtes de l'identité de Chrome.
 
 Le nu n'est choisi que quand le profil ne voit aucun signe de protection (`choisir`). Au premier refus ou à la première
-réponse anormale (`refus_du_client_nu`), le moteur monte à l'empreinte pour toute la suite de l'hôte.
+réponse anormale (`refus_du_client_nu`), le moteur monte à l'empreinte pour toute la suite de la passe.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from .blocage import juger
 
@@ -28,7 +29,7 @@ STATUTS_REFUS = frozenset({401, 403, 407, 451})
 ENTETES_DE_DEFI = ("cf-mitigated", "x-datadome", "x-px-blocked", "x-amzn-waf-action", "x-kpsdk-ct")
 # Un défi tient dans une petite page : au-delà, on ne lit pas le corps (c'est du temps de processeur sur chaque page).
 TAILLE_MAX_JUGEE = 30_000
-# Cookies que posent les défis et les gestionnaires de robots (nom, début de nom).
+# Cookies que posent les défis et les gestionnaires de robots.
 COOKIES_DE_DEFI = re.compile(
     r"^(cf_clearance|__cf_chl\w*|datadome|_px\w*|incap_ses\w*|visid_incap\w*|reese84|__ddg\w*|ak_bmsc|bm_sz|bm_sv|"
     r"kp_uidz|_abck)$",
@@ -75,60 +76,59 @@ class Choix:
         return f"{self.transport} ({' ; '.join(self.raisons)})"
 
 
-def _taille_proche(a: str, b: str) -> bool:
-    plus = max(len(a), len(b))
-    return plus == 0 or abs(len(a) - len(b)) / plus <= PART_TAILLE_PROCHE
+def _taille_proche(a: int, b: int) -> bool:
+    plus = max(a, b)
+    return plus == 0 or abs(a - b) / plus <= PART_TAILLE_PROCHE
 
 
 def choisir(
-    *,
-    fournisseurs: tuple[str, ...],
-    verdict: str | None,
-    statut: int | None,
-    entetes: Mapping[str, str],
-    html: str,
+    page: Any | None,
     cookies: list[str],
-    lire_nu: Callable[[], tuple[int | None, Mapping[str, str], str]] | None,
+    lire_nu: Callable[[str], tuple[int | None, Mapping[str, str], str]] | None,
 ) -> Choix:
-    """Le nu seulement s'il est prouvé sûr : le profil (réponse du cran à empreinte à l'adresse de départ) ne montre
-    aucun signe de protection, et la même adresse lue par le client nu donne la même réponse. Au moindre doute,
-    l'empreinte. `lire_nu` : une lecture de l'adresse de départ par le client nu (None : pas de preuve possible)."""
+    """Le nu seulement s'il est prouvé sûr : le profil (`ProfilPage`, lue par le cran à empreinte) ne montre aucun
+    signe de protection, et la même adresse lue par le client nu donne la même réponse. Au moindre doute, l'empreinte.
+    `cookies` : les noms des cookies posés au profil. `lire_nu(adresse)` : une lecture par le client nu (None : pas de
+    preuve possible)."""
+    if page is None or page.erreur is not None:
+        return Choix(EMPREINTE, ("le profil n'a lu aucune page de départ",))
     raisons: list[str] = []
-    anti_robot = sorted({f.split(" ")[0] for f in fournisseurs} & FOURNISSEURS_ANTI_ROBOT)
+    anti_robot = sorted({f.split(" ")[0] for f in page.fournisseurs} & FOURNISSEURS_ANTI_ROBOT)
     if anti_robot:
         raisons.append(f"signe de réseau anti-robot : {', '.join(anti_robot)}")
-    if verdict not in (None, "ok"):
-        raisons.append(f"le profil juge la page « {verdict} »")
-    if statut is None or not 200 <= statut < 300:
-        raisons.append(f"statut {statut} à l'adresse de départ")
+    if any(f.startswith("refus annoncé") for f in page.fournisseurs):
+        raisons.append("refus annoncé par un en-tête")
+    if page.verdict != "ok":
+        raisons.append(f"le profil juge la page « {page.verdict} » ({page.motif})")
+    if page.statut is None or not 200 <= page.statut < 300:
+        raisons.append(f"statut {page.statut} à l'adresse de départ")
     cookies_de_defi = sorted({c for c in cookies if COOKIES_DE_DEFI.match(c)})
     if cookies_de_defi:
         raisons.append(f"cookie de défi : {', '.join(cookies_de_defi)}")
-    if any(nom in entetes for nom in ENTETES_DE_DEFI):
-        raisons.append("en-tête de défi")
     if raisons:
         return Choix(EMPREINTE, tuple(raisons))
     if lire_nu is None:
         return Choix(EMPREINTE, ("aucune preuve possible : le client nu n'a pas lu l'adresse de départ",))
     try:
-        statut_nu, entetes_nu, html_nu = lire_nu()
+        statut_nu, entetes_nu, html_nu = lire_nu(page.adresse_finale)
     except Exception as erreur:  # noqa: BLE001 — le nu est un bonus : sa panne n'est jamais une raison d'arrêter
         return Choix(EMPREINTE, (f"le client nu n'a pas pu lire l'adresse de départ ({type(erreur).__name__})",))
+    octets_nu = len(html_nu.encode("utf-8"))
     pourquoi = refus_du_client_nu(statut_nu, {k.lower(): v for k, v in entetes_nu.items()}, html_nu)
     if pourquoi is not None:
         return Choix(EMPREINTE, (f"le client nu est refusé à l'adresse de départ ({pourquoi})",))
-    if statut_nu != statut or not _taille_proche(html, html_nu):
+    if statut_nu != page.statut or not _taille_proche(page.octets, octets_nu):
         return Choix(
             EMPREINTE,
             (
                 f"réponse différente à l'adresse de départ selon le client "
-                f"(empreinte {statut}, {len(html)} o ; nu {statut_nu}, {len(html_nu)} o)",
+                f"(empreinte {page.statut}, {page.octets} o ; nu {statut_nu}, {octets_nu} o)",
             ),
         )
     return Choix(
         NU,
         (
             "aucun signe de protection au profil (en-têtes, cookies, page)",
-            f"même réponse du client nu à l'adresse de départ ({statut_nu}, {len(html_nu)} o)",
+            f"même réponse du client nu à l'adresse de départ ({statut_nu}, {octets_nu} o)",
         ),
     )

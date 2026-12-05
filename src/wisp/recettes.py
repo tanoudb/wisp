@@ -773,6 +773,10 @@ class Recette(_Modele):
     # Pages lues en parallèle (moteur `http` seulement) : 1 = une par une, comme toujours. Le `rythme` règle toujours le
     # départ de chaque requête ; un 429 ou 503 ramène à 1 pour le reste de la passe.
     concurrence: int = 1
+    # Transport du cran HTTP (moteurs `http` et `auto`) : `empreinte` (défaut, comme toujours) rejoue la poignée de
+    # Chrome ; `nu` lit par un client HTTP simple, plus rapide, écrit par la commande seulement quand le profil n'a vu
+    # aucune protection. Au premier refus le moteur monte à l'empreinte pour toute la passe (`transport.py`).
+    transport: Literal["nu", "empreinte"] = "empreinte"
     # Moteur `auto` : une montée due à un contenu vide, sans protection vue, ne vaut que pour le type de page concerné
     # (`escalade.py`). `false` : le cran atteint vaut pour toute la passe, comme avant.
     niveau_par_type: bool = True
