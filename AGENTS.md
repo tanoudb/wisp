@@ -147,8 +147,14 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   lit en `nu` (`httpx.Client` partagé entre fils, agent « Wisp/… (client HTTP nu) ») ou en `empreinte` (`curl_cffi`) ; un refus du
   nu (401, 403, 407, 451, défi) fait monter **toute la passe** à l'empreinte, page relue (`montees`, jamais de retour au nu).
   Recette : `transport:` + commentaire d'en-tête ; rapport : lignes `Transport …` et `monté de nu à empreinte …`. Sonde :
-  `scripts/sonde_transport.py`. Arrêts de 10 s de `curl_cffi` : constatés avec ≥ 2 fils, pires avec l'empreinte Chrome, absents
-  d'un fil seul ; cause racine **non trouvée** (HTTP/2 exclu) ; httpx n'en a pas.
+  `scripts/sonde_transport.py`. Arrêts de 2 à 10 s de `curl_cffi` : **cause trouvée** (05/12) = la résolution DNS de libcurl.
+  Avec l'empreinte Chrome, libcurl cherche l'enregistrement DNS HTTPS (type 65, pour l'ECH) à chaque nouvelle connexion, et les
+  résolutions simultanées des fils (A, AAAA, HTTPS) attendent 2 à 5 s sur le résolveur de la machine (`sonde_curl_journal.py`
+  montre « HTTPS-RR » à +7 s). Remède dans `rapide.py` : `options_de_connexion()` (ECH en GREASE : même ClientHello, extension ECH
+  comprise, vérifié par `sonde_clienthello.py` et `test_options_connexion.py`, sans recherche DNS) et `_epingler` (hôte résolu une
+  fois, `CURLOPT_RESOLVE`, 5 min). Ce n'est ni HTTP/2 (HTTP/1.1 aussi), ni le nombre de clients, ni la réutilisation des poignées.
+  Cran à empreinte forcé (`banc_sites_reels.py debit --empreinte`) : 74 % du client nu. Ne jamais mettre l'ECH à `false` : la
+  poignée perdrait l'extension ECH de Chrome.
 - Concurrence : `--concurrence` absent = automatique (`fabrique.CONCURRENCE_AUTO` = 6 quand le nu est prouvé, moteur `http`).
 - Lecture d'avance : `devinette.deviner_la_suite` (un seul numéro qui avance, `suites_max` quand le total est connu),
   `Parcours._deviner_la_suite` / `_lancer_la_lecture_de` (au plus `LECTURE_AVANCE_MAX` = 4, même rythme et Crawl-delay) ; une
@@ -159,13 +165,18 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   (noms refusés, valeurs fixes de jetons refusées, cookies de session refusés comme source).
 - Lots htmx : `lots_htmx.py` (`appel_htmx`, `prouver_les_entetes`, `origine_de`) et `fabrique._lots_http` (départ du lot 2, type
   `lot`, `suite` numérique sur HTML, `statuts_de_fin: [403, 404]`) ; `plan` laisse M7 sans Chrome si `Acces.lire_entetes` existe.
-  Limite : seul htmx déclaratif (`hx-get`, `hx-headers`) est relevé ; un `fetch` écrit en JavaScript ne l'est pas.
+  `fetch` et XHR : `moteur.releve_json` lit `request.headers` de la page (`entetes.entetes_de_page` écarte ceux du navigateur et
+  tout compte), `ReponseJson.entetes_requete` (`EntetesVus` : valeurs masquées à l'affichage et en `--json`) → `Etape.entetes` →
+  `fabrique._entetes_de_l_api` (même preuve que htmx, `ReleveEntete.adresse` = page du jeton). `test_entetes_fetch.py`.
 - Bouton « voir plus » : `bouton.py` (texte, rôle) ; `profil.ProfilApi.clic_auto` clique **une fois** sans `--cliquer` quand
   aucun appel de données n'a été vu au chargement. Chrome du profil : un seul par commande, sans geste de visiteur quand la
   page HTTP est propre (`MoteurNavigateur.lecture_sans_geste`). `Compteur` : requêtes et durée par étape dans le rapport.
-- Banc : `scripts/banc_sites_reels.py` tourne en rythme `rapide` (le défaut de la commande reste `normal`, 0,5 s/page) ;
+- Banc : `scripts/banc_sites_reels.py` mesure le rythme par défaut de la commande, `rapide` (`rythme.RYTHME_PAR_DEFAUT`, décision du 05/12 ; `normal` = 0,5 s/page, au choix) ;
   tests `test_transport_*`, `test_lecture_avance.py`, `test_bouton_auto.py`, `test_duree_par_etape.py`,
-  `test_profil_sans_geste.py`, `test_cache_cadence.py`, `test_entetes_recette.py`, `test_lots_htmx.py`.
+  `test_profil_sans_geste.py`, `test_cache_cadence.py`, `test_entetes_recette.py`, `test_lots_htmx.py`,
+  `test_entetes_fetch.py`, `test_options_connexion.py`. `scripts/trace_requetes.py` : chaque requête envoyée et le minimum du
+  Crawl-delay. Repérage : `reperage.blocs_repetes` garde les blocs d'une page (même racine) et relève l'ordre du document en un
+  parcours (le tri par recherche coûtait le carré du nombre de blocs : pays 1,9 → 1,2 fois le plancher).
 
 ## Carte du code : auto-réparation (étape 6 de la boucle produit)
 - `src/wisp/reparation.py` : `memoriser` / `actualiser` (la **signature** de chaque champ : forme des valeurs, place, balise, voisinage,
@@ -188,6 +199,10 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 ## Pièges
 - Le `Crawl-delay` d'un site fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.
+  Minimum d'une commande = (requêtes réellement envoyées − 1) × Crawl-delay : produits M9 de web-scraping.dev (18 requêtes,
+  `scripts/trace_requetes.py`) = 34 s pour 35,8 s mesurés ; seules la requête du sitemap (essai M5) et les pages de liste
+  que la borne `--pages-max` n'exigerait pas dépasseraient ce plancher, et la lecture dans l'ordre des liens d'abord est celle
+  qui donne les 10 lignes attendues sous la borne : le reste (1,8 s) est le temps des requêtes elles-mêmes.
 - Chrome ne contourne pas le mandataire bloquant pour `x.localhost` avec la seule règle `*.localhost` : `base.liste_directe`
   ajoute `localhost` (sans quoi `ERR_PROXY_CONNECTION_FAILED`, aucune page lue sur les hôtes simulés).
 - Sur le faux site à hôtes simulés, un 403 ou un 429 voulu met l'identité en alerte pour une heure (ou la bannit) :

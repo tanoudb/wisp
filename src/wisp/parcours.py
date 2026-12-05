@@ -3125,7 +3125,10 @@ class Parcours:
         return resolus
 
     def _depart_des_entetes(self, releve: ReleveEntete) -> str:
-        """L'adresse de la page où un en-tête se relève : le premier départ du type `page`, sinon le premier départ."""
+        """L'adresse de la page où un en-tête se relève : celle que la recette donne, sinon le premier départ du type
+        `page`, sinon le premier départ."""
+        if releve.adresse is not None:
+            return releve.adresse
         departs = [d for d in self.recette.depart if d.url is not None]
         voulus = [d for d in departs if releve.page is None or d.type == releve.page]
         if not voulus:

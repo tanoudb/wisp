@@ -32,7 +32,7 @@ from .bouton import bouton_de_chargement
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
-from .lots_htmx import appel_htmx, prouver_les_entetes
+from .lots_htmx import AppelHtmx, EntetesProuves, appel_htmx, prouver_les_entetes
 from .pagination import Suivi, drapeau_de_suite, reconnaitre, variables_de_page
 from .parcours import Reponse
 from .plan import (
@@ -301,14 +301,74 @@ def _suivre_la_suite(
     return pages
 
 
-def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]) -> _Plan:
+def _entetes_de_l_api(
+    etape: Etape,
+    page_depart: str,
+    lire: Callable[[str], Reponse],
+    lire_entetes: Callable[[str, dict[str, str]], Reponse],
+    n: list[int],
+    avertissements: list[str],
+) -> EntetesProuves | None:
+    """L'API est refusée telle quelle, mais la page l'appelle avec des en-têtes de son script (`fetch`, XHR) : essai
+    avec tous (et le `referer` de la page), puis retrait de ceux dont l'API se passe, puis origine de chaque valeur dans
+    la page de départ. `None` (avec la raison aux avertissements) si l'API n'est pas servie même ainsi, ou si une valeur
+    nécessaire ne se retrouve pas dans la page."""
+    assert etape.adresse is not None and etape.entetes
+    appel = AppelHtmx(etape.adresse, "", etape.entetes.en_dict())
+
+    def bon(reponse: Reponse) -> bool:
+        return _json_de(reponse) is not None
+
+    def lire_avec(adresse: str, entetes: dict[str, str]) -> Reponse:
+        n[0] += 1
+        return lire_entetes(adresse, entetes)
+
+    page = _lire(lire, page_depart, n)
+    if page.statut is None or not 200 <= page.statut < 300:
+        avertissements.append(
+            f"la page de départ {page_depart} répond {page.statut} : les en-têtes de l'API ne s'y relèvent pas"
+        )
+        return None
+    preuves = prouver_les_entetes(appel, page_depart, page.html, lire_avec, bon, sans_deja_refuse=True)
+    if preuves is not None:
+        avertissements.extend(preuves.dit)
+    return preuves
+
+
+def _api(
+    etape: Etape,
+    champs: list[SpecChamp],
+    collection: str,
+    lire: Callable[[str], Reponse],
+    n: list[int],
+    *,
+    lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
+    page_depart: str | None = None,
+) -> _Plan:
     assert etape.adresse is not None
     reponse = _lire(lire, etape.adresse, n)
     valeur = _json_de(reponse)
-    if valeur is None:
-        raise Infabricable(f"l'API {etape.adresse} ne répond plus en JSON")
-    chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
     avertissements: list[str] = []
+    entetes_ecrits: dict[str, Any] = {}
+    if valeur is None and etape.entetes and lire_entetes is not None and page_depart is not None:
+        preuves = _entetes_de_l_api(etape, page_depart, lire, lire_entetes, n, avertissements)
+        if preuves is not None and preuves.sources:
+            valeurs = dict(preuves.valeurs)
+            lire = lambda adresse: lire_entetes(adresse, valeurs)  # noqa: E731 — la suite de l'API se lit avec eux
+            reponse = _lire(lire, etape.adresse, n)
+            valeur = _json_de(reponse)
+            entetes_ecrits = {
+                nom: source
+                if isinstance(source, str)
+                else source.model_copy(update={"adresse": page_depart}).model_dump(exclude_none=True)
+                for nom, source in preuves.sources.items()
+            }
+    if valeur is None:
+        raise Infabricable(
+            f"l'API {etape.adresse} ne répond plus en JSON"
+            + (f" ({' ; '.join(avertissements)})" if avertissements else "")
+        )
+    chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
     ecrits = _champs_json(elements, champs, avertissements)
     hote_api = urlsplit(etape.adresse).hostname or ""
 
@@ -384,6 +444,8 @@ def _api(etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[
     }
     if suite:
         page["suivre"] = suite
+    if entetes_ecrits:
+        page["entetes"] = entetes_ecrits
     return _Plan(
         {"url": etape.adresse, "type": "api"},
         [hote_api],
@@ -1091,7 +1153,7 @@ def fabriquer(
     if m is Methode.M7 and rendu is None and lire_entetes is None:
         raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
     if m in (Methode.M1, Methode.M2):
-        preparation = _api(etape, champs, collection, lire, n)
+        preparation = _api(etape, champs, collection, lire, n, lire_entetes=lire_entetes, page_depart=adresse)
     elif m is Methode.M3:
         preparation = _api_post(etape, champs, collection, post, n)
     elif m is Methode.M4:

@@ -6,10 +6,12 @@ par une clé). Le rapport (`docs/essais/sites-reels-AAAA-MM-JJ.md`) donne, par s
 méthode, temps, pages.
 
 Ces sites sont publiés pour s'entraîner à la récolte : ce sont les **seules adresses extérieures permises**. Une passe
-chacun, rythme `rapide` (le Crawl-delay de robots.txt passe avant), plus 3 s entre deux sites ; robots.txt est lu par la commande elle-même.
+chacun, au rythme par défaut de la commande (`rapide` ; le Crawl-delay de robots.txt passe avant), plus 3 s entre deux sites ;
+robots.txt est lu par la commande elle-même.
 
     uv run python scripts/banc_sites_reels.py            # tous les sites
     uv run python scripts/banc_sites_reels.py books quotes
+    uv run python scripts/banc_sites_reels.py debit --empreinte   # le cas de débit avec le cran à empreinte forcé
 
 Définitions (écrites avant toute mesure) :
 - **complétude** : part des valeurs remplies, sur les champs de la demande, dans toutes les lignes lues par la commande ;
@@ -237,11 +239,9 @@ SITES = [
 ]
 
 
-# Le rythme des commandes du banc : `rapide`, parce que ces sites sont publiés pour s'entraîner et que le banc mesure le
-# débit du moteur, pas la politesse (le rythme par défaut de la commande reste `normal`, une demi-seconde par page).
-RYTHME_BANC = "rapide"
+# Le banc n'impose aucun rythme : il mesure le défaut de la commande (`rythme.RYTHME_PAR_DEFAUT`, `rapide`).
 
-# Le cas de débit : books.toscrape.com en entier (50 listes, 1 000 fiches), une passe, rythme `rapide`, 8 pages à la fois.
+# Le cas de débit : books.toscrape.com en entier (50 listes, 1 000 fiches), une passe, rythme par défaut, 8 pages à la fois.
 # La référence (qualité) est lue sans Wisp, dans les pages que le client nu a téléchargées ; le client nu ne fait aucune
 # extraction pendant la mesure (elle vient après, hors chronomètre).
 CONCURRENCE_DEBIT = 8  # un site d'entraînement, pas un banc de charge : jamais plus
@@ -257,8 +257,8 @@ DEBIT = Site(
     {"titre": "titre", "prix": "prix", "reference": "reference", "stock": "stock", "description": "description"},
     1050,
     1050,
-    "M9, 50 listes puis 1 000 fiches, 8 pages à la fois, rythme `rapide`",
-    ("--rythme", "rapide", "--concurrence", str(CONCURRENCE_DEBIT)),
+    "M9, 50 listes puis 1 000 fiches, 8 pages à la fois, rythme par défaut",
+    ("--concurrence", str(CONCURRENCE_DEBIT)),
 )
 
 
@@ -459,7 +459,7 @@ def reference_des_fiches(corps: dict[str, str]) -> list[dict[str, Any]]:
 
 
 def mesurer_debit(dossier: Path) -> MesureDebit:
-    """Wisp (la commande, rythme `rapide`, 8 pages à la fois) puis le client nu sur les mêmes adresses."""
+    """Wisp (la commande, rythme par défaut, 8 pages à la fois) puis le client nu sur les mêmes adresses."""
     import asyncio
 
     from wisp import cli
@@ -471,7 +471,7 @@ def mesurer_debit(dossier: Path) -> MesureDebit:
     with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
         code = cli.main(
             [site.demande, site.adresse, "--sortie", str(dossier / "commande"), "--pages-max", str(site.pages_commande),
-             "--autorisation", AUTORISATION, "--rythme", RYTHME_BANC, *site.options]
+             "--autorisation", AUTORISATION, *site.options]
         )  # fmt: skip
     secondes = time.perf_counter() - debut
     sortie = tampon.getvalue()
@@ -543,7 +543,7 @@ def mesurer(site: Site, dossier: Path) -> Mesure:
     with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
         code = cli.main(
             [site.demande, site.adresse, "--sortie", str(dossier / "commande"), "--pages-max", str(site.pages_commande),
-             "--autorisation", AUTORISATION, "--rythme", RYTHME_BANC, *site.options]
+             "--autorisation", AUTORISATION, *site.options]
         )  # fmt: skip
     secondes = time.perf_counter() - debut
     sortie = tampon.getvalue()
@@ -672,8 +672,20 @@ def _section_debit(d: MesureDebit) -> list[str]:
     ]
 
 
+def forcer_l_empreinte() -> None:
+    """Mesure du cran à empreinte seul : la commande n'a plus le choix du client nu (patch en mémoire, rien d'écrit)."""
+    from wisp import cli
+    from wisp.transport import EMPREINTE, Choix
+
+    cli.choisir = lambda *_args, **_kw: Choix(EMPREINTE, ("forcé par le banc (--empreinte)",))
+
+
 def main(argv: list[str]) -> int:
     date = datetime.date.today().isoformat()
+    if "--empreinte" in argv:
+        argv = [a for a in argv if a != "--empreinte"]
+        forcer_l_empreinte()
+        print("cran à empreinte forcé (le client nu n'est pas choisi)", flush=True)
     voulus = [s for s in SITES if not argv or any(a in s.nom for a in argv)]
     avec_debit = not argv or "debit" in argv
     # Un dossier neuf par lancement : sinon la récolte reprend la passe d'un lancement précédent (code 2) et le banc

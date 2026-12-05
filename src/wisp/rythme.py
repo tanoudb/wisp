@@ -34,9 +34,9 @@ class Rythme:
 
 
 PRUDENT = Rythme((3, 8, 30), 300, (2, 5), (40, 80))
-# Rythmes nommés (`rythme: normal` dans une recette, `--rythme` de la commande). `normal` : celui de la commande
-# `wisp "<demande>" <adresse>` ; il respecte toujours le `Crawl-delay` du robots.txt et ralentit seul au moindre
-# signe du site.
+# Rythmes nommés (`rythme: normal` dans une recette, `--rythme` de la commande). `normal` : une demi-seconde par page ;
+# il respecte toujours le `Crawl-delay` du robots.txt et ralentit seul au moindre signe du site. Le défaut de la
+# commande `wisp "<demande>" <adresse>` est `rapide` (`RYTHME_PAR_DEFAUT`).
 NORMAL = Rythme((0.2, 0.5, 1.5), adaptatif=True, plafond_par_seconde=4.0)
 # `rapide` : aussi vite que le site répond. Les freins sont la concurrence (8 pages à la fois au plus), le `Crawl-delay`
 # de robots.txt, et le ralentissement seul sur un 429, un 503, un refus ou un temps de réponse qui monte (le plafond de
@@ -45,7 +45,7 @@ NORMAL = Rythme((0.2, 0.5, 1.5), adaptatif=True, plafond_par_seconde=4.0)
 RAPIDE = Rythme((0.0, 0.005, 0.02), adaptatif=True, plafond_par_seconde=100.0)
 RYTHMES_NOMMES: dict[str, Rythme] = {"prudent": PRUDENT, "normal": NORMAL, "rapide": RAPIDE}
 NOMS_DE_RYTHME = ("libre", *RYTHMES_NOMMES)
-RYTHME_PAR_DEFAUT = "normal"
+RYTHME_PAR_DEFAUT = "rapide"  # décision du 05/12/2026 : le défaut de la commande ; `normal` reste au choix
 _CLES = CLES_RYTHME
 
 

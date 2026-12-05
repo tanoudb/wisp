@@ -48,6 +48,7 @@ from .defis import pow as defi_pow
 from .defis import recaptcha as defi_recaptcha
 from .defis import turnstile as defi_turnstile
 from .defis.duree import DureesDesDefis
+from .entetes import entetes_de_page
 from .furtivite import entetes as entetes_profil
 from .furtivite.patches import injecter as injecter_furtivite
 from .hotes import correspond
@@ -886,11 +887,20 @@ class DriverWisp(Driver):
                         corps,
                         octets=taille if corps is None else None,
                         corps_requete=corps_requete,
+                        entetes_requete=self._entetes_de_la_requete(r.request),
                     ),
                     sous_domaine=sous_domaine,
                 )
             )
         return Releve(tuple(decrites), autres)
+
+    @staticmethod
+    def _entetes_de_la_requete(requete: Any) -> dict[str, str]:
+        """Les en-têtes que le script de la page a ajoutés à son appel (ni ceux du navigateur, ni un compte)."""
+        try:
+            return entetes_de_page(requete.headers)
+        except Exception:  # noqa: BLE001 — requête oubliée par le navigateur : décrite sans en-tête
+            return {}
 
     def cliquer_une_fois(self, selecteur: str) -> None:
         """UN clic sur un élément de la page elle-même (cadre principal : jamais un cadre d'un autre site), puis attend

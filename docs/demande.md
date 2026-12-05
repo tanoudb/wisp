@@ -27,14 +27,14 @@ Codes de sortie : `0` fait, `1` arrêt (aucune méthode ne donne les champs, mé
 
 ## Le rythme de la récolte (`--rythme prudent|normal|rapide`)
 
-La recette fabriquée porte `rythme: <nom>` (`normal` par défaut) ; `essai.json` et la ligne `rythme :` de l'étape 5 disent
+La recette fabriquée porte `rythme: <nom>` (`rapide` par défaut depuis le 05/12/2026) ; `essai.json` et la ligne `rythme :` de l'étape 5 disent
 lequel a servi. Sur un hôte local, la recette ne dit rien (aucun délai). Définition : `src/wisp/rythme.py`.
 
 | Rythme | Délai entre deux pages (min, médiane, max) | Adaptation | Plafond par hôte |
 |---|---|---|---|
 | `prudent` | 3 s, 8 s, 30 s ; 300 pages par heure ; pauses longues | non (celui d'avant, à l'identique) | — |
 | `normal` | 0,2 s, 0,5 s, 1,5 s | oui | 4 départs par seconde |
-| `rapide` | 0,05 s, 0,15 s, 0,6 s | oui | 10 départs par seconde |
+| `rapide` (défaut) | 0 s, 0,005 s, 0,02 s | oui | 100 départs par seconde |
 
 Rythme adaptatif : le délai tiré est multiplié par un facteur propre à l'hôte, entre 0,5 et 8. Il double sur un 429, un 503
 ou un refus, monte de moitié quand une réponse est deux fois plus lente que la moyenne (et dépasse 0,5 s), et redescend de
@@ -86,6 +86,10 @@ ceux dont le lot se passe et retrouve l'origine de chaque valeur gardée dans la
 passe (`entetes: {x-secret-token: {script: appData, cle: …}}`), jamais écrit. Le type `lot` porte `suite` (numéro de page) et
 `statuts_de_fin: [403, 404]` ; l'étape 5 dit chaque en-tête nécessaire et d'où il vient, jamais sa valeur. Un en-tête
 d'identification d'un compte n'est jamais relevé ni rejoué. Voir « En-têtes de recette » dans `docs/recettes.md`.
+
+Les appels `fetch` et XHR d'une page se traitent pareil (avec `--navigateur`, Chrome relève les en-têtes de requête que le
+script de la page ajoute) : l'API refusée sans en-tête est essayée avec ceux de la page, seuls les nécessaires sont gardés
+et leur origine dans la page est écrite (`entetes` avec `adresse`), jamais la valeur du jeton.
 
 ### Transport et concurrence
 
@@ -161,7 +165,7 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
 
 ## Le banc des sites d'entraînement réels
 
-`uv run python scripts/banc_sites_reels.py` (une passe par site, rythme des recettes, 3 s entre deux sites) : pour chacun des 6
+`uv run python scripts/banc_sites_reels.py` (une passe par site, rythme par défaut de la commande (`rapide`), 3 s entre deux sites) : pour chacun des 6
 sites d'entraînement de `exemples/` (books, quotes, scrapethissite pays et Oscars, quotes en JavaScript, web-scraping.dev), la
 recette écrite à la main donne la sortie de référence, `wisp "<demande en langage simple>" <adresse>` donne la sienne, et les
 deux sont comparées champ par champ (clé d'appariement par site). Rapport : `docs/essais/sites-reels-AAAA-MM-JJ.md` (complétude,

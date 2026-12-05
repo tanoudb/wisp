@@ -10,9 +10,11 @@ nettoyé ici : l'écriture du profil le fait.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
+from .entetes import EntetesVus
 from .json_embarque import CLES_MAX, REPONSE_MAX, lire_reponse
 
 TAILLE_DONNEES = 100  # octets : en dessous, un drapeau ou une version, pas un jeu de données
@@ -35,6 +37,8 @@ class ReponseJson:
     sous_domaine: bool = False  # l'appel part vers un sous-domaine du site (`api.<hôte>`), pas vers l'hôte de la page
     champs: tuple[str, ...] = ()  # toutes les clés (200 au plus) de l'objet ou du premier élément : la pertinence
     corps_requete: str | None = None  # POST : le corps envoyé, tel que relevé (le plan le rejoue, jamais inventé)
+    # Les en-têtes que le script de la page a ajoutés à l'appel (jetons) : essayés par le plan, jamais écrits (masqués)
+    entetes_requete: Any = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,7 @@ def decrire(
     *,
     octets: int | None = None,
     corps_requete: str | None = None,
+    entetes_requete: Mapping[str, str] | None = None,
 ) -> ReponseJson:
     """Décrit une réponse. `corps` None (trop gros pour être demandé au navigateur) : `octets` dit sa taille. Ne
     lève jamais : un JSON illisible est une réponse décrite comme telle."""
@@ -140,6 +145,7 @@ def decrire(
         "statut": statut,
         "type_contenu": type_contenu,
         "corps_requete": corps_requete,
+        "entetes_requete": EntetesVus(entetes_requete) if entetes_requete else None,
     }
     if brut is None or taille > REPONSE_MAX:
         return ReponseJson(**base, octets=taille, forme="trop gros pour être lu", lisible=False)
