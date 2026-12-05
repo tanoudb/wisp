@@ -35,7 +35,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 import httpx
 from curl_cffi.requests.exceptions import RequestException as _ErreurCurl
 
-from .hotes import correspond
+from .hotes import correspond, meme_site
 from .perimetre import DestinationRefusee, verifier_url
 from .proxy_identite import ProxyInvalide, analyser
 from .reglages import RACINE
@@ -368,9 +368,10 @@ class LecteurRobots:
                             verifier_url(courante, self.hotes_autorises)
                         except DestinationRefusee as erreur:
                             return lecture(None, erreur=f"redirection refusée : {erreur}")
-                        # Égalité avec l'hôte initial (schéma et port peuvent changer : http vers https), jamais une
-                        # simple appartenance au périmètre : `exemple.test` ne passe pas à `api.exemple.test`.
-                        if (urlsplit(courante).hostname or "").lower() != (urlsplit(origine).hostname or "").lower():
+                        # Le même site (schéma et port peuvent changer : http vers https ; un sous-domaine passe :
+                        # `www.airfrance.fr` vers `wwws.airfrance.fr`), jamais un domaine tiers ni un suffixe partagé.
+                        # Le périmètre, lui, est contrôlé juste au-dessus et reste entier.
+                        if not meme_site(urlsplit(origine).hostname or "", urlsplit(courante).hostname or ""):
                             return lecture(None, erreur="redirection vers un autre hôte")
                         continue
                     return lecture(statut, texte)
