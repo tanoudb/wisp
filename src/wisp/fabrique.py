@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 import yaml
 from parsel import Selector
 
+from .bouton import bouton_de_chargement
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
@@ -664,19 +665,15 @@ def _sitemap(
     )
 
 
-_PLUS = {"load more", "voir plus", "show more", "plus de resultats", "charger plus", "afficher plus", "see more"}
-
-
 def _limite_du_rendu(racine: Any) -> str:
     """Ce que la lecture d'une page rendue ne fait pas : suivre un défilement infini ou un bouton « voir plus ». Dit,
     jamais deviné : la recette ne lit que la page rendue au chargement (et les liens « page suivante »)."""
-    for bouton in racine.iter("a", "button"):
-        texte = " ".join("".join(bouton.itertext()).split())
-        if texte.lower() in _PLUS:
-            return (
-                f"un bouton « {texte} » charge la suite de la liste : Wisp ne clique pas pendant une récolte, "
-                "seule la première page rendue est lue (limite)"
-            )
+    trouve = bouton_de_chargement(racine)
+    if trouve is not None:
+        return (
+            f"un bouton « {trouve[1]} » charge la suite de la liste : Wisp ne clique pas pendant une récolte, "
+            "seule la première page rendue est lue (limite)"
+        )
     return (
         "aucun lien « page suivante » dans la page rendue : seule cette page est lue ; un défilement infini ou un "
         "bouton « voir plus » n'est pas suivi (Wisp ne défile pas et ne clique pas pendant une récolte : limite)"
@@ -686,24 +683,7 @@ def _limite_du_rendu(racine: Any) -> str:
 CHARGEMENT_ESSAI_LOTS = 3  # lots joués pour prouver qu'un défilement ou un bouton apporte des éléments (l'essai)
 
 
-def _bouton_de_chargement(racine: Any) -> tuple[str, str] | None:
-    """(sélecteur CSS, texte) du bouton « voir plus » de la page rendue, s'il y en a un : balise et identifiant, sinon
-    balise et classes, sinon balise et `data-testid`. `None` quand aucun bouton n'a de sélecteur sûr."""
-    for bouton in racine.iter("a", "button"):
-        texte = " ".join("".join(bouton.itertext()).split())
-        if texte.lower() not in _PLUS:
-            continue
-        balise = bouton.tag
-        identifiant = (bouton.get("id") or "").strip()
-        classes = [c for c in (bouton.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
-        testid = (bouton.get("data-testid") or "").strip()
-        if identifiant and _RE_CLASSE.fullmatch(identifiant):
-            return f"{balise}#{identifiant}", texte
-        if classes:
-            return balise + "".join(f".{c}" for c in classes), texte
-        if testid and re.fullmatch(r"[\w-]+", testid):
-            return f'{balise}[data-testid="{testid}"]', texte
-    return None
+_bouton_de_chargement = bouton_de_chargement  # la recherche du bouton est partagée avec le profil
 
 
 def _chargement_prouve(
