@@ -128,6 +128,6 @@ def test_apres_un_403_de_defi_le_sitemap_n_est_pas_demande(site, monkeypatch):
     page += '<script src="https://x.captcha-delivery.com/c.js"></script></body></html>'
     monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(lambda nom: (403, page, {})))
     profil = profil_de(site, "/profil/defi403")
-    assert profil.recommandation == "arret" and profil.page.verdict == "defi"
+    assert profil.recommandation == "navigateur" and profil.page.verdict == "defi"  # D-137 : Chrome par défaut
     assert profil.sitemap is None
     assert "/sitemap.xml" not in site.requetes

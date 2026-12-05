@@ -31,6 +31,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 from .api_json import Releve, ReponseJson, decrire
 from .blocage import Verdict, _texte_visible, juger
 from .bouton import bouton_de_chargement
+from .hotes import meme_site
 from .json_embarque import BlocTrouve, inventaire
 from .marchands import Plateforme, compter_produits_microdonnees
 from .marchands import reconnaitre as reconnaitre_plateforme
@@ -48,7 +49,20 @@ SCRIPTS_NOMBREUX = 15
 TEXTE_COQUILLE = 1_000  # une coquille de SPA avec bandeau et pied de page : moins de texte que cela...
 SCRIPTS_COQUILLE = 5  # ... au moins autant de scripts...
 PART_TEXTE_COQUILLE = 20  # ... et un texte qui pèse moins d'un vingtième de la page
-REDIRECTIONS_INTERNES_MAX = 3  # sauts 301/308 suivis sur le même hôte (jamais un autre hôte)
+REDIRECTIONS_INTERNES_MAX = 3  # sauts suivis vers le même site (jamais un domaine tiers)
+STATUTS_DE_SAUT = (301, 302, 307, 308)  # redirections que le profil suit (nike.com vers /fr/, foncia.com/achat…)
+# Sous ce texte visible, une page servie n'est pas recommandée en HTTP : elle se remplit sans doute par JavaScript
+# (bienici.com, archive.org : quelques centaines de caractères, aucun signe plus net).
+TEXTE_LISIBLE_MIN = 500
+
+
+def peu_de_texte(js: SignesJs) -> bool:
+    """Très peu de texte visible, et au moins un script de code qui peut le remplir : HTTP n'est pas recommandé. Une
+    page sans script (ou dont les scripts sont des blocs de données JSON) est lue telle qu'elle est, même courte."""
+    scripts = js.scripts if js.scripts_de_code is None else js.scripts_de_code
+    return js.texte_visible < TEXTE_LISIBLE_MIN and scripts >= 1
+
+
 ELEMENTS_LISTES_MAX = 20  # blocs listés dans la sortie
 
 RECOMMANDATIONS = ("api", "http", "json", "navigateur", "arret")
@@ -83,6 +97,7 @@ _RACINE_VIDE = re.compile(
     r"<div\b[^>]{0,500}\bid\s*=\s*[\"'](?P<id>root|app|__next|__nuxt)[\"'][^>]{0,500}>\s*</div>", re.IGNORECASE
 )
 _SCRIPT = re.compile(r"<script\b", re.IGNORECASE)
+_SCRIPT_DE_DONNEES = re.compile(r"<script\b[^>]{0,300}\btype\s*=\s*[\"']application/(?:ld\+)?json", re.IGNORECASE)
 _LIEN = re.compile(r"<a\b[^>]{0,500}\bhref\s*=", re.IGNORECASE)
 
 
@@ -130,6 +145,7 @@ class SignesJs:
     racine_vide: str | None  # `#root`, `#app`, `#__next` ou `#__nuxt` sans rien dedans
     signes: tuple[str, ...]
     probable: bool
+    scripts_de_code: int | None = None  # les scripts qui ne sont pas un bloc de données JSON (`peu_de_texte`)
 
 
 @dataclass(frozen=True)
@@ -257,7 +273,10 @@ def signes_js(html: str) -> SignesJs:
     if coquille and not racine and visible >= TEXTE_PAUVRE:
         signes.append(f"{visible} caractères de texte visible pour {len(html)} de page")
     probable = racine is not None or (visible < TEXTE_PAUVRE and scripts >= 1) or coquille
-    return SignesJs(visible, scripts, racine.group("id") if racine else None, tuple(signes), probable)
+    de_donnees = len(_SCRIPT_DE_DONNEES.findall(html))
+    return SignesJs(
+        visible, scripts, racine.group("id") if racine else None, tuple(signes), probable, scripts - de_donnees
+    )
 
 
 def lire_json(html: str) -> ProfilJson:
@@ -362,6 +381,13 @@ def recommander(
             f"page probablement écrite par JavaScript ({', '.join(js.signes)}) et aucun bloc JSON",
             None,
         )
+    if peu_de_texte(js):
+        return (
+            "navigateur",
+            f"très peu de texte visible en HTTP ({js.texte_visible} caractères, moins de {TEXTE_LISIBLE_MIN}) et "
+            f"{js.scripts} script(s) : la page se remplit sans doute par JavaScript",
+            None,
+        )
     return (
         "http",
         f"contenu lisible en HTTP ({js.texte_visible} caractères de texte visible, verdict {page.verdict})",
@@ -452,18 +478,18 @@ def _suivre_les_sauts_internes(
     lecteur: LecteurRobots | None = None,
     appliquer: bool = True,
 ) -> tuple[Reponse, int, str | None]:
-    """Suit les 301 et 308 qui restent sur le même hôte (une page déplacée : `/achat` devient `/acheter`), au plus
-    `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un autre hôte (le profil le signale : « profiler l'adresse
-    d'arrivée »), jamais un 302, 303 ou 307 (temporaires : à la personne de choisir). Le saut est demandé comme toute
-    page, sous les règles de `robots.txt` (déjà lu) : s'il est interdit il n'est pas demandé et la règle est rendue.
-    Rend (dernière réponse, requêtes faites, règle de robots.txt qui interdit le saut ou None)."""
+    """Suit les 301, 302, 307 et 308 qui restent sur le même site (`/achat` devient `/acheter`, `nike.com` va à `/fr/`,
+    le domaine nu va à son `www`), au plus `REDIRECTIONS_INTERNES_MAX` fois. Jamais vers un domaine tiers ni un suffixe
+    partagé (`hotes.meme_site` ; le profil le signale : « profiler l'adresse d'arrivée »). Le saut est demandé comme
+    toute page, sous les règles de `robots.txt` (déjà lu) : s'il est interdit il n'est pas demandé et la règle est
+    rendue. Rend (dernière réponse, requêtes faites, règle de robots.txt qui interdit le saut ou None)."""
     hote = (urlsplit(adresse).hostname or "").lower()
     courante, faites, demandees = adresse, 0, 0
     origine_des_regles = origine(adresse)
-    while faites < REDIRECTIONS_INTERNES_MAX and reponse.statut in (301, 308) and reponse.location:
+    while faites < REDIRECTIONS_INTERNES_MAX and reponse.statut in STATUTS_DE_SAUT and reponse.location:
         cible = urldefrag(urljoin(courante, reponse.location))[0]
         morceaux = urlsplit(cible)
-        if morceaux.scheme not in ("http", "https") or (morceaux.hostname or "").lower() != hote:
+        if morceaux.scheme not in ("http", "https") or not meme_site(hote, morceaux.hostname or ""):
             break
         if not appliquer:  # robots.txt ignoré (le défaut) : le saut est suivi sans lire aucun fichier
             origine_des_regles = origine(cible)

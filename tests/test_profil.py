@@ -95,11 +95,13 @@ def test_page_vide_ecrite_par_javascript_recommande_le_navigateur(site):
     assert profil.json.blocs == () and profil.page.verdict == "vide"
 
 
-def test_page_de_defi_recommande_l_arret(site):
+def test_page_de_defi_recommande_chrome_par_defaut_et_l_arret_avec_defis_non(site):
     profil = profil_de(site, "/profil/defi")
-    assert profil.recommandation == "arret" and profil.page.verdict == "defi"
+    assert profil.recommandation == "navigateur" and profil.page.verdict == "defi"
     assert profil.page.fournisseur_verdict == "cloudflare"
     assert "défi" in profil.raison
+    coupe = profil_de(site, "/profil/defi", resoudre_defis=False)
+    assert coupe.recommandation == "arret" and "--defis oui" in coupe.raison
 
 
 def test_refus_403_recommande_l_arret(site):
@@ -158,11 +160,12 @@ def test_robots_sans_reponse_recommande_l_arret(tmp_path):
     assert profil.recommandation == "arret" and "ConnectError" in profil.robots.erreur
 
 
-def test_redirection_est_signalee_et_non_suivie(site):
+def test_redirection_interne_est_suivie(site):
+    """Lot 2.3 de l'audit du 05/12 : un 302 vers le même site est suivi (avant : arrêt au premier saut)."""
     profil = profil_de(site, "/profil/redirige")
-    assert profil.recommandation == "arret" and profil.page.statut == 302
-    assert profil.page.location == "/profil/texte" and "/profil/texte" in profil.raison
-    assert site.requetes == ["/robots.txt", "/profil/redirige"]
+    assert profil.recommandation == "http", profil.raison
+    assert profil.page.statut == 200 and profil.page.adresse_finale.endswith("/profil/texte")
+    assert site.requetes == ["/robots.txt", "/profil/redirige", "/profil/texte"]
 
 
 def test_page_absente_recommande_l_arret(site):

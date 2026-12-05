@@ -44,7 +44,7 @@ from .marchands import (
     liste_de_produits,
 )
 from .parcours import Reponse
-from .profil import Profil, _bloc_utile, _pertinence
+from .profil import Profil, _bloc_utile, _pertinence, peu_de_texte
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
 from .reperage import lignes_de_pages
 from .sans_recette import lien_page_suivante
@@ -214,7 +214,13 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
         )
 
     js, page = profil.js, profil.page
-    lisible = page.verdict == "ok" and js is not None and not js.probable and js.racine_vide is None
+    lisible = (
+        page.verdict == "ok"
+        and js is not None
+        and not js.probable
+        and js.racine_vide is None
+        and not peu_de_texte(js)  # peu de texte et des scripts : la page se remplit sans doute par JavaScript
+    )
     if lisible and profil.sitemap is not None and (profil.sitemap.adresses or profil.sitemap.locs):
         nombre = profil.sitemap.adresses or profil.sitemap.locs
         ajouter(
