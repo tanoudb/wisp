@@ -362,7 +362,9 @@ def _verite_structure(racine: str) -> list[dict[str, Any]]:
     ]
 
 
-def _page_structuree(racine: str, rendre: Callable[[list[tuple[Produit, Variante]]], tuple[str, str]]) -> Callable[..., Reponse]:
+def _page_structuree(
+    racine: str, rendre: Callable[[list[tuple[Produit, Variante]]], tuple[str, str]]
+) -> Callable[..., Reponse]:
     """Une page de liste : `rendre(tranche)` rend (en-tête, corps) ; le lien `rel=next` mène à la suivante."""
     plats = _plats()
 
@@ -412,7 +414,12 @@ def json_ld(racine: str) -> Site:
         )
         return tete, "<ul>" + "".join(f"<li>{_nom(p, v)}</li>" for p, v in tranche) + "</ul>"
 
-    return Site("json_ld_seul", "/catalogue", {"/catalogue": _page_structuree(racine, rendre)}, lambda: _verite_structure(racine))
+    return Site(
+        "json_ld_seul",
+        "/catalogue",
+        {"/catalogue": _page_structuree(racine, rendre)},
+        lambda: _verite_structure(racine),
+    )
 
 
 def microdonnees(racine: str) -> Site:
@@ -436,7 +443,10 @@ def microdonnees(racine: str) -> Site:
         return "", "<main>" + "".join(carte(p, v) for p, v in tranche) + "</main>"
 
     return Site(
-        "microdonnees_seules", "/catalogue", {"/catalogue": _page_structuree(racine, rendre)}, lambda: _verite_structure(racine)
+        "microdonnees_seules",
+        "/catalogue",
+        {"/catalogue": _page_structuree(racine, rendre)},
+        lambda: _verite_structure(racine),
     )
 
 

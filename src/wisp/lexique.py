@@ -232,7 +232,19 @@ CONCEPTS: dict[str, Concept] = {
             "marque",
             "texte",
             ("marque", "brand", "fabricant", "manufacturer", "marke", "marca"),
-            ("brand", "marque", "manufacturer", "fabricant", "marke", "marca", "maker"),
+            ("brand", "marque", "manufacturer", "fabricant", "marke", "marca", "maker", "vendor"),
+        ),
+        Concept(
+            "devise",
+            "texte",
+            ("devise", "monnaie", "currency", "waehrung", "moneda"),
+            ("currency", "devise", "pricecurrency", "monnaie", "waehrung", "moneda"),
+        ),
+        Concept(
+            "ean",
+            "texte",
+            ("ean", "gtin", "code barre", "code barres", "code-barres", "barcode", "ean13", "gtin13"),
+            ("ean", "gtin", "gtin13", "gtin12", "gtin8", "barcode", "ean13"),
         ),
         Concept(
             "couleur",
