@@ -132,7 +132,9 @@ class Options:
     )
     compteur: Compteur | None = None  # les requêtes envoyées, par étape (le rapport les donne)
     montees: Callable[[], list[dict[str, Any]]] | None = None  # les montées de transport (le rapport les donne)
-    concurrence: int = 1  # des pages lues à la fois (écrit dans la recette, avec le moteur http)
+    # des pages lues à la fois (écrit dans la recette, avec le moteur http) ; None : la fabrique décide (voir
+    # `fabrique.CONCURRENCE_AUTO`) quand le profil a prouvé le transport nu, une page à la fois sinon
+    concurrence: int | None = None
     cliquer: str | None = None  # UN clic demandé par la personne, pour relever l'appel d'API qu'il déclenche
 
 
