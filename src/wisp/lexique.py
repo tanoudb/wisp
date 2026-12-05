@@ -231,7 +231,7 @@ CONCEPTS: dict[str, Concept] = {
         Concept(
             "marque",
             "texte",
-            ("marque", "brand", "fabricant", "manufacturer", "marke", "marca"),
+            ("marque", "brand", "brands", "fabricant", "manufacturer", "marke", "marca"),
             ("brand", "marque", "manufacturer", "fabricant", "marke", "marca", "maker", "vendor"),
         ),
         Concept(
