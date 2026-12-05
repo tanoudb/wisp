@@ -45,7 +45,7 @@ from .fabrique import (
     _selecteur_du_bloc,
     motif_d_adresses,
 )
-from .json_embarque import evaluer, lire_bloc
+from .json_embarque import evaluer, lire_bloc, sous_elements
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches
 from .parcours import Reponse
 from .plan import _json_de, _meme_hote, _racine
@@ -310,6 +310,8 @@ def _elements_json(page: Mapping[str, Any], regle: Mapping[str, Any], corps: str
         valeur = lecture.valeur
     chemin = regle["json"].get("elements")
     trouves = evaluer(valeur, chemin) if chemin else [valeur]
+    if regle["json"].get("dans"):  # un enregistrement par sous-élément (variante), son parent sous `parent`
+        return sous_elements(trouves, regle["json"]["dans"])
     return [e for e in trouves if isinstance(e, dict)]
 
 
@@ -354,7 +356,8 @@ def memoriser(
             signatures.cle = signatures.cle or list(regle["cle"])
             for nom, brut in regle["champs"].items():
                 detail = _detail(brut)
-                if detail.get("adresse_page") or nom in signatures.champs:
+                # `adresse_page` et `gabarit` (texte construit ou constante) n'ont rien à relocaliser
+                if detail.get("adresse_page") or "gabarit" in detail or nom in signatures.champs:
                     continue
                 signature = (
                     _signature_json(nom, detail, type_page, rang, page, regle, par_type[type_page])

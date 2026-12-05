@@ -20,7 +20,7 @@ VOIE = {
     "shopify": ("M1", "/products.json", ("/products/",)),
     "woocommerce": ("M1", "/wp-json/wc/store/v1/products", ("/produit/",)),
     "json_ld": ("M4", "/catalogue", ("/p/",)),
-    "microdonnees": ("M6", "/catalogue", ("/p/",)),
+    "microdonnees": ("M4", "/catalogue", ("/p/",)),  # le bloc `microdata` : les itemscope lus comme des objets
 }
 
 

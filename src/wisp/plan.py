@@ -35,6 +35,7 @@ from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
+from .marchands import BLOCS_SCHEMA_ORG, Plateforme, champs_de, champs_schema, elements_de, liste_de_produits, lignes_de_recette
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence
 from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
@@ -81,6 +82,7 @@ class Etape:
     bloc: str | None = None  # M4 : la désignation du bloc JSON
     # M1, M2 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
     entetes: Any = field(default=None, repr=False)
+    plateforme: Plateforme | None = None  # M1 : la plateforme marchande reconnue (Shopify, WooCommerce)
 
 
 # ── Seuils ──────────────────────────────────────────────────────────────────────────────────────────
@@ -145,6 +147,16 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
         )
         return plan
 
+    pf = profil.plateforme
+    if pf is not None:
+        ajouter(
+            Methode.M1,
+            f"{pf.preuve} : l'API documentée de la plateforme donne les produits sans lire une page de plus",
+            adresse=pf.adresse,
+            liste=pf.liste,
+            plateforme=pf,
+        )
+
     bloc = _bloc_utile(profil.json.blocs)
     if bloc is not None:
         ajouter(
@@ -153,6 +165,15 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
             "sans lire une page de plus",
             adresse=profil.adresse,
             bloc=bloc.bloc,
+        )
+
+    if profil.microdonnees:
+        ajouter(
+            Methode.M4,
+            f"la page porte {profil.microdonnees} produit(s) en microdonnées schema.org (itemscope Product) : leurs "
+            "champs sont documentés, sans repérage dans le HTML",
+            adresse=profil.adresse,
+            bloc="microdata",
         )
 
     reponses = [r for r in (*profil.api.au_chargement, *profil.api.apres_clic) if r.donnees] if profil.api else []
@@ -605,6 +626,20 @@ def _api(
         mesure.post(etape.adresse, etape.corps or "") if etape.methode is Methode.M3 else mesure.http(etape.adresse)
     )
     valeur = _json_de(reponse)
+    if etape.plateforme is not None:  # les champs que la plateforme documente, pas ceux que le repérage devinerait
+        if valeur is not None:
+            ecrits = champs_de(etape.plateforme, champs, [])
+            sortie.extend(
+                lignes_de_recette(
+                    reponse.html,
+                    etape.adresse,
+                    bloc="reponse",
+                    liste=etape.plateforme.liste,
+                    dans=etape.plateforme.dans,
+                    ecrits=ecrits,
+                )[: seuils["echantillon"]["elements_api"]]
+            )
+        return
     if valeur is None and etape.entetes and etape.methode is not Methode.M3 and mesure.peut_envoyer_des_entetes():
         # L'appel est refusé tel quel : la page l'envoie avec des en-têtes de son script, la lecture les rejoue
         valeur = _json_de(mesure.avec_entetes(etape.adresse, etape.entetes.en_dict()))
@@ -629,6 +664,20 @@ def _json_embarque(
     if reponse.statut is None or not 200 <= reponse.statut < 300:
         return
     lecture = lire_bloc(reponse.html, etape.bloc)
+    produits = liste_de_produits(lecture.valeur) if lecture.trouve and etape.bloc in BLOCS_SCHEMA_ORG else None
+    if produits is not None:  # des `Product` schema.org : leurs champs documentés
+        chemin, trouves = produits
+        sortie.extend(
+            lignes_de_recette(
+                reponse.html,
+                etape.adresse,
+                bloc=etape.bloc,
+                liste=chemin,
+                dans=None,
+                ecrits=champs_schema(trouves, champs, []),
+            )[: seuils["echantillon"]["elements_api"]]
+        )
+        return
     if lecture.trouve:
         sortie.extend(
             _lignes_json(

@@ -33,6 +33,7 @@ from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
 from .lots_htmx import AppelHtmx, EntetesProuves, appel_htmx, prouver_les_entetes
+from .marchands import BLOCS_SCHEMA_ORG, SHOPIFY, champs_de, champs_schema, elements_de, liste_de_produits
 from .pagination import Suivi, drapeau_de_suite, reconnaitre, variables_de_page
 from .parcours import Reponse
 from .plan import (
@@ -458,6 +459,73 @@ def _api(
     )
 
 
+def _page_suivante_de(adresse: str, parametre: str = "page") -> str:
+    """L'adresse de la page suivante d'une API paginée par numéro : le même paramètre, un de plus (comme la règle `suite`)."""
+    morceaux = urlsplit(adresse)
+    parametres = parse_qsl(morceaux.query, keep_blank_values=True)
+    nouveaux = [(k, str(int(v) + 1) if k == parametre and v.isdigit() else v) for k, v in parametres]
+    return morceaux._replace(query="&".join(f"{k}={v}" for k, v in nouveaux), fragment="").geturl()
+
+
+def _plateforme(
+    etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
+) -> _Plan:
+    """M1 sur une plateforme marchande reconnue (Shopify, WooCommerce) : les champs sont ceux que sa documentation donne
+    (`marchands.champs_de`), la suite est le numéro de page de son API, vérifiée en lisant la page suivante. Un produit
+    ou une variante par ligne, avec son prix propre."""
+    pf = etape.plateforme
+    assert pf is not None and etape.adresse is not None
+    reponse = _lire(lire, etape.adresse, n)
+    valeur = _json_de(reponse)
+    if valeur is None:
+        raise Infabricable(f"l'API {etape.adresse} de {pf.titre()} ne répond plus en JSON")
+    avertissements: list[str] = [f"{pf.preuve}"]
+    ecrits = champs_de(pf, champs, avertissements)
+    if pf.nom == SHOPIFY and not pf.devise and any(c.nom == "devise" for c in champs):
+        avertissements.append("la devise ne se lit ni dans Shopify.currency ni dans une balise Open Graph de la page")
+    if not ecrits:
+        raise Infabricable(f"{pf.titre()} ne publie aucun des champs demandés")
+    elements = elements_de(valeur, pf)
+    if not elements:
+        raise Infabricable(f"l'API {etape.adresse} de {pf.titre()} ne rend aucun produit")
+    hote_api = urlsplit(etape.adresse).hostname or ""
+    chemin_page = f"^{re.escape(urlsplit(etape.adresse).path)}(?:\\?.*)?$"
+    source: dict[str, Any] = {"bloc": "reponse", "elements": pf.liste, **({"dans": pf.dans} if pf.dans else {})}
+    page: dict[str, Any] = {
+        "url": chemin_page,
+        "reponse": "json",
+        "enregistrements": [
+            {"collection": collection, "cle": _cle_de(champs, ecrits, None), "json": source, "champs": ecrits}
+        ],
+    }
+    # La suite : le numéro de page, jusqu'au premier lot vide. Écrite seulement si la page suivante, lue, apporte du neuf.
+    pages = [(reponse.adresse_finale or etape.adresse, reponse.html)]
+    vus = _cles_de_lignes(elements)
+    suite = {"suite": {"parametre": "page"}, "vers": "api"}
+    while len(pages) < PAGES_MODELES:
+        suivante = _page_suivante_de(pages[-1][0])
+        try:
+            lue = _lire(lire, suivante, n)
+        except Exception as erreur:  # noqa: BLE001 — refus de périmètre ou de robots.txt, réseau : la suite n'est pas prouvée
+            avertissements.append(f"la suite de l'API n'est pas écrite : la page suivante ne se lit pas ({erreur})")
+            break
+        autre = _json_de(lue)
+        neufs = elements_de(autre, pf) if autre is not None else []
+        if not neufs or _cles_de_lignes(neufs) <= vus:
+            break  # la dernière page est derrière nous : tout tient dans les pages lues
+        vus |= _cles_de_lignes(neufs)
+        pages.append((lue.adresse_finale or suivante, lue.html))
+    if len(pages) > 1:
+        page["suivre"] = [suite]
+        avertissements.append("suite de l'API écrite : numéro de page « page » de 1 en 1, jusqu'au premier lot vide")
+    else:
+        avertissements.append("une seule page de produits : aucune suite écrite")
+    return _Plan(
+        {"url": etape.adresse, "type": "api"}, [hote_api], "api", [a for a, _ in pages], {"api": page}, "http", pages,
+        avertissements,
+    )  # fmt: skip
+
+
 def _poster(post: Callable[[str, str], Reponse], adresse: str, corps: str, compte: list[int]) -> Reponse:
     compte[0] += 1
     return post(adresse, corps)
@@ -632,9 +700,15 @@ def _json_embarque(
     lecture = lire_bloc(reponse.html, etape.bloc)
     if not lecture.trouve:
         raise Infabricable(f"le bloc JSON « {etape.bloc} » n'est plus dans la page")
-    chemin, elements = _chemin_de_la_liste(lecture.valeur, champs, None)
     avertissements: list[str] = []
-    ecrits = _champs_json(elements, champs, avertissements)
+    produits = liste_de_produits(lecture.valeur) if etape.bloc in BLOCS_SCHEMA_ORG else None
+    if produits is not None:  # des `Product` schema.org : leurs champs documentés, pas ceux que le repérage devinerait
+        chemin, elements = produits
+        ecrits = champs_schema(elements, champs, avertissements)
+        avertissements.append(f"{len(elements)} Product schema.org lus à « {chemin} » dans le bloc {etape.bloc}")
+    else:
+        chemin, elements = _chemin_de_la_liste(lecture.valeur, champs, None)
+        ecrits = _champs_json(elements, champs, avertissements)
     # Le lien « page suivante » de la page HTML qui porte le bloc : les pages suivantes sont lues par le même bloc.
     base = reponse.adresse_finale or etape.adresse
     racine = _racine(reponse)
@@ -1152,7 +1226,9 @@ def fabriquer(
     m = etape.methode
     if m is Methode.M7 and rendu is None and lire_entetes is None:
         raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
-    if m in (Methode.M1, Methode.M2):
+    if m is Methode.M1 and etape.plateforme is not None:
+        preparation = _plateforme(etape, champs, collection, lire, n)
+    elif m in (Methode.M1, Methode.M2):
         preparation = _api(etape, champs, collection, lire, n, lire_entetes=lire_entetes, page_depart=adresse)
     elif m is Methode.M3:
         preparation = _api_post(etape, champs, collection, post, n)

@@ -204,6 +204,13 @@ def _hors_plage(valeur: float, plage: dict[str, Any]) -> bool:
     return "max" in plage and (valeur > plage["max"] or (valeur == plage["max"] and not plage.get("max_inclus", True)))
 
 
+# Un média est une donnée : Wisp ne lit jamais son adresse. Elle doit être absolue, mais elle peut vivre hors du
+# périmètre (les images des boutiques sont presque toutes sur un CDN : écarter la ligne les perdrait toutes).
+CHAMPS_MEDIA = frozenset({"image"})
+# Un champ qui vaut la même chose partout est normal : la devise d'une boutique à une seule devise.
+CHAMPS_CONSTANTS = frozenset({"devise"})
+
+
 def _dans_le_perimetre(adresse: str, hotes: tuple[str, ...]) -> bool:
     if ILLIMITE in {h.strip() for h in hotes}:
         return True
@@ -293,7 +300,7 @@ def _controler_collection(
                 if not _est_absolue(valeur):
                     raison, fautif = "adresse relative", (champ, valeur)
                     break
-                if not _dans_le_perimetre(valeur, hotes):
+                if champ not in CHAMPS_MEDIA and not _dans_le_perimetre(valeur, hotes):
                     raison, fautif = "adresse hors périmètre", (champ, valeur)
                     break
         if raison:
@@ -383,7 +390,7 @@ def _controler_collection(
         if champ.type != "texte":
             continue
         valeurs = [ligne.get(champ.nom) for ligne in retenues if isinstance(ligne.get(champ.nom), str)]
-        if n >= mini_texte and valeurs:
+        if n >= mini_texte and valeurs and champ.nom not in CHAMPS_CONSTANTS:
             valeur, combien = (
                 Counter(v.strip() for v in valeurs if v.strip()).most_common(1)[0]
                 if any(v.strip() for v in valeurs)

@@ -32,6 +32,8 @@ from .api_json import Releve, ReponseJson, decrire
 from .blocage import Verdict, _texte_visible, juger
 from .bouton import bouton_de_chargement
 from .json_embarque import BlocTrouve, inventaire
+from .marchands import Plateforme, compter_produits_microdonnees
+from .marchands import reconnaitre as reconnaitre_plateforme
 from .parcours import Reponse
 from .reglages import charger
 from .robots import Robots
@@ -204,6 +206,9 @@ class Profil:
     api: ProfilApi | None = None  # relevé des réponses JSON (avec le navigateur seulement)
     api_adresse: str | None = None  # `api` : l'adresse de l'appel qui porte les données
     api_liste: str | None = None  # `api` : le chemin de ses éléments (`results[*]`), pour `json: {bloc: reponse}`
+    # Une plateforme marchande reconnue (Shopify, WooCommerce) et prouvée par sa propre API : voie directe du plan.
+    plateforme: Plateforme | None = None
+    microdonnees: int = 0  # des `Product` schema.org en microdonnées (`itemscope`) dans la page : leur nombre
 
     def en_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -652,8 +657,16 @@ def profiler(
         json_page = lire_json(reponse.html)
         js = signes_js(reponse.html)
     recommandation, raison, bloc = recommander(robots, page, json_page, js)
+    plateforme: Plateforme | None = None
+    if js is not None and reponse is not None and recommandation != "arret":
+        # Une requête de preuve, sur signature seulement, et seulement vers une adresse que robots.txt permet.
+        plateforme = reconnaitre_plateforme(
+            adresse, reponse.html, lire, lambda url: regles_robots.permis(chemin_et_requete(url))
+        )
+        requetes += 1 if plateforme is not None else 0
+    produits_micro = compter_produits_microdonnees(reponse.html) if js is not None and reponse is not None else 0
 
-    direct = _json_direct(reponse) if recommandation != "arret" else None
+    direct =_json_direct(reponse) if recommandation != "arret" else None
     if direct is not None and page is not None and page.verdict not in ("bloque", "limite", "defi"):
         # L'adresse donnée est elle-même l'appel de données : pas de page à lire, ni de sitemap, ni de navigateur.
         forme = f"{direct.forme}, {direct.elements} éléments à {direct.liste}"
@@ -717,11 +730,12 @@ def profiler(
         raison = f"la page lit ses données par un appel JSON : {porteuse.adresse} ({forme}, {porteuse.octets} octets)"
         return Profil(
             adresse, robots, page, json_page, js, sitemap, "api", raison, None, comparaison, requetes, api,
-            porteuse.adresse, porteuse.liste,
+            porteuse.adresse, porteuse.liste, plateforme, produits_micro,
         )  # fmt: skip
     return Profil(
-        adresse, robots, page, json_page, js, sitemap, recommandation, raison, bloc, comparaison, requetes, api
-    )
+        adresse, robots, page, json_page, js, sitemap, recommandation, raison, bloc, comparaison, requetes, api,
+        plateforme=plateforme, microdonnees=produits_micro,
+    )  # fmt: skip
 
 
 # ═══ Écriture ═════════════════════════════════════════════════════════════════════════════════════
@@ -828,6 +842,11 @@ def texte(profil: Profil) -> str:
             lignes.append(f"  {b.bloc} · {b.forme} · {b.taille} caractères{detail}{genres}")
         if len(profil.json.blocs) > ELEMENTS_LISTES_MAX:
             lignes.append(f"  … et {len(profil.json.blocs) - ELEMENTS_LISTES_MAX} autres")
+        if profil.microdonnees:
+            lignes.append(f"  microdata · {profil.microdonnees} Product schema.org (itemscope)")
+        if profil.plateforme is not None:
+            lignes += ["", f"Plateforme marchande : {profil.plateforme.titre()}", f"  {profil.plateforme.preuve}"]
+            lignes.append(f"  API des produits : {profil.plateforme.adresse}")
         for motif in profil.json.ecartes:
             lignes.append(f"  écarté : {motif}")
     if profil.sitemap is not None:
