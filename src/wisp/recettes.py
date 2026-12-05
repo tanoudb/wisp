@@ -44,6 +44,7 @@ from .sitemap import FICHIERS_MAX
 
 _RE_IDENTIFIANT = re.compile(r"^[a-z][a-z0-9_]*$")
 _RE_VARIABLE = re.compile(r"\{(\w+)\}")
+_RE_ACCOLADES = re.compile(r"\{([^{}]+)\}")  # un `{chemin}` d'un gabarit de champ
 _HOTES_LOCAUX = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 # Les motifs s'appliquent à du texte venu du site (hostile par hypothèse). Deux garde-fous, qui ne rendent pas
@@ -117,6 +118,10 @@ class Champ(_Modele):
     montant: Literal["seul", "premier"] = "seul"
     # Un prix en plus petite unité (centimes) : la valeur lue est divisée (`diviseur: 100`). Nombre seulement.
     diviseur: int | None = Field(default=None, ge=2)
+    # Un texte construit avec des valeurs du bloc JSON : `/products/{parent.handle}?variant={id}` (chaque `{chemin}` est
+    # la valeur du chemin ; l'une manque ou n'est pas unique, le champ est vide). Sans accolade : une constante (la
+    # devise d'une boutique à une seule devise).
+    gabarit: str | None = None
     correspondance: dict[str, Any] | None = None
     adresse_page: bool = False
     # `json` : chemin dans l'élément du bloc JSON de l'enregistrement (json_embarque.py) ; `json` est pris par pydantic
@@ -186,8 +191,28 @@ class Champ(_Modele):
             raise ValueError("nom de colonne vide")
         return valeur
 
+    @field_validator("gabarit")
+    @classmethod
+    def gabarit_lisible(cls, valeur: str | None) -> str | None:
+        if valeur is not None:
+            for chemin in _RE_ACCOLADES.findall(valeur):
+                analyser_chemin(chemin)  # ErreurChemin est une ValueError : le message nomme le chemin fautif
+        return valeur
+
     @model_validator(mode="after")
     def coherent(self) -> Champ:
+        if self.gabarit is not None:
+            autres = [
+                n for n in ("css", "colonne", "attribut", "adresse", "chemin_json") if getattr(self, n) is not None
+            ]
+            autres += [n for n in ("adaptatif", "adresse_page", "tous", "present") if getattr(self, n)]
+            if autres:
+                raise ValueError(f"gabarit ne se combine pas avec {', '.join(autres)}")
+            if "decimale" in self.model_fields_set and self.format not in ("entier", "nombre"):
+                raise ValueError("decimale demande un format numérique (entier ou nombre)")
+            if self.diviseur is not None and self.format != "nombre":
+                raise ValueError("diviseur demande le format nombre (un prix en centimes devient un nombre à virgule)")
+            return self
         if self.chemin_json is not None:
             autres = [n for n in ("css", "colonne", "attribut", "adresse") if getattr(self, n) is not None]
             autres += [n for n in ("adaptatif", "adresse_page") if getattr(self, n)]
@@ -317,9 +342,16 @@ class RegleEnregistrement(_Modele):
         for nom, champ in self.champs.items():
             if self.source_json is None and champ.chemin_json is not None:
                 raise ValueError(f"champ « {nom} » : json n'a de sens que dans un enregistrement qui a une clé json")
-            if self.source_json is not None and champ.chemin_json is None and not (champ.adresse or champ.adresse_page):
+            if self.source_json is None and champ.gabarit is not None:
+                raise ValueError(f"champ « {nom} » : gabarit n'a de sens que dans un enregistrement qui a une clé json")
+            if (
+                self.source_json is not None
+                and champ.chemin_json is None
+                and champ.gabarit is None
+                and not (champ.adresse or champ.adresse_page)
+            ):
                 raise ValueError(
-                    f"champ « {nom} » : un enregistrement lu en JSON ne lit que des champs json, adresse ou "
+                    f"champ « {nom} » : un enregistrement lu en JSON ne lit que des champs json, gabarit, adresse ou "
                     "adresse_page (pas css ni colonne)"
                 )
         for nom in self.cle:
@@ -1601,6 +1633,8 @@ class _Lecteur:
         if champ.adresse is not None:
             trouve = re.search(champ.adresse, self.borner(self.cible, "adresse de la page"))
             return self._finir(champ, nom, [trouve.group(1)] if trouve and trouve.group(1) else [])
+        if champ.gabarit is not None:
+            return self._champ_gabarit(champ, nom, portee)
         if champ.chemin_json is not None:
             return self._champ_json(champ, nom, portee)
         if champ.adaptatif:
@@ -1623,6 +1657,24 @@ class _Lecteur:
             if valeur is not None:
                 brutes.append(valeur)
         return self._finir(champ, nom, brutes)
+
+    def _champ_gabarit(self, champ: Champ, nom: str, portee: _Portee) -> Any:
+        """Le texte du gabarit, chaque `{chemin}` remplacé par sa valeur ; une valeur absente, multiple ou qui n'est pas
+        un texte, un nombre ou un booléen laisse le champ vide (jamais un texte à trous)."""
+        assert champ.gabarit is not None
+        manque = False
+
+        def valeur_de(trouve: re.Match[str]) -> str:
+            nonlocal manque
+            valeurs = evaluer(portee.element_json, trouve.group(1))
+            if len(valeurs) != 1 or isinstance(valeurs[0], dict | list):
+                manque = True
+                return ""
+            v = valeurs[0]
+            return json.dumps(v) if isinstance(v, bool) else str(v)
+
+        texte = _RE_ACCOLADES.sub(valeur_de, champ.gabarit)
+        return self._finir(champ, nom, [] if manque else [texte])
 
     def _champ_json(self, champ: Champ, nom: str, portee: _Portee) -> Any:
         valeurs = evaluer(portee.element_json, champ.chemin_json)

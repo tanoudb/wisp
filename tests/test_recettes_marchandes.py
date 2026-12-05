@@ -65,3 +65,30 @@ def test_diviseur_ne_va_qu_avec_un_format_numerique():
     champs = '          lien: {json: "slug"}\n          prix: {json: "p", diviseur: 100}'
     with pytest.raises(RecetteInvalide, match="diviseur"):
         lire(champs, dans="")
+
+
+# --- gabarit : un texte construit avec des valeurs du JSON, ou une constante ----------------------------------------
+
+
+def test_un_gabarit_construit_le_lien_de_chaque_variante_et_une_constante_donne_la_devise():
+    champs = """          lien: {gabarit: "/products/{parent.handle}?variant={id}", lien: true}
+          devise: {gabarit: "EUR"}"""
+    corps = '{"products": [{"handle": "a", "variants": [{"id": 7}, {"id": 8}]}]}'
+    lignes = [e.donnees for e in lire(champs, corps=corps).enregistrements]
+    assert [(ligne["lien"], ligne["devise"]) for ligne in lignes] == [
+        ("http://127.0.0.1:8765/products/a?variant=7", "EUR"),
+        ("http://127.0.0.1:8765/products/a?variant=8", "EUR"),
+    ]
+
+
+def test_un_gabarit_dont_une_valeur_manque_donne_un_champ_vide_jamais_un_texte_a_trous():
+    champs = '          lien: {json: "parent.handle"}\n          ref: {gabarit: "X-{sku}"}'
+    corps = '{"products": [{"handle": "a", "variants": [{"sku": "s1"}, {"id": 8}]}]}'
+    lignes = [e.donnees for e in lire(champs, corps=corps).enregistrements]
+    assert [ligne["ref"] for ligne in lignes] == ["X-s1", None]
+
+
+def test_un_gabarit_ne_se_combine_pas_avec_un_chemin():
+    champs = '          lien: {json: "slug", gabarit: "x"}'
+    with pytest.raises(RecetteInvalide, match="gabarit"):
+        lire(champs, dans="")
