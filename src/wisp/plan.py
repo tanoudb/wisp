@@ -233,8 +233,10 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
             "si les champs ne sont que dans les fiches : la liste donne les liens, puis chaque fiche est lue",
             adresse=profil.adresse,
         )
+    # Un défi (vu en HTTP ou au rendu du profil, qui ne clique jamais) : M7 le passe par Chrome (clic de la case,
+    # `--defis oui` par défaut), M8 avec identité suit.
     defi_navigateur = profil.comparaison is not None and profil.comparaison.verdict_navigateur == "defi"
-    if not lisible and not defi_navigateur:
+    if not lisible:
         ajouter(
             Methode.M7,
             f"la page n'est pas lisible en HTTP ({profil.raison}) : le navigateur la rend",

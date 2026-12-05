@@ -110,6 +110,9 @@ class Services:
     # Le transport du cran HTTP : `choisir_transport(profil)` le règle sur le moteur (nu seulement si le profil le
     # prouve) et en dit la raison.
     choisir_transport: Callable[[Profil], Choix] | None = None
+    # Quand le profil a vu un défi (D-137 : le passage par Chrome est le défaut) : l'accès complété du Chrome qui
+    # clique la case du défi (M7) et, avec `--identite`, du Chrome à identité (M8). Ouverts à la première lecture.
+    acces_de_defi: Callable[[], Acces] | None = None
 
 
 # (recette, dossier de sortie, pages max, `tout_refaire` : repartir de zéro, pour `--reparer`) → code de sortie
@@ -138,6 +141,10 @@ class Options:
     cliquer: str | None = None  # UN clic demandé par la personne, pour relever l'appel d'API qu'il déclenche
     respecter_robots: bool = False  # `--robots` : pages interdites et Crawl-delay strict (sinon robots.txt est ignoré)
     robots_dit: Callable[[str], str] | None = None  # avec `--robots` : les règles appliquées à ce chemin, en une ligne
+    # `--defis oui|non` (D-137 : actif par défaut). Faux : un défi arrête la commande ; la recette écrit
+    # `resoudre_defis: false`.
+    resoudre_defis: bool = True
+    methode_retenue: Methode | None = None  # écrite par la commande une fois la recette fabriquée (la récolte la lit)
 
 
 def _etape(options: Options, nom: str) -> None:
@@ -284,6 +291,7 @@ def lancer(
         return _arreter(motif or "recette non fabriquée")
     recette = options.sortie / "recette.yaml"
     recette.write_text(fabrication.texte, encoding="utf-8")
+    options.methode_retenue = fabrication.methode
     _dire(
         f"[5/6] Recette      {recette} (méthode {fabrication.methode}, relue sur l'échantillon : "
         f"{fabrication.completude:.0%} de complétude ; à relire si tu veux, rien à remplir)"
@@ -317,6 +325,11 @@ class _Produit:
     motif: str | None
 
 
+def _defi_vu(profil: Profil, services: Services) -> bool:
+    """Le profil a vu un défi et le passage par Chrome est branché : l'essai et la fabrique reçoivent ce Chrome."""
+    return services.acces_de_defi is not None and profil.page is not None and profil.page.verdict == "defi"
+
+
 def _produire(
     services: Services,
     demande: Demande,
@@ -340,6 +353,7 @@ def _produire(
         lecteur_robots=services.lecteur_robots,
         champs=tuple(c.nom for c in demande.champs),
         respecter_robots=options.respecter_robots,
+        resoudre_defis=options.resoudre_defis,
     )
     plan = dresser_plan(profil, tuple(c.nom for c in demande.champs))
     choix = services.choisir_transport(profil) if services.choisir_transport is not None and plan else None
@@ -348,7 +362,8 @@ def _produire(
     if not plan:
         return _Produit(None, None, f"le profil dit d'arrêter ({profil.raison}) : aucune méthode à essayer")
     _etape(options, "essai")
-    essai = essayer(plan, demande.champs, services.acces, seuils=options.seuils)
+    acces = services.acces_de_defi() if _defi_vu(profil, services) else services.acces
+    essai = essayer(plan, demande.champs, acces, seuils=options.seuils)
     fabrication: Fabrication | None = None
     motif = _motif_d_arret(essai)
     if motif is None:
@@ -361,11 +376,13 @@ def _produire(
                 nom=nom,
                 collection=demande.collection,
                 autorisation=cible.autorisation,
-                lire=services.acces.http,
-                post=services.acces.post,
-                rendu=services.acces.rendu,
-                rendu_charge=services.acces.rendu_charge,
-                lire_entetes=services.acces.lire_entetes,
+                lire=acces.http,
+                post=acces.post,
+                rendu=acces.rendu,
+                rendu_charge=acces.rendu_charge,
+                lire_entetes=acces.lire_entetes,
+                rendu_identite=acces.rendu_identite,
+                resoudre_defis=options.resoudre_defis,
                 seuils=options.seuils,
                 rythme=rythme_servi(cible, options),
                 concurrence=options.concurrence,

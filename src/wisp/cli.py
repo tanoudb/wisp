@@ -66,7 +66,7 @@ from .parcours import (
     proxy_masque_de,
     robots_respecte_dans,
 )
-from .plan import Acces, dresser_plan, lire_champs, sous_garde, texte_du_plan
+from .plan import Acces, Methode, dresser_plan, lire_champs, sous_garde, texte_du_plan
 from .plan import essayer as essayer_plan
 from .profil import AGENT as AGENT_PROFIL
 from .profil import chemin_et_requete, profiler, signes_js
@@ -354,6 +354,30 @@ def _ecrire_journal_essai(essai: Any, hote: str) -> Path:
     return chemin
 
 
+class _Chromes:
+    """Un seul Chrome ouvert à la fois : en demander un autre ferme le précédent. `creer(identite, resoudre_defis)`
+    construit le moteur (rien n'est lancé avant `donner`). Un Chrome déjà ouvert pour la même clé est rendu tel quel."""
+
+    def __init__(self, creer: Callable[[str | None, bool], MoteurNavigateur]) -> None:
+        self._creer = creer
+        self._cle: str | None = None
+        self._moteur: MoteurNavigateur | None = None
+
+    def donner(self, cle: str, identite: str | None, resoudre_defis: bool) -> MoteurNavigateur:
+        if self._moteur is not None and self._cle == cle:
+            return self._moteur
+        self.fermer()
+        moteur = self._creer(identite, resoudre_defis)
+        moteur.ouvrir()
+        self._cle, self._moteur = cle, moteur
+        return moteur
+
+    def fermer(self) -> None:
+        moteur, self._moteur, self._cle = self._moteur, None, None
+        if moteur is not None:
+            moteur.fermer()
+
+
 def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     """`wisp "<demande>" <adresse>` : la garde, la demande, le profil, le plan, l'essai, la recette, la récolte, le
     contrôle de qualité et les exports (`wisp.boucle`). Ici : les vrais moteurs et le registre des cibles."""
@@ -381,8 +405,19 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     if args.cliquer is not None and (not args.navigateur or not args.cliquer.strip()):
         _err("Refus : --cliquer demande --navigateur et un sélecteur CSS (un seul clic, sur un élément de la page)")
         return USAGE
+    if args.identite is not None:
+        try:
+            verifier_nom_identite(args.identite)
+        except IdentiteRefusee as erreur:
+            _err(f"Refus : --identite : {_lignes_nettoyees(str(erreur))}")
+            return USAGE
     morceaux = urlsplit(adresse)
     recette = _recette_de_profil(adresse)
+    try:
+        defis = _defis_de_la_ligne(args, recette)
+    except RefusParcours as erreur:
+        _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
     compteur = Compteur()
     # Un seul moteur pour toute la commande : une connexion gardée par hôte (robots.txt, profil, essai, récolte) et la
     # mémoire des pages (une page déjà lue n'est pas retéléchargée). Il se ferme à la fin de la commande.
@@ -420,11 +455,16 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
 
     @contextlib.contextmanager
     def ouvrir() -> Any:
-        navigateur = MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False) if args.navigateur else None
+        # Un seul Chrome à la fois (deux Chrome pilotés par Playwright ne cohabitent pas dans un même fil) : celui du
+        # profil (`--navigateur`, ne clique jamais), puis celui qui passe un défi (M7), puis celui à identité (M8).
+        chromes = _Chromes(
+            lambda identite, resoudre: MoteurNavigateur.depuis(
+                recette, reglages, identite=identite, resoudre_defis=resoudre
+            )
+        )
         http.ouvrir()
-        if navigateur is not None:
-            navigateur.ouvrir()
         try:
+            navigateur = chromes.donner("profil", None, False) if args.navigateur else None
             lire_http = http.lire  # sa mémoire de pages sert le profil, l'essai et la récolte
             # Chrome (profil, essai) n'attend pas moins que le client HTTP : même horloge d'hôte, donc même Crawl-delay.
             rendu = http.en_cadence(navigateur.lire) if navigateur is not None else None
@@ -435,7 +475,23 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
                 rendu=rendu,
                 rendu_charge=rendu_charge,
                 lire_entetes=lambda url, entetes: http.lire(url, entetes=entetes),
-            )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)
+            )  # sans défi vu, pas de navigateur à identité : M8 n'est pas essayée
+
+            def acces_de_defi() -> Acces:
+                """Le profil a vu un défi : M7 le passe par un Chrome qui clique la case (si `--defis oui`, le défaut),
+                M8 par le Chrome à identité de `--identite`. Chacun s'ouvre à sa première lecture."""
+                en_plus: dict[str, Any] = {}
+                if defis.resoudre:
+                    en_plus["rendu"] = http.en_cadence(lambda url: chromes.donner("defi", None, True).lire(url))
+                    en_plus["rendu_charge"] = http.en_cadence(
+                        lambda url, chargement: chromes.donner("defi", None, True).lire_charge(url, chargement)
+                    )
+                    if args.identite is not None:
+                        en_plus["rendu_identite"] = http.en_cadence(
+                            lambda url: chromes.donner("identite", args.identite, True).lire(url)
+                        )
+                return sous_garde(dataclasses.replace(acces, **en_plus), permis)
+
             yield boucle.Services(
                 http=lire_http,
                 acces=sous_garde(acces, permis),
@@ -444,13 +500,15 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
                 lire_borne=http.lire_borne,
                 lecteur_robots=lecteur,
                 choisir_transport=choisir_transport,
+                acces_de_defi=acces_de_defi,
             )
         finally:
-            if navigateur is not None:
-                navigateur.fermer()
+            chromes.fermer()
 
     def recolter(chemin: Path, sortie: Path, pages_max: int | None, tout_refaire: bool = False) -> int:
         ligne = ["recolte", "lancer", str(chemin), "--sortie", str(sortie)]
+        if args.identite is not None and options.methode_retenue is Methode.M8:
+            ligne += ["--identite", args.identite]
         if pages_max is not None:
             ligne += ["--pages-max", str(pages_max)]
         if tout_refaire:
@@ -475,6 +533,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         cliquer=args.cliquer,
         respecter_robots=args.robots,
         robots_dit=lambda chemin: regles[0].dire(chemin) if regles else "robots.txt respecté",
+        resoudre_defis=defis.resoudre,
     )
     interactif = sys.stdin.isatty() and not args.oui
     try:
@@ -2391,6 +2450,13 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         "d'API qu'il déclenche ; une API lisible évite alors de cliquer à chaque lot (jamais un défi ni un autre site)",
     )
     _ajouter_robots(parser)
+    _ajouter_defis(parser, humain=False)
+    parser.add_argument(
+        "--identite",
+        metavar="NOM",
+        help="une identité persistante (le même profil Chrome d'une récolte à l'autre) : permet la méthode M8, un défi "
+        "lu par ce navigateur après M7. Sans elle, M8 n'est pas essayée",
+    )
     parser.add_argument("--nom", metavar="NOM", help="nom de la recette et du dossier (défaut : l'hôte)")
     parser.add_argument("--pages-max", type=int, metavar="N", help="s'arrêter après N pages lues")
     parser.add_argument(

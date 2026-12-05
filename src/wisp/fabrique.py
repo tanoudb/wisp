@@ -58,13 +58,13 @@ from .sitemap import Lecture, lire_sitemap
 from .transport import Choix
 
 CONCURRENCE_AUTO = 6  # pages lues à la fois quand le profil a prouvé le transport nu et que rien n'est demandé
-FABRIQUEES = (Methode.M1, Methode.M2, Methode.M3, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M9)
+FABRIQUEES = (
+    Methode.M1, Methode.M2, Methode.M3, Methode.M4, Methode.M5, Methode.M6, Methode.M7, Methode.M8, Methode.M9
+)  # fmt: skip
 PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
 PARAMETRE_SUITE = "_suite"  # le paramètre d'adresse virtuel qui porte la page d'une API en POST (`post.variable`)
 _RE_CLASSE = re.compile(r"[A-Za-z_][\w-]*")
-_MOTIFS = {
-    Methode.M8: "la page demande le navigateur à identité : la recette n'est pas fabriquée à cette étape",
-}
+_MOTIFS: dict[Methode, str] = {}
 
 
 class Infabricable(Exception):
@@ -1243,11 +1243,15 @@ def fabriquer(
     post: Callable[[str, str], Reponse] | None = None,
     transport: Choix | None = None,
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
+    rendu_identite: Callable[[str], Reponse] | None = None,
+    resoudre_defis: bool = True,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
     rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours).
     `concurrence` : des pages lues à la fois (`concurrence` de la recette) ; elle demande le moteur `http` (sans
-    escalade ni Chrome), écrit alors dans la recette ; une méthode qui lit par Chrome reste à une page à la fois."""
+    escalade ni Chrome), écrit alors dans la recette ; une méthode qui lit par Chrome reste à une page à la fois.
+    `rendu_identite` : la lecture du navigateur à identité (M8 : la recette est celle de M7, l'identité se donne à la
+    récolte par `--identite`). `resoudre_defis` faux : la recette écrit `resoudre_defis: false` (jamais de clic)."""
     if etape.methode not in FABRIQUEES:
         raise Infabricable(_MOTIFS.get(etape.methode, f"la méthode {etape.methode} n'est pas fabriquée"))
     seuils = seuils if seuils is not None else charger_seuils()
@@ -1255,8 +1259,14 @@ def fabriquer(
     m = etape.methode
     if m is Methode.M7 and rendu is None and lire_entetes is None:
         raise Infabricable("la page demande le navigateur et il n'est pas disponible : ajoute --navigateur")
+    if m is Methode.M8 and rendu_identite is None:
+        raise Infabricable(
+            "la page demande le navigateur à identité et il n'est pas disponible : ajoute --identite NOM"
+        )
     if m is Methode.M1 and etape.plateforme is not None:
         preparation = _plateforme(etape, champs, collection, lire, n)
+    elif m is Methode.M8:
+        preparation = _html(etape, champs, collection, rendu_identite, n, navigateur=True)  # type: ignore[arg-type]
     elif m in (Methode.M1, Methode.M2):
         preparation = _api(etape, champs, collection, lire, n, lire_entetes=lire_entetes, page_depart=adresse)
     elif m is Methode.M3:
@@ -1300,6 +1310,7 @@ def fabriquer(
         "nom": nom,
         "autorisation": autorisation,
         "moteur": preparation.moteur,
+        **({"resoudre_defis": False} if not resoudre_defis else {}),
         **({"transport": transport.transport} if transport is not None else {}),
         "hotes": hotes,
         "depart": [preparation.depart, *preparation.departs_en_plus],
