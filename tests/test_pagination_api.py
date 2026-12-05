@@ -124,19 +124,28 @@ def test_une_suite_mal_ecrite_est_refusee(suite, morceau):
     assert morceau in str(erreur.value)
 
 
-def test_une_suite_sur_une_page_html_est_refusee():
-    texte = """recette: 1
+SUITE_HTML = """recette: 1
 nom: essai
 hotes: [localhost]
-depart: [{url: 'http://localhost/', type: liste}]
+depart: [{{url: 'http://localhost/', type: liste}}]
 pages:
   liste:
     url: '^/'
     suivre:
-      - {suite: {parametre: page}, vers: liste}
+      - {{suite: {suite}, vers: liste}}
 """
+
+
+def test_une_suite_numerique_sur_une_page_html_est_permise():
+    assert lire_texte(SUITE_HTML.format(suite="{parametre: page}")).pages["liste"].suivre[0].suite is not None
+
+
+@pytest.mark.parametrize(
+    "suite", ["{parametre: page, jeton: next}", "{parametre: page, total: n}", "{parametre: page, dernier: n}"]
+)
+def test_une_suite_qui_lit_du_json_sur_une_page_html_est_refusee(suite):
     with pytest.raises(RecetteInvalide) as erreur:
-        lire_texte(texte)
+        lire_texte(SUITE_HTML.format(suite=suite))
     assert "reponse: json" in str(erreur.value)
 
 
