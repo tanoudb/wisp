@@ -65,7 +65,11 @@ ATTENTE_VERROU_S = 5.0  # un autre processus peut tenir ce verrou une fraction d
 # Écrit dans le dossier de profil Chrome de l'identité, au premier passage par le gestionnaire : un profil copié dans
 # une autre identité porte encore le nom de la première. Chrome ignore ce fichier.
 MARQUEUR_PROFIL = ".identite-recolte.json"
-ATTENTE_FILE_S = 30.0  # rien à prendre (les autres tiennent les dernières pages) : plafond de l'attente de la file
+# Rien à prendre (les autres tiennent les dernières pages) : l'attente de la file commence à ATTENTE_FILE_MIN_S,
+# double à chaque visite à vide de suite, et ne dépasse jamais ATTENTE_FILE_S. Un plafond fixe de 30 s endormait
+# les autres Chrome (étude réelle du 05/12/2026 : 113,9 s pour 15 pages locales avec 3 Chrome).
+ATTENTE_FILE_MIN_S = 0.5
+ATTENTE_FILE_S = 5.0
 PAUSE_IDENTITE_PRISE_S = 5.0  # l'identité est tenue par un autre processus : pause entre deux essais (verrou à libérer)
 PAS_REVEIL_S = 0.5  # l'attente de la file regarde l'événement (et la demande d'arrêt) à ce rythme
 PAS_ARRET_S = 5.0  # une attente longue (écart, alerte) regarde la demande d'arrêt à ce rythme
@@ -543,12 +547,17 @@ def vie_d_une_identite(
                 return
             dormir(min(reste, PAS_ARRET_S))
 
+    vides = 0  # visites à vide de suite : l'attente double à chacune (0,5 s, 1 s, 2 s… `attente_file_s` au plus)
+
     def patienter_la_file() -> None:
-        """Attend un événement de la file, au plus `attente_file_s` ; sans `reveil`, la durée entière."""
+        """Attend un événement de la file, au plus la durée progressive ; sans `reveil`, la durée entière."""
+        nonlocal vides
+        duree = min(attente_file_s, ATTENTE_FILE_MIN_S * 2**vides)
+        vides += 1
         if reveil is None:
-            patienter(attente_file_s)
+            patienter(duree)
             return
-        fin = horloge() + timedelta(seconds=attente_file_s)
+        fin = horloge() + timedelta(seconds=duree)
         while True:
             if arret():
                 raise _Arret
@@ -612,6 +621,7 @@ def vie_d_une_identite(
             if bilan.statut in ("attente", "finie") and demandees == 0:
                 patienter_la_file()  # rien n'a été demandé : ce n'est pas une visite
                 continue
+            vides = 0
             ordonnanceur.terminer(prevue, demandees)
     except (_Arret, KeyboardInterrupt):
         return "interrompue"

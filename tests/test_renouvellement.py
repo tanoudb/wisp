@@ -561,3 +561,16 @@ def test_proxy_robots_refuse_s_il_est_celui_d_une_identite_ou_de_la_reserve(tmp_
     assert recolter(tmp_path, site, "ident-a", "--renouveler", "2", extra=extra) == 2
     assert "déjà le proxy d'une identité" in capsys.readouterr().err
     assert site.requetes == []
+
+
+def test_le_resume_final_d_une_recolte_partagee_donne_la_duree_totale(tmp_path, monkeypatch, capsys):
+    """Le résumé final affichait la durée de la dernière visite (`durée 0.0 s`), pas celle de la récolte : ici 3 pages
+    d'une seconde chacune, une identité par page, donc au moins 3 s au total et moins de 3 s pour la dernière visite."""
+    import re
+
+    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(1.0, 1.0, 1.0), p_retour=0.0, p_revoir=0.0))
+    with SiteFactice(annonces=2, par_page=5, bannir_apres=1) as petit:
+        assert recolter(tmp_path, petit, "ident-a", "--renouveler", "5") == 0
+    sortie = capsys.readouterr()
+    durees = re.findall(r"durée (\d+\.\d) s", sortie.out + sortie.err)
+    assert durees and float(durees[-1]) >= 2.5, durees

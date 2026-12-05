@@ -591,6 +591,7 @@ class Parcours:
         self._epoques: dict[str, int] = {}  # l'époque où la lecture de chaque adresse a été lancée
         self._epoque_de_la_lecture = 0
         self._debut_visite = ""
+        self._cloture_partagee = False  # `cloturer_partage` : la durée affichée est celle de toute la passe
         self._lues_identite_debut = (0, 0)
         self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
         self._memoire: Producteur | None = None  # la mémoire des sites de ce lancement (`_ouvrir_memoire`)
@@ -1006,6 +1007,7 @@ class Parcours:
             numero = passe["numero"]
             etat.liberer_orphelines(numero, lambda nom: travailleur_vivant(self.dossier, nom))
             self._identite_partage = None
+            self._cloture_partagee = True
             self._preparer(etat, numero, reprise=True)
             statut, arret = passe["statut"], passe["arret"]
             refus = _refus_explicite_de(etat, numero)
@@ -3326,6 +3328,8 @@ class Parcours:
         c = etat.compteurs(passe)
         enregistrements = etat.nb_enregistrements()
         duree = self._horloge() - self._debut
+        if self._cloture_partagee:  # récolte partagée : la durée de la passe, pas celle d'une visite (ou de la clôture)
+            duree = max(duree, _secondes(etat.passe(passe)["debut"], self._horodatage()))
         dossier_passe = self.dossier / f"passe-{passe:03d}"
         resume = self._resume(etat, passe, statut, arret)
         resume["fichiers"] = self._exporter(etat, dossier_passe, passe, resume)
