@@ -105,6 +105,7 @@ class Cas:
 class Serveur:
     def __init__(self, fabrique: Callable[[str], Cas]) -> None:
         self.requetes: list[tuple[str, str]] = []
+        self.instants: list[float] = []  # l'arrivée de chaque requête (horloge monotone), dans l'ordre de `requetes`
         self.cas: Cas | None = None
         serveur = self
 
@@ -112,6 +113,7 @@ class Serveur:
             def _repondre(self, methode: str) -> None:
                 chemin = self.path
                 serveur.requetes.append((methode, chemin))
+                serveur.instants.append(time.monotonic())
                 assert serveur.cas is not None
                 if chemin == "/robots.txt":
                     route: Any = (
