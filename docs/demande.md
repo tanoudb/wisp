@@ -87,6 +87,10 @@ passe (`entetes: {x-secret-token: {script: appData, cle: …}}`), jamais écrit.
 `statuts_de_fin: [403, 404]` ; l'étape 5 dit chaque en-tête nécessaire et d'où il vient, jamais sa valeur. Un en-tête
 d'identification d'un compte n'est jamais relevé ni rejoué. Voir « En-têtes de recette » dans `docs/recettes.md`.
 
+Les appels `fetch` et XHR d'une page se traitent pareil (avec `--navigateur`, Chrome relève les en-têtes de requête que le
+script de la page ajoute) : l'API refusée sans en-tête est essayée avec ceux de la page, seuls les nécessaires sont gardés
+et leur origine dans la page est écrite (`entetes` avec `adresse`), jamais la valeur du jeton.
+
 ### Transport et concurrence
 
 L'étape 3 dit le transport choisi (`Transport nu (…)` ou `empreinte (…)`, avec la raison) et la recette l'écrit
