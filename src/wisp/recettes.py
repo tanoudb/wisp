@@ -1168,6 +1168,9 @@ class Resultat:
     conforme: bool = True
     hors_site: int = 0  # liens vers un hôte absent de `hotes` : écartés, comptés
     hors_site_hotes: dict[str, int] = field(default_factory=dict)  # les mêmes, par hôte
+    # `suite` : la plus haute valeur que le paramètre peut prendre quand la réponse dit où finit la liste (`dernier`,
+    # `total`) ; la lecture d'avance ne devine jamais au-delà.
+    suites_max: dict[str, int] = field(default_factory=dict)
 
     @property
     def relocalisations(self) -> int:
@@ -1364,6 +1367,7 @@ class _Lecteur:
         self.hors_site_hotes: Counter[str] = Counter()
         self._relocalises: list[str] = []
         self.nb_enregistrements = 0  # lus sur cette page : une page vide n'ouvre pas de suite (`Suite`)
+        self.suites_max: dict[str, int] = {}
 
     def noter_hors_site(self, adresse: str) -> None:
         """Un lien vers un hôte hors de `hotes` : écarté, compté (au total, et par hôte)."""
@@ -1667,10 +1671,12 @@ class _Lecteur:
                 derniere = valeur(suite.dernier)
                 if isinstance(derniere, bool) or not isinstance(derniere, int | float) or suivant > derniere:
                     return []
+                self.suites_max[suite.parametre] = int(derniere)
             if suite.total is not None:
                 total = valeur(suite.total)
                 if isinstance(total, bool) or not isinstance(total, int | float) or suivant - suite.premier >= total:
                     return []
+                self.suites_max[suite.parametre] = suite.premier + int(total) - 1
             nouveau = str(suivant)
         if any(k == suite.parametre for k, _ in parametres):
             parametres = [(k, nouveau if k == suite.parametre else v) for k, v in parametres]
@@ -1778,4 +1784,5 @@ def extraire(
     resultat.alertes += lecteur.alertes
     resultat.hors_site = lecteur.hors_site
     resultat.hors_site_hotes = dict(lecteur.hors_site_hotes)
+    resultat.suites_max = dict(lecteur.suites_max)
     return resultat
