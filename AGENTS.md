@@ -200,6 +200,24 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   complétude, exactitude, rappel), `tests/test_marchands_sitemap.py`, `tests/test_recettes_marchandes.py`,
   `tests/test_microdonnees.py`, `tests/test_fabrique_motif.py`.
 - Qualité : `qualite.CHAMPS_MEDIA` (une image hors périmètre garde sa ligne) et `CHAMPS_CONSTANTS` (une devise identique n'alerte pas).
+- **Défis par Chrome, par défaut (audit du 05/12)** : un défi recommande `navigateur` (`profil.recommander(resoudre_defis=True)`) ;
+  `plan.dresser_plan` essaie M7 puis M8 (avec `--identite`) ; `fabrique` fabrique M7 et M8 (`rendu_identite`, `resoudre_defis`
+  écrit dans la recette si faux) ; `boucle.Services.acces_de_defi` ouvre à la demande les deux Chrome (`cli._Chromes`, un seul à la
+  fois). Options : `--defis oui|non`, `--sans-defis`, `--identite NOM`, `resoudre_defis: false`. Un jeton `cf-chl` seul est
+  « faible » (`blocage.MARQUEURS_DEFI.faibles`) : pas un défi sur une grande page de contenu. Tests : `test_defis_par_defaut.py`,
+  `test_pages_defi.py`, `test_plan_banc.py`.
+- **Profil** : `hotes.meme_site` (sous-domaines du même site, jamais un domaine tiers, un suffixe partagé ou une IP) sert à la
+  redirection de `robots.txt` (`robots_lecteur`) et aux sauts internes du profil (`profil._suivre_les_sauts_internes`, 301/302/307/308,
+  3 au plus). `profil.peu_de_texte` : moins de 500 caractères visibles ET un script de code (les scripts JSON de données ne
+  comptent pas) → pas de HTTP recommandé. Tests : `test_profil_audit_0512.py`, `test_hotes.py`.
+- **Repérage d'une page lourde** (1 Mo, ~200 s avant, < 1 s après) : `reperage._compter_cellules` (un parcours), `_trouver` /
+  `_xpath_de` (XPath brut en cache, pas `Selector.css`), `_budget_de` (recherches permises selon éléments × profondeur du bloc),
+  `SANS_INDICE_MAX` (candidats sans indice lus). `plan._cle_json` : le mot direct du concept gagne (`price`, `brands`), puis le repli
+  par jetons ; booléens et clés de mauvais type écartés. Tests : `test_reperage_lourd.py` (`pages_lourdes.py`), `test_cle_json_audit.py`,
+  `test_cle_json_marque.py`. `marchands.CHEMINS_PRODUIT` lit aussi `surface`, `ville`, `code_postal`, `pieces` d'un bien schema.org.
+- **Récolte partagée** : l'attente de la file est progressive (`gestionnaire.ATTENTE_FILE_MIN_S` 0,5 s, doublée à chaque visite à vide,
+  `ATTENTE_FILE_S` 5 s au plus) ; le résumé final donne la durée de la passe (`Parcours._cloture_partagee`). Mesure : 15 pages locales,
+  3 Chrome, 113,9 s → 47,6 s (`test_renouvellement_navigateur.py`, marqué `integration`).
 
 ## Carte du code : auto-réparation (étape 6 de la boucle produit)
 - `src/wisp/reparation.py` : `memoriser` / `actualiser` (la **signature** de chaque champ : forme des valeurs, place, balise, voisinage,

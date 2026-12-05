@@ -46,6 +46,11 @@ et l'attente après un blocage restent ceux de `DebitHote`, **toujours actifs**.
 dans la recette l'applique (pages interdites, `Crawl-delay` strict dès la première requête). La ligne « Cible » du rapport dit
 lequel des deux s'est produit et, avec `--robots`, le groupe retenu, les règles qui touchent l'adresse et le `Crawl-delay`.
 
+Pages de défi (décision du 05/12 : tout est actif par défaut, les options servent à désactiver) : une page de défi recommande
+`navigateur` ; le plan essaie la méthode M7 (Chrome qui clique la case du défi), puis M8 avec `--identite NOM` (Chrome à
+identité persistante). `--defis non` (ou `--sans-defis`, ou `resoudre_defis: false` dans la recette) coupe ce passage : la
+commande s'arrête alors avec un message qui nomme l'option. `--defis oui` le rend explicite.
+
 Pendant l'essai, une page déjà lue (profil, méthode précédente, fabrique) n'est pas redemandée au site
 (`plan.lectures_gardees_en_memoire`).
 

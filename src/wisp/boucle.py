@@ -110,7 +110,7 @@ class Services:
     # Le transport du cran HTTP : `choisir_transport(profil)` le règle sur le moteur (nu seulement si le profil le
     # prouve) et en dit la raison.
     choisir_transport: Callable[[Profil], Choix] | None = None
-    # Quand le profil a vu un défi (D-137 : le passage par Chrome est le défaut) : l'accès complété du Chrome qui
+    # Quand le profil a vu un défi (le passage par Chrome est le défaut) : l'accès complété du Chrome qui
     # clique la case du défi (M7) et, avec `--identite`, du Chrome à identité (M8). Ouverts à la première lecture.
     acces_de_defi: Callable[[], Acces] | None = None
 
@@ -141,7 +141,7 @@ class Options:
     cliquer: str | None = None  # UN clic demandé par la personne, pour relever l'appel d'API qu'il déclenche
     respecter_robots: bool = False  # `--robots` : pages interdites et Crawl-delay strict (sinon robots.txt est ignoré)
     robots_dit: Callable[[str], str] | None = None  # avec `--robots` : les règles appliquées à ce chemin, en une ligne
-    # `--defis oui|non` (D-137 : actif par défaut). Faux : un défi arrête la commande ; la recette écrit
+    # `--defis oui|non` (actif par défaut). Faux : un défi arrête la commande ; la recette écrit
     # `resoudre_defis: false`.
     resoudre_defis: bool = True
     methode_retenue: Methode | None = None  # écrite par la commande une fois la recette fabriquée (la récolte la lit)

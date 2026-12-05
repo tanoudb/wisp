@@ -323,7 +323,7 @@ def recommander(
     resoudre_defis: bool = True,
 ) -> tuple[str, str, str | None]:
     """(recommandation, raison en une phrase, bloc JSON à lire s'il y en a un). Un défi recommande `navigateur`
-    (D-137 : le passage par Chrome est le défaut) ; avec `resoudre_defis` faux (`--defis non`), c'est un arrêt."""
+    (le passage par Chrome est le défaut) ; avec `resoudre_defis` faux (`--defis non`), c'est un arrêt."""
     if robots.etat == "inaccessible":
         if robots.statut is None and robots.erreur:
             return (
