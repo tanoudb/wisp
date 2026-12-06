@@ -32,9 +32,10 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 
 from parsel import Selector
 
+from . import pages_gardees
 from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
-from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, repartir
+from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, pourquoi_sans_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
 from .marchands import (
     BLOCS_SCHEMA_ORG,
@@ -364,9 +365,16 @@ class _Mesure:
         self.pages_total, self.debut_total = 0, horloge()
         self.pages, self.debut = 0, horloge()
         self._memoire: dict[tuple[str, str, str], Reponse] = {}
+        self.cause = ""  # l'étape où la méthode en cours a échoué (motif de rejet quand elle ne lit aucune ligne)
 
     def commencer(self) -> None:
         self.pages, self.debut = 0, self._horloge()
+        self.cause = ""
+
+    def dire(self, cause: str) -> None:
+        """Note l'étape qui a échoué (une ligne). La première cause gagne : c'est la plus en amont."""
+        if not self.cause:
+            self.cause = " ".join(cause.split())[:300]
 
     def secondes(self) -> float:
         return self._horloge() - self.debut
@@ -1032,6 +1040,27 @@ def _meme_hote(adresse: str, base: str) -> bool:
     return (urlsplit(adresse).hostname or "") == (urlsplit(base).hostname or "")
 
 
+def _decrire(reponse: Reponse) -> str:
+    """Une réponse en quelques mots, pour un motif : statut, type, taille (jamais le corps ni un en-tête)."""
+    type_contenu = reponse.entetes.get("content-type", "").split(";")[0].strip() or "type inconnu"
+    return f"statut {reponse.statut}, {type_contenu}, {len(reponse.html)} o"
+
+
+def _forme_json(valeur: Any) -> str:
+    if isinstance(valeur, list):
+        return f"tableau de {len(valeur)} éléments"
+    if isinstance(valeur, dict):
+        cles = ", ".join(list(valeur)[:6])
+        return f"objet de clés {cles}" if cles else "objet vide"
+    return type(valeur).__name__
+
+
+def _raisons_du_reperage(reperes: dict[str, Any]) -> str:
+    """Les raisons dites par le repérage pour les champs qu'il n'a pas lus (`Vide`), en une phrase."""
+    raisons = [f"{nom} : {r.raison}" for nom, r in reperes.items() if hasattr(r, "raison")]
+    return " ; ".join(raisons[:3])
+
+
 def _racine(reponse: Reponse) -> Any | None:
     if reponse.statut is None or not 200 <= reponse.statut < 300 or not reponse.html.strip():
         return None
@@ -1040,9 +1069,15 @@ def _racine(reponse: Reponse) -> Any | None:
 
 
 def _lire_pages_liste(
-    lire: Callable[[str], Reponse], depart: str, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
+    lire: Callable[[str], Reponse],
+    depart: str,
+    champs: list[SpecChamp],
+    n: int,
+    sortie: list[dict[str, Any]],
+    mesure: _Mesure | None = None,
 ) -> None:
-    """Les `n` premières pages d'une liste (suivant le lien « page suivante » du même hôte)."""
+    """Les `n` premières pages d'une liste (suivant le lien « page suivante » du même hôte). `mesure` : où dire
+    l'étape qui a échoué (page illisible, liste non repérée)."""
     courante: str | None = depart
     vues: set[str] = set()
     pages: list[tuple[Any, str]] = []
@@ -1051,24 +1086,50 @@ def _lire_pages_liste(
         reponse = lire(courante)
         racine = _racine(reponse)
         if racine is None:
+            if mesure is not None and not pages:
+                mesure.dire(f"page {courante} illisible ({_decrire(reponse)})")
             break
         base = reponse.adresse_finale or courante
         pages.append((racine, base))
         suivante = lien_page_suivante(racine, base)
         courante = suivante if suivante and _meme_hote(suivante, depart) else None
-    sortie.extend(lignes_de_pages(pages, champs)[0])
+    lignes, reperes, fiche = lignes_de_pages(pages, champs)
+    if mesure is not None and pages:
+        if fiche:
+            mesure.dire(
+                "aucune liste repérée (aucun bloc répété dans la page, lue comme une fiche)"
+                + (f" ; {_raisons_du_reperage(reperes)}" if _raisons_du_reperage(reperes) else "")
+            )
+        elif _raisons_du_reperage(reperes):
+            mesure.dire(f"champs non repérés dans la liste : {_raisons_du_reperage(reperes)}")
+    sortie.extend(lignes)
 
 
 def _lire_fiches(
-    lire: Callable[[str], Reponse], adresses: list[str], champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
+    lire: Callable[[str], Reponse],
+    adresses: list[str],
+    champs: list[SpecChamp],
+    n: int,
+    sortie: list[dict[str, Any]],
+    mesure: _Mesure | None = None,
 ) -> None:
     pages: list[tuple[Any, str]] = []
+    statuts: list[str] = []
     for adresse in adresses[:n]:
         reponse = lire(adresse)
         racine = _racine(reponse)
         if racine is not None:
             pages.append((racine, reponse.adresse_finale or adresse))
-    sortie.extend(lignes_de_pages(pages, champs, fiche=True)[0])
+        else:
+            statuts.append(str(reponse.statut))
+    if mesure is not None and not pages and adresses:
+        mesure.dire(
+            f"aucune fiche lisible sur {len(adresses[:n])} adresses lues (statuts {', '.join(sorted(set(statuts)))})"
+        )
+    lignes, reperes, _ = lignes_de_pages(pages, champs, fiche=True)
+    if mesure is not None and pages and _raisons_du_reperage(reperes):
+        mesure.dire(f"champs non repérés dans les fiches : {_raisons_du_reperage(reperes)}")
+    sortie.extend(lignes)
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
@@ -1095,11 +1156,17 @@ def _api(
                     ecrits=ecrits,
                 )[: seuils["echantillon"]["elements_api"]]
             )
+            if not sortie:
+                mesure.dire(f"la plateforme répond ({_forme_json(valeur)}) mais sa liste d'éléments est vide")
+        else:
+            mesure.dire(_cause_sans_json(reponse))
         return
     if valeur is None and etape.entetes and etape.methode is not Methode.M3 and mesure.peut_envoyer_des_entetes():
         # L'appel est refusé tel quel : la page l'envoie avec des en-têtes de son script, la lecture les rejoue
-        valeur = _json_de(mesure.avec_entetes(etape.adresse, etape.entetes.en_dict()))
+        reponse = mesure.avec_entetes(etape.adresse, etape.entetes.en_dict())
+        valeur = _json_de(reponse)
     if valeur is None:
+        mesure.dire(_cause_sans_json(reponse))
         return
     elements: list[Any] = []
     if etape.liste:
@@ -1109,7 +1176,20 @@ def _api(
             elements = []
     if not elements:
         elements = _meilleure_liste(valeur, champs)
+    if not elements:
+        sans_liste = not any(True for _ in _listes_de_dicts(valeur))
+        mesure.dire(
+            f"aucune liste d'objets dans le JSON ({_forme_json(valeur)})"
+            if sans_liste
+            else f"aucune liste du JSON ne porte un champ demandé ({_forme_json(valeur)})"
+        )
     sortie.extend(_lignes_json(elements, champs, etape.adresse, seuils["echantillon"]["elements_api"]))
+
+
+def _cause_sans_json(reponse: Reponse) -> str:
+    if reponse.statut is None or not 200 <= reponse.statut < 300:
+        return f"l'appel a répondu {_decrire(reponse)} : aucune donnée"
+    return f"la réponse n'est pas du JSON lisible ({_decrire(reponse)})"
 
 
 def _json_embarque(
@@ -1127,6 +1207,7 @@ def _json_embarque(
     assert etape.adresse is not None and etape.bloc is not None
     reponse = mesure.http(etape.adresse)
     if reponse.statut is None or not 200 <= reponse.statut < 300:
+        mesure.dire(f"page de départ illisible ({_decrire(reponse)})")
         return
     lecture = lire_bloc(reponse.html, etape.bloc)
     produits = liste_de_produits(lecture.valeur) if lecture.trouve and etape.bloc in BLOCS_SCHEMA_ORG else None
@@ -1144,8 +1225,12 @@ def _json_embarque(
         )
         return
     if not lecture.trouve:
+        ecartes = f" ; blocs écartés : {', '.join(lecture.ecartes[:3])}" if lecture.ecartes else ""
+        mesure.dire(f"bloc JSON {etape.bloc} absent de la page ({_decrire(reponse)}){ecartes}")
         return
     elements = _meilleure_liste(lecture.valeur, champs)
+    if not elements:
+        mesure.dire(f"bloc JSON {etape.bloc} lu ({_forme_json(lecture.valeur)}) mais aucune liste n'a de champ demandé")
     lignes = _lignes_json(elements, champs, etape.adresse, seuils["echantillon"]["elements_api"])
     debut = len(sortie)
     sortie.extend(lignes)  # une borne atteinte pendant la lecture des fiches laisse juger la liste
@@ -1173,7 +1258,11 @@ def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sor
 
     lu = lire_sitemap(etape.adresse, lecteur, {hote}, fichiers_max=2, adresses_max=200, adresses_total_max=200)
     adresses = [e.adresse for e in lu.entrees if _meme_hote(e.adresse, etape.adresse)]
-    _lire_fiches(mesure.http, adresses, champs, n, sortie)
+    if not adresses:
+        fichiers = ", ".join(f"statut {f.statut}{f' ({f.motif})' if f.motif else ''}" for f in lu.fichiers[:2])
+        autre = f", {lu.hors_hotes} d'un autre hôte" if lu.hors_hotes else ""
+        mesure.dire(f"sitemap : aucune adresse du site ({fichiers or 'aucun fichier lu'}{autre})")
+    _lire_fiches(mesure.http, adresses, champs, n, sortie, mesure)
 
 
 def _liste_puis_fiches(
@@ -1185,22 +1274,46 @@ def _liste_puis_fiches(
     reponse = mesure.http(etape.adresse)
     racine = _racine(reponse)
     if racine is None:
+        mesure.dire(f"page de départ illisible ({_decrire(reponse)})")
         return
     base = reponse.adresse_finale or etape.adresse
     blocs, lien = blocs_et_lien(racine)
     if lien is None:
+        mesure.dire(pourquoi_sans_lien(blocs))
         return
-    adresses = [a for a in adresses_de_fiches(blocs, lien, base) if _meme_hote(a, etape.adresse)][:n]
+    toutes = adresses_de_fiches(blocs, lien, base)
+    adresses = [a for a in toutes if _meme_hote(a, etape.adresse)][:n]
+    if not adresses:
+        mesure.dire(
+            f"aucune adresse de fiche du même hôte dans les {len(blocs)} blocs"
+            + (
+                f" ({len(toutes)} adresses lues, toutes d'un autre hôte)"
+                if toutes
+                else " (le lien repéré ne donne aucune adresse)"
+            )
+        )
     fiches: list[tuple[Any, str]] = []
+    statuts: list[str] = []
     for adresse in adresses:
         page = mesure.http(adresse)
         racine_fiche = _racine(page)
         if racine_fiche is not None:
             fiches.append((racine_fiche, page.adresse_finale or adresse))
+        else:
+            statuts.append(str(page.statut))
     if not fiches:
+        if adresses:
+            mesure.dire(
+                f"aucune fiche lisible : {len(adresses)} adresses lues, statuts {', '.join(sorted(set(statuts)))}"
+            )
         return
     deux = repartir(champs, blocs, lien, [r for r, _ in fiches])
-    sortie.extend(lignes_deux_niveaux(deux, [(racine, base)], fiches))
+    lues = lignes_deux_niveaux(deux, [(racine, base)], fiches)
+    autres = [c for c in champs if c.nom != "lien"]
+    if not lues or (autres and not any(deux.ou.get(c.nom) for c in autres)):
+        raisons = _raisons_du_reperage({**deux.reperes_liste, **deux.reperes_fiche})
+        mesure.dire("aucun champ repéré ni dans la liste ni dans les fiches" + (f" ({raisons})" if raisons else ""))
+    sortie.extend(lues)
 
 
 def _jouer(
@@ -1222,7 +1335,7 @@ def _jouer(
     elif m is Methode.M5:
         _sitemap(etape, mesure, champs, n, sortie)
     elif m is Methode.M6:
-        _lire_pages_liste(mesure.http, etape.adresse, champs, n, sortie)
+        _lire_pages_liste(mesure.http, etape.adresse, champs, n, sortie, mesure)
     elif m is Methode.M7:
         # Sans navigateur, la page servie est essayée : si ses lots sont des appels htmx, la fabrique les lit en HTTP
         # (`fabrique._lots_http`) ; sinon elle refuse la méthode (« ajoute --navigateur »).
@@ -1230,9 +1343,11 @@ def _jouer(
             page = mesure.http(etape.adresse)
             if 'hx-get="' not in page.html:  # aucun lot htmx : sans navigateur, la page n'est pas lisible
                 raise RuntimeError("pas de navigateur disponible (ajoute --navigateur)")
-        _lire_pages_liste(mesure.http if acces.rendu is None else mesure.rendu, etape.adresse, champs, n, sortie)
+        _lire_pages_liste(
+            mesure.http if acces.rendu is None else mesure.rendu, etape.adresse, champs, n, sortie, mesure
+        )
     elif m is Methode.M8:
-        _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie)
+        _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie, mesure)
     elif m is Methode.M9:
         _liste_puis_fiches(etape, mesure, champs, n, sortie)
 
@@ -1303,6 +1418,7 @@ def essayer(
             resultat.statut, resultat.motif = "impossible", manque
             continue
         mesure.commencer()
+        pages_gardees.definir_etape(f"essai {etape.methode}")
         lignes: list[dict[str, Any]] = []
         motif_borne = ""
         try:
@@ -1326,6 +1442,11 @@ def essayer(
             continue
         globale, par_champ, rejet = _juger(lignes, champs, seuils)
         resultat.enregistrements, resultat.completude, resultat.par_champ = len(lignes), globale, par_champ
+        if rejet and mesure.cause:  # l'étape qui a échoué, pas seulement le taux : le journal doit suffire à corriger
+            cause = f"{etape.methode} : {mesure.cause}"
+            rejet = cause if not lignes else f"{rejet} ({cause})"
+        elif rejet and not lignes:
+            rejet = f"{etape.methode} : aucune ligne lue, étape non relevée"
         resultat.statut = "rejetée" if rejet else "retenue"
         resultat.motif = "; ".join(m for m in (rejet or "", motif_borne, resultat.fiches) if m)
         gardes[etape.methode] = lignes

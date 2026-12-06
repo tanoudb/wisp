@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -173,7 +174,16 @@ def arguments(essai: Essai, liste: Liste, dossier: Path) -> list[str]:
         essai.nom,
         "--sortie",
         str(dossier),
+        # Chaque page lue est gardée : c'est ce qui permet de corriger au tour suivant, sans revisiter le site.
+        "--garder-pages",
+        str(dossier / "pages"),
     ]
+
+
+def environnement(dossier: Path) -> dict[str, str]:
+    """L'environnement de la commande : la mémoire des méthodes **du lot** (`<lot>/methodes`), jamais celle de la personne
+    qui lance. `dossier` est celui d'un essai (`<lot>/<nom>`)."""
+    return {**os.environ, "WISP_METHODES": str(dossier.parent / "methodes")}
 
 
 def commande_affichee(essai: Essai, liste: Liste, dossier: Path) -> list[str]:
@@ -241,7 +251,12 @@ def lancer(essai: Essai, liste: Liste, dossier: Path, commande: list[str]) -> tu
     with (dossier / "journal.txt").open("w", encoding="utf-8") as journal:
         try:
             code = subprocess.run(  # noqa: S603 — la commande de wisp, arguments d'une liste écrite à la main
-                complete, stdout=journal, stderr=subprocess.STDOUT, timeout=liste.delai_s, check=False
+                complete,
+                stdout=journal,
+                stderr=subprocess.STDOUT,
+                timeout=liste.delai_s,
+                check=False,
+                env=environnement(dossier),
             ).returncode
         except subprocess.TimeoutExpired:
             code, delai = None, True
@@ -352,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"À blanc : {len(voulus)} essai(s), rien n'est lancé ni écrit. Dossier prévu : {dossier}\n")
         for essai in voulus:
             print(f"# {essai.nom} — attendu : {essai.attendu.en_texte()}")
+            print(f"# WISP_METHODES={dossier / 'methodes'} (la mémoire des méthodes de ce lot, pas la vôtre)")
             print(shlex.join(commande_affichee(essai, liste, dossier / essai.nom)) + "\n")
         return 0
 

@@ -154,6 +154,36 @@ def test_rejeu_de_bout_en_bout_sur_le_faux_site(re, tmp_path, capsys):
     assert "1 essai sur 1 tenu" in bilan
 
 
+def test_chaque_essai_garde_ses_pages_et_a_sa_propre_memoire_de_methodes(re, tmp_path, capsys, monkeypatch):
+    """Les pages lues vont dans `<essai>/pages/` ; la mémoire des méthodes du lot est `<lot>/methodes` (jamais celle de
+    l'utilisateur) : transmise au processus de la commande par `WISP_METHODES`."""
+    monkeypatch.delenv("WISP_METHODES", raising=False)
+    vus = {}
+    vrai_run = subprocess.run
+
+    def espion(commande, *a, **k):
+        vus["env"] = k.get("env")
+        return vrai_run(commande, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", espion)
+    with Serveur(lambda r: html_ssr(r, 2)) as serveur:
+        liste = _liste_locale(tmp_path, f"{serveur.racine}/")
+        assert re.main(["--liste", str(liste), "--date", "2099-04-01", "--racine-sortie", str(tmp_path / "out")]) == 0
+    lot = tmp_path / "out" / "essais-2099-04-01"
+    assert (lot / "faux-site" / "pages" / "index.jsonl").is_file()
+    assert vus["env"]["WISP_METHODES"] == str(lot / "methodes")
+    execution = json.loads((lot / "faux-site" / "execution.json").read_text(encoding="utf-8"))
+    assert "--garder-pages" in execution["commande"]
+    assert execution["commande"][execution["commande"].index("--garder-pages") + 1] == str(lot / "faux-site" / "pages")
+
+
+def test_a_blanc_montre_l_option_des_pages_gardees(re, capsys, tmp_path):
+    assert re.main(["--a-blanc", "--date", "2099-01-02", "--racine-sortie", str(tmp_path)]) == 0
+    sortie = capsys.readouterr().out
+    assert sortie.count("--garder-pages") == 7 and "essais-2099-01-02/bienici/pages" in sortie
+    assert "WISP_METHODES" in sortie
+
+
 def test_un_essai_manque_rend_1_et_le_dit_dans_le_bilan(re, tmp_path, capsys):
     with Serveur(lambda r: html_ssr(r, 3)) as serveur:
         liste = _liste_locale(tmp_path, f"{serveur.racine}/", champs="[titre, prix, ville, lien, introuvable]")

@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, urlunsplit
 
-from . import qualite
+from . import pages_gardees, qualite
 from .base import Driver
 from .blocage import contenu_attendu_present, juger
 from .devinette import deviner_la_suite, valeur_du_parametre
@@ -231,6 +231,15 @@ class MoteurDriver:
         # Après la lecture du DOM : l'API synchrone de Playwright ne livre ses événements que pendant un appel.
         relever = getattr(self.driver, "ressources_de_la_page", None)
         demandees, refusees = relever() if relever is not None else (0, 0)
+        # Le HTML rendu par Chrome est gardé tel que lu (`--garder-pages`) : c'est lui que l'extraction a vu.
+        pages_gardees.noter(
+            adresse,
+            moteur=pages_gardees.CHROME,
+            statut=navigation.status,
+            type_contenu=entetes.get("content-type", "text/html"),
+            corps=html,
+            location=getattr(self.driver, "location", None),
+        )
         return Reponse(
             navigation.status,
             navigation.url,

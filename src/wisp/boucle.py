@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from . import methodes_gardees, reparation
+from . import methodes_gardees, pages_gardees, reparation
 from .demande import Demande, comprendre
 from .fabrique import Fabrication, Infabricable, fabriquer
 from .hotes import normaliser
@@ -200,6 +200,7 @@ class Suivi:
 
 
 def _etape(options: Options, nom: str) -> None:
+    pages_gardees.definir_etape(nom)  # l'étape des pages gardées (sans effet sans `--garder-pages`)
     if options.compteur is not None:
         options.compteur.passer_a(nom)
 

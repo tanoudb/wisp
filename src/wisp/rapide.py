@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
+from . import pages_gardees
 from .analyseur import Analyseur
 from .extraction import Signatures
 from .parcours import Reponse
@@ -259,6 +260,8 @@ class MoteurRapide:
         """Une lecture par le client nu, hors mémoire des pages et sans montée : la preuve que le profil demande avant
         de choisir le nu. Périmètre vérifié, requête comptée."""
         verifier_url(adresse, self.hotes_autorises)
+        if pages_gardees.rejeu() is not None:
+            return self._rejouer(adresse, None)
         if self.compteur is not None:
             self.compteur.envoyee()
         return self._lire_nu(adresse, None, None)
@@ -415,7 +418,47 @@ class MoteurRapide:
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
 
+    def _rejouer(self, adresse: str, corps_post: Any | None, *, borne: int | None = None) -> Reponse:
+        """Rejeu hors ligne (`pages_gardees`) : la page vient du dossier gardé, jamais du réseau ; absente, elle est
+        refusée (`PageAbsente`). Un POST se retrouve par l'empreinte de son corps."""
+        rejeu = pages_gardees.rejeu()
+        assert rejeu is not None
+        page = rejeu.trouver(adresse, moteur=pages_gardees.HTTP, methode="POST" if corps_post is not None else "GET",
+                             corps_post=corps_post)  # fmt: skip
+        entetes = {"content-type": page.type_contenu} if page.type_contenu else {}
+        if page.location:
+            entetes["location"] = page.location
+        corps = page.corps
+        tronque = page.tronquee
+        if borne is not None and len(corps) > borne:
+            corps, tronque = corps[:borne], True
+        texte = corps.decode("utf-8", errors="replace") if not corps.startswith(b"\x1f\x8b") else ""
+        if borne is not None:
+            return Reponse(page.statut, adresse, texte[:4000], 0.0, page.location, entetes, corps, tronque)
+        return Reponse(page.statut, adresse, texte, 0.0, page.location, entetes)
+
+    def _noter(self, adresse: str, rendue: Reponse, corps_post: Any | None, *, corps: bytes | None = None) -> None:
+        """Garde la page lue (`--garder-pages`) ; sans garde active, ne fait rien."""
+        pages_gardees.noter(
+            adresse,
+            moteur=pages_gardees.HTTP,
+            statut=rendue.statut,
+            type_contenu=rendue.entetes.get("content-type", ""),
+            corps=corps if corps is not None else rendue.html,
+            location=rendue.location,
+            methode="POST" if corps_post is not None else "GET",
+            corps_post=corps_post,
+            tronquee_a_la_source=rendue.tronque,
+        )
+
     def _envoyer(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
+        if pages_gardees.rejeu() is not None:
+            return self._rejouer(adresse, corps_post)
+        rendue = self._envoyer_reseau(adresse, conditionnel, corps_post)
+        self._noter(adresse, rendue, corps_post)
+        return rendue
+
+    def _envoyer_reseau(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         """Une requête, par le transport en cours. Le client nu refusé (ou répondant de façon anormale) fait monter le
         transport à l'empreinte, et la même adresse est relue à ce cran : l'appelant ne voit que la bonne réponse."""
         if self._transport == NU:
@@ -521,6 +564,8 @@ class MoteurRapide:
                 if self.compteur is not None:
                     self.compteur.evitee()
                 return gardee
+        if pages_gardees.rejeu() is not None:
+            return self._rejouer(adresse, None, borne=octets)
         if self._transport == NU:
             if self.compteur is not None:
                 self.compteur.envoyee()
@@ -537,6 +582,7 @@ class MoteurRapide:
             corps = corps[:octets]
         apercu = "" if corps.startswith(b"\x1f\x8b") else corps[:4000].decode("utf-8", errors="replace")
         rendue = Reponse(statut, adresse, apercu, duree_ms, entetes.get("location"), entetes, corps, tronque)
+        self._noter(adresse, rendue, None, corps=corps)
         if cle is not None and self.cache is not None:
             self.cache.garder(cle, rendue)
         return rendue
