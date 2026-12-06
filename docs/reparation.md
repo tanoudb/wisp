@@ -30,7 +30,9 @@ les lignes de chaque récolte réussie. Une récolte bloquée par la qualité ne
 1. **Avant la récolte**, l'échantillon d'aujourd'hui (la page de départ, ses pages suivantes trouvées sans la recette,
    2 ou 3 fiches) est relu avec la recette. Chaque champ est comparé à sa signature : complétude qui perd plus de 20
    points, valeurs qui n'ont plus la forme attendue. Le sélecteur des blocs, le lien « page suivante », les liens des
-   fiches et le motif d'adresses de chaque type de page sont revus de même.
+   fiches et le motif d'adresses de chaque type de page sont revus de même. Les fiches d'une règle `suivre: json`
+   (adresses lues dans le JSON de la liste, `bloc: next_data`) sont lues aussi : une clé renommée côté fiche est
+   relocalisée dans le type `fiche`.
    Rien de cassé : la récolte part avec la recette telle quelle. Une recette cassée ne récolte pas.
 2. **Relocaliser** : pour chaque champ cassé, tous les éléments du bloc (ou toutes les clés de l'objet JSON) sont des
    candidats, notés de 0 à 1 par leur ressemblance à la signature (poids dans `reparation.POIDS` : forme des valeurs

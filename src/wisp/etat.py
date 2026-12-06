@@ -21,7 +21,7 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +59,7 @@ class Page:
     canon: str
     lastmod: str | None = None  # la date de modification que le sitemap donnait pour cette adresse
     depuis_lastmod: bool = False  # vrai : inchangée depuis la dernière lecture, cette adresse n'est pas relue
+    donnee: bool = False  # donnée par le lien propre d'un élément de la liste : lue même hors du motif de son type
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ CREATE TABLE IF NOT EXISTS pages (
     enregistrements INTEGER NOT NULL DEFAULT 0, liens_neufs INTEGER NOT NULL DEFAULT 0,
     liens_hors_site INTEGER NOT NULL DEFAULT 0, liens_exclus INTEGER NOT NULL DEFAULT 0,
     relocalisations INTEGER NOT NULL DEFAULT 0,
-    lastmod TEXT, depuis_lastmod INTEGER NOT NULL DEFAULT 0,
+    lastmod TEXT, depuis_lastmod INTEGER NOT NULL DEFAULT 0, donnee INTEGER NOT NULL DEFAULT 0,
     etag TEXT, last_modified TEXT, octets INTEGER,
     UNIQUE (passe, canon)
 );
@@ -96,7 +97,7 @@ CREATE TABLE IF NOT EXISTS enregistrements (
     id INTEGER PRIMARY KEY,
     collection TEXT NOT NULL, cle TEXT NOT NULL,
     donnees TEXT NOT NULL, empreinte TEXT NOT NULL, page TEXT NOT NULL, relocalises TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'dom',
+    source TEXT NOT NULL DEFAULT 'dom', types TEXT,
     premiere_passe INTEGER NOT NULL, derniere_passe INTEGER NOT NULL, vu_le TEXT NOT NULL,
     UNIQUE (collection, cle)
 );
@@ -193,6 +194,7 @@ class Etat:
         for colonne, definition in (
             ("lastmod", "TEXT"),
             ("depuis_lastmod", "INTEGER NOT NULL DEFAULT 0"),
+            ("donnee", "INTEGER NOT NULL DEFAULT 0"),
             ("etag", "TEXT"),
             ("last_modified", "TEXT"),
             ("octets", "INTEGER"),
@@ -209,6 +211,11 @@ class Etat:
                 colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(enregistrements)")}
                 if "source" not in colonnes:
                     self._cx.execute("ALTER TABLE enregistrements ADD COLUMN source TEXT NOT NULL DEFAULT 'dom'")
+        if "types" not in colonnes:  # écrite avant les lignes à deux niveaux : types de page inconnus (ligne complète)
+            with self.transaction():
+                colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(enregistrements)")}
+                if "types" not in colonnes:
+                    self._cx.execute("ALTER TABLE enregistrements ADD COLUMN types TEXT")
 
     def fermer(self) -> None:
         self._cx.close()
@@ -358,6 +365,15 @@ class Etat:
                 )
         return Empilement(len(neufs), deja_vus, exclus)
 
+    def marquer_donnees(self, passe: int, adresses: Iterable[str], ignores: Iterable[str] = ()) -> None:
+        """Marque « donnée par la liste » les pages de ces adresses (mises en file par un lien propre à un élément)."""
+        ignores = list(ignores)
+        with self.transaction():
+            for adresse in adresses:
+                self._cx.execute(
+                    "UPDATE pages SET donnee = 1 WHERE passe = ? AND canon = ?", (passe, canonique(adresse, ignores))
+                )
+
     @staticmethod
     def _page(ligne: sqlite3.Row) -> Page:
         return Page(
@@ -368,6 +384,7 @@ class Etat:
             ligne["canon"],
             ligne["lastmod"],
             bool(ligne["depuis_lastmod"]),
+            bool(ligne["donnee"]),
         )
 
     def prochaine(self, passe: int, identite: str | None = None) -> Page | None:
@@ -630,8 +647,12 @@ class Etat:
     def _ecrire_enregistrement(self, page: Page, e: Enregistrement, quand: str) -> None:
         cle = _json(list(e.cle))
         ancien = self._cx.execute(
-            "SELECT donnees, empreinte FROM enregistrements WHERE collection = ? AND cle = ?", (e.collection, cle)
+            "SELECT donnees, empreinte, types FROM enregistrements WHERE collection = ? AND cle = ?",
+            (e.collection, cle),
         ).fetchone()
+        types = json.loads(ancien["types"] or "[]") if ancien is not None else []
+        if page.type not in types:
+            types.append(page.type)
         valeurs = e.donnees
         if e.fusion and ancien is not None:  # la fiche complète la liste (et inversement) : le vide n'efface rien
             lues = {k: v for k, v in e.donnees.items() if v not in (None, "", [])}
@@ -645,11 +666,11 @@ class Etat:
                 (page.passe, e.collection, cle, ancien["donnees"], ancien["empreinte"]),
             )
         self._cx.execute(
-            "INSERT INTO enregistrements (collection, cle, donnees, empreinte, page, relocalises, source,"
-            " premiere_passe, derniere_passe, vu_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO enregistrements (collection, cle, donnees, empreinte, page, relocalises, source, types,"
+            " premiere_passe, derniere_passe, vu_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT (collection, cle) DO UPDATE SET donnees = excluded.donnees, empreinte = excluded.empreinte,"
             " page = excluded.page, relocalises = excluded.relocalises, source = excluded.source,"
-            " derniere_passe = excluded.derniere_passe, vu_le = excluded.vu_le",
+            " types = excluded.types, derniere_passe = excluded.derniere_passe, vu_le = excluded.vu_le",
             (
                 e.collection,
                 cle,
@@ -658,6 +679,7 @@ class Etat:
                 page.adresse,
                 _json(list(e.relocalises)),
                 e.source,
+                _json(types),
                 page.passe,
                 page.passe,
                 quand,
@@ -829,6 +851,37 @@ class Etat:
         requete = "SELECT * FROM enregistrements" + (" WHERE collection = ?" if collection else "") + " ORDER BY id"
         return [self._forme(ligne) for ligne in self._cx.execute(requete, (collection,) if collection else ())]
 
+    def separer_en_attente(
+        self, collection: str, requis: Sequence[str], passe: int, ignores: Iterable[str] = ()
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        """(lignes complètes, clés des lignes en attente) d'une collection lue à deux niveaux. Une ligne est en attente
+        quand un type de page de `requis` ne l'a pas encore lue ET que sa page est encore à faire (ou en cours) : la
+        borne est tombée avant elle, `reprendre` la finira. Une ligne dont la page a échoué, ou est interdite, n'attend
+        plus rien : elle reste telle quelle (un défaut que le contrôle de qualité compte). La page d'une ligne est
+        celle de sa clé quand celle-ci est une adresse ; sinon une page à faire d'un type manquant suffit."""
+        en_file: dict[str, set[str]] = {}
+        for ligne in self._cx.execute(
+            "SELECT type, canon FROM pages WHERE passe = ? AND etat IN ('a_faire', 'en_cours')", (passe,)
+        ):
+            en_file.setdefault(ligne["type"], set()).add(ligne["canon"])
+        complets: list[dict[str, Any]] = []
+        attente: set[str] = set()
+        for ligne in self._cx.execute("SELECT * FROM enregistrements WHERE collection = ? ORDER BY id", (collection,)):
+            lus = json.loads(ligne["types"]) if ligne["types"] else None
+            manquants = [] if lus is None else [t for t in requis if t not in lus]
+            cle = json.loads(ligne["cle"])
+            adresse = cle[0] if cle and isinstance(cle[0], str) and cle[0].startswith(("http://", "https://")) else None
+            if adresse is not None:
+                canon = canonique(adresse, ignores)
+                en_attente = any(canon in en_file.get(t, ()) for t in manquants)
+            else:
+                en_attente = any(en_file.get(t) for t in manquants)
+            if en_attente:
+                attente.add(ligne["cle"])
+            else:
+                complets.append(self._forme(ligne))
+        return complets, attente
+
     @staticmethod
     def _forme(ligne: sqlite3.Row) -> dict[str, Any]:
         donnees = json.loads(ligne["donnees"])
@@ -841,11 +894,11 @@ class Etat:
             donnees["_relocalises"] = relocalises
         return donnees
 
-    def nouveautes(self, passe: int) -> list[dict[str, Any]]:
+    def nouveautes(self, passe: int, sauf: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
         """Les enregistrements apparus dans cette passe (`_changement` = « nouveau ») et ceux dont le contenu a
         changé depuis qu'on les connaît (« modifie », avec `_champs_modifies` : champ → ancienne valeur), dans
         l'ordre de première lecture. Chacun porte `_collection`. Un enregistrement n'est vu modifié que si sa page
-        a été relue dans la passe."""
+        a été relue dans la passe. `sauf` : des (collection, clé) à ne pas rendre (les lignes en attente)."""
         lignes = self._cx.execute(
             "SELECT e.*, c.avant AS avant FROM enregistrements e"
             " LEFT JOIN changements c ON c.passe = ? AND c.collection = e.collection AND c.cle = e.cle"
@@ -855,6 +908,8 @@ class Etat:
         )
         rendues = []
         for ligne in lignes:
+            if (ligne["collection"], ligne["cle"]) in sauf:
+                continue
             rendu = {
                 "_collection": ligne["collection"],
                 "_changement": "nouveau" if ligne["premiere_passe"] == passe else "modifie",

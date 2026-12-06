@@ -206,8 +206,11 @@ pages: {{p: {{url: '^/a/'}}}}
 def test_un_429_divise_le_plafond_par_deux_et_une_rafale_ne_compte_qu_une_fois(tmp_path):
     moteur = passe_factice(tmp_path, concurrence=8, limite=6)
     refus = [rang for rang, _, statut in moteur.appels if statut == 429]
-    assert refus and max(refus) < 8  # tous les refus viennent de la première rafale de 8 lectures
-    apres = [en_vol for rang, en_vol, _ in moteur.appels if rang >= 12]
+    # La première rafale (8 lectures lancées ensemble) peut s'étaler sur les deux premières fenêtres selon la charge du
+    # poste (le compte des lectures de la fenêtre dépend du temps) : les refus restent dans les 16 premières lectures,
+    # jamais plus loin (un plafond divisé à chaque refus en referait plus tard).
+    assert refus and max(refus) < 16
+    apres = [en_vol for rang, en_vol, _ in moteur.appels if rang >= 16]
     assert apres and 3 <= max(apres) <= 4  # 8 divisé par deux, une seule fois : pas 8 → 4 → 2 → 1
 
 

@@ -21,6 +21,10 @@ après avoir vu un résultat : version nouvelle du fichier).
 
 Ordre : M4 → M1/M2 → M3 → M5 → M6 → M9 → M7 → M8, en sautant ce que le profil exclut. Chaque rang porte sa raison.
 
+**M5 n'est jamais proposée pour une page de recherche ou une liste filtrée** (paramètres `text=`, `q=`, `query=`, `search=`,
+`category=`, `filter=`… ou un chemin `/recherche`, `/search`, `/resultats`) : les fiches du sitemap n'ont aucun rapport avec
+la recherche. Une adresse du site entier (accueil, liste sans filtre) garde M5.
+
 ## Utiliser
 
 ```
