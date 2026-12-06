@@ -28,7 +28,7 @@ from enum import StrEnum
 from itertools import islice
 from pathlib import Path
 from typing import Any
-from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 
 from parsel import Selector
 
@@ -134,6 +134,22 @@ def lire_champs(texte: str) -> list[SpecChamp]:
 # ═══ 1. Le plan ═══════════════════════════════════════════════════════════════════════════════════════
 
 
+_PARAMETRES_DE_RECHERCHE = {
+    "text", "q", "query", "search", "s", "keyword", "keywords", "kw", "recherche", "terme", "term", "mot", "mots",
+    "category", "categories", "categorie", "cat", "filter", "filters", "filtre",
+}  # fmt: skip
+_SEGMENTS_DE_RECHERCHE = {"search", "recherche", "recherches", "rechercher", "resultats", "results"}
+
+
+def est_une_recherche(adresse: str) -> bool:
+    """L'adresse est-elle celle d'une recherche ou d'une liste filtrée (`?text=`, `?q=`, `?category=`, `/recherche`) :
+    les fiches d'un sitemap n'ont alors aucun rapport avec ce qui est demandé (M5 n'est jamais proposée)."""
+    morceaux = urlsplit(adresse)
+    if any(nom.lower() in _PARAMETRES_DE_RECHERCHE for nom, _ in parse_qsl(morceaux.query, keep_blank_values=False)):
+        return True
+    return any(segment.lower() in _SEGMENTS_DE_RECHERCHE for segment in morceaux.path.split("/"))
+
+
 def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
     """La liste ordonnée des méthodes que le profil permet, avec la raison de chaque rang. Aucune requête."""
     if profil.recommandation == "arret" or profil.page is None:
@@ -222,7 +238,12 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
         and js.racine_vide is None
         and not peu_de_texte(js)  # peu de texte et des scripts : la page se remplit sans doute par JavaScript
     )
-    if lisible and profil.sitemap is not None and (profil.sitemap.adresses or profil.sitemap.locs):
+    if (
+        lisible
+        and profil.sitemap is not None
+        and (profil.sitemap.adresses or profil.sitemap.locs)
+        and not est_une_recherche(profil.adresse)  # les fiches du sitemap ne sont pas celles de la recherche
+    ):
         nombre = profil.sitemap.adresses or profil.sitemap.locs
         ajouter(
             Methode.M5,
