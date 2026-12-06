@@ -48,7 +48,7 @@ from .marchands import (
 )
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence, lire_json, peu_de_texte
-from .qualite import DOSSIER_SEUILS, SpecChamp, _bon_type, _vide, completude_globale, completude_par_champ
+from .qualite import CHAMPS_MEDIA, DOSSIER_SEUILS, SpecChamp, _bon_type, _vide, completude_globale, completude_par_champ
 from .reperage import lignes_de_pages
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
@@ -533,7 +533,7 @@ def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None
     pages du site (un PDF de frais d'agence, une image, un autre hôte : `lien_du_site`) est écartée, et la suivante
     cherchée : jamais un faux lien. `base` : l'adresse de l'API, qui donne le site."""
     cles = list(cles)
-    if champ.type != "lien" or not exemples:
+    if champ.type != "lien" or champ.nom in CHAMPS_MEDIA or not exemples:  # une image est un fichier, pas une page
         return _cle_json_brute(champ, cles, exemples)
     while cles:
         cle = _cle_json_brute(champ, cles, exemples)
@@ -1535,7 +1535,11 @@ def comme_la_recolte(lignes: list[dict[str, Any]], champs: list[SpecChamp], base
             if _vide(valeur):
                 continue
             if champ.type == "lien":
-                if isinstance(valeur, str) and not any(lien_du_site(valeur, base) for base in bases):
+                if (
+                    champ.nom not in CHAMPS_MEDIA
+                    and isinstance(valeur, str)
+                    and not any(lien_du_site(valeur, base) for base in bases)
+                ):
                     copie[champ.nom] = None
             elif not _bon_type(valeur, champ.type):
                 copie[champ.nom] = None
