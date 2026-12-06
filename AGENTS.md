@@ -132,6 +132,13 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `src/wisp/pagination.py` (`reconnaitre`) la reconnaît sur la réponse et `fabrique._suivre_la_suite` lit la page suivante pour la
   vérifier avant de l'écrire. Plafond `PAGES_SUITE_MAX` ; `--pages-max` borne aussi. Tests : `tests/test_pagination_*.py`,
   `tests/test_fabrique_pagination.py`. Format et limites : `docs/recettes.md`.
+- M4 sur une page de recherche Next.js (branche `nextdata`, 05/12) : `plan._meilleure_liste` note chaque tableau par `chemin_json` (champs à
+  plat, imbriqués, en liste) : le plus de champs gagne, puis le plus long ; `chemin_json` lit `location.city` (`_chemin_dans_un_lieu` :
+  un seul objet que le lexique du champ désigne, une seule sous-clé) et le premier nombre d'une liste (`price[0]`) ; `_cle_json` départage
+  `first_publication_date` et `index_date` par le nombre de jetons du concept. La suite : `pagination.reconnaitre(…, bloc=)`
+  + `fabrique._suite_du_bloc` (prouvée sur la page 2) ; `recettes.Suite.bloc` et `lot` (une page HTML lit `dernier`, `total`, `tant_que` dans
+  son bloc). Banc : `tests/banc_nextdata.py` (faux site, tableaux leurres), `tests/test_nextdata_banc.py` (`-s` affiche les chiffres),
+  `tests/test_nextdata.py`.
 - Références du banc indépendantes de Wisp : `scripts/references_banc.py` (httpx + parsel → `docs/essais/references/*.jsonl`),
   pour les sites qui exigent des en-têtes ou un POST GraphQL qu'une recette ne sait pas envoyer.
 - `src/wisp/autorisations.py` : le registre des cibles de la commande (`autorisations.yaml`, absent du dépôt, `WISP_AUTORISATIONS`).

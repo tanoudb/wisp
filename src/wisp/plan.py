@@ -515,6 +515,12 @@ def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None
         voulus = {jeton(i) for i in concept.indices}
         ecartes = {jeton(c) for c in concept.contre}
         trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle))) and not ecartes & set(jetons(str(cle)))]
+        if (
+            len(trouvees) > 1
+        ):  # la clé qui porte le plus de jetons du concept est la plus précise (`first_publication_date`)
+            points = {c: len(voulus & set(jetons(c))) for c in trouvees}
+            meilleur = max(points.values())
+            trouvees = [c for c in trouvees if points[c] == meilleur]
     if exemples:
 
         def valeurs(cle: str) -> list[Any]:
@@ -535,7 +541,7 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] |
     texte connue, une liste que pour un champ qui en attend une (étiquettes)."""
     cle = _cle_json(champ, element.keys(), [element])
     if cle is None:
-        return None
+        return _chemin_dans_un_lieu(champ, element)
     valeur = element[cle]
     concept = CONCEPTS.get(champ.nom)
     if isinstance(valeur, dict):
@@ -546,8 +552,40 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] |
     if isinstance(valeur, list):
         if concept is not None and concept.plusieurs and all(isinstance(v, (str, int, float)) for v in valeur):
             return f"{cle}[*]", True
+        if champ.type in ("entier", "nombre", "duree_ms") and valeur and re.fullmatch(r"[^.\[\]\s]+", cle):
+            premier = valeur[0]  # un prix en liste (`[149]`) : le premier nombre
+            if isinstance(premier, (int, float)) and not isinstance(premier, bool):
+                return f"{cle}[0]", False
+            if isinstance(premier, str) and _lire_nombre(premier, champ.type) is not None:
+                return f"{cle}[0]", False
         return None
     return cle, False
+
+
+def _chemin_dans_un_lieu(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
+    """Le champ que l'élément ne porte pas à plat, cherché dans **un** objet que le lexique du champ désigne comme son
+    lieu (`location.city` pour la ville : `location` est un mot proche de `ville`). Un seul objet, une seule sous-clé :
+    deux candidates ne se départagent pas."""
+    concept = CONCEPTS.get(champ.nom)
+    if concept is None:
+        return None
+    lieux = {jeton(m) for m in concept.proches}
+    trouves: list[str] = []
+    for cle, sous in element.items():
+        if not isinstance(sous, dict) or not re.fullmatch(r"[^.\[\]\s]+", str(cle)):
+            continue
+        if not lieux & set(jetons(str(cle))):
+            continue
+        sous_cle = _cle_json(champ, sous.keys(), [sous])
+        valeur = sous.get(sous_cle) if sous_cle is not None else None
+        if (
+            sous_cle is not None
+            and re.fullmatch(r"[^.\[\]\s]+", sous_cle)
+            and isinstance(valeur, (str, int, float))
+            and not isinstance(valeur, bool)
+        ):
+            trouves.append(f"{cle}.{sous_cle}")
+    return (trouves[0], False) if len(trouves) == 1 else None
 
 
 def _lignes_json(elements: list[Any], champs: list[SpecChamp], base: str, maximum: int) -> list[dict[str, Any]]:
@@ -599,8 +637,8 @@ def _meilleure_liste(valeur: Any, champs: list[SpecChamp]) -> list[Any]:
     meilleure: list[Any] = []
     score_max = (0, 0)
     for liste in _listes_de_dicts(valeur):
-        cles = {k for e in liste[:3] for k in e}
-        score = (sum(_cle_json(c, cles, liste[:3]) is not None for c in champs), len(liste))
+        # Un champ compte si un des trois premiers éléments le porte : à plat, imbriqué (`location.city`), en liste.
+        score = (sum(any(chemin_json(c, e) is not None for e in liste[:3]) for c in champs), len(liste))
         if score[0] and score > score_max:
             meilleure, score_max = liste, score
     return meilleure
