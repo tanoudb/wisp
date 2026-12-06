@@ -981,3 +981,9 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 **Pas pu faire** (permissions) : `chmod +x` des scripts (lancer par `bash scripts/…`) ; lancer un script shell, `docker`, `git clone`, `uv tool install` ; lire `outputs/essais-2026-12-05/` (les attendus ne viennent donc pas de ses résultats). Image `uv` du Dockerfile : `ghcr.io/astral-sh/uv:0.9`, non vérifiée.
 **Fichiers.** `scripts/{verifier_installation.sh,banc_conteneur.sh,essais_reels.yaml,rejouer_essais.py}`, `Dockerfile`, `.dockerignore`, `README.md`, `docs/{serveur.md,pret-operationnel.md,essais/a-rejouer.md}`, `src/wisp/{moteur,navigateur}.py`, `tests/test_{installation,conteneur,canal_navigateur,veille_navigateur,rejouer_essais}.py`, `AGENTS.md`, `notes/ia/questions-ouvertes.md`.
 **Reste.** La coordination lance : `bash scripts/verifier_installation.sh`, `docker build -t wisp .`, `bash scripts/banc_conteneur.sh` (noter la taille dans `docs/serveur.md`). Ethan rejoue `rejouer_essais.py` sur les vrais sites.
+
+## 2026-12-06 — Le conteneur ne se bloque plus au démarrage (`tini`, branche `installation`)
+
+**Fait.** Cause : `xvfb-run` en processus 1 n'a jamais le signal d'`Xvfb`. `Dockerfile` : `tini` (apt) en tête du point d'entrée ; `scripts/banc_conteneur.sh` : `--init` sur chaque `docker run`. Taille (2,32 Go mesurés) : `patchright install --no-shell` (plus de « headless shell » en double), `UV_NO_CACHE=1` ; `docs/serveur.md` dit le blocage, la cause de l'écart et la taille visée (environ 1,7 à 1,9 Go, moins de 1,5 Go improbable avec un navigateur). Deux tests ajoutés dans `tests/test_conteneur.py` (vus rouges d'abord par construction : `tini` absent).
+**Pas pu faire.** `docker` et scripts shell non lancés ; `--no-shell` non vérifié sur Patchright 1.64 (à voir au build).
+**Reste.** La coordination relance `docker build -t wisp .`, `docker image ls wisp`, `docker run --rm wisp --version`, `bash scripts/banc_conteneur.sh`, et note la taille réelle.

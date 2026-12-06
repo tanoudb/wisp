@@ -64,6 +64,20 @@ page lourde. `--ipc=host` convient aussi.
 - **Architectures.** L'image se construit sur la machine qui l'exécute (`docker build`) ; pour une autre architecture,
   `docker buildx build --platform linux/arm64 …` (non essayé).
 
+## Blocage au démarrage (corrigé le 06/12)
+
+Premier essai : `docker run wisp --version` restait bloqué (le banc 18 minutes) : `xvfb-run`, processus 1 du conteneur,
+attend un signal d'`Xvfb` qu'il ne reçoit pas. Correction : `tini` en tête du point d'entrée (`ENTRYPOINT ["tini", "--",
+"xvfb-run", …]`) ; le banc ajoute `--init` à ses `docker run`, car il remplace le point d'entrée.
+
+## Taille
+
+Mesurée le 06/12 avant correction : **2,32 Go** (cible écrite : moins de 1,5 Go). Causes : le Chromium complet **et** son
+« headless shell » en double (Wisp ne lance que le Chromium complet), les bibliothèques système et polices du navigateur,
+le cache de `uv`. Réduit : `patchright install --no-shell`, `UV_NO_CACHE=1`. Taille visée après correction : environ
+1,7 à 1,9 Go. Moins de 1,5 Go n'est sans doute pas atteignable avec un navigateur complet (le moteur `http` seul tiendrait
+en moins de 0,5 Go). Le chiffre réel est à mesurer par la coordination et à noter ici.
+
 ## Ce qui est vérifié
 
 - Écrit et testé sans Docker : le repli de canal (`tests/test_canal_navigateur.py`, faux Playwright, aucun navigateur) ;

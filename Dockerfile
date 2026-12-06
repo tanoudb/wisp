@@ -7,7 +7,7 @@
 # Navigateur : Google Chrome n'existe pas pour Linux arm64, et le moteur `navigateur` demande `channel: chrome`. L'image
 # embarque donc le Chromium que Patchright installe (`patchright install chromium`), et Wisp le prend de lui-même quand
 # Chrome est absent (`wisp.moteur.canal_disponible`), en le disant au rapport. Un navigateur avec interface (méthode M8,
-# identités) tourne sur un écran virtuel : le point d'entrée est `xvfb-run … wisp`.
+# identités) tourne sur un écran virtuel : le point d'entrée est `tini -- xvfb-run … wisp`.
 #
 # Taille visée : moins de 1,5 Go (Python slim, Chromium et sa coquille sans interface, bibliothèques système du
 # navigateur, dépendances Python). Le moteur `http` seul n'en a pas besoin ; une image sans navigateur serait trois fois
@@ -19,14 +19,16 @@ COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 
 ENV UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=0 \
+    UV_NO_CACHE=1 \
     UV_PYTHON_DOWNLOADS=never \
     PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/opt/navigateurs \
     PATH=/opt/wisp/.venv/bin:$PATH
 
-# L'écran virtuel (Xvfb, xauth pour `xvfb-run`), puis un utilisateur sans droits.
+# tini (processus 1 : sans lui, `xvfb-run` attend pour toujours le signal d'Xvfb et Python ne démarre jamais),
+# l'écran virtuel (Xvfb, xauth pour `xvfb-run`), puis un utilisateur sans droits.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends xvfb xauth \
+    && apt-get install -y --no-install-recommends tini xvfb xauth \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 wisp
 
@@ -37,7 +39,8 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 # 2. Le Chromium de Patchright et ses bibliothèques système (dans un dossier lisible par l'utilisateur non root).
-RUN patchright install --with-deps chromium \
+# `--no-shell` : pas de « headless shell » en double (Wisp lance le Chromium complet, même sans interface).
+RUN patchright install --with-deps --no-shell chromium \
     && rm -rf /var/lib/apt/lists/* /root/.cache
 
 # 3. Wisp lui-même, installé depuis le dépôt en mode éditable : il lit ses seuils de qualité (docs/essais/) et écrit
@@ -49,5 +52,5 @@ RUN uv sync --frozen --no-dev \
 
 USER wisp
 VOLUME ["/opt/wisp/outputs"]
-ENTRYPOINT ["xvfb-run", "-a", "--server-args=-screen 0 1920x1080x24", "wisp"]
+ENTRYPOINT ["tini", "--", "xvfb-run", "-a", "--server-args=-screen 0 1920x1080x24", "wisp"]
 CMD ["--help"]

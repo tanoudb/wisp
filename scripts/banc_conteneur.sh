@@ -15,7 +15,7 @@ mkdir -p "$SORTIE"
 RESULTAT=0
 
 # Le dossier monté appartient à l'utilisateur de la machine : le conteneur y écrit sous ce même numéro.
-DOCKER=(docker run --rm --shm-size=1g --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$SORTIE:/opt/wisp/outputs")
+DOCKER=(docker run --rm --init --shm-size=1g --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$SORTIE:/opt/wisp/outputs")
 
 echo "== Passe 1 : cas HTTP du banc (scripts/banc_sites_reels.py), dans le conteneur $IMAGE"
 # Les cas du banc, par leur nom (le banc choisit les sites dont le nom contient l'argument) :
