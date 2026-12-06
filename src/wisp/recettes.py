@@ -459,13 +459,26 @@ class Suite(_Modele):
 class RegleSuivre(_Modele):
     """Un lien à suivre : `liens` (sélecteur CSS, page HTML), `json` (chemin de l'adresse dans la réponse JSON d'un
     type `reponse: json` ; `json` est pris par pydantic, d'où `chemin_json`) ou `suite` (la pagination d'une API : voir
-    `Suite`). Un seul des trois."""
+    `Suite`). Un seul des trois.
+
+    Sur une page HTML, `json` lit l'adresse dans le JSON embarqué que `bloc` désigne (`next_data`, `etat:NOM`…) : les
+    fiches d'une liste écrite par JavaScript (`props.pageProps.searchData.ads[*].url`)."""
 
     liens: str | None = None
     chemin_json: str | None = Field(default=None, alias="json")
     suite: Suite | None = None
     vers: str
     garder_si: GarderSi | None = None
+    bloc: str | None = None
+
+    @field_validator("bloc")
+    @classmethod
+    def bloc_lisible(cls, valeur: str | None) -> str | None:
+        if valeur is not None:
+            valider_bloc(valeur)
+            if valeur == BLOC_REPONSE:
+                raise ValueError(f"bloc : « {BLOC_REPONSE} » est le type de page reponse: json, pas un bloc embarqué")
+        return valeur
 
     @model_validator(mode="before")
     @classmethod
@@ -496,6 +509,8 @@ class RegleSuivre(_Modele):
             raise ValueError("liens (sélecteur CSS), json (chemin dans la réponse JSON) ou suite (pagination) attendu")
         if self.liens is None and self.garder_si is not None:
             raise ValueError("garder_si ne se combine pas avec json ni suite : il lit le texte d'un lien HTML")
+        if self.bloc is not None and self.chemin_json is None:
+            raise ValueError("bloc ne sert qu'à json : il désigne le JSON embarqué où se lit l'adresse à suivre")
         return self
 
 
@@ -1106,11 +1121,20 @@ def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
                     plein=True,
                 )
             )
-        if not json_ and regle.chemin_json is not None:
+        if not json_ and regle.chemin_json is not None and regle.bloc is None:
             fautes.append(
                 _Faute(
                     ("pages", nom, "suivre", i, "json"),
-                    "json lit l'adresse suivante dans une réponse JSON : ce type de page demande reponse: json",
+                    "json lit l'adresse suivante dans une réponse JSON (reponse: json) ou, sur une page HTML, dans le "
+                    "JSON embarqué que bloc désigne (next_data…) : ajouter bloc",
+                    plein=True,
+                )
+            )
+        if json_ and regle.bloc is not None:
+            fautes.append(
+                _Faute(
+                    ("pages", nom, "suivre", i, "bloc"),
+                    "bloc désigne le JSON embarqué d'une page HTML : une réponse JSON se lit sans bloc",
                     plein=True,
                 )
             )
@@ -1821,10 +1845,11 @@ class _Lecteur:
 
     # ── Liens ───────────────────────────────────────────────────────────
     def liens_json(self, regle: RegleSuivre) -> list[Lien]:
-        """Les adresses que le chemin `json` désigne dans la réponse : relatives (à l'adresse de la page) ou absolues,
-        sans fragment, http(s) seulement, et d'un hôte de la recette (les autres sont comptés, jamais suivis). Une
-        valeur absente, nulle ou vide est la fin de la liste ; une valeur qui n'est pas un texte est une alerte."""
-        lecture = lire_bloc(self.html, BLOC_REPONSE)
+        """Les adresses que le chemin `json` désigne dans la réponse, ou dans le JSON embarqué de la page que `bloc`
+        désigne : relatives (à l'adresse de la page) ou absolues, sans fragment, http(s) seulement, et d'un hôte de la
+        recette (les autres sont comptés, jamais suivis). Une valeur absente, nulle ou vide est la fin de la liste ; une
+        valeur qui n'est pas un texte est une alerte."""
+        lecture = lire_bloc(self.html, regle.bloc or BLOC_REPONSE)
         liens: list[Lien] = []
         vues: set[str] = set()
         for valeur in evaluer(lecture.valeur, regle.chemin_json) if lecture.trouve else []:

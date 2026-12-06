@@ -25,15 +25,16 @@ import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import islice
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 from parsel import Selector
 
 from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
-from .liste_fiches import adresses_de_fiches, blocs_et_lien, repartir
+from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
 from .marchands import (
     BLOCS_SCHEMA_ORG,
@@ -401,6 +402,10 @@ class ResultatMethode:
     par_champ: dict[str, float] = field(default_factory=dict)
     pages: int = 0
     secondes: float = 0.0
+    # M4 dont la liste ne suffit pas : les champs lus dans la fiche de chaque élément, et ce que la lecture des fiches a
+    # donné (dit dans le motif)
+    de_la_fiche: list[str] = field(default_factory=list)
+    fiches: str = ""
 
 
 @dataclass
@@ -588,32 +593,40 @@ def _chemin_dans_un_lieu(champ: SpecChamp, element: dict[str, Any]) -> tuple[str
     return (trouves[0], False) if len(trouves) == 1 else None
 
 
-def _lignes_json(elements: list[Any], champs: list[SpecChamp], base: str, maximum: int) -> list[dict[str, Any]]:
-    lignes = []
-    chemins: dict[str, tuple[str, bool] | None] = {}
-    dicts = [e for e in elements[:maximum] if isinstance(e, dict)]
+def _chemins_json(dicts: list[dict[str, Any]], champs: list[SpecChamp]) -> dict[str, tuple[str, bool] | None]:
+    """Le chemin de chaque champ, pris dans les trois premiers éléments (le premier qui le porte)."""
+    return {
+        champ.nom: next((c for e in dicts[:3] if (c := chemin_json(champ, e)) is not None), None) for champ in champs
+    }
+
+
+def _ligne_json(
+    element: dict[str, Any], champs: list[SpecChamp], chemins: dict[str, tuple[str, bool] | None], base: str
+) -> dict[str, Any]:
+    ligne: dict[str, Any] = {}
     for champ in champs:
-        chemins[champ.nom] = next((c for e in dicts[:3] if (c := chemin_json(champ, e)) is not None), None)
-    for element in dicts:
-        ligne: dict[str, Any] = {}
-        for champ in champs:
-            chemin = chemins[champ.nom]
-            if chemin is None:
-                ligne[champ.nom] = None
-                continue
-            try:
-                trouvees = evaluer(element, chemin[0])
-            except ValueError:
-                trouvees = []
-            if chemin[1]:
-                ligne[champ.nom] = [str(v) for v in trouvees] or None
-                continue
-            valeur = trouvees[0] if trouvees else None
-            if champ.type == "lien" and isinstance(valeur, str) and valeur.strip():
-                valeur = urljoin(base, valeur.strip())
-            ligne[champ.nom] = _typer(valeur, champ)
-        lignes.append(ligne)
-    return lignes
+        chemin = chemins[champ.nom]
+        if chemin is None:
+            ligne[champ.nom] = None
+            continue
+        try:
+            trouvees = evaluer(element, chemin[0])
+        except ValueError:
+            trouvees = []
+        if chemin[1]:
+            ligne[champ.nom] = [str(v) for v in trouvees] or None
+            continue
+        valeur = trouvees[0] if trouvees else None
+        if champ.type == "lien" and isinstance(valeur, str) and valeur.strip():
+            valeur = urljoin(base, valeur.strip())
+        ligne[champ.nom] = _typer(valeur, champ)
+    return ligne
+
+
+def _lignes_json(elements: list[Any], champs: list[SpecChamp], base: str, maximum: int) -> list[dict[str, Any]]:
+    dicts = [e for e in elements[:maximum] if isinstance(e, dict)]
+    chemins = _chemins_json(dicts, champs)
+    return [_ligne_json(element, champs, chemins, base) for element in dicts]
 
 
 def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str, Any]]]:
@@ -642,6 +655,293 @@ def _meilleure_liste(valeur: Any, champs: list[SpecChamp]) -> list[Any]:
         if score[0] and score > score_max:
             meilleure, score_max = liste, score
     return meilleure
+
+
+# ── Les fiches d'une liste lue dans un JSON embarqué ────────────────────────────────────────────────
+
+# Objets du bloc d'une fiche examinés au plus : une page réelle porte des milliers de libellés d'interface avant
+# l'objet de l'annonce (4 831 sur une fiche relevée le 05/12/2026), d'où une borne large plutôt qu'un premier tri.
+CANDIDATS_FICHE_MAX = 20_000
+
+
+@dataclass(frozen=True)
+class FicheLue:
+    """Une fiche de l'échantillon : le lien de la liste qui y mène (absolu, sans fragment : la clé qui rassemble la
+    liste et la fiche), l'adresse où elle a été lue (après redirection), son bloc JSON, l'élément de la liste qui y mène
+    et la page lue (pour relire la recette)."""
+
+    lien: str
+    adresse: str
+    bloc: Any = field(repr=False)
+    element: dict[str, Any] = field(repr=False)
+    corps: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
+class ObjetDeFiche:
+    """L'objet du bloc de chaque fiche qui porte les champs que la liste n'a pas."""
+
+    chemin: str  # dans le bloc (`props.pageProps.ad`) ; vide : le bloc entier
+    champs: dict[str, tuple[str, bool]]  # champ lu dans la fiche → (chemin dans l'objet, liste ?)
+    lien: str | None  # chemin, dans l'objet, du lien que la liste donne ; None : l'adresse de la fiche est ce lien
+
+
+@dataclass
+class Fiches:
+    """Ce que les fiches d'une liste apportent : le chemin du lien dans les éléments de la liste, les fiches lues, et
+    l'objet de leur bloc qui porte les champs manquants (`None` : `raison` dit pourquoi rien n'est pris). `manquees` :
+    les éléments dont la fiche a été demandée sans se lire (statut, robots.txt, réseau, pas de bloc) ; la récolte les
+    laisserait sans les champs de la fiche, l'essai les compte ainsi."""
+
+    lien: str | None
+    lues: list[FicheLue]
+    objet: ObjetDeFiche | None
+    raison: str = ""
+    manquees: list[dict[str, Any]] = field(default_factory=list)
+
+    def dire(self, bloc: str) -> str:
+        assert self.objet is not None
+        illisibles = f", {len(self.manquees)} illisibles" if self.manquees else ""
+        return (
+            f"lu dans la fiche : {', '.join(self.objet.champs)} ({len(self.lues)} fiches lues{illisibles}, objet "
+            f"« {self.objet.chemin or 'bloc entier'} » du bloc {bloc})"
+        )
+
+
+def champs_a_completer(
+    lignes: list[dict[str, Any]], champs: list[SpecChamp], seuils: dict[str, Any]
+) -> list[SpecChamp]:
+    """Les champs que la liste ne remplit pas assez (sous `obligatoire_min`) quand elle ne passe pas les seuils : ceux à
+    chercher dans la fiche de chaque élément. Rien quand la liste suffit (aucune fiche n'est alors lue)."""
+    if not lignes or _juger(lignes, champs, seuils)[2] is None:
+        return []
+    par_champ = completude_par_champ(lignes, champs)
+    minimum = seuils["completude"]["obligatoire_min"]
+    return [c for c in champs if c.nom != LIEN.nom and par_champ[c.nom] < minimum]
+
+
+def _plein(valeur: Any) -> bool:
+    if isinstance(valeur, str):
+        return bool(valeur.strip())
+    return valeur is not None and valeur != [] and valeur != {}
+
+
+def _objets(valeur: Any, chemin: str = "", profondeur: int = 0) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Les objets d'un JSON avec leur chemin (`props.pageProps.ad`, `queries[0].state.data`), le bloc entier compris
+    (chemin vide) ; les trois premiers éléments d'une liste seulement, comme `_listes_de_dicts`."""
+    if profondeur > 8:
+        return
+    if isinstance(valeur, dict):
+        yield chemin, valeur
+        for cle, sous in valeur.items():
+            if isinstance(cle, str) and re.fullmatch(r"[^.\[\]\s]+", cle):
+                yield from _objets(sous, f"{chemin}.{cle}" if chemin else cle, profondeur + 1)
+    elif isinstance(valeur, list):
+        for rang, sous in enumerate(valeur[:3]):
+            yield from _objets(sous, f"{chemin}[{rang}]", profondeur + 1)
+
+
+def objet_a(valeur: Any, chemin: str) -> dict[str, Any] | None:
+    """L'objet unique que le chemin désigne (le bloc entier pour un chemin vide), ou None."""
+    if not chemin:
+        return valeur if isinstance(valeur, dict) else None
+    try:
+        trouves = evaluer(valeur, chemin)
+    except ValueError:
+        return None
+    return trouves[0] if len(trouves) == 1 and isinstance(trouves[0], dict) else None
+
+
+def _rempli_dans(objet: dict[str, Any], champ: SpecChamp) -> tuple[str, bool] | None:
+    """Le chemin du champ dans l'objet, s'il y a une valeur (un `body` vide ne compte pas)."""
+    trouve = chemin_json(champ, objet)
+    if trouve is None:
+        return None
+    try:
+        return trouve if any(_plein(v) for v in evaluer(objet, trouve[0])) else None
+    except ValueError:
+        return None
+
+
+def _texte_de(objet: dict[str, Any], chemin: str) -> str:
+    """Les valeurs qu'un chemin désigne dans l'objet, en un texte comparable d'une fiche à l'autre."""
+    try:
+        return json.dumps(evaluer(objet, chemin), ensure_ascii=False, sort_keys=True, default=str)
+    except ValueError:
+        return ""
+
+
+def _lien_dans(objet: dict[str, Any], base: str) -> tuple[str, str] | None:
+    """(chemin, adresse absolue sans fragment) du lien que l'objet porte, ou None."""
+    trouve = chemin_json(LIEN, objet)
+    if trouve is None or trouve[1]:
+        return None
+    try:
+        valeurs = evaluer(objet, trouve[0])
+    except ValueError:
+        return None
+    valeur = valeurs[0] if valeurs else None
+    if not isinstance(valeur, str) or not valeur.strip():
+        return None
+    return trouve[0], urldefrag(urljoin(base, valeur.strip()))[0]
+
+
+def _identite(objet: dict[str, Any], fiche: FicheLue) -> int:
+    """2 : l'objet redit le lien de la liste ; 1 : il porte l'identifiant de l'élément de la liste, sous la même clé
+    (`list_id`, `id`) et avec la même valeur ; 0 : rien ne dit que c'est le même enregistrement."""
+    lien = _lien_dans(objet, fiche.adresse)
+    if lien is not None and lien[1] == fiche.lien:
+        return 2
+    for cle, valeur in fiche.element.items():
+        if (
+            "id" in jetons(str(cle))
+            and isinstance(valeur, (int, str))
+            and not isinstance(valeur, bool)
+            and str(valeur).strip()
+            and objet.get(cle) == valeur
+        ):
+            return 1
+    return 0
+
+
+def objet_des_fiches(fiches: list[FicheLue], manquants: list[SpecChamp]) -> ObjetDeFiche | str:
+    """L'objet du bloc des fiches qui porte les champs manquants, au même chemin dans toutes : d'abord celui qui redit
+    le lien de la liste (ou son identifiant), puis celui qui porte le plus de ces champs remplis, sommés sur les
+    fiches. Deux objets à égalité ne se départagent pas. La clé qui rassemble la liste et la fiche est le lien que
+    l'objet redit, sinon l'adresse de la fiche si c'est le lien de la liste. Rend la raison (un texte) quand rien n'est
+    pris dans la fiche : rien n'est deviné."""
+    noms = ", ".join(c.nom for c in manquants)
+    scores: dict[str, list[int]] = {}
+    valeurs: dict[str, list[tuple[str, ...]]] = {}
+    for fiche in fiches:
+        for chemin, objet in islice(_objets(fiche.bloc), CANDIDATS_FICHE_MAX):
+            remplis = [t for c in manquants if (t := _rempli_dans(objet, c)) is not None]
+            if remplis:
+                score = scores.setdefault(chemin, [0, 0])
+                score[0] += _identite(objet, fiche)
+                score[1] += len(remplis)
+                valeurs.setdefault(chemin, []).append(tuple(_texte_de(objet, t[0]) for t in remplis))
+    # Un texte identique sur chaque fiche lue (deux au moins) est un libellé de la page (« Description »), pas une
+    # valeur de l'enregistrement : cet objet n'est pas candidat.
+    for chemin in [c for c, vus in valeurs.items() if len(vus) >= 2 and len(set(vus)) == 1]:
+        del scores[chemin]
+    if not scores:
+        return f"aucun objet de leur bloc ne porte {noms} rempli"
+    classes = sorted(scores.items(), key=lambda item: (item[1][0], item[1][1]), reverse=True)
+    chemin, meilleur = classes[0]
+    egaux = [c for c, s in classes if s == meilleur]
+    if len(egaux) > 1:
+        # Des objets emboîtés (un objet et celui qu'il contient) qui portent la même valeur : c'est la même donnée,
+        # prise dans le plus profond. Deux objets qui ne sont pas l'un dans l'autre ne se départagent pas.
+        profond = max(egaux, key=lambda c: c.count(".") + c.count("["))
+        if all(c == profond or not c or profond.startswith((f"{c}.", f"{c}[")) for c in egaux):
+            chemin = profond
+        else:
+            autre = next(c for c in egaux if c != chemin)
+            return f"deux objets de leur bloc portent {noms} à égalité (« {chemin} », « {autre} ») : rien n'est deviné"
+    paires = [(f, o) for f in fiches if (o := objet_a(f.bloc, chemin)) is not None]
+    champs: dict[str, tuple[str, bool]] = {}
+    for champ in manquants:
+        trouve = next((t for _, o in paires if (t := _rempli_dans(o, champ)) is not None), None)
+        if trouve is not None and re.fullmatch(r"[^\s]+", trouve[0]):
+            champs[champ.nom] = trouve
+    if not champs:
+        return f"aucun objet de leur bloc ne porte {noms} rempli"
+    liens = [_lien_dans(o, f.adresse) for f, o in paires]
+    chemins_du_lien = {lien[0] for lien in liens if lien is not None}
+    if len(chemins_du_lien) == 1 and all(
+        lien is not None and lien[1] == f.lien for lien, (f, _) in zip(liens, paires, strict=True)
+    ):
+        return ObjetDeFiche(chemin, champs, chemins_du_lien.pop())
+    if all(f.adresse == f.lien for f, _ in paires):
+        return ObjetDeFiche(chemin, champs, None)
+    return (
+        "la fiche ne redit pas le lien de la liste (ni dans son JSON, ni à son adresse) : la liste et la fiche ne se "
+        "rassemblent pas"
+    )
+
+
+def lire_les_fiches(
+    lire: Callable[[str], Reponse],
+    bloc: str,
+    elements: list[Any],
+    base: str,
+    manquants: list[SpecChamp],
+    n: int,
+) -> Fiches:
+    """Les `n` premières fiches de la liste (le lien de chaque élément, sur l'hôte de la liste), lues par `lire`, et
+    l'objet de leur bloc qui porte les champs manquants (`objet_des_fiches`). Une fiche qui ne se lit pas (statut,
+    robots.txt, réseau) est sautée ; `BorneAtteinte` passe (l'essai juge ce qu'il a déjà)."""
+    dicts = [e for e in elements if isinstance(e, dict)]
+    chemin = next((t[0] for e in dicts[:3] if (t := chemin_json(LIEN, e)) is not None and not t[1]), None)
+    if chemin is None:
+        return Fiches(None, [], None, "les éléments de la liste ne portent pas de lien : aucune fiche à lire")
+    lues: list[FicheLue] = []
+    manquees: list[dict[str, Any]] = []
+    essayees: set[str] = set()
+    for element in dicts:
+        if len(essayees) >= n:
+            break
+        try:
+            valeurs = evaluer(element, chemin)
+        except ValueError:
+            continue
+        valeur = valeurs[0] if valeurs else None
+        if not isinstance(valeur, str) or not valeur.strip():
+            continue
+        adresse = urldefrag(urljoin(base, valeur.strip()))[0]
+        if adresse in essayees or urlsplit(adresse).scheme not in ("http", "https") or not _meme_hote(adresse, base):
+            continue
+        essayees.add(adresse)
+        try:
+            reponse = lire(adresse)
+        except BorneAtteinte:
+            raise
+        except Exception:  # noqa: BLE001 — robots.txt, périmètre, réseau : cette fiche ne se lit pas, la suivante peut-être
+            manquees.append(element)
+            continue
+        lecture = lire_bloc(reponse.html, bloc) if reponse.statut is not None and 200 <= reponse.statut < 300 else None
+        if lecture is None or not lecture.trouve:
+            manquees.append(element)
+            continue
+        finale = urldefrag(reponse.adresse_finale or adresse)[0]
+        lues.append(FicheLue(adresse, finale, lecture.valeur, element, reponse.html))
+    if not essayees:
+        return Fiches(chemin, [], None, "aucun lien de fiche sur l'hôte de la liste")
+    if not lues:
+        return Fiches(
+            chemin, [], None, f"aucune des {len(essayees)} fiches essayées ne se lit avec un bloc {bloc}", manquees
+        )
+    trouve = objet_des_fiches(lues, manquants)
+    if isinstance(trouve, str):
+        return Fiches(chemin, lues, None, trouve, manquees)
+    return Fiches(chemin, lues, trouve, "", manquees)
+
+
+def lignes_des_fiches(fiches: Fiches, elements: list[Any], champs: list[SpecChamp], base: str) -> list[dict[str, Any]]:
+    """Les lignes que la recette à deux niveaux lirait sur l'échantillon : une par fiche demandée, les champs de la
+    liste lus dans l'élément qui y mène, ceux de la fiche dans son objet (vides si la fiche ne s'est pas lue ou n'a pas
+    l'objet)."""
+    objet = fiches.objet
+    assert objet is not None
+    chemins = _chemins_json([e for e in elements if isinstance(e, dict)], champs)
+    lignes = []
+    illisibles = [FicheLue("", "", None, element) for element in fiches.manquees]
+    for fiche in [*fiches.lues, *illisibles]:
+        de_la_liste = _ligne_json(fiche.element, champs, chemins, base)
+        dans_la_fiche = objet_a(fiche.bloc, objet.chemin) if fiche.bloc is not None else None
+        ligne: dict[str, Any] = {}
+        for champ in champs:
+            if champ.nom not in objet.champs:
+                ligne[champ.nom] = de_la_liste[champ.nom]
+            elif dans_la_fiche is None:
+                ligne[champ.nom] = None
+            else:
+                ligne[champ.nom] = _ligne_json(
+                    dans_la_fiche, [champ], {champ.nom: objet.champs[champ.nom]}, fiche.adresse
+                )[champ.nom]
+        lignes.append(ligne)
+    return lignes
 
 
 def _json_de(reponse: Reponse) -> Any:
@@ -738,8 +1038,17 @@ def _api(
 
 
 def _json_embarque(
-    etape: Etape, mesure: _Mesure, champs: list[SpecChamp], seuils: dict[str, Any], sortie: list[dict[str, Any]]
+    etape: Etape,
+    mesure: _Mesure,
+    champs: list[SpecChamp],
+    seuils: dict[str, Any],
+    sortie: list[dict[str, Any]],
+    resultat: ResultatMethode | None = None,
 ) -> None:
+    """M4 : les éléments du bloc. Quand la liste ne passe pas les seuils et que ses éléments ont un lien sur le site,
+    quelques fiches sont lues (l'échantillon de M9) : les champs manquants trouvés dans leur bloc complètent les lignes,
+    rendues alors une par fiche lue (`lire_les_fiches`). Sinon les lignes de la liste restent, et `resultat` dit
+    pourquoi."""
     assert etape.adresse is not None and etape.bloc is not None
     reponse = mesure.http(etape.adresse)
     if reponse.statut is None or not 200 <= reponse.statut < 300:
@@ -759,12 +1068,24 @@ def _json_embarque(
             )[: seuils["echantillon"]["elements_api"]]
         )
         return
-    if lecture.trouve:
-        sortie.extend(
-            _lignes_json(
-                _meilleure_liste(lecture.valeur, champs), champs, etape.adresse, seuils["echantillon"]["elements_api"]
-            )
-        )
+    if not lecture.trouve:
+        return
+    elements = _meilleure_liste(lecture.valeur, champs)
+    lignes = _lignes_json(elements, champs, etape.adresse, seuils["echantillon"]["elements_api"])
+    debut = len(sortie)
+    sortie.extend(lignes)  # une borne atteinte pendant la lecture des fiches laisse juger la liste
+    manquants = champs_a_completer(lignes, champs, seuils)
+    if not manquants or resultat is None:
+        return
+    ech = seuils["echantillon"]
+    n = ech["pages"] if ech["pages"] >= ech["enregistrements_min"] else ech["pages"] + ech["pages_en_plus"]
+    fiches = lire_les_fiches(mesure.http, etape.bloc, elements, reponse.adresse_finale or etape.adresse, manquants, n)
+    if fiches.objet is None:
+        resultat.fiches = f"fiches{f' ({len(fiches.lues)} lues)' if fiches.lues else ''} : {fiches.raison}"
+        return
+    sortie[debut:] = lignes_des_fiches(fiches, elements, champs, etape.adresse)
+    resultat.de_la_fiche = list(fiches.objet.champs)
+    resultat.fiches = fiches.dire(etape.bloc)
 
 
 def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]) -> None:
@@ -815,13 +1136,14 @@ def _jouer(
     seuils: dict[str, Any],
     n: int,
     sortie: list[dict[str, Any]],
+    resultat: ResultatMethode | None = None,
 ) -> None:
     m = etape.methode
     assert etape.adresse is not None
     if m in (Methode.M1, Methode.M2, Methode.M3):
         _api(etape, mesure, champs, seuils, sortie)
     elif m is Methode.M4:
-        _json_embarque(etape, mesure, champs, seuils, sortie)
+        _json_embarque(etape, mesure, champs, seuils, sortie, resultat)
     elif m is Methode.M5:
         _sitemap(etape, mesure, champs, n, sortie)
     elif m is Methode.M6:
@@ -909,10 +1231,10 @@ def essayer(
         lignes: list[dict[str, Any]] = []
         motif_borne = ""
         try:
-            _jouer(etape, mesure, acces, champs, seuils, ech["pages"], lignes)
+            _jouer(etape, mesure, acces, champs, seuils, ech["pages"], lignes, resultat)
             if etape.methode in _PAR_PAGES and len(lignes) < ech["enregistrements_min"]:
                 lignes = []
-                _jouer(etape, mesure, acces, champs, seuils, ech["pages"] + ech["pages_en_plus"], lignes)
+                _jouer(etape, mesure, acces, champs, seuils, ech["pages"] + ech["pages_en_plus"], lignes, resultat)
         except BorneAtteinte as borne:
             motif_borne = str(borne)
             if borne.portee == "essai":
@@ -930,7 +1252,7 @@ def essayer(
         globale, par_champ, rejet = _juger(lignes, champs, seuils)
         resultat.enregistrements, resultat.completude, resultat.par_champ = len(lignes), globale, par_champ
         resultat.statut = "rejetée" if rejet else "retenue"
-        resultat.motif = "; ".join(m for m in (rejet or "", motif_borne) if m)
+        resultat.motif = "; ".join(m for m in (rejet or "", motif_borne, resultat.fiches) if m)
         gardes[etape.methode] = lignes
         if rejet is None:
             retenue = resultat
