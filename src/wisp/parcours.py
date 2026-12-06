@@ -3447,6 +3447,8 @@ class Parcours:
             self._ecran(ligne)
         self._ecran(f"Données : {dossier_passe}")
         code = {"terminee": 0, "limitee": 0, "arretee": 3}.get(statut, 1)
+        if code == 0 and (resume.get("qualite") or {}).get("verdict") == qualite.BLOQUE:
+            code = 1  # des données non écrites par le contrôle de qualité : jamais un succès silencieux
         return Bilan(code, statut, passe, arret, resume, dossier_passe)
 
     def _resume(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> dict[str, Any]:

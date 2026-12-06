@@ -100,6 +100,9 @@ class Cas:
     rendu_identite: dict[str, str] = field(default_factory=dict)
     appels_json: list[dict[str, Any]] = field(default_factory=list)  # relevé : adresse (chemin), méthode, corps, hôte
     avec_navigateur: bool = True  # le profil a-t-il lu la page rendue ?
+    # Une route qui lit l'adresse COMPLÈTE (paramètres compris) : `(méthode, adresse, corps) -> Route | None` ; `None` :
+    # on retombe sur `routes`. Pour une API paginée par un paramètre d'adresse.
+    route_requete: Callable[[str, str, str], Route | None] | None = None
 
 
 class Serveur:
@@ -124,7 +127,13 @@ class Serveur:
                         else serveur.cas.robots,
                     )
                 else:
-                    route = serveur.cas.routes.get((methode, chemin.split("?")[0]))
+                    route = None
+                    if serveur.cas.route_requete is not None:
+                        longueur = int(self.headers.get("Content-Length") or 0)
+                        corps_recu = self.rfile.read(longueur).decode() if longueur else ""
+                        route = serveur.cas.route_requete(methode, chemin, corps_recu)
+                    if route is None:
+                        route = serveur.cas.routes.get((methode, chemin.split("?")[0]))
                 if callable(route):
                     longueur = int(self.headers.get("Content-Length") or 0)
                     route = route(self.rfile.read(longueur).decode() if longueur else "")

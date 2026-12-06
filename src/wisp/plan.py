@@ -23,7 +23,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from itertools import islice
 from pathlib import Path
@@ -35,6 +35,7 @@ from parsel import Selector
 from . import pages_gardees
 from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
+from .lien_fiche import Modele, cle_identifiant, lien_du_site, modele_de_lien
 from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, pourquoi_sans_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
 from .marchands import (
@@ -46,8 +47,8 @@ from .marchands import (
     liste_de_produits,
 )
 from .parcours import Reponse
-from .profil import Profil, _bloc_utile, _pertinence, peu_de_texte
-from .qualite import DOSSIER_SEUILS, SpecChamp, completude_globale, completude_par_champ
+from .profil import Profil, _bloc_utile, _pertinence, lire_json, peu_de_texte
+from .qualite import DOSSIER_SEUILS, SpecChamp, _bon_type, _vide, completude_globale, completude_par_champ
 from .reperage import lignes_de_pages
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
@@ -92,6 +93,7 @@ class Etape:
     # M1, M2 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
     entetes: Any = field(default=None, repr=False)
     plateforme: Plateforme | None = None  # M1 : la plateforme marchande reconnue (Shopify, WooCommerce)
+    depart: str | None = None  # la page de départ du profil : la page de liste, où lire les liens des fiches d'une API
 
 
 # ── Seuils ──────────────────────────────────────────────────────────────────────────────────────────
@@ -158,7 +160,7 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
     plan: list[Etape] = []
 
     def ajouter(methode: Methode, raison: str, **reste: Any) -> None:
-        plan.append(Etape(len(plan) + 1, methode, raison, **reste))
+        plan.append(Etape(len(plan) + 1, methode, raison, depart=profil.adresse, **reste))
 
     if profil.api_adresse == profil.adresse and profil.api is not None and not profil.api.apres_clic:
         # L'adresse donnée répond directement du JSON : il n'y a pas de page, la seule méthode est de lire cet appel.
@@ -435,6 +437,8 @@ class ResultatMethode:
     # donné (dit dans le motif)
     de_la_fiche: list[str] = field(default_factory=list)
     fiches: str = ""
+    # M7 dont les annonces sont dans un bloc JSON de la page rendue (`__NEXT_DATA__`…) : le bloc, que la fabrique lira
+    bloc_rendu: str | None = None
 
 
 @dataclass
@@ -480,7 +484,7 @@ class Essai:
 
 # ── Lecture des champs ──────────────────────────────────────────────────────────────────────────────
 
-_SYNONYMES_LIEN = {"lien", "url", "href", "link", "permalien", "adresse"}
+_SYNONYMES_LIEN = {"lien", "url", "href", "link", "permalien", "permalink", "adresse"}
 _RE_NOMBRE = re.compile(r"-?\d[\d\s  .,]*")
 
 
@@ -524,7 +528,25 @@ def _du_type(valeur: Any, type_: str) -> bool:
     return isinstance(valeur, str)
 
 
-def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None = None) -> str | None:
+def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None = None, base: str = "") -> str | None:
+    """La clé JSON d'un champ (`_cle_json_brute`). Pour un lien, une clé dont les valeurs d'exemple ne sont pas des
+    pages du site (un PDF de frais d'agence, une image, un autre hôte : `lien_du_site`) est écartée, et la suivante
+    cherchée : jamais un faux lien. `base` : l'adresse de l'API, qui donne le site."""
+    cles = list(cles)
+    if champ.type != "lien" or not exemples:
+        return _cle_json_brute(champ, cles, exemples)
+    while cles:
+        cle = _cle_json_brute(champ, cles, exemples)
+        if cle is None:
+            return None
+        valeurs = [e[cle] for e in exemples if cle in e and e[cle] not in (None, "")]
+        if valeurs and all(lien_du_site(v, base) for v in valeurs):
+            return cle
+        cles = [c for c in cles if str(c) != cle]
+    return None
+
+
+def _cle_json_brute(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None = None) -> str | None:
     """La clé JSON d'un champ, jamais devinée entre deux candidates. Dans l'ordre : l'égalité exacte avec le nom du
     champ, avec un synonyme de lien, puis avec un mot direct du concept (`price` pour `prix`) ; ensuite le repli
     par jetons (`priceNet`), où l'on écarte les jetons qui excluent le champ (`oldPrice`), les booléens et les clés dont
@@ -612,11 +634,11 @@ def _cle_en_centimes(champ: SpecChamp, element: dict[str, Any], cle_arrondie: st
     return candidates[0]
 
 
-def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
+def chemin_json(champ: SpecChamp, element: dict[str, Any], base: str = "") -> tuple[str, bool] | None:
     """Le chemin du champ dans un élément JSON (`prix`, `author.name`, `tags[*]`), et s'il rend une liste.
     Rien n'est deviné : la clé vient du nom du champ ou de son synonyme ; un objet n'est lu que par une sous-clé de
     texte connue, une liste que pour un champ qui en attend une (étiquettes)."""
-    cle = _cle_json(champ, element.keys(), [element])
+    cle = _cle_json(champ, element.keys(), [element], base)
     if champ.type == "nombre":
         exacte = _cle_en_centimes(champ, element, cle)
         if exacte is not None:
@@ -669,10 +691,14 @@ def _chemin_dans_un_lieu(champ: SpecChamp, element: dict[str, Any]) -> tuple[str
     return (trouves[0], False) if len(trouves) == 1 else None
 
 
-def _chemins_json(dicts: list[dict[str, Any]], champs: list[SpecChamp]) -> dict[str, tuple[str, bool] | None]:
-    """Le chemin de chaque champ, pris dans les trois premiers éléments (le premier qui le porte)."""
+def _chemins_json(
+    dicts: list[dict[str, Any]], champs: list[SpecChamp], base: str = ""
+) -> dict[str, tuple[str, bool] | None]:
+    """Le chemin de chaque champ, pris dans les trois premiers éléments (le premier qui le porte). `base` : l'adresse
+    de l'API, pour qu'un lien soit une page du même site (`_cle_json`)."""
     return {
-        champ.nom: next((c for e in dicts[:3] if (c := chemin_json(champ, e)) is not None), None) for champ in champs
+        champ.nom: next((c for e in dicts[:3] if (c := chemin_json(champ, e, base)) is not None), None)
+        for champ in champs
     }
 
 
@@ -703,8 +729,49 @@ def _ligne_json(
 
 def _lignes_json(elements: list[Any], champs: list[SpecChamp], base: str, maximum: int) -> list[dict[str, Any]]:
     dicts = [e for e in elements[:maximum] if isinstance(e, dict)]
-    chemins = _chemins_json(dicts, champs)
+    chemins = _chemins_json(dicts, champs, base)
     return [_ligne_json(element, champs, chemins, base) for element in dicts]
+
+
+@dataclass(frozen=True)
+class LienAppris:
+    """Le lien de fiche construit depuis l'identifiant (`modele`), ou `None` et `raison` : le lien reste vide."""
+
+    modele: Modele | None
+    cle: str | None  # la clé JSON qui porte l'identifiant
+    raison: str
+
+
+def apprendre_le_lien(elements: list[Any], depart: str | None, base: str, lire: Callable[[str], Reponse]) -> LienAppris:
+    """Quand l'API ne donne aucun lien de fiche du site, le modèle d'adresse que porte la page de liste (`depart`) :
+    ses `<a href>` qui contiennent les identifiants lus. Appris sur l'échantillon et vérifié (`modele_de_lien`) ;
+    sinon le lien reste vide et la raison le dit : jamais un faux lien. `lire` : l'unique accès aux pages (une requête
+    de plus pour la page de liste, et celles qui prouvent un modèle raccourci)."""
+    dicts = [e for e in elements if isinstance(e, dict)]
+    cle = cle_identifiant(dicts)
+    if cle is None:
+        return LienAppris(None, None, "aucune clé d'identifiant remplie et distincte dans l'échantillon")
+    if not depart:
+        return LienAppris(None, cle, "aucune page de liste où lire les liens des fiches")
+    page = lire(depart)
+    if page.statut is None or not 200 <= page.statut < 300:
+        return LienAppris(None, cle, f"la page de liste ne répond pas ({_decrire(page)}) : aucun lien appris")
+
+    def verifier(adresse: str) -> bool:
+        reponse = lire(adresse)
+        return reponse.statut is not None and 200 <= reponse.statut < 300
+
+    modele, raison = modele_de_lien(page.html, page.adresse_finale or depart, [str(d[cle]) for d in dicts], verifier)
+    return LienAppris(modele, cle, raison)
+
+
+def appliquer_le_modele(lignes: list[dict[str, Any]], elements: list[Any], appris: LienAppris) -> None:
+    """Le lien de chaque ligne : le modèle appris avec l'identifiant de son élément (ligne et élément se suivent)."""
+    if appris.modele is None or appris.cle is None:
+        return
+    dicts = [e for e in elements if isinstance(e, dict)]
+    for ligne, element in zip(lignes, dicts, strict=False):
+        ligne["lien"] = appris.modele.gabarit.replace("{id}", str(element[appris.cle]))
 
 
 def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str, Any]]]:
@@ -1007,7 +1074,7 @@ def lignes_des_fiches(fiches: Fiches, elements: list[Any], champs: list[SpecCham
     l'objet)."""
     objet = fiches.objet
     assert objet is not None
-    chemins = _chemins_json([e for e in elements if isinstance(e, dict)], champs)
+    chemins = _chemins_json([e for e in elements if isinstance(e, dict)], champs, base)
     lignes = []
     illisibles = [FicheLue("", "", None, element) for element in fiches.manquees]
     for fiche in [*fiches.lues, *illisibles]:
@@ -1183,7 +1250,26 @@ def _api(
             if sans_liste
             else f"aucune liste du JSON ne porte un champ demandé ({_forme_json(valeur)})"
         )
-    sortie.extend(_lignes_json(elements, champs, etape.adresse, seuils["echantillon"]["elements_api"]))
+    maximum = seuils["echantillon"]["elements_api"]
+    lignes = _lignes_json(elements, champs, etape.adresse, maximum)
+    _lien_des_fiches(etape, mesure, champs, elements[:maximum], lignes)
+    sortie.extend(lignes)
+
+
+def _lien_des_fiches(
+    etape: Etape, mesure: _Mesure, champs: list[SpecChamp], elements: list[Any], lignes: list[dict[str, Any]]
+) -> None:
+    """Un lien demandé que l'API ne donne pas (ou pas pour toutes les annonces) : construit depuis l'identifiant avec le
+    modèle de la page de liste, vérifié (`apprendre_le_lien`). Sans modèle sûr le lien reste vide, la cause est dite."""
+    if not any(c.type == "lien" and c.nom == "lien" for c in champs) or not lignes:
+        return
+    if all(ligne.get("lien") not in (None, "") for ligne in lignes):
+        return  # l'API donne un vrai lien de fiche
+    appris = apprendre_le_lien(elements, etape.depart, etape.adresse or "", mesure.http)
+    if appris.modele is None:
+        mesure.dire(f"lien : l'API ne donne aucun lien de fiche du site et {appris.raison}")
+        return
+    appliquer_le_modele(lignes, elements, appris)
 
 
 def _cause_sans_json(reponse: Reponse) -> str:
@@ -1343,13 +1429,57 @@ def _jouer(
             page = mesure.http(etape.adresse)
             if 'hx-get="' not in page.html:  # aucun lot htmx : sans navigateur, la page n'est pas lisible
                 raise RuntimeError("pas de navigateur disponible (ajoute --navigateur)")
-        _lire_pages_liste(
-            mesure.http if acces.rendu is None else mesure.rendu, etape.adresse, champs, n, sortie, mesure
-        )
+        if acces.rendu is None:
+            _lire_pages_liste(mesure.http, etape.adresse, champs, n, sortie, mesure)
+            return
+        rendues: list[Reponse] = []
+
+        def lire_rendu(adresse: str) -> Reponse:
+            rendues.append(mesure.rendu(adresse))
+            return rendues[-1]
+
+        _lire_pages_liste(lire_rendu, etape.adresse, champs, n, sortie, mesure)
+        if rendues:
+            _json_de_la_page_rendue(etape, rendues[0], mesure, champs, seuils, sortie, resultat)
     elif m is Methode.M8:
         _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie, mesure)
     elif m is Methode.M9:
         _liste_puis_fiches(etape, mesure, champs, n, sortie)
+
+
+def _json_de_la_page_rendue(
+    etape: Etape,
+    rendue: Reponse,
+    mesure: _Mesure,
+    champs: list[SpecChamp],
+    seuils: dict[str, Any],
+    sortie: list[dict[str, Any]],
+    resultat: ResultatMethode | None,
+) -> None:
+    """M7 a lu une page rendue : M4 est tentée sur ce même HTML (les blocs JSON qu'il porte, `__NEXT_DATA__`…), sans
+    requête de plus. Si le bloc donne de meilleures lignes que le repérage HTML, il les remplace et le résultat garde
+    `bloc_rendu` (`etape_retenue`) : la fabrique lira ce bloc sur la page rendue (moteur navigateur). Sinon M7 reste ce
+    qu'elle était."""
+    bloc = _bloc_utile(lire_json(rendue.html).blocs)
+    if bloc is None:
+        if not sortie:
+            mesure.dire("aucun bloc JSON dans la page rendue non plus")
+        return
+    lecture = lire_bloc(rendue.html, bloc.bloc)
+    if not lecture.trouve:
+        return
+    elements = _meilleure_liste(lecture.valeur, champs)
+    if not elements:
+        return
+    base = rendue.adresse_finale or etape.adresse or ""
+    lignes = _lignes_json(elements, champs, base, seuils["echantillon"]["elements_api"])
+    lignes = comme_la_recolte(lignes, champs, [a for a in (base, etape.depart) if a])
+    meilleure = _juger(lignes, champs, seuils)[0]
+    if lignes and (not sortie or meilleure > _juger(comme_la_recolte(sortie, champs, [base]), champs, seuils)[0]):
+        sortie[:] = _lignes_json(elements, champs, base, seuils["echantillon"]["elements_api"])
+        if resultat is not None:
+            resultat.bloc_rendu = bloc.bloc
+            resultat.fiches = f"M4 sur la page rendue : bloc {bloc.bloc}, {len(sortie)} lignes (aucune requête de plus)"
 
 
 _PAR_PAGES = (Methode.M5, Methode.M6, Methode.M7, Methode.M8, Methode.M9)
@@ -1383,6 +1513,34 @@ def _juger(
     if globale < c["globale_min"]:
         return globale, par_champ, f"complétude {globale:.0%} sous {c['globale_min']:.0%}"
     return globale, par_champ, None
+
+
+def etape_retenue(plan: list[Etape], essai: Essai) -> Etape:
+    """L'étape du plan que l'essai a retenue, avec ce qu'il a appris d'elle (le bloc JSON d'une page rendue)."""
+    etape = next(e for e in plan if e.methode == essai.retenue)
+    bloc = next((r.bloc_rendu for r in essai.resultats if r.methode == essai.retenue and r.bloc_rendu), None)
+    return replace(etape, bloc=bloc) if bloc else etape
+
+
+def comme_la_recolte(lignes: list[dict[str, Any]], champs: list[SpecChamp], bases: list[str]) -> list[dict[str, Any]]:
+    """Les lignes de l'échantillon telles que le contrôle de qualité de la récolte les verrait : un lien qui n'est pas
+    une page du site (un document, un autre hôte : `lien_du_site`) et une valeur qui n'a pas son type
+    (`qualite._bon_type`) sont vides. L'essai juge ainsi comme la récolte : un essai à 100 % ne peut plus être suivi
+    d'une récolte qui ne garde aucune ligne. Les lignes reçues ne sont pas modifiées."""
+    rendues = []
+    for ligne in lignes:
+        copie = dict(ligne)
+        for champ in champs:
+            valeur = copie.get(champ.nom)
+            if _vide(valeur):
+                continue
+            if champ.type == "lien":
+                if isinstance(valeur, str) and not any(lien_du_site(valeur, base) for base in bases):
+                    copie[champ.nom] = None
+            elif not _bon_type(valeur, champ.type):
+                copie[champ.nom] = None
+        rendues.append(copie)
+    return rendues
 
 
 def essayer(
@@ -1440,6 +1598,7 @@ def essayer(
             resultat.par_champ = completude_par_champ([], champs)
             resultat.completude = 0.0
             continue
+        lignes = comme_la_recolte(lignes, champs, [a for a in (etape.adresse, etape.depart) if a])
         globale, par_champ, rejet = _juger(lignes, champs, seuils)
         resultat.enregistrements, resultat.completude, resultat.par_champ = len(lignes), globale, par_champ
         if rejet and mesure.cause:  # l'étape qui a échoué, pas seulement le taux : le journal doit suffire à corriger

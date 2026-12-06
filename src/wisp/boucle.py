@@ -33,7 +33,7 @@ from .demande import Demande, comprendre
 from .fabrique import Fabrication, Infabricable, fabriquer
 from .hotes import normaliser
 from .parcours import Reponse, nettoyer
-from .plan import Acces, Essai, Methode, dresser_plan, essayer
+from .plan import Acces, Essai, Methode, dresser_plan, essayer, etape_retenue
 from .profil import Profil, chemin_et_requete, profiler
 from .recettes import _est_local, lire_texte, niveaux_par_collection
 from .requetes import Compteur
@@ -42,6 +42,10 @@ from .rythme import RYTHME_PAR_DEFAUT
 from .transport import Choix
 
 OK, ALERTE, USAGE = 0, 1, 2
+# La page de départ a répondu par un défi ou un refus (403, DataDome…) et aucune méthode n'atteint le seuil : Wisp ne
+# le franchit pas plus loin (aucun contournement n'est ajouté). Distinct de l'alerte (1) : refaire la demande n'y
+# change rien.
+DEFI = 3
 LIGNES_ESSAI = 5  # le mode `--essai` montre les 5 premières lignes
 PAGES_ESSAI = 5  # …et ne lit pas plus de pages que cela pour les trouver
 
@@ -231,11 +235,11 @@ def _dire(texte: str) -> None:
         print(nettoyer(ligne))
 
 
-def _arreter(raison: str) -> int:
+def _arreter(raison: str, code: int = ALERTE) -> int:
     import sys
 
     print(nettoyer(f"Arrêt : {raison}"), file=sys.stderr)
-    return ALERTE
+    return code
 
 
 def _refuser(raison: str) -> int:
@@ -337,8 +341,9 @@ def lancer(
             "secondes": round(horloge() - t_plan, 2),
             **({"requetes": _requetes_envoyees(options) - requetes_avant} if requetes_avant is not None else {}),
         }
+    code_d_arret = DEFI if produit.defi else ALERTE
     if produit.essai is None:
-        return _arreter(produit.motif or "aucune méthode à essayer")
+        return _arreter(produit.motif or "aucune méthode à essayer", code_d_arret)
     essai, fabrication, motif = produit.essai, produit.fabrication, produit.motif
     _dire(f"[4/6] Méthodes     essai sur échantillon : {essai.pages} pages, {essai.secondes:.2f} s")
     for ligne in essai.journal()[:-1]:
@@ -354,7 +359,7 @@ def lancer(
     if fabrication is None:
         _journal(journal, {**base, "essai": essai.en_dict(), "arret": motif})
         _dire(f"[5/6] Recette      non écrite : {motif}")
-        return _arreter(motif or "recette non fabriquée")
+        return _arreter(motif or "recette non fabriquée", code_d_arret)
     recette = options.sortie / "recette.yaml"
     recette.write_text(fabrication.texte, encoding="utf-8")
     options.methode_retenue = fabrication.methode
@@ -391,6 +396,22 @@ class _Produit:
     essai: Essai | None
     fabrication: Fabrication | None
     motif: str | None
+    defi: bool = False  # l'arrêt vient d'un défi ou d'un refus de la page de départ (code de sortie `DEFI`)
+
+
+_REPONSES_DE_DEFI = {"defi": "un défi", "bloque": "un refus", "limite": "une limite de débit"}
+
+
+def _defi_du_depart(profil: Profil) -> str | None:
+    """Ce que la page de départ a répondu quand c'est un défi ou un refus : « un défi (DataDome, statut 403) », ou None.
+    Le texte vient du détecteur (`blocage`), jamais de la page."""
+    page = profil.page
+    if page is None or page.verdict not in _REPONSES_DE_DEFI:
+        return None
+    quel = {"datadome": "DataDome", "cloudflare": "Cloudflare"}.get(page.fournisseur_verdict or "", "")
+    quel = quel or (page.fournisseur_verdict or "").capitalize() or page.motif
+    statut = f", statut {page.statut}" if page.statut else ""
+    return f"{_REPONSES_DE_DEFI[page.verdict]} ({quel}{statut})"
 
 
 def _defi_vu(profil: Profil, services: Services) -> bool:
@@ -427,16 +448,26 @@ def _produire(
     choix = services.choisir_transport(profil) if services.choisir_transport is not None and plan else None
     if annoncer:
         _dire(f"[3/6] Profil       {_ligne_de_profil(profil)}")
+    defi = _defi_du_depart(profil)
     if not plan:
+        if defi is not None:
+            return _Produit(
+                None,
+                None,
+                f"la page de départ a répondu par {defi} : {profil.raison}. Wisp ne franchit pas ce défi ; "
+                "reformuler la demande n'y change rien",
+                defi=True,
+            )
         return _Produit(None, None, f"le profil dit d'arrêter ({profil.raison}) : aucune méthode à essayer")
     _etape(options, "essai")
     acces = services.acces_de_defi() if _defi_vu(profil, services) else services.acces
     essai = essayer(plan, demande.champs, acces, seuils=options.seuils)
     fabrication: Fabrication | None = None
     motif = _motif_d_arret(essai)
+    sans_seuil = motif is not None  # aucune méthode n'atteint le seuil (et non : la fabrique n'a pas pu écrire)
     if motif is None:
         try:
-            etape = next(e for e in plan if e.methode == essai.retenue)
+            etape = etape_retenue(plan, essai)
             fabrication = fabriquer(
                 etape,
                 demande.champs,
@@ -458,6 +489,12 @@ def _produire(
             )
         except Infabricable as erreur:
             motif = str(erreur)
+    if sans_seuil and defi is not None:
+        # Aucune méthode n'atteint le seuil et la page de départ a répondu par un défi : la cause est là, pas dans les
+        # mots de la demande.
+        detail = essai.avertissement or "aucune méthode n'a donné d'enregistrement"
+        motif = f"la page de départ a répondu par {defi} et aucune méthode ne le franchit ({detail})"
+        return _Produit(essai, fabrication, motif, defi=True)
     return _Produit(essai, fabrication, motif)
 
 

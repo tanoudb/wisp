@@ -23,7 +23,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit, urlunsplit
 
 import yaml
 from parsel import Selector
@@ -46,6 +46,7 @@ from .plan import (
     _meilleure_liste,
     _meme_hote,
     _racine,
+    apprendre_le_lien,
     champs_a_completer,
     charger_seuils,
     chemin_json,
@@ -175,10 +176,12 @@ def _chemin_de_la_liste(valeur: Any, champs: list[SpecChamp], voulu: str | None)
     raise Infabricable("aucune liste d'objets dans la réponse JSON : rien à lire")
 
 
-def _champs_json(elements: list[dict[str, Any]], champs: list[SpecChamp], avertissements: list[str]) -> dict[str, Any]:
+def _champs_json(
+    elements: list[dict[str, Any]], champs: list[SpecChamp], avertissements: list[str], base: str = ""
+) -> dict[str, Any]:
     ecrits: dict[str, Any] = {}
     for champ in champs:
-        trouve = next((c for e in elements[:3] if (c := chemin_json(champ, e)) is not None), None)
+        trouve = next((c for e in elements[:3] if (c := chemin_json(champ, e, base)) is not None), None)
         if trouve is None or not re.fullmatch(r"[^\s]+", trouve[0]):
             avertissements.append(f"champ « {champ.nom} » : aucune clé de ce nom dans le JSON, non lu")
             continue
@@ -230,7 +233,11 @@ def _cle_de(champs: list[SpecChamp], ecrits: dict[str, Any], lignes: list[dict[s
     des pages modèles), la clé ne garde que les champs remplis dans **toutes** (un pays dont la surface est illisible
     reste un pays) ; si aucun ne l'est, le champ le plus souvent rempli."""
     if "lien" in ecrits and any(c.nom == "lien" and c.type == "lien" for c in champs):
-        return ["lien"]
+        # Un lien à trous ne sert pas de clé (70 % de liens : 30 % des lignes jetées) ; un lien construit d'un
+        # identifiant (`gabarit`) est rempli partout par construction.
+        construit = isinstance(ecrits["lien"], dict) and "gabarit" in ecrits["lien"]
+        if construit or not lignes or all(_rempli(ligne.get("lien")) for ligne in lignes):
+            return ["lien"]
 
     def unique(nom: str) -> bool:  # une liste (`tous`) ne peut pas servir de clé
         detail = ecrits[nom]
@@ -362,6 +369,38 @@ def _entetes_de_l_api(
     return preuves
 
 
+def _lien_depuis_l_identifiant(
+    elements: list[dict[str, Any]],
+    ecrits: dict[str, Any],
+    etape: Etape,
+    page_depart: str | None,
+    lire: Callable[[str], Reponse],
+    n: list[int],
+    avertissements: list[str],
+) -> None:
+    """L'API ne donne aucun lien de fiche du site : le modèle d'adresse de la page de liste, appris sur l'échantillon et
+    vérifié (`plan.apprendre_le_lien`), écrit en `gabarit` sur la clé d'identifiant. Sans modèle sûr, le lien reste
+    vide : l'avertissement dit pourquoi, jamais un faux lien."""
+    base = etape.adresse or ""
+    try:
+        appris = apprendre_le_lien(elements, page_depart or etape.depart, base, lambda adresse: _lire(lire, adresse, n))
+    except Exception as erreur:  # noqa: BLE001 — refus de périmètre ou de robots.txt, réseau : le lien n'est pas prouvé
+        avertissements.append(
+            f"champ « lien » : aucun lien de fiche dans l'API et la page de liste ne se lit pas ({erreur})"
+        )
+        return
+    if appris.modele is None or appris.cle is None:
+        avertissements.append(f"champ « lien » : l'API ne donne aucun lien de fiche du site et {appris.raison}")
+        return
+    morceaux = urlsplit(appris.modele.gabarit)
+    local = (morceaux.hostname or "") == (urlsplit(base).hostname or "")
+    gabarit = appris.modele.gabarit.replace("{id}", f"{{{appris.cle}}}")
+    if local:  # relatif : suit l'hôte de la recette
+        gabarit = urlunsplit(("", "", morceaux.path, morceaux.query, "")).replace("{id}", f"{{{appris.cle}}}")
+    ecrits["lien"] = {"gabarit": gabarit, "lien": True}
+    avertissements.append(f"champ « lien » : {appris.modele.raison}")
+
+
 def _api(
     etape: Etape,
     champs: list[SpecChamp],
@@ -396,8 +435,10 @@ def _api(
             + (f" ({' ; '.join(avertissements)})" if avertissements else "")
         )
     chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
-    ecrits = _champs_json(elements, champs, avertissements)
+    ecrits = _champs_json(elements, champs, avertissements, etape.adresse or "")
     hote_api = urlsplit(etape.adresse).hostname or ""
+    if any(c.nom == "lien" and c.type == "lien" for c in champs) and "lien" not in ecrits:
+        _lien_depuis_l_identifiant(elements, ecrits, etape, page_depart, lire, n, avertissements)
 
     page_base: dict[str, Any] = {
         "url": "^/",
@@ -448,7 +489,10 @@ def _api(
     lots = [[e for e in evaluer(json.loads(corps), chemin) if isinstance(e, dict)] for _, corps in pages]
     adresses = [a for a, _ in pages]
     # Un curseur ou une adresse venue du corps change à chaque page : le motif ne garde que le chemin.
-    generique = suivi is not None and bool(suite) and ("json" in suite[0] or "jeton" in suite[0].get("suite", {}))
+    # Un paramètre JSON (`suite.dans`) change de texte à chaque page : de même, seul le chemin est gardé.
+    generique = (
+        suivi is not None and bool(suite) and ("json" in suite[0] or {"jeton", "dans"} & set(suite[0].get("suite", {})))
+    )
     if generique or len(pages) == 1:
         motif = (
             f"^{re.escape(urlsplit(etape.adresse).path)}(?:\\?.*)?$" if generique else motif_d_adresses(adresses[:1])
@@ -589,7 +633,7 @@ def _api_post(
         raise Infabricable(f"l'API {etape.adresse} ne répond plus en JSON")
     chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
     avertissements: list[str] = []
-    ecrits = _champs_json(elements, champs, avertissements)
+    ecrits = _champs_json(elements, champs, avertissements, etape.adresse or "")
     hote_api = urlsplit(etape.adresse).hostname or ""
     enregistrement = {
         "collection": collection,
@@ -920,7 +964,7 @@ def _json_embarque(
         avertissements.append(f"{len(elements)} Product schema.org lus à « {chemin} » dans le bloc {etape.bloc}")
     else:
         chemin, elements = _chemin_de_la_liste(lecture.valeur, champs, None)
-        ecrits = _champs_json(elements, champs, avertissements)
+        ecrits = _champs_json(elements, champs, avertissements, etape.adresse or "")
     # Le lien « page suivante » de la page HTML qui porte le bloc : les pages suivantes sont lues par le même bloc.
     base = reponse.adresse_finale or etape.adresse
     racine = _racine(reponse)
@@ -1489,6 +1533,12 @@ def fabriquer(
         preparation = _liste_puis_fiches(etape, champs, collection, lire, n)
     elif m is Methode.M7 and rendu is None:  # sans Chrome : seulement si les lots se lisent en HTTP (htmx)
         preparation = _html(etape, champs, collection, lire, n, lire_entetes=lire_entetes, exiger_lots=True)
+    elif m is Methode.M7 and etape.bloc is not None:
+        # L'essai a trouvé les annonces dans un bloc JSON de la page rendue (`plan._json_de_la_page_rendue`) :
+        # la recette lit ce bloc, sur la page que Chrome rend.
+        preparation = _json_embarque(etape, champs, collection, rendu, n, seuils)  # type: ignore[arg-type]
+        preparation.moteur = "navigateur"
+        preparation.avertissements.append(f"M4 sur la page rendue : les annonces sont lues dans le bloc {etape.bloc}")
     elif m is Methode.M7:
         preparation = _html(
             etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge, lire_entetes=lire_entetes

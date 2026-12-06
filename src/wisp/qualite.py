@@ -237,6 +237,12 @@ def _cle_de(ligne: dict[str, Any], spec: SpecCollection) -> tuple[Any, ...] | No
     return tuple(json.dumps(ligne.get(nom), sort_keys=True, default=str) for nom in obligatoires) or None
 
 
+def _pourquoi_aucune(nom: str, traces: list[MiseDeCote]) -> str:
+    """Pourquoi aucune ligne n'a été gardée, en une phrase : « 24 adresse hors périmètre ; 3 doublon »."""
+    raisons = Counter(t.raison for t in traces if t.collection == nom)
+    return " ; ".join(f"{combien} {raison}" for raison, combien in raisons.most_common(3)) or "toutes mises de côté"
+
+
 def _controler_collection(
     nom: str,
     lignes: list[dict[str, Any]],
@@ -367,6 +373,11 @@ def _controler_collection(
     sortie.retenues[nom] = retenues
     n = len(retenues)
     chiffres["retenues"] = n
+
+    # Des lignes lues, aucune gardée : jamais un verdict ACCEPTÉ, même sous `lignes_minimum_pour_bloquer`. La cause
+    # tient en une ligne (les retraits comptés par raison, les clés vides).
+    if n_lu and not n:
+        sortie.bloquants.append(f"{nom} : {n_lu} ligne(s) lue(s), aucune gardée : {_pourquoi_aucune(nom, traces)}")
 
     # 5. Champs vides (sur ce qui reste, après les mises à vide).
     if n:
