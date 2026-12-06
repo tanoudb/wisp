@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from wisp import qualite
 from wisp.fabrique import fabriquer
 from wisp.parcours import RefusParcours, Reponse, type_de_page
 from wisp.plan import Acces, Etape, FicheLue, Methode, essayer, objet_des_fiches
@@ -387,3 +388,22 @@ def test_une_fiche_d_une_categorie_jamais_vue_reste_une_fiche():
         with pytest.raises(RefusParcours):
             type_de_page(recette, ailleurs)
     assert any(a.startswith("adresse des fiches") for a in fab.avertissements), fab.avertissements
+
+
+# ── le contrôle de qualité juge chaque champ là où la recette le prend ─────────────────────────────────────────
+
+
+def test_le_controle_juge_les_champs_de_la_liste_et_ceux_de_la_fiche():
+    specs = qualite.specs_de_recette(_recette())
+    assert {c.nom for c in specs["annonces"].champs} == {"lien", "titre", "description"}
+    assert specs["annonces"].cle == ("lien",)
+
+
+def test_un_champ_de_la_liste_vide_partout_bloque_meme_avec_des_fiches_pleines():
+    specs = qualite.specs_de_recette(_recette())
+    lignes = [
+        {"lien": f"{BASE}/annonce/{i}", "titre": "", "description": f"Texte {i} assez long"} for i in range(1, 40)
+    ]
+    controle = qualite.controler({"annonces": lignes}, specs, hotes=("exemple.test",))
+    assert controle.verdict == qualite.BLOQUE, controle.resume()
+    assert any("titre" in b for b in controle.bloquants), controle.bloquants
