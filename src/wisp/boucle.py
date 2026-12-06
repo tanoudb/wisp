@@ -26,7 +26,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import reparation
+import yaml
+
+from . import methodes_gardees, reparation
 from .demande import Demande, comprendre
 from .fabrique import Fabrication, Infabricable, fabriquer
 from .hotes import normaliser
@@ -113,6 +115,8 @@ class Services:
     # Quand le profil a vu un défi (le passage par Chrome est le défaut) : l'accès complété du Chrome qui
     # clique la case du défi (M7) et, avec `--identite`, du Chrome à identité (M8). Ouverts à la première lecture.
     acces_de_defi: Callable[[], Acces] | None = None
+    # Règle le cran de transport du cran HTTP (`nu` ou `empreinte`) : la mémoire des méthodes repart du cran gardé.
+    regler_transport: Callable[[str], None] | None = None
 
 
 # (recette, dossier de sortie, pages max, `tout_refaire` : repartir de zéro, pour `--reparer`) → code de sortie
@@ -145,6 +149,54 @@ class Options:
     # `resoudre_defis: false`.
     resoudre_defis: bool = True
     methode_retenue: Methode | None = None  # écrite par la commande une fois la recette fabriquée (la récolte la lit)
+    # La mémoire des méthodes (étape 8) : None = ni lue ni écrite (`--sans-memoire`, ou aucun dossier donné)
+    memoire: methodes_gardees.Memoire | None = None
+    sans_memoire: bool = False  # `--sans-memoire` : le rapport le dit
+    suivi: Suivi | None = None  # ce que la mémoire a fait pendant cette commande (posé par `lancer`)
+
+
+@dataclass
+class Suivi:
+    """Ce que la mémoire des méthodes a fait pendant la commande : lue ou non, l'issue de la vérification, ce que le
+    plan complet avait coûté, et si la récolte finale est propre (seule une passe propre met la mémoire à jour)."""
+
+    cle: methodes_gardees.Cle
+    adresse: str
+    souvenir: methodes_gardees.Souvenir | None = None
+    etat: str = "absente"  # absente · verification_passee · reparee · plan_complet
+    raison: str = ""  # pourquoi la méthode gardée n'a pas servi (état plan_complet)
+    verification_s: float = 0.0
+    verification_requetes: int | None = None
+    cout: dict[str, float] = field(default_factory=dict)  # profil + essai + fabrique du plan complet, de cette passe
+    recolte_faite: bool = False  # une récolte est déjà partie avec la méthode gardée : le plan complet repart de zéro
+    propre: bool = True  # la récolte finale ne montre aucune casse
+    ecrite: str = ""  # ce que la fin de commande a fait de la mémoire (dit au rapport)
+
+    def en_dict(self) -> dict[str, Any]:
+        sortie: dict[str, Any] = {"etat": self.etat, "empreinte": self.cle.empreinte, "forme": self.cle.forme}
+        if self.raison:
+            sortie["raison"] = self.raison
+        if self.souvenir is not None:
+            sortie["methode_gardee"] = self.souvenir.methode
+        if self.etat in ("verification_passee", "reparee"):
+            sortie["verification_secondes"] = round(self.verification_s, 2)
+            sortie["verification_requetes"] = self.verification_requetes
+            gain = self.gain()
+            if gain is not None:
+                sortie["gain_secondes"], sortie["gain_requetes"] = gain
+        if self.cout:
+            sortie["cout_plan_complet"] = self.cout
+        return sortie
+
+    def gain(self) -> tuple[float, int | None] | None:
+        """Ce que le profil et l'essai sautés valaient (mesuré à la passe qui les a faits), moins la vérification."""
+        cout = self.souvenir.cout if self.souvenir is not None else {}
+        if not cout or self.etat != "verification_passee":
+            return None
+        requetes = None
+        if cout.get("requetes") is not None and self.verification_requetes is not None:
+            requetes = max(0, int(cout["requetes"]) - self.verification_requetes)
+        return round(max(0.0, float(cout.get("secondes", 0.0)) - self.verification_s), 2), requetes
 
 
 def _etape(options: Options, nom: str) -> None:
@@ -269,8 +321,21 @@ def lancer(
         code = _reprendre(demande, adresse, cible, nom, options, ouvrir, recolter, debut, horloge)
         if code is not None:
             return code
+    elif options.memoire is not None and not options.essai:
+        code = _repartir_de_la_memoire(demande, adresse, cible, nom, options, ouvrir, recolter, debut, horloge)
+        if code is not None:
+            return code
+    elif options.sans_memoire:
+        _dire("Mémoire            désactivée (--sans-memoire) : la mémoire des méthodes n'est ni lue ni écrite")
+    suivi = options.suivi
+    t_plan, requetes_avant = horloge(), _requetes_envoyees(options)
     with ouvrir() as services:
         produit = _produire(services, demande, adresse, cible, nom, options)
+    if suivi is not None:
+        suivi.cout = {
+            "secondes": round(horloge() - t_plan, 2),
+            **({"requetes": _requetes_envoyees(options) - requetes_avant} if requetes_avant is not None else {}),
+        }
     if produit.essai is None:
         return _arreter(produit.motif or "aucune méthode à essayer")
     essai, fabrication, motif = produit.essai, produit.fabrication, produit.motif
@@ -305,7 +370,9 @@ def lancer(
         return _essai(demande, fabrication, recette, options, recolter, journal, base, essai, debut, horloge)
     t0 = horloge()
     _etape(options, "récolte")
-    code = recolter(recette, options.sortie, options.pages_max)
+    code = recolter(
+        recette, options.sortie, options.pages_max, **({"tout_refaire": True} if suivi and suivi.recolte_faite else {})
+    )
     recolte_s = horloge() - t0
     return _fin(demande, fabrication, code, options, journal, base, essai, debut, recolte_s, horloge)
 
@@ -402,6 +469,147 @@ def _arret_externe(resume: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _requetes_envoyees(options: Options) -> int | None:
+    return options.compteur.total if options.compteur is not None else None
+
+
+def _acces_de_verification(texte: str, services: Services) -> Acces:
+    """L'accès de la vérification d'une méthode gardée : le cran de transport gardé (un refus du nu fait monter la
+    passe à l'empreinte comme d'habitude), et Chrome pour une recette qui lit la page rendue."""
+    try:
+        brute = yaml.safe_load(texte) or {}
+    except yaml.YAMLError:
+        brute = {}
+    if services.regler_transport is not None and brute.get("transport") in ("nu", "empreinte"):
+        services.regler_transport(brute["transport"])
+    if brute.get("moteur") == "navigateur" and services.acces.rendu is None and services.acces_de_defi is not None:
+        return services.acces_de_defi()
+    return services.acces
+
+
+def _champs_perdus(rep: reparation.Reparation | None) -> list[str]:
+    """Les champs que la réparation n'a pas retrouvés (retirés de la recette ou mis de côté), par leur nom."""
+    if rep is None:
+        return []
+    return [m.partition(" : ")[0] for m in [*rep.non_retrouves, *rep.a_verifier]]
+
+
+def _plan_complet(suivi: Suivi, raison: str) -> None:
+    """La méthode gardée ne passe plus : le plan complet prend le relais (rend None : la commande continue)."""
+    suivi.etat, suivi.raison = "plan_complet", raison
+    _dire(f"Mémoire            la méthode gardée ne passe plus ({raison}) : plan complet")
+    return None
+
+
+def _ligne_de_memoire(suivi: Suivi, rep: reparation.Reparation | None) -> str:
+    """Ce que la vérification a donné, avec le temps et les requêtes qu'elle a pris (et ceux qu'elle a évités)."""
+    requetes = f", {suivi.verification_requetes} requête(s)" if suivi.verification_requetes is not None else ""
+    if rep is not None:
+        refaite = f" (méthode refaite : {rep.methode_refaite})" if rep.methode_refaite else ""
+        return (
+            f"Mémoire            la méthode gardée a perdu des champs sur le site : réparée{refaite} en "
+            f"{suivi.verification_s:.1f} s{requetes} ; profil et essai sautés"
+        )
+    texte = f"Mémoire            vérification passée en {suivi.verification_s:.1f} s{requetes} : profil et essai sautés"
+    gain = suivi.gain()
+    if gain is not None:
+        secondes, evitees = gain
+        cout = suivi.souvenir.cout if suivi.souvenir is not None else {}
+        evitees_texte = f" et {evitees} requête(s)" if evitees is not None else ""
+        texte += (
+            f" ; environ {secondes:.1f} s{evitees_texte} gagnés (le plan complet avait pris "
+            f"{cout.get('secondes', 0):.1f} s{f', {int(cout["requetes"])} requêtes' if 'requetes' in cout else ''})"
+        )
+    return texte
+
+
+def _repartir_de_la_memoire(
+    demande: Demande,
+    adresse: str,
+    cible: Cible,
+    nom: str,
+    options: Options,
+    ouvrir: Callable[[], AbstractContextManager[Services]],
+    recolter: Recolter,
+    debut: float,
+    horloge: Callable[[], float],
+) -> int | None:
+    """Étape 8 : la méthode gardée pour ce site, cette forme d'adresse et ces champs est remise dans la sortie (recette
+    et signatures), puis reprise comme avec `--reparer` : l'échantillon est relu avant la récolte ; si elle passe, le
+    profil et l'essai sont sautés ; sinon la réparation, puis le plan complet (rend None : la commande continue).
+    Passe **après** la garde d'entrée : la mémoire ne contourne ni le périmètre, ni robots.txt, ni l'autorisation."""
+    assert options.memoire is not None
+    cle = methodes_gardees.cle_de(adresse, demande.en_texte_de_champs().split(","))
+    suivi = options.suivi = Suivi(cle, adresse)
+    souvenir, avertissements = options.memoire.lire(cle)
+    for ligne in avertissements:
+        _dire(f"Mémoire            attention : {ligne}")
+    if souvenir is None:
+        _dire("Mémoire            rien de gardé pour ce site, cette forme d'adresse et ces champs : plan complet")
+        return None
+    suivi.souvenir = souvenir
+    texte = methodes_gardees.adapter(souvenir, adresse, nom, cible.autorisation)
+    try:
+        signatures = reparation.Signatures.depuis_dict(souvenir.signatures)
+    except (KeyError, TypeError, ValueError):
+        signatures = None
+    if texte is None or signatures is None:
+        return _plan_complet(
+            suivi, "elle ne peut pas partir de cette adresse" if texte is None else "signatures illisibles"
+        )
+    if options.pages_max is not None:
+        signatures.volume = 0  # une récolte bornée ne dit rien du volume : pas de « volume chuté » à tort
+    try:
+        (options.sortie / "recette.yaml").write_text(texte, encoding="utf-8")
+        reparation.ecrire(options.sortie, signatures)
+    except OSError as erreur:
+        return _plan_complet(suivi, f"la sortie n'est pas écrivable : {erreur}")
+    _dire(
+        f"Mémoire            méthode {souvenir.methode} gardée le {souvenir.maj[:10]} ({souvenir.passes} passe(s) "
+        "réussie(s)) : vérifiée sur quelques pages avant de s'en servir"
+    )
+    return _reprendre(demande, adresse, cible, nom, options, ouvrir, recolter, debut, horloge, suivi)
+
+
+def _garder_la_methode(
+    options: Options,
+    suivi: Suivi,
+    demande: Demande,
+    fabrication: Fabrication,
+    signatures: reparation.Signatures | None,
+    reussie: bool,
+) -> None:
+    """La passe réussie (qualité acceptée, récolte propre) met la mémoire à jour ; une passe ratée ne la touche jamais.
+    Une écriture impossible est dite, jamais un arrêt."""
+    if options.memoire is None:
+        return
+    if not (reussie and signatures is not None and suivi.propre):
+        suivi.ecrite = "mémoire inchangée : la passe n'est pas une réussite propre"
+        _dire(f"Mémoire            {suivi.ecrite}")
+        return
+    brutes = signatures.en_dict()
+    if options.pages_max is not None and suivi.souvenir is not None:  # une passe bornée ne baisse pas le volume connu
+        brutes["volume"] = max(int(suivi.souvenir.signatures.get("volume", 0) or 0), int(brutes.get("volume", 0)))
+    souvenir = methodes_gardees.Souvenir(
+        suivi.cle.hote,
+        suivi.cle.forme,
+        list(suivi.cle.champs),
+        demande.collection,
+        fabrication.methode.value,
+        suivi.adresse,
+        fabrication.texte,
+        brutes,
+        cout=suivi.cout,
+    )
+    try:
+        chemin = options.memoire.ecrire(suivi.cle, souvenir)
+    except (methodes_gardees.NonGardable, OSError) as erreur:
+        suivi.ecrite = f"méthode pas gardée : {erreur}"
+    else:
+        suivi.ecrite = f"méthode {fabrication.methode.value} gardée pour la prochaine commande ({chemin})"
+    _dire(f"Mémoire            {suivi.ecrite}")
+
+
 def _reprendre(
     demande: Demande,
     adresse: str,
@@ -412,6 +620,7 @@ def _reprendre(
     recolter: Recolter,
     debut: float,
     horloge: Callable[[], float],
+    suivi: Suivi | None = None,
 ) -> int | None:
     """`--reparer` : la recette déjà écrite dans la sortie est reprise. Avant toute récolte, l'échantillon d'aujourd'hui
     (2 ou 3 pages) est relu avec elle : si un champ se vide, change de forme ou ne se trouve plus, si la page suivante
@@ -441,6 +650,7 @@ def _reprendre(
     def reparer_une_fois(courant: str, sigs: reparation.Signatures, raison: str | None) -> reparation.Reparation | None:
         """La réparation écrite (None si la recette relit l'échantillon comme avant). `Irreparable` passe."""
         with ouvrir() as services:
+            acces = _acces_de_verification(courant, services) if suivi is not None else services.acces
 
             def refaire() -> Fabrication:
                 produit = _produire(services, demande, adresse, cible, nom, options, annoncer=False)
@@ -453,8 +663,8 @@ def _reprendre(
                     courant,
                     sigs,
                     demande.champs,
-                    lire=services.acces.http,
-                    rendu=services.acces.rendu,
+                    lire=acces.http,
+                    rendu=acces.rendu,
                     refaire=refaire,
                     raison=raison,
                 )
@@ -473,14 +683,28 @@ def _reprendre(
             )
         return rep
 
+    t_verification, requetes_avant = horloge(), _requetes_envoyees(options)
+    if suivi is not None:
+        _etape(options, "vérification")
     try:
         rep = reparer_une_fois(ancien, signatures, None)
     except reparation.Irreparable as erreur:
+        if suivi is not None:
+            return _plan_complet(suivi, str(erreur))
         _dire(f"[4/6] Recette      non réparée : {erreur}")
         return _arreter(
             f"réparation impossible : {erreur}. La recette {recette} est gardée telle quelle, rien n'est récolté"
         )
     reparations: list[dict[str, Any]] = []
+    if suivi is not None:
+        suivi.verification_s = horloge() - t_verification
+        if requetes_avant is not None:
+            suivi.verification_requetes = (_requetes_envoyees(options) or 0) - requetes_avant
+        perdus = _champs_perdus(rep)
+        if perdus:  # une réparation qui retire des champs demandés donne moins que le plan complet : il passe d'abord
+            return _plan_complet(suivi, f"la réparation ne retrouve pas {', '.join(perdus)}")
+        suivi.etat = "verification_passee" if rep is None else "reparee"
+        _dire(_ligne_de_memoire(suivi, rep))
     if rep is None:
         _dire("[4/6] Réparation   l'échantillon se lit comme à la dernière récolte : rien à réparer avant la récolte")
     else:
@@ -504,13 +728,25 @@ def _reprendre(
             try:
                 rep = reparer_une_fois(courant, signatures, casse.raison())
             except reparation.Irreparable as erreur:
+                if suivi is not None:
+                    suivi.recolte_faite = True  # la récolte de la méthode gardée est partie : le plan repart de zéro
+                    return _plan_complet(suivi, f"la récolte est cassée et {erreur}")
                 _dire(f"[5/6] Recette      non réparée : {erreur}")
                 return _arreter(f"réparation impossible : {erreur}. La recette {recette} est gardée telle quelle")
             if rep is not None:
+                if suivi is not None and _champs_perdus(rep):
+                    suivi.recolte_faite = True
+                    return _plan_complet(suivi, f"la réparation ne retrouve pas {', '.join(_champs_perdus(rep))}")
                 signatures = rep.signatures or signatures
                 methode = Methode(rep.methode_refaite) if rep.methode_refaite else methode
                 _etape(options, "récolte")
                 code = recolter(recette, options.sortie, options.pages_max, tout_refaire=True)
+                if suivi is not None:  # la récolte réparée est jugée à son tour : seule une passe propre est gardée
+                    suivi.etat = "reparee"
+                    resume = _resume_de(options.sortie)
+                    casse = reparation.detecter(
+                        signatures, resume.get("qualite") or {}, _lignes_de(options.sortie, demande.collection) or None
+                    )
             else:
                 _dire(
                     "[5/6] Réparation   la recette relit l'échantillon comme avant : la casse vient du site "
@@ -521,6 +757,8 @@ def _reprendre(
                 f"[5/6] Réparation   après réparation, la récolte reste cassée : {casse.raison()} "
                 "(pas de nouvel essai en boucle)"
             )
+    if suivi is not None:
+        suivi.propre = casse.vide
     texte = recette.read_text(encoding="utf-8")
     if (options.sortie / reparation.FICHIER_JOURNAL).is_file():
         reparations = (
@@ -638,15 +876,17 @@ def _fin(
             "methode": fabrication.methode.value,
             "avertissements": fabrication.avertissements,
             **({"reparations": reparations} if reparations else {}),
+            **({"memoire": options.suivi.en_dict()} if options.suivi is not None else {}),
             "verdict": verdict,
             "lignes": len(lignes),
             "secondes": round(total, 2),
             "secondes_recolte": round(recolte_s, 2),
         },
     )
+    memoire: reparation.Signatures | None = None
     if verdict != "BLOQUÉ" and lignes:  # une récolte réussie : on garde de quoi reconnaître chaque champ (étape 6)
         if signatures is not None:
-            memoire: reparation.Signatures | None = reparation.actualiser(signatures, lignes)
+            memoire = reparation.actualiser(signatures, lignes)
         elif fabrication.modeles:
             memoire = reparation.memoriser(
                 fabrication.texte,
@@ -659,6 +899,8 @@ def _fin(
             memoire = None
         if memoire is not None:
             reparation.ecrire(options.sortie, memoire)
+    if options.suivi is not None:
+        _garder_la_methode(options, options.suivi, demande, fabrication, memoire, code == OK and verdict != "BLOQUÉ")
     if verdict == "BLOQUÉ":
         return ALERTE
     return code

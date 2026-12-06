@@ -292,9 +292,26 @@ def adapter(souvenir: Souvenir, adresse: str, nom: str, autorisation: str) -> st
     if not isinstance(brute, dict):
         return None
 
+    remplaces = [0]
+
+    def chemin_et_requete(url: str) -> str:
+        morceaux = urlsplit(url)
+        return (morceaux.path or "/") + (f"?{morceaux.query}" if morceaux.query else "")
+
+    # L'adresse entière, puis son chemin et sa requête (tels quels, et échappés comme dans un motif d'adresse de la
+    # recette : `^/\?ville=lyon$`) : la recette d'une autre valeur de paramètre porte la valeur d'aujourd'hui.
+    avant_apres = [(souvenir.adresse, adresse)]
+    ancien, nouveau = chemin_et_requete(souvenir.adresse), chemin_et_requete(adresse)
+    if ancien != nouveau and len(ancien) > 1 and "?" in ancien:
+        avant_apres += [(re.escape(ancien), re.escape(nouveau)), (ancien, nouveau)]
+
     def remplacer(valeur: Any) -> Any:
         if isinstance(valeur, str):
-            return valeur.replace(souvenir.adresse, adresse)
+            for vieux, neuf in avant_apres:
+                if vieux in valeur:
+                    remplaces[0] += 1
+                    valeur = valeur.replace(vieux, neuf)
+            return valeur
         if isinstance(valeur, list):
             return [remplacer(v) for v in valeur]
         if isinstance(valeur, dict):
@@ -302,10 +319,16 @@ def adapter(souvenir: Souvenir, adresse: str, nom: str, autorisation: str) -> st
         return valeur
 
     brute = remplacer(brute)
+    if adresse != souvenir.adresse and not remplaces[0]:
+        return None  # une autre adresse de la même forme que la recette ne porte nulle part : rien à y remettre
     brute["nom"], brute["autorisation"] = nom, autorisation
-    depart = brute.get("depart")
-    if not isinstance(depart, list) or not depart or depart[0] != adresse:
+    departs = brute.get("depart")
+    if not isinstance(departs, list) or not departs:
         return None
+    for depart in departs:  # chaque départ est `{url, type}` (ou une adresse seule) et doit être du site demandé
+        url = depart.get("url") if isinstance(depart, dict) else depart
+        if urlsplit(str(url)).netloc != urlsplit(adresse).netloc:
+            return None  # la recette ne part pas du site demandé : jamais appliquée à un autre site
     entete = (
         f"# Recette reprise de la mémoire des méthodes (méthode {souvenir.methode}, gardée le {souvenir.maj[:10]})\n"
     )
