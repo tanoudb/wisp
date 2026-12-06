@@ -94,6 +94,18 @@ enregistrements:
   valeur vide n'efface jamais une valeur déjà lue. Deux types de page (la liste et la fiche) l'écrivent avec la même
   `cle` (le lien de la fiche : `{css: "h3 a", attribut: href, lien: true}` dans la liste, `{adresse_page: true}` dans la
   fiche) et chacun y met les champs qu'il lit le mieux. Sans `fusion`, le dernier lu remplace, comme avant.
+- **Recette à deux niveaux (liste puis fiche) : une ligne n'est écrite que si ses deux niveaux sont lus.** Une collection
+  que deux types de page écrivent avec `fusion` est « à deux niveaux ». Quand une borne tombe avant la fiche d'une ligne
+  (`--pages-max`, `--essai`, coupure), la ligne reste **en attente** dans l'état (elle n'est ni écrite, ni jugée, ni comptée
+  comme défaut) et `wisp recolte reprendre <nom>` lit sa fiche. Le rapport (`rapport.md`, `resume.json` clé `en_attente`,
+  écran) dit « N fiches restent à lire ». Une ligne dont la fiche a été essayée et a échoué (interdite, introuvable) n'attend
+  plus rien : elle est écrite telle quelle, et le contrôle de qualité compte son vide. Le parcours lit les fiches d'une liste
+  avant la liste suivante. `--essai` lit une page de plus pour montrer ses 5 lignes complètes. Le contrôle de qualité juge
+  chaque champ **à l'endroit où la recette le prend** (liste ou fiche), pas seulement ceux du dernier type.
+- **Prix en centimes.** Quand l'objet JSON qui porte le prix porte aussi le même prix en centimes (`price_cents`,
+  `priceInCents`, `amount_minor`) et que les deux redisent la même valeur à l'unité près, la recette lit ce champ avec
+  `diviseur: 100` : le prix exact (286,46) et non l'arrondi (`price: [287]`). Deux champs en centimes possibles : aucun n'est
+  pris.
 - Un champ s'écrit `'sélecteur'` (le texte de l'élément, espaces réduites à une) ou en détail :
 
 | Clé du champ | Rôle |
@@ -560,6 +572,22 @@ API »), `vers` le type de page de la cible. Les liens vers un autre hôte que c
 sont écartés. `garder_si` ne garde que les liens dont le texte (ou celui de leur `contexte`, ex. leur ligne) contient la
 valeur d'une variable de la recette ; une variable vaut `*` pour tout garder. On la règle à la ligne de commande :
 `--tranche ville=Lyon`.
+
+**Les fiches d'une liste écrite par JavaScript (`bloc`).** Sur une page HTML, `json` lit l'adresse de chaque fiche dans le
+JSON embarqué que `bloc` désigne (`next_data`, `etat:NOM`…). `json` sans `bloc` reste refusé sur une page HTML ; `bloc`
+est refusé sans `json` et sur un type `reponse: json`. La commande l'écrit seule (type `liste`, type `fiche` à `fusion`) :
+
+```yaml
+suivre:
+  - {json: "props.pageProps.searchData.ads[*].url", bloc: next_data, vers: fiche, hors_motif: true}
+  - {suite: {parametre: page, dernier: props.pageProps.searchData.max_pages, bloc: next_data}, vers: liste}
+```
+
+**`hors_motif: true`** (liens `liens` ou `json`, jamais avec `suite`) : ces adresses sont celles que la liste donne **elle-même**
+pour ses fiches. Elles sont lues même si elles n'entrent pas dans le `url` de leur type (une rubrique ou des paramètres que
+l'échantillon n'a pas montrés), pourvu qu'elles soient du site (`hotes`). L'écart n'arrête jamais la passe : il est dit
+dans les alertes de lecture (« adresse « … » hors du motif url du type « fiche » … : lue, la liste la donne », comptée au
+rapport). Le `url` du type reste le garde-fou de tout autre lien. Sans `hors_motif`, une adresse hors motif arrête la passe.
 
 ## Rythme
 
