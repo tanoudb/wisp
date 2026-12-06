@@ -20,6 +20,7 @@ from banc_nextdata import (
     ServeurMarchand,
     mesurer,
     nextdata_adresses,
+    nextdata_centimes,
     nextdata_fiches,
     nextdata_rubriques,
 )
@@ -182,3 +183,23 @@ def test_les_adresses_lues_hors_du_motif_sont_comptees_au_rapport(adresses):
     hors = [g for g in alertes["groupes"] if "hors du motif" in g["message"]]
     assert hors and sum(g["nb"] for g in hors) >= 2, alertes
     assert "lue, la liste la donne" in hors[0]["message"]
+
+
+@pytest.fixture(scope="module")
+def centimes(tmp_path_factory):
+    return _lancer(nextdata_centimes, tmp_path_factory.mktemp("nextdata_centimes"))
+
+
+def test_le_prix_exact_vient_du_champ_en_centimes_quand_le_meme_objet_le_porte(centimes):
+    """`price` est arrondi au-dessus (287 pour 286,46) : le prix vient de `price_cents` divisé par 100."""
+    assert centimes["code"] == 0, centimes["essai"]
+    par_lien = {ligne.get("lien"): ligne for ligne in centimes["lignes"]}
+    faux = [
+        (a["lien"], a["prix"], (par_lien.get(a["lien"]) or {}).get("prix"))
+        for a in centimes["verite"]
+        if (par_lien.get(a["lien"]) or {}).get("prix") != a["prix"]
+    ]
+    assert not faux, faux
+    assert any(a["prix"] != int(a["prix"]) for a in centimes["verite"])  # le site a bien des prix à virgule
+    recette = centimes["recette"]["pages"]["liste"]["enregistrements"][0]["champs"]["prix"]
+    assert recette["json"] == "price_cents" and recette["diviseur"] == 100, recette

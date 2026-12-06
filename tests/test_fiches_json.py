@@ -412,6 +412,37 @@ def test_une_page_hors_du_motif_n_est_lue_que_si_la_liste_la_donne():
     assert any("hors du motif" in a and "la liste la donne" in a for a in lue.alertes), lue.alertes
 
 
+# ── le prix exact : le champ en centimes du même objet ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("objet", "attendu"),
+    [
+        ({"price": [287], "price_cents": 28646}, "price_cents"),
+        ({"price": 287, "priceInCents": 28646}, "priceInCents"),
+        ({"amount": 12.5, "amount_minor": 1250}, "amount_minor"),
+        ({"price": [287]}, "price[0]"),  # pas de champ en centimes : le prix arrondi, comme avant
+        ({"price": [287], "price_cents": 99900}, "price[0]"),  # ne redit pas le même prix : ce n'est pas lui
+        (
+            {"price": [287], "price_cents": 28646, "price_net_cents": 23871},
+            "price[0]",
+        ),  # deux candidats : rien n'est pris
+        ({"price": [287], "price_cents": True}, "price[0]"),
+    ],
+)
+def test_le_prix_vient_du_champ_en_centimes_quand_il_redit_le_meme_prix(objet, attendu):
+    from wisp.plan import chemin_json
+
+    assert chemin_json(PRIX, objet) == (attendu, False)
+
+
+def test_un_chemin_en_centimes_est_reconnu_pour_le_diviseur():
+    from wisp.plan import en_centimes
+
+    assert all(en_centimes(c) for c in ("price_cents", "offers.priceInCents", "amount_minor", "price_cents[0]"))
+    assert not any(en_centimes(c) for c in ("price", "price[0]", "descents", "subject"))
+
+
 # ── le contrôle de qualité juge chaque champ là où la recette le prend ─────────────────────────────────────────
 
 

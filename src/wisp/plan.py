@@ -538,6 +538,49 @@ def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None
 
 
 _SOUS_CLES = ("name", "nom", "title", "titre", "label", "value")  # l'objet qui porte le texte (`author.name`)
+_JETONS_CENTIMES = {"cents", "cent", "centimes", "centime", "minor"}  # `price_cents`, `priceInCents`, `amount_minor`
+
+
+def en_centimes(chemin: str) -> bool:
+    """Le chemin d'un nombre désigne-t-il une valeur en plus petite unité (`price_cents`) : à diviser par 100."""
+    dernier = re.sub(r"\[[^\]]*\]", "", chemin).rsplit(".", 1)[-1]
+    return bool(_JETONS_CENTIMES & set(jetons(dernier)))
+
+
+def _cle_en_centimes(champ: SpecChamp, element: dict[str, Any], cle_arrondie: str | None) -> str | None:
+    """La clé de l'objet qui porte le même nombre en centimes (`price_cents` à côté de `price` arrondi : 28646 pour
+    287), s'il n'y en a qu'une et qu'elle redit la valeur déjà lue à l'unité près. `price[0]` est arrondi sur les
+    annonces de professionnels : le prix exact est ce champ divisé par 100."""
+    concept = CONCEPTS.get(champ.nom)
+    if concept is None:
+        return None
+    voulus = {jeton(i) for i in concept.indices} | {_norm(m) for m in concept.mots}
+    ecartes = {jeton(c) for c in concept.contre}
+    candidates = []
+    for cle, valeur in element.items():
+        morceaux = set(jetons(str(cle)))
+        if (
+            isinstance(valeur, (int, float))
+            and not isinstance(valeur, bool)
+            and morceaux & _JETONS_CENTIMES
+            and morceaux & voulus
+            and not morceaux & ecartes
+            and re.fullmatch(r"[^.\[\]\s]+", str(cle))
+        ):
+            candidates.append(str(cle))
+    if len(candidates) != 1:
+        return None
+    if cle_arrondie is not None:
+        arrondie = element[cle_arrondie]
+        if isinstance(arrondie, list) and arrondie:
+            arrondie = arrondie[0]
+        if isinstance(arrondie, str):
+            arrondie = _lire_nombre(arrondie, "nombre")
+        if not isinstance(arrondie, (int, float)) or isinstance(arrondie, bool):
+            return None
+        if abs(arrondie - element[candidates[0]] / 100) > 1:  # pas le même prix : ce n'est pas lui
+            return None
+    return candidates[0]
 
 
 def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
@@ -545,6 +588,10 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] |
     Rien n'est deviné : la clé vient du nom du champ ou de son synonyme ; un objet n'est lu que par une sous-clé de
     texte connue, une liste que pour un champ qui en attend une (étiquettes)."""
     cle = _cle_json(champ, element.keys(), [element])
+    if champ.type == "nombre":
+        exacte = _cle_en_centimes(champ, element, cle)
+        if exacte is not None:
+            return exacte, False
     if cle is None:
         return _chemin_dans_un_lieu(champ, element)
     valeur = element[cle]
@@ -619,6 +666,8 @@ def _ligne_json(
         valeur = trouvees[0] if trouvees else None
         if champ.type == "lien" and isinstance(valeur, str) and valeur.strip():
             valeur = urljoin(base, valeur.strip())
+        if champ.type == "nombre" and en_centimes(chemin[0]) and isinstance(valeur, (int, float)):
+            valeur = round(valeur / 100, 6)  # le `diviseur: 100` de la recette
         ligne[champ.nom] = _typer(valeur, champ)
     return ligne
 

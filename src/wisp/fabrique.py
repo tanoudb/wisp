@@ -49,6 +49,7 @@ from .plan import (
     champs_a_completer,
     charger_seuils,
     chemin_json,
+    en_centimes,
     lire_les_fiches,
 )
 from .qualite import SpecChamp
@@ -187,6 +188,8 @@ def _champs_json(elements: list[dict[str, Any]], champs: list[SpecChamp], averti
             detail["tous"] = True
         if champ.type == "lien":
             detail["lien"] = True
+        if champ.type == "nombre" and en_centimes(chemin):  # le prix exact : `price_cents`, divisé par 100
+            detail["diviseur"] = 100
         ecrits[champ.nom] = detail
     return ecrits
 
@@ -859,6 +862,8 @@ def _deux_niveaux(
             detail["tous"] = True
         if specs[nom].type == "lien":
             detail["lien"] = True
+        if specs[nom].type == "nombre" and en_centimes(chemin_champ):
+            detail["diviseur"] = 100
         de_la_fiche[nom] = detail
     cle = f"« {objet.lien} » de la fiche" if objet.lien else "l'adresse de la fiche"
     # « non lu » (dit en lisant la liste seule, `_champs_json`) ne vaut plus pour un champ que la fiche donne
