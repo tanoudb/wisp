@@ -96,3 +96,18 @@ def test_le_guide_dit_comment_construire_et_lancer():
         "Chromium",
     ):
         assert morceau in guide, f"docs/serveur.md ne dit pas : {morceau}"
+
+
+def test_tini_est_en_tete_du_point_d_entree():
+    # Sans processus d'amorçage, `xvfb-run` (processus 1) ne reçoit jamais le signal d'Xvfb : le conteneur se bloque.
+    entree = " ".join(_instructions("ENTRYPOINT"))
+    assert entree.startswith('["tini", "--", "xvfb-run"')
+    assert "tini" in DOCKERFILE.split("ENTRYPOINT")[0]  # installé par apt
+
+
+def test_le_banc_lance_chaque_conteneur_avec_init_ou_tini():
+    texte = BANC.read_text(encoding="utf-8")
+    lancements = [ligne for ligne in texte.splitlines() if "docker run" in ligne and not ligne.lstrip().startswith("#")]
+    assert lancements
+    for ligne in lancements:
+        assert "--init" in ligne or "tini" in ligne, ligne
