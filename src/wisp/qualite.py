@@ -22,7 +22,7 @@ import os
 import re
 import statistics
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
@@ -77,6 +77,7 @@ class Controle:
     mises_de_cote: list[MiseDeCote]
     chiffres: dict[str, dict[str, Any]]
     seuils_version: str = ""
+    en_attente: dict[str, int] = field(default_factory=dict)  # lignes à deux niveaux dont la fiche reste à lire
 
     def resume(self) -> dict[str, Any]:
         return {
@@ -86,6 +87,11 @@ class Controle:
             "alertes": self.alertes,
             "collections": self.chiffres,
         }
+
+    def phrase_en_attente(self) -> str:
+        """« 3 fiches restent à lire » (vide s'il n'y a rien en attente)."""
+        total = sum(self.en_attente.values())
+        return f"{total} fiche{'s restent' if total > 1 else ' reste'} à lire" if total else ""
 
 
 # --- Seuils --------------------------------------------------------------------------------------
@@ -481,6 +487,12 @@ def _cellule(valeur: Any) -> str:
 
 def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
     lignes = [f"# Rapport de qualité — {nom}, passe {passe}", "", f"**Verdict : {controle.verdict}**", ""]
+    if controle.en_attente:
+        lignes += [
+            f"**{controle.phrase_en_attente()}** : leur liste est lue, pas leur fiche. Elles ne sont ni écrites ni "
+            "comptées comme défaut ; `reprendre` les lit.",
+            "",
+        ]
     if controle.verdict == BLOQUE:
         lignes += [
             "Les fichiers de sortie finals ne sont pas écrits : les données restent dans l'état de la récolte, "

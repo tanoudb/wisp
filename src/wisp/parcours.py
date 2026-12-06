@@ -55,6 +55,7 @@ from .recettes import (
     _est_local,
     chemin_et_parametres,
     contenu_json,
+    niveaux_par_collection,
     corps_avec_valeur,
     extraire,
 )
@@ -3514,21 +3515,38 @@ class Parcours:
         retenues (doublons retirés, valeurs douteuses mises de côté) sont écrites. `resume["qualite"]` : le verdict et
         les chiffres."""
         specs = qualite.specs_de_recette(self.recette)
-        collections = {nom: etat.enregistrements(nom) for nom in etat.collections() if nom in specs}
+        niveaux = niveaux_par_collection(self.recette)
+        collections: dict[str, list[dict[str, Any]]] = {}
+        attente: set[tuple[str, str]] = set()
+        for nom in etat.collections():
+            if nom not in specs:
+                continue
+            if nom in niveaux:  # liste puis fiche : une ligne dont la fiche reste à lire n'est ni écrite ni jugée
+                collections[nom], cles = etat.separer_en_attente(nom, niveaux[nom], passe, self._ignores)
+                attente |= {(nom, cle) for cle in cles}
+            else:
+                collections[nom] = etat.enregistrements(nom)
         controle = qualite.controler(
             collections,
             specs,
             hotes=tuple(self.recette.hotes),
             precedent=qualite.volumes_precedents(self.dossier, passe),
         )
+        controle.en_attente = {
+            nom: sum(1 for c, _ in attente if c == nom) for nom in sorted({c for c, _ in attente})
+        }
         resume["qualite"] = controle.resume()
+        if controle.en_attente:
+            resume["en_attente"] = controle.en_attente
         fichiers = qualite.ecrire_rapport(controle, dossier_passe, self.recette.nom, passe)
         if controle.verdict == qualite.BLOQUE:
             self._ecran(f"Qualité : BLOQUÉ, données non écrites ({'; '.join(controle.bloquants)}). Voir rapport.md.")
             return sorted(fichiers)
         if controle.alertes:
             self._ecran(f"Qualité : {controle.verdict} ({len(controle.alertes)} avertissement(s)). Voir rapport.md.")
-        return sorted(fichiers + ecrire_exports(etat, dossier_passe, passe, controle.retenues))
+        if controle.en_attente:
+            self._ecran(f"{controle.phrase_en_attente()} (`reprendre` les lit) : leurs lignes ne sont pas écrites.")
+        return sorted(fichiers + ecrire_exports(etat, dossier_passe, passe, controle.retenues, attente))
 
     def _ecrire_sorties(self, dossier_passe: Path, resume: Mapping[str, Any]) -> None:
         dossier_passe.mkdir(parents=True, exist_ok=True)
