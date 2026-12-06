@@ -214,7 +214,8 @@ def _citations(racine):
     cartes = "".join(
         f'<div class="quote"><span class="text">Citation numéro {i} de la liste</span>'
         f'<small class="author">Auteur {i % 4}</small>'
-        f'<div class="tags"><a class="tag" href="/t/{i}">un{i}</a> <a class="tag" href="/t/x{i}">deux{i}</a></div></div>'
+        f'<div class="tags"><a class="tag" href="/t/{i}">un{i}</a> '
+        f'<a class="tag" href="/t/x{i}">deux{i}</a></div></div>'
         for i in range(1, 11)
     )
     return Cas("citations", "M6", {("GET", "/"): (200, "text/html", f"<html><body>{cartes}</body></html>")})

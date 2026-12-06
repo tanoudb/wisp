@@ -926,7 +926,7 @@ def _reparer_regle_json(
 
     elements = [e for liste in listes for e in (liste or [])]
     manquent = not elements or all(
-        _est_casse(suivis[n], part_lue(elements, n)) for n in suivis
+        _est_casse(suivis[n], part_lue(elements, n), en_liste=bool(champs[n].get("tous"))) for n in suivis
     )  # tous les champs perdus : la liste est ailleurs
     if manquent:
         meilleure = _chercher_la_liste(page, regle, signatures, pages)
@@ -938,7 +938,7 @@ def _reparer_regle_json(
     casses: dict[str, SignatureChamp] = {}
     intacts: set[tuple[str, str | None]] = set()
     for nom, signature in suivis.items():
-        if _est_casse(signature, part_lue(elements, nom)):
+        if _est_casse(signature, part_lue(elements, nom), en_liste=bool(champs[nom].get("tous"))):
             if champs[nom].get("tous"):
                 bilan.non_retrouves.append(f"{nom} : champ en liste (`tous`), non relocalisable : jamais deviné")
                 regle["champs"].pop(nom, None)
