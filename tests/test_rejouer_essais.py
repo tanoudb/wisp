@@ -1,0 +1,209 @@
+"""`scripts/rejouer_essais.py` : la liste des essais réels, le mode à blanc, un rejeu de bout en bout sur le faux site.
+
+Aucun site réel : la vraie liste n'est jamais lancée ici (seulement `--a-blanc`, qui ne lance rien), et le rejeu de bout
+en bout ne vise que le faux site local servi par le test."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from banc_methodes import Serveur, html_ssr
+
+RACINE = Path(__file__).resolve().parent.parent
+LISTE_REELLE = RACINE / "scripts" / "essais_reels.yaml"
+
+
+def _charger_module():
+    spec = importlib.util.spec_from_file_location("rejouer_essais", RACINE / "scripts" / "rejouer_essais.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["rejouer_essais"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def re():
+    return _charger_module()
+
+
+# ── La vraie liste ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_la_vraie_liste_reprend_les_essais_du_05_12_et_leboncoin(re):
+    liste = re.charger_liste(LISTE_REELLE)
+    noms = [e.nom for e in liste.essais]
+    assert noms == ["bienici", "laforet", "foncia", "iad", "openfoodfacts", "ewrc", "leboncoin"]
+    for essai in liste.essais:
+        assert essai.demande and essai.adresse.startswith("https://")
+        assert essai.attendu.code in (0, 1, 2)
+        assert essai.attendu.secondes_max and essai.attendu.secondes_max > 0
+        assert essai.attendu.champs_a_100, f"{essai.nom} : quels champs à 100 % ?"
+    assert "--navigateur" in next(e for e in liste.essais if e.nom == "bienici").options
+    assert "--essai" in liste.options_communes and "--oui" in liste.options_communes
+
+
+def test_a_blanc_sur_la_vraie_liste_affiche_les_commandes_sans_rien_lancer(re, monkeypatch, capsys, tmp_path):
+    def interdit(*_a, **_k):
+        raise AssertionError("--a-blanc ne lance rien")
+
+    monkeypatch.setattr(subprocess, "run", interdit)
+    monkeypatch.setattr(subprocess, "Popen", interdit)
+    code = re.main(["--a-blanc", "--date", "2099-01-02", "--racine-sortie", str(tmp_path)])
+    sortie = capsys.readouterr().out
+    assert code == 0
+    for nom in ("bienici", "laforet", "foncia", "iad", "openfoodfacts", "ewrc", "leboncoin"):
+        assert f"--nom {nom} " in sortie
+    assert sum(1 for ligne in sortie.splitlines() if ligne.startswith("wisp ")) == 7
+    assert "https://www.bienici.com/recherche/achat/bordeaux-33000" in sortie
+    assert "--autorisation" in sortie and "--sortie" in sortie
+    assert "essais-2099-01-02" in sortie
+    assert list(tmp_path.iterdir()) == [], "--a-blanc n'écrit rien"
+
+
+def test_a_blanc_d_un_seul_essai_et_nom_inconnu(re, capsys, tmp_path):
+    assert re.main(["--a-blanc", "laforet", "--racine-sortie", str(tmp_path)]) == 0
+    sortie = capsys.readouterr().out
+    assert sum(1 for ligne in sortie.splitlines() if ligne.startswith("wisp ")) == 1 and "--nom laforet " in sortie
+    assert re.main(["--a-blanc", "inconnu", "--racine-sortie", str(tmp_path)]) == 2
+    assert "inconnu" in capsys.readouterr().err
+
+
+# ── La liste : erreurs claires ────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "texte, morceau",
+    [
+        ("essais: []\n", "autorisation"),
+        ("autorisation: x\nessais: []\n", "aucun essai"),
+        ("autorisation: x\nessais:\n  - {nom: a, demande: d}\n", "adresse"),
+        (
+            "autorisation: x\nessais:\n  - {nom: a, demande: d, adresse: 'http://a', attendu: {code: 0}}\n"
+            "  - {nom: a, demande: d, adresse: 'http://b', attendu: {code: 0}}\n",
+            "deux fois",
+        ),
+        ("autorisation: x\nessais:\n  - {nom: 'A b', demande: d, adresse: 'http://a', attendu: {code: 0}}\n", "nom"),
+    ],
+)
+def test_une_liste_invalide_dit_pourquoi(re, tmp_path, texte, morceau):
+    fichier = tmp_path / "liste.yaml"
+    fichier.write_text(texte, encoding="utf-8")
+    with pytest.raises(re.ListeInvalide) as erreur:
+        re.charger_liste(fichier)
+    assert morceau in str(erreur.value)
+
+
+# ── Le bilan : tenu ou non ────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_juger_un_essai_tenu_et_un_essai_manque(re):
+    attendu = re.Attendu(code=0, methode=["M4"], champs_a_100=["titre", "prix"], secondes_max=60)
+    tenu = re.Obtenu(code=0, secondes=12.0, methode="M4", lignes=5, champs={"titre": 1.0, "prix": 1.0})
+    assert re.juger(attendu, tenu) == []
+    manque = re.Obtenu(code=1, secondes=90.0, methode="M6", lignes=5, champs={"titre": 1.0, "prix": 0.6})
+    echecs = re.juger(attendu, manque)
+    assert len(echecs) == 4
+    texte = " ".join(echecs)
+    assert "code" in texte and "méthode" in texte and "prix" in texte and "temps" in texte
+    sans_ligne = re.Obtenu(code=0, secondes=1.0, methode="M4", lignes=0, champs={})
+    assert any("titre" in e for e in re.juger(attendu, sans_ligne))
+
+
+# ── De bout en bout, sur le faux site local ───────────────────────────────────────────────────────────────────────────
+
+
+def _liste_locale(tmp_path, adresse, *, attendu_code=0, champs="[titre, prix, ville, lien]"):
+    fichier = tmp_path / "liste-locale.yaml"
+    fichier.write_text(
+        f"""autorisation: "essai du faux site local"
+delai_s: 120
+options_communes: [--essai, --oui]
+essais:
+  - nom: faux-site
+    demande: "titre, prix, ville et lien de chaque annonce"
+    adresse: "{adresse}"
+    attendu: {{code: {attendu_code}, methode: [M6], champs_a_100: {champs}, secondes_max: 100}}
+""",
+        encoding="utf-8",
+    )
+    return fichier
+
+
+def test_rejeu_de_bout_en_bout_sur_le_faux_site(re, tmp_path, capsys):
+    with Serveur(lambda r: html_ssr(r, 3)) as serveur:
+        liste = _liste_locale(tmp_path, f"{serveur.racine}/")
+        code = re.main(["--liste", str(liste), "--date", "2099-03-04", "--racine-sortie", str(tmp_path / "out")])
+    sortie = capsys.readouterr().out
+    assert code == 0, sortie
+    dossier = tmp_path / "out" / "essais-2099-03-04" / "faux-site"
+    assert (dossier / "essai.json").is_file(), sorted(p.name for p in dossier.iterdir())
+    assert (dossier / "journal.txt").read_text(encoding="utf-8").strip()
+    execution = json.loads((dossier / "execution.json").read_text(encoding="utf-8"))
+    assert execution["code"] == 0 and execution["secondes"] > 0
+    assert execution["commande"][0] == "wisp" and "--nom" in execution["commande"]
+    assert execution["tenu"] is True and execution["methode"] == "M6"
+    assert execution["champs"] == {"titre": 1.0, "prix": 1.0, "ville": 1.0, "lien": 1.0}
+    bilan = (tmp_path / "out" / "essais-2099-03-04" / "bilan.md").read_text(encoding="utf-8")
+    ligne = next(ln for ln in bilan.splitlines() if ln.startswith("| faux-site"))
+    assert ligne.rstrip().endswith("| tenu |"), bilan
+    assert "1 essai sur 1 tenu" in bilan
+
+
+def test_un_essai_manque_rend_1_et_le_dit_dans_le_bilan(re, tmp_path, capsys):
+    with Serveur(lambda r: html_ssr(r, 3)) as serveur:
+        liste = _liste_locale(tmp_path, f"{serveur.racine}/", champs="[titre, prix, ville, lien, introuvable]")
+        code = re.main(["--liste", str(liste), "--date", "2099-03-05", "--racine-sortie", str(tmp_path / "out")])
+    assert code == 1, capsys.readouterr().out
+    bilan = (tmp_path / "out" / "essais-2099-03-05" / "bilan.md").read_text(encoding="utf-8")
+    ligne = next(ln for ln in bilan.splitlines() if ln.startswith("| faux-site"))
+    assert "non tenu" in ligne and "introuvable" in ligne
+    assert "0 essai sur 1 tenu" in bilan
+
+
+def test_un_second_lancement_le_meme_jour_a_son_propre_dossier(re, tmp_path, capsys):
+    with Serveur(lambda r: html_ssr(r, 1)) as serveur:
+        liste = _liste_locale(tmp_path, f"{serveur.racine}/")
+        argv = ["--liste", str(liste), "--date", "2099-03-06", "--racine-sortie", str(tmp_path / "out")]
+        assert re.main(argv) == 0
+        assert re.main(argv) == 0
+    assert (tmp_path / "out" / "essais-2099-03-06" / "bilan.md").is_file()
+    assert (tmp_path / "out" / "essais-2099-03-06-2" / "bilan.md").is_file()
+
+
+def test_un_essai_qui_depasse_le_delai_est_arrete_et_note(re, tmp_path, capsys):
+    liste = tmp_path / "liste-lente.yaml"
+    liste.write_text(
+        """autorisation: "x"
+delai_s: 1
+options_communes: [--oui]
+essais:
+  - nom: lent
+    demande: "titre de chaque annonce"
+    adresse: "http://127.0.0.1:9/"
+    attendu: {code: 0, champs_a_100: [titre], secondes_max: 5}
+""",
+        encoding="utf-8",
+    )
+    # La commande est remplacée par un programme qui dort : seul le délai est ici sous test.
+    code = re.main(
+        [
+            "--liste",
+            str(liste),
+            "--date",
+            "2099-03-07",
+            "--racine-sortie",
+            str(tmp_path / "out"),
+            "--commande",
+            f"{sys.executable} -c 'import time; time.sleep(30)'",
+        ]
+    )
+    assert code == 1
+    execution = json.loads(
+        (tmp_path / "out" / "essais-2099-03-07" / "lent" / "execution.json").read_text(encoding="utf-8")
+    )
+    assert execution["delai_depasse"] is True and execution["tenu"] is False

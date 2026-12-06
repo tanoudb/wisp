@@ -1,0 +1,72 @@
+# Les essais réels de Wisp, à rejouer d'une commande :
+#
+#   uv run python scripts/rejouer_essais.py --a-blanc      # affiche les commandes, ne lance rien
+#   uv run python scripts/rejouer_essais.py                # les rejoue tous
+#   uv run python scripts/rejouer_essais.py laforet ewrc   # seulement ceux-là
+#
+# Guide : docs/essais/a-rejouer.md. Les six premiers sont ceux du lot du 05/12/2026 (audit) ; le septième est la
+# recherche leboncoin des journaux du 05/12 (16h50).
+#
+# Chaque essai : nom (minuscules, sans espace : il nomme le dossier), demande, adresse, options en plus des options
+# communes, et le résultat attendu :
+#   code          le code de sortie de `wisp` (0 : tout s'est bien passé)
+#   methode       les méthodes du plan qui conviennent (M1 à M9) ; la méthode lue est celle de `essai.json`
+#   champs_a_100  les champs de la demande qui doivent être remplis dans 100 % des lignes lues
+#   secondes_max  le temps maximal de la commande entière
+# Ces attendus sont des OBJECTIFS (ce qu'un Wisp prêt à servir doit tenir), pas des mesures : un essai « non tenu » dit
+# ce qu'il reste à corriger. Une méthode « qui convient » est une liste large tant que le site n'a pas été essayé.
+
+# En vertu de quoi Wisp lit ces sites (jamais déduit : demandé par Ethan, lecture publique, échantillon de 5 lignes).
+autorisation: "Essai de lecture publique demandé par Ethan (échantillon de 5 lignes, robots.txt respecté)"
+
+# Temps maximal d'un essai avant qu'il soit arrêté et noté « délai dépassé » (secondes).
+delai_s: 600
+
+# `--essai` : la recette et les 5 premières lignes seulement ; `--oui` : aucune question ; `--robots` : robots.txt respecté
+# (l'autorisation ci-dessus le dit).
+options_communes: [--essai, --oui, --robots]
+
+essais:
+  - nom: bienici
+    demande: "titre, prix, surface, ville et lien de chaque annonce"
+    adresse: "https://www.bienici.com/recherche/achat/bordeaux-33000"
+    options: [--navigateur]
+    attendu: {code: 0, methode: [M1, M2, M3, M7], champs_a_100: [titre, prix, surface, ville, lien], secondes_max: 180}
+
+  - nom: laforet
+    demande: "titre, prix, ville et lien de chaque annonce"
+    adresse: "https://www.laforet.com/acheter/rechercher"
+    options: []
+    attendu: {code: 0, methode: [M4, M5, M6, M9], champs_a_100: [titre, prix, ville, lien], secondes_max: 120}
+
+  - nom: foncia
+    demande: "titre, surface, ville et lien de chaque annonce"
+    adresse: "https://fr.foncia.com/acheter"
+    options: []
+    attendu: {code: 0, methode: [M4, M5, M6, M9], champs_a_100: [titre, surface, ville, lien], secondes_max: 120}
+
+  - nom: iad
+    demande: "prix, surface, ville et lien de chaque annonce"
+    adresse: "https://www.iadfrance.fr/annonces/vente"
+    options: []
+    attendu: {code: 0, methode: [M4, M5, M6, M9], champs_a_100: [prix, surface, ville, lien], secondes_max: 120}
+
+  - nom: openfoodfacts
+    demande: "nom, marque et lien de chaque produit"
+    adresse: "https://world.openfoodfacts.org/"
+    options: []
+    attendu: {code: 0, methode: [M1, M2, M4, M6], champs_a_100: [nom, marque, lien], secondes_max: 120}
+
+  - nom: ewrc
+    demande: "titre et lien de chaque article"
+    adresse: "https://ewrc-results.com/"
+    options: []
+    attendu: {code: 0, methode: [M5, M6], champs_a_100: [titre, lien], secondes_max: 120}
+
+  # La recherche leboncoin du 05/12 (journal de 16h50) : le bloc `__NEXT_DATA__` donne la liste (M4) ; la description
+  # n'est que sur la fiche (liste puis fiches). L'adresse est la recherche « thinkcentre m920q ».
+  - nom: leboncoin
+    demande: "titre, prix, description, ville, date et lien de chaque annonce"
+    adresse: "https://www.leboncoin.fr/recherche?text=thinkcentre%20m920q"
+    options: []
+    attendu: {code: 0, methode: [M4, M9], champs_a_100: [titre, prix, description, ville, date, lien], secondes_max: 120}
