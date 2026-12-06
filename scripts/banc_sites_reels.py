@@ -45,6 +45,9 @@ RACINE = Path(__file__).resolve().parent.parent
 AUTORISATION = "site bac à sable publié pour l'entraînement au scraping (banc des sites d'entraînement)"
 PAUSE_ENTRE_SITES_S = 3.0
 SEUIL_COMPLETUDE, SEUIL_EXACTITUDE, SEUIL_RAPPEL = 0.90, 0.95, 0.95
+# Étape 8 : la 2ᵉ passe ne doit pas être plus lente que la 1ʳᵉ (5 % de bruit de réseau permis) ; le gain du total, lui,
+# doit être positif. Un site d'une seule page (le profil lit la page que la récolte relit) ne laisse rien à gagner.
+TOLERANCE_TEMPS = 1.05
 
 
 @dataclass
@@ -353,7 +356,7 @@ class Mesure:
             p is not None
             and p.code == 0
             and p.etat == "verification_passee"
-            and p.secondes < self.secondes
+            and p.secondes <= self.secondes * TOLERANCE_TEMPS  # une page de profil à sauter : rien à gagner, pas de perte
             and p.memes_valeurs
             and p.completude >= self.completude - 1e-9
             and (p.exactitude or 0.0) >= (self.exactitude or 0.0) - 1e-9

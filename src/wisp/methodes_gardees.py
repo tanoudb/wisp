@@ -117,7 +117,8 @@ def _nom_secret(nom: str) -> bool:
 def _chercher_un_secret(valeur: Any, chemin: str = "") -> str | None:
     if isinstance(valeur, dict):
         for cle, sous in valeur.items():
-            if _nom_secret(str(cle)):
+            # `suite: {jeton: …}` est le NOM du champ qui porte le curseur de la page suivante, pas un jeton de compte
+            if _nom_secret(str(cle)) and not chemin.endswith("/suite"):
                 return f"{chemin}/{cle}".lstrip("/")
             trouve = _chercher_un_secret(sous, f"{chemin}/{cle}")
             if trouve:

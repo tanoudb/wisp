@@ -93,6 +93,16 @@ def test_une_methode_avec_un_en_tete_d_identification_n_est_jamais_gardee(tmp_pa
     assert memoire.lister() == []
 
 
+def test_le_nom_du_champ_de_curseur_d_une_pagination_n_est_pas_un_jeton(tmp_path):
+    recette = (
+        "recette: 1\npages:\n  api:\n    suivre:\n    - suite:\n        jeton: next_cursor\n        parametre: page\n"
+    )
+    memoire = mg.Memoire(tmp_path)
+    cle = mg.cle_de("http://exemple.test/api", CHAMPS)
+    memoire.ecrire(cle, souvenir(cle, recette=recette))
+    assert memoire.lire(cle)[0] is not None
+
+
 def test_un_fichier_illisible_est_ignore_avec_un_avertissement(tmp_path):
     memoire = mg.Memoire(tmp_path)
     cle = mg.cle_de("http://exemple.test/", CHAMPS)
