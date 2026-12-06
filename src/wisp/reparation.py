@@ -731,7 +731,12 @@ def _lire_ou_dire(lire: Lecteur, adresse: str, compte: list[int]) -> Reponse:
     return lire(adresse)
 
 
-def _echantillon(brute: Mapping[str, Any], lire: Lecteur, compte: list[int]) -> dict[str, list[tuple[str, str]]]:
+def _echantillon(
+    brute: Mapping[str, Any],
+    lire: Lecteur,
+    compte: list[int],
+    post: Callable[[str, str], Reponse] | None = None,
+) -> dict[str, list[tuple[str, str]]]:
     """Les pages d'aujourd'hui, par type : le départ, ses pages suivantes (lien trouvé sans la recette), les fiches."""
     depart = brute["depart"][0]
     type_depart = depart["type"]
@@ -758,7 +763,12 @@ def _echantillon(brute: Mapping[str, Any], lire: Lecteur, compte: list[int]) -> 
             raise _Illisible("aucune fiche du sitemap ne se lit plus")
         return pages
     adresse = depart["url"]
-    reponse = _lire_ou_dire(lire, adresse, compte)
+    corps_post = (page.get("post") or {}).get("corps")
+    if corps_post is not None and post is not None:  # une API en POST (M3) : le corps relevé est rejoué tel quel
+        compte[0] += 1
+        reponse = post(adresse, json.dumps(corps_post))
+    else:
+        reponse = _lire_ou_dire(lire, adresse, compte)
     if reponse.statut is None or not 200 <= reponse.statut < 300:
         raise _Illisible(f"la page de départ {adresse} répond « {reponse.statut} »")
     if page.get("reponse") == "json":
@@ -1182,6 +1192,7 @@ def reparer(
     rendu: Lecteur | None = None,
     refaire: Callable[[], Fabrication] | None = None,
     raison: str | None = None,
+    post: Callable[[str, str], Reponse] | None = None,
 ) -> Reparation:
     """La recette réparée, relue sur l'échantillon. Lève `Irreparable` (avec la raison) si rien de sûr ne se fait ;
     l'ancienne recette n'est alors pas touchée.
@@ -1195,7 +1206,7 @@ def reparer(
     pages: dict[str, list[tuple[str, str]]] = {}
     illisible: str | None = None
     try:
-        pages = _echantillon(brute, lecteur, compte)
+        pages = _echantillon(brute, lecteur, compte, post)
         for nom_page, page in brute["pages"].items():
             for regle in page.get("enregistrements") or []:
                 if nom_page not in pages:
