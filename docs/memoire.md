@@ -127,6 +127,79 @@ remplacée. `wisp.gardes` n'importe ni les encodeurs ni l'IA (`tests/test_fronti
   **réécrit chaque instantané** qui en contenait (version suivante, ancienne empreinte marquée obsolète, historique dans
   le manifeste) et marque « à réentraîner » chaque composant de la lignée qui citait cet instantané.
 
+## La mémoire des méthodes (étape 8 de la boucle produit)
+
+Sans elle, chaque `wisp "<demande>" <adresse>` refait le profil, le plan et l'essai, même sur un site réussi la veille :
+du temps, des requêtes, et autant d'occasions d'être repéré. Avec elle, une commande **réussie** garde sa méthode, et la
+suivante la vérifie sur quelques pages avant de s'en servir. Code : `src/wisp/methodes_gardees.py` (rangement) et
+`src/wisp/boucle.py` (`_repartir_de_la_memoire`, `_garder_la_methode`). Elle est **à part** de la mémoire des sites
+(épisodes, ci-dessus) : autre dossier, autre contenu, autre option.
+
+**Ce qui est gardé**, par site, par forme d'adresse et par jeu de champs demandés : la méthode (M1 à M9), la recette (qui
+porte déjà le cran de transport et les en-têtes nécessaires), les signatures de champs que `reparation.py` sait lire, et
+ce que le plan complet avait coûté (secondes, requêtes : de quoi dire plus tard ce que la mémoire fait gagner).
+
+- **La clé** : l'hôte (avec son port s'il n'est pas celui du protocole), la **forme** du chemin (un segment fait de
+  chiffres devient `{n}`, un identifiant hexadécimal `{id}`), les **noms** des paramètres (jamais leurs valeurs) et les
+  champs demandés avec leur type, triés. `/annonces/12?ville=lyon` et `/annonces/987?ville=paris` ont la même clé ;
+  `/biens`, un autre paramètre, un autre champ ou un autre hôte en ont une autre. La recette gardée est remise à l'adresse
+  d'aujourd'hui (l'adresse entière, puis son chemin et sa requête, y compris dans un motif d'adresse).
+- **Où** : le dossier d'état de l'utilisateur, **hors du dépôt** : `$WISP_METHODES`, sinon `$XDG_STATE_HOME/wisp/methodes`,
+  sinon `~/.local/state/wisp/methodes`. Un fichier JSON par méthode, `<hôte>/<empreinte>.json`. Les tests et le banc
+  posent `WISP_METHODES` : jamais d'écriture chez l'utilisateur.
+- **Écriture atomique** (fichier temporaire, puis `os.replace`) et **format versionné** (`VERSION` = 1).
+- **Rien de secret** : jamais un cookie, un jeton, un en-tête d'identification (`Cookie`, `Authorization`, clé d'API,
+  `csrf`…), ni un paramètre d'adresse qui en porte le nom : la méthode n'est alors pas gardée (`NonGardable`, dit au
+  rapport). Le texte de l'autorisation n'est pas gardé : la commande le redonne à chaque fois. Les signatures gardent
+  quelques exemples de valeurs lues sur les pages (comme `signatures.json` à côté de la recette).
+
+**À la commande suivante** (même site, même forme d'adresse, mêmes champs), **après** la garde d'entrée (adresse,
+autorisation, `robots.txt` avec `--robots`) :
+
+1. la recette gardée est remise dans la sortie et reprise comme avec `--reparer` : le cran de transport gardé est réglé,
+   puis 2 ou 3 pages sont relues avec elle (la recette gardée lit la page, et le contrôle de qualité et les signatures
+   passent : `reparation.reparer`) ;
+2. **si elle passe** : le profil et l'essai sont sautés, la récolte part tout de suite (`vérification passée`) ;
+3. **si un champ a changé** : la réparation existante relocalise les champs, ou refait la méthode (`réparée`) ;
+4. **si la réparation retire un champ demandé, ou ne peut rien** (page de départ illisible, site tout autre) : le **plan
+   complet** prend le relais, comme sans mémoire (`plan complet`). Une réparation qui perdrait des champs ne passe pas
+   avant le plan : il en donne plus ;
+5. une récolte déjà partie avec la méthode gardée puis jugée cassée est refaite de zéro par le plan complet.
+
+**La mémoire n'est mise à jour que par une passe réussie** : code de sortie 0, qualité non bloquée, récolte propre (aucune
+casse restante). Une passe ratée, ou réussie à moitié, n'y touche jamais. `--essai` ne lit ni n'écrit rien (il s'arrête
+à 5 lignes). Une récolte bornée par `--pages-max` ne baisse pas le volume connu.
+
+**Garde** : la mémoire ne contourne ni le périmètre (hôtes de la recette), ni `robots.txt`, ni le refus explicite
+(`gardes.py`), ni l'autorisation : elle passe après eux. Une méthode gardée pour un site n'est **jamais** appliquée à un
+autre : elle est cherchée sous l'hôte demandé, son fichier doit redire le même hôte, la même forme et les mêmes champs, et
+chaque adresse de départ de la recette doit être du site demandé.
+
+**Fichier abîmé** (illisible, autre version, autre clé) : ignoré avec un avertissement, la commande continue par le plan
+complet, et la passe réussie réécrit un fichier lisible. Un dossier impossible à écrire : « méthode pas gardée », jamais
+un arrêt.
+
+**Rapport** : la ligne `Mémoire` dit si la mémoire a servi (`vérification passée`, `réparée` ou `plan complet`, avec la
+raison), le temps et les requêtes de la vérification, et le **gain** : le temps et les requêtes du profil et de l'essai
+sautés, tels que la passe qui les avait faits les avait mesurés, moins la vérification. `essai.json` porte le même
+bloc sous `memoire` (`etat`, `verification_secondes`, `verification_requetes`, `gain_secondes`, `gain_requetes`,
+`cout_plan_complet`). Le gain est une estimation (le coût du plan complet est celui d'une autre passe) : la preuve
+mesurée est le banc des sites d'entraînement, deux passes par cas (`scripts/banc_sites_reels.py`).
+
+**Options et commandes** :
+
+- `wisp "<demande>" <adresse> --sans-memoire` : la mémoire des méthodes n'est ni lue ni écrite, dans les deux sens. Elle
+  ne concerne pas la mémoire des sites (épisodes) de `recolte lancer`, qui a son propre `--sans-memoire`.
+- `wisp memoire methodes [HÔTE] [--json]` : liste les méthodes gardées (hôte, forme, champs, méthode, nombre de passes
+  réussies, date, clé) ; jamais la recette ni les signatures.
+- `wisp memoire oublier-methodes HÔTE [--cle EMPREINTE] [--json]` : oublie les méthodes d'un site (toutes ses formes
+  d'adresse, ou une seule avec `--cle`). La commande suivante refait le plan complet. N'efface rien d'autre.
+
+**Limites** : la vérification relit les pages sans les en-têtes relevés sur une page (`entetes:` de la recette) : un site
+qui les exige échoue à la vérification et retombe sur le plan complet (correct, sans gain). Un site qui change sans
+toucher aux champs lus (autre rythme, autre protection) n'est pas vu par la vérification : le ralentissement sur 429 et le
+passage à l'empreinte restent ceux de la récolte.
+
 ## Les commandes `wisp memoire`
 
 ```text
@@ -136,6 +209,8 @@ wisp memoire geler NOM [filtres] [--avec-incompletes]
 wisp memoire oublier (--hote H | --mission M) [--json]
 wisp memoire exporter [--instantane N] [--format episodes|sequences] [--sortie F] [--sensible ID]
 wisp memoire juger INSTANTANÉ_ENTR INSTANTANÉ_EVAL [--json]
+wisp memoire methodes [HÔTE] [--json]                les méthodes gagnantes gardées (étape 8, section ci-dessus)
+wisp memoire oublier-methodes HÔTE [--cle EMPREINTE] [--json]
 ```
 
 Filtres (répétables) : `--source`, `--hote`, `--depuis AAAA-MM-JJ`, `--jusqu-a AAAA-MM-JJ`, `--mission`. Codes de

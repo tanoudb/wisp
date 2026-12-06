@@ -47,6 +47,9 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - Plan de méthodes (04/12/2026) : `uv run python -m pytest tests/test_plan_banc.py -q -s` (le taux du banc s'affiche, environ
   11 s) ; `uv run wisp profiler <url> --navigateur --essayer --champs titre,prix:nombre,lien:lien`.
 
+- Mémoire des méthodes (06/12/2026) : `uv run python -m pytest tests/test_methodes_gardees.py tests/test_cli_methodes_gardees.py -q`
+  (environ 10 s) ; `uv run wisp memoire methodes` et `uv run wisp memoire oublier-methodes <hôte>` (sans réseau) ;
+  `uv run python scripts/banc_sites_reels.py` joue chaque cas deux fois (la 2ᵉ passe part de la mémoire, rapport avec les gains).
 - Commande `wisp "<demande>" <adresse>` (04/12/2026, branche `etape3-demande`) : `uv run python -m pytest tests/test_boucle_banc.py -q -s`
   (le taux du banc s'affiche, environ 7 s) ; `uv run wisp "prix, ville et lien de chaque annonce" <adresse> --essai`
   (s'arrête à la recette et aux 5 premières lignes). Guide : `docs/demande.md`.
@@ -260,6 +263,27 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   renommées, champ déplacé, clé JSON, liste JSON, API, pagination, valeurs neuves, champ supprimé), `tests/test_reparation_banc.py`
   (`uv run python -m pytest tests/test_reparation_banc.py -q -s`, environ 15 s : champs retrouvés et exactitude),
   `tests/test_reparation.py`, `tests/test_cli_reparation.py`. Rapport : `docs/essais/reparation-2026-12-04.md`.
+
+## Carte du code : la boucle se souvient (étape 8 de la boucle produit, branche `memoire-methodes`, 06/12/2026)
+- `src/wisp/methodes_gardees.py` : `cle_de(adresse, champs)` → `Cle` (hôte avec port non standard, `forme_de` : chemin à la forme près
+  `{n}`/`{id}` + **noms** des paramètres, champs triés, empreinte), `Souvenir` (méthode, recette sans autorisation, signatures, `cout` du
+  plan complet), `Memoire` (`lire` → souvenir + avertissements, `ecrire` atomique et versionné, `lister`, `oublier`), `NonGardable`
+  (cookie, jeton, en-tête d'identification, paramètre d'adresse qui en porte le nom), `adapter` (recette remise à l'adresse, au nom et à
+  l'autorisation d'aujourd'hui ; `None` si un départ n'est pas du site demandé). Dossier : `$WISP_METHODES`, sinon
+  `$XDG_STATE_HOME/wisp/methodes`, sinon `~/.local/state/wisp/methodes` (**hors dépôt** ; `tests/conftest.py` le rend temporaire).
+- `boucle._repartir_de_la_memoire` (après la garde d'entrée, jamais avant) remet recette et signatures dans la sortie puis appelle
+  `_reprendre(…, suivi=)` : vérification sur 2 ou 3 pages (`_acces_de_verification` : cran de transport gardé via
+  `Services.regler_transport`, Chrome pour une recette `navigateur`), puis récolte ; `Suivi` dit l'état (`verification_passee`,
+  `reparee`, `plan_complet`, `absente`), le gain, et si la récolte finale est propre. Un champ que la réparation ne retrouve pas →
+  `_plan_complet` (le plan donne plus). `_garder_la_methode` (dans `_fin`) n'écrit que pour une passe réussie et propre. `--essai` et
+  `--reparer` ne lisent ni n'écrivent la mémoire. `Options.memoire` à `None` (`--sans-memoire`, tests de `lancer`) = rien.
+- CLI : `wisp "<demande>" <adresse> --sans-memoire` (la mémoire des **méthodes** seulement, pas celle des épisodes) ;
+  `wisp memoire methodes [HÔTE] [--json]`, `wisp memoire oublier-methodes HÔTE [--cle EMPREINTE]`. Guide : `docs/memoire.md`.
+- Banc : `tests/test_methodes_gardees.py` (clé, rangement, secrets, fichier abîmé, un site n'en sert jamais un autre),
+  `tests/test_cli_methodes_gardees.py` (deux passes, site qui change → réparée, site tout autre → plan complet, `--sans-memoire`,
+  oubli, mémoire abîmée, garde d'autorisation). `scripts/banc_sites_reels.py` : chaque cas passe **deux fois** (`deuxieme_passe`, dossier
+  des méthodes du banc = `<sortie>/methodes`), la section « La mémoire des méthodes » du rapport donne temps, requêtes, gain ; le débit
+  se mesure avec `--sans-memoire`.
 
 ## Pièges
 - Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,

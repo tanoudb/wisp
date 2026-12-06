@@ -72,6 +72,7 @@ Pour récolter votre propre site : copier `exemples/annonces.yaml`, l'adapter (f
 ```text
 wisp "<demande>" <adresse> [--essai]   de la demande à la recette et à la récolte, en une commande (docs/demande.md)
 wisp "<demande>" <adresse> --reparer   reprendre la recette écrite ; si le site a changé, la réparer seule (docs/reparation.md)
+wisp "<demande>" <adresse> --sans-memoire   ne pas repartir de la méthode gardée, ne pas la garder (docs/memoire.md)
 wisp recolte lancer <recette.yaml>     lancer une passe neuve
 wisp recolte reprendre <nom>           continuer la dernière passe (coupée, arrêtée ou limitée)
 wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
@@ -80,6 +81,7 @@ wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vé
 wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR] [--champs a,b]] le profil d'un site avant de le récolter
 wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL écrit un brouillon de recette (un appel par site)
 wisp memoire voir|qualite|geler|oublier|exporter|juger            la mémoire des sites (docs/memoire.md), sans réseau
+wisp memoire methodes [HÔTE] | oublier-methodes HÔTE              les méthodes gagnantes gardées (docs/memoire.md), sans réseau
 wisp modele entrainer|evaluer|activer|lister|revenir             la décision apprise (docs/decision.md), sans réseau
 ```
 
@@ -90,6 +92,14 @@ wisp modele entrainer|evaluer|activer|lister|revenir             la décision ap
 (`--proxy-robots`, `--user-agent-robots` et `--sans-cache` existent aussi sur `wisp profiler`, `wisp recette proposer` et `wisp recolte essayer`.)
 Mémoire des sites (sur `lancer` et `reprendre`) : `--sans-memoire`, `--cerveau` ou `--sans-cerveau`, `--sensible [NOM]`,
 et `--source reel|synthetique|labo|rejeu` (sur `lancer`).
+
+**La commande se souvient** (étape 8) : après une commande réussie, Wisp garde la méthode gagnante (méthode, recette,
+cran de transport, signatures de champs) par site, forme d'adresse et champs demandés, dans `~/.local/state/wisp/methodes`
+(ou `$WISP_METHODES`), hors du dépôt, sans cookie ni jeton. La commande suivante, sur le même site, la même forme
+d'adresse et les mêmes champs, relit quelques pages avec la recette gardée : si elles passent, le profil et l'essai sont
+sautés ; sinon la réparation, puis le plan complet. Le rapport dit ce qui s'est passé (ligne `Mémoire`).
+`--sans-memoire` l'ignore ; `wisp memoire methodes` la liste ; `wisp memoire oublier-methodes HÔTE` l'efface pour un site.
+Détail et limites : `docs/memoire.md`, « La mémoire des méthodes ».
 
 **`--hote NOM`** (répétable ; sur `recolte lancer`, `reprendre`, `essayer` et `recette proposer`) ajoute un hôte pour cette
 commande, **sans modifier le fichier de la recette** : `--hote livres.exemple.fr`, ou `--hote '*.exemple.fr'` pour tous les
