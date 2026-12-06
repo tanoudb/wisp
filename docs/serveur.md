@@ -76,7 +76,7 @@ Mesurée le 06/12 avant correction : **2,32 Go** (cible écrite : moins de 1,5 G
 « headless shell » en double (Wisp ne lance que le Chromium complet), les bibliothèques système et polices du navigateur,
 le cache de `uv`. Réduit : `patchright install --no-shell`, `UV_NO_CACHE=1`. Taille visée après correction : environ
 1,7 à 1,9 Go. Moins de 1,5 Go n'est sans doute pas atteignable avec un navigateur complet (le moteur `http` seul tiendrait
-en moins de 0,5 Go). Le chiffre réel est à mesurer par la coordination et à noter ici.
+en moins de 0,5 Go). **Mesurée le 06/12 après correction : 1,62 Go** (`docker image ls wisp`), construite en moins de 2 minutes ; `docker run --rm wisp --version` répond sans `--init`, et `bash scripts/banc_conteneur.sh` rend le code 0 (5 cas HTTP du banc et le profil Chromium des témoignages).
 
 ## Ce qui est vérifié
 
