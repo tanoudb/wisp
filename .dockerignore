@@ -1,0 +1,18 @@
+# Hors de l'image : l'historique, les sorties, les environnements, les tests et les notes de travail.
+# Dans l'image : src, scripts (le banc), exemples (recettes de référence), experiences, docs/essais (seuils de qualité et
+# références du banc, lus à l'exécution), pyproject.toml, uv.lock, README.md.
+.git
+.gemini
+.mcp.json
+.venv
+.python-version
+outputs
+tests
+notes
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+*.egg-info
+docs/*
+!docs/essais
