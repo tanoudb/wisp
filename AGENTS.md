@@ -139,6 +139,23 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   + `fabrique._suite_du_bloc` (prouvée sur la page 2) ; `recettes.Suite.bloc` et `lot` (une page HTML lit `dernier`, `total`, `tant_que` dans
   son bloc). Banc : `tests/banc_nextdata.py` (faux site, tableaux leurres), `tests/test_nextdata_banc.py` (`-s` affiche les chiffres),
   `tests/test_nextdata.py`.
+- **Liste puis fiches en JSON (branche `fiches-json`, 06/12)** : quand la liste M4 n'a pas un champ (`body` vide), `plan.lire_les_fiches` /
+  `objet_des_fiches` lit un échantillon de fiches et trouve l'objet de leur bloc qui le porte (celui qui redit le lien ou l'identifiant
+  de l'élément ; libellé identique sur toutes les fiches = écarté ; même annonce à deux chemins aux mêmes textes = le chemin sans indice
+  de liste). La fabrique écrit deux types (`liste`, `fiche`, `cle: [lien]`, `fusion: true`) et la règle
+  `suivre: {json: "<liste>[*].url", bloc: next_data, vers: fiche, hors_motif: true}` (`recettes.RegleSuivre.bloc` : une page HTML lit l'adresse
+  dans son JSON embarqué). **`hors_motif`** : l'adresse que la liste donne elle-même (M4 par JSON, M9 par lien CSS) est lue même hors du motif
+  `url` du type, si elle est du site ; `etat.marquer_donnees` (colonne `pages.donnee`) → `extraire(…, hors_motif_permis=)` et la sentinelle ;
+  avertissement compté dans les alertes de lecture, jamais un arrêt. Le motif (`liste_fiches.motif_de_fiches(…, par_forme=True)`) reste le
+  garde-fou de tout autre lien. Prix : `plan._cle_en_centimes` / `en_centimes` (`price_cents` redit le prix arrondi → `diviseur: 100`).
+- **Lignes en attente (recette à deux niveaux)** : `recettes.niveaux_par_collection` (collections écrites par ≥ 2 types avec `fusion`),
+  `etat.enregistrements.types` (types de page qui ont lu la ligne), `Etat.separer_en_attente` (ligne dont un type manque ET dont la page est
+  encore à faire ou en cours). `Parcours._exporter` ne juge ni n'écrit ces lignes (`Controle.en_attente`, `resume.json` clé `en_attente`,
+  rapport « N fiches restent à lire ») ; `reprendre` les finit. `qualite.specs_de_recette` réunit les champs des deux types.
+  `--essai` lit une page de plus (`boucle._essai`). `--reparer` lit aussi les fiches d'une règle `suivre: json`
+  (`reparation._adresses_json`). `plan.est_une_recherche` : M5 jamais proposée pour une recherche ou une liste filtrée.
+  Bancs : `tests/banc_nextdata.py` (`nextdata_fiches`, `_rubriques`, `_adresses`, `_centimes`), `tests/test_nextdata_fiches_banc.py`,
+  `tests/test_fiches_en_attente.py`, `tests/test_reparation_fiches_json.py`, `tests/test_fiches_adresses_m9.py`, `tests/test_fiches_json.py`.
 - Références du banc indépendantes de Wisp : `scripts/references_banc.py` (httpx + parsel → `docs/essais/references/*.jsonl`),
   pour les sites qui exigent des en-têtes ou un POST GraphQL qu'une recette ne sait pas envoyer.
 - `src/wisp/autorisations.py` : le registre des cibles de la commande (`autorisations.yaml`, absent du dépôt, `WISP_AUTORISATIONS`).

@@ -792,7 +792,34 @@ def _echantillon(brute: Mapping[str, Any], lire: Lecteur, compte: list[int]) -> 
             r = _lire_ou_dire(lire, cible, compte)
             if _racine(r) is not None:
                 pages.setdefault(vers, []).append((r.adresse_finale or cible, r.html))
+    # Les fiches d'une règle `suivre: json` (adresse lue dans le JSON de la liste) : celles de la page de départ.
+    for regle in page.get("suivre") or []:
+        if not regle.get("json") or regle["vers"] == type_depart:
+            continue
+        cibles_json = _adresses_json(regle, pages[type_depart])
+        if not cibles_json:
+            raise _Illisible(
+                f"la liste ne donne plus d'adresse de fiche à « {regle['json']} » : les fiches ne se suivent plus"
+            )
+        for cible in [a for a in cibles_json if _meme_hote(a, adresse)][:PAGES_ECHANTILLON]:
+            r = _lire_ou_dire(lire, cible, compte)
+            if _racine(r) is not None:
+                pages.setdefault(regle["vers"], []).append((r.adresse_finale or cible, r.html))
     return pages
+
+
+def _adresses_json(regle: Mapping[str, Any], pages: list[tuple[str, str]]) -> list[str]:
+    """Les adresses que le chemin `json` d'une règle `suivre` désigne dans la page de départ (réponse ou bloc embarqué),
+    absolues, sans doublon."""
+    trouvees: list[str] = []
+    for base, corps in pages[:1]:
+        lecture = lire_bloc(corps, regle.get("bloc") or "reponse")
+        for valeur in evaluer(lecture.valeur, regle["json"]) if lecture.trouve else []:
+            if isinstance(valeur, str) and valeur.strip():
+                absolue = urldefrag(urljoin(base, valeur.strip()))[0]
+                if absolue not in trouvees:
+                    trouvees.append(absolue)
+    return trouvees
 
 
 def _champs_de_la_regle(regle: Mapping[str, Any]) -> dict[str, dict[str, Any]]:

@@ -22,7 +22,7 @@ import os
 import re
 import statistics
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
@@ -77,6 +77,7 @@ class Controle:
     mises_de_cote: list[MiseDeCote]
     chiffres: dict[str, dict[str, Any]]
     seuils_version: str = ""
+    en_attente: dict[str, int] = field(default_factory=dict)  # lignes à deux niveaux dont la fiche reste à lire
 
     def resume(self) -> dict[str, Any]:
         return {
@@ -86,6 +87,11 @@ class Controle:
             "alertes": self.alertes,
             "collections": self.chiffres,
         }
+
+    def phrase_en_attente(self) -> str:
+        """« 3 fiches restent à lire » (vide s'il n'y a rien en attente)."""
+        total = sum(self.en_attente.values())
+        return f"{total} fiche{'s restent' if total > 1 else ' reste'} à lire" if total else ""
 
 
 # --- Seuils --------------------------------------------------------------------------------------
@@ -439,15 +445,18 @@ def specs_de_recette(recette: Recette) -> dict[str, SpecCollection]:
     """Ce que la recette demande, par collection. La recette ne distingue pas encore obligatoire et optionnel : tous
     ses champs sont obligatoires (comme dans la conception, « tous obligatoires »). Un champ `lien: true` est une
     adresse ; `entier`, `nombre` et `duree_ms` gardent leur type ; le reste est du texte."""
-    specs: dict[str, SpecCollection] = {}
+    champs: dict[str, dict[str, SpecChamp]] = {}
+    cles: dict[str, tuple[str, ...]] = {}
     for page in recette.pages.values():
         for regle in page.enregistrements:
-            champs = [
-                SpecChamp(nom, "lien" if c.lien else c.format if c.format != "texte" else "texte")
-                for nom, c in regle.champs.items()
-            ]
-            specs[regle.collection] = SpecCollection(champs, tuple(regle.cle))
-    return specs
+            # une collection lue à deux niveaux (liste puis fiche) : chaque champ est jugé là où la recette le prend
+            deja = champs.setdefault(regle.collection, {})
+            for nom, c in regle.champs.items():
+                spec = SpecChamp(nom, "lien" if c.lien else c.format if c.format != "texte" else "texte")
+                if nom not in deja or deja[nom].type == "texte":
+                    deja[nom] = spec
+            cles[regle.collection] = tuple(regle.cle)
+    return {collection: SpecCollection(list(deja.values()), cles[collection]) for collection, deja in champs.items()}
 
 
 # --- Rapport -------------------------------------------------------------------------------------
@@ -481,6 +490,12 @@ def _cellule(valeur: Any) -> str:
 
 def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
     lignes = [f"# Rapport de qualité — {nom}, passe {passe}", "", f"**Verdict : {controle.verdict}**", ""]
+    if controle.en_attente:
+        lignes += [
+            f"**{controle.phrase_en_attente()}** : leur liste est lue, pas leur fiche. Elles ne sont ni écrites ni "
+            "comptées comme défaut ; `reprendre` les lit.",
+            "",
+        ]
     if controle.verdict == BLOQUE:
         lignes += [
             "Les fichiers de sortie finals ne sont pas écrits : les données restent dans l'état de la récolte, "
