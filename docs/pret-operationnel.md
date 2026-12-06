@@ -17,4 +17,6 @@ Wisp est **prêt à servir** quand chaque ligne ci-dessous est vraie et prouvée
 sites d'entraînement code 0, installation depuis zéro code 0, image Docker reconstruite (1,62 Go) et banc du conteneur code 0.
 
 Hors de ces critères, et dit tel quel : les preuves sur de vrais sites viennent des essais réels rejoués par Ethan (critère 7
-les prépare). La section « Ce qui n'est pas vérifié » du README reste la liste honnête des limites.
+les prépare). **Premier rejeu par Ethan, le 06/12 à 22 h 58 : 1 essai sur 7 tenu sur de vrais sites** (ewrc ; bienici, laforet,
+foncia, iad, openfoodfacts et leboncoin non tenus, `outputs/essais-2026-12-06/bilan.md`). Aucune régression : les quatre sites
+HTML échouaient de la même façon le 05/12 ; leboncoin répondait 200 le 05/12 et a répondu par un défi DataDome le 06/12. La section « Ce qui n'est pas vérifié » du README reste la liste honnête des limites.
