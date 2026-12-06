@@ -208,3 +208,25 @@ def test_la_memoire_ne_contourne_pas_la_garde_d_autorisation(tmp_path, monkeypat
     assert code == 2
     assert "aucune autorisation" in capsys.readouterr().err
     assert not list(tmp_path.glob("passe-*"))
+
+
+def _citations(racine):
+    cartes = "".join(
+        f'<div class="quote"><span class="text">Citation numéro {i} de la liste</span>'
+        f'<small class="author">Auteur {i % 4}</small>'
+        f'<div class="tags"><a class="tag" href="/t/{i}">un{i}</a> <a class="tag" href="/t/x{i}">deux{i}</a></div></div>'
+        for i in range(1, 11)
+    )
+    return Cas("citations", "M6", {("GET", "/"): (200, "text/html", f"<html><body>{cartes}</body></html>")})
+
+
+def test_un_champ_en_liste_ne_fait_pas_echouer_la_verification(tmp_path, capsys):
+    """Régression du banc réel : « étiquettes » (plusieurs valeurs par bloc) était jugé cassé à tort, puis retiré."""
+    demande = "texte, auteur et etiquettes de chaque citation"
+    with Serveur(_citations) as serveur:
+        adresse = f"{serveur.racine}/"
+        assert cli.main([demande, adresse, "--sortie", str(tmp_path / "un")]) == 0
+        capsys.readouterr()
+        assert cli.main([demande, adresse, "--sortie", str(tmp_path / "deux")]) == 0
+    sortie = capsys.readouterr().out
+    assert "vérification passée" in sortie, sortie

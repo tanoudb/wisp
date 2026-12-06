@@ -835,15 +835,17 @@ class _Bilan:
 
 
 def _lecture_actuelle(detail: Mapping[str, Any], css_blocs: list[Selector]) -> list[str]:
-    valeurs, _ = _lire_source(css_blocs, detail["css"], detail.get("attribut"), False)
+    valeurs, _ = _lire_source(css_blocs, detail["css"], detail.get("attribut"), bool(detail.get("tous")))
     return valeurs
 
 
-def _est_casse(signature: SignatureChamp, valeurs: list[Any]) -> bool:
+def _est_casse(signature: SignatureChamp, valeurs: list[Any], *, en_liste: bool = False) -> bool:
     pleines = [v for v in valeurs if v not in (None, "", [])]
     part = len(pleines) / len(valeurs) if valeurs else 0.0
     if part < signature.completude - CHUTE_COMPLETUDE:
         return True
+    if en_liste:  # un champ en liste (`tous`) : la forme de ses valeurs n'est pas celle d'une valeur seule
+        return False
     return _ressemblance_des_valeurs(signature.formes, signature.genres, valeurs) < CONFORMITE_MINIMALE
 
 
@@ -891,7 +893,7 @@ def _reparer_regle_html(
         signature = signatures.champs.get(nom)
         if signature is None or signature.source != "html" or "css" not in detail:
             continue
-        if _est_casse(signature, _lecture_actuelle(detail, css_blocs)):
+        if _est_casse(signature, _lecture_actuelle(detail, css_blocs), en_liste=bool(detail.get("tous"))):
             if detail.get("tous"):
                 bilan.non_retrouves.append(f"{nom} : champ en liste (`tous`), non relocalisable : jamais deviné")
                 regle["champs"].pop(nom, None)
