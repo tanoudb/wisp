@@ -27,16 +27,29 @@ Ce que Wisp ne fait pas : il n'a aucun solveur de CAPTCHA tiers et ne fabrique a
 
 ## Installation
 
-Prérequis : Python 3.12 et [`uv`](https://docs.astral.sh/uv/).
+Prérequis : `git` et [`uv`](https://docs.astral.sh/uv/) (uv trouve ou télécharge Python 3.12 lui-même).
 
 ```bash
-uv sync --extra dev                  # l'environnement Python (et pytest, ruff pour les tests)
-uv run patchright install chromium   # le Chromium de Patchright
+git clone <adresse du dépôt> wisp && cd wisp
+uv tool install --editable .                       # la commande wisp, dans les outils d'uv
+uv tool run --from . patchright install chromium   # le Chromium de Patchright
+wisp --version
+wisp --help
+wisp "titre et prix de chaque livre" https://books.toscrape.com/ --oui --autorisation "<en vertu de quoi vous lisez ce site>" --pages-max 1
 ```
 
-Le moteur `navigateur` lance le **Google Chrome installé sur la machine** (`channel: chrome`) : il doit s'y trouver
-(`uv run patchright install chrome` en installe un si besoin ; non essayé ici). Le moteur `http` n'a besoin d'aucun
-navigateur.
+Le **dossier cloné doit rester en place** : Wisp y lit ses seuils de qualité (`docs/essais/`) et y écrit ses fichiers
+(`outputs/`), d'où `--editable`. Le premier essai lit une page de `books.toscrape.com` (site publié pour s'entraîner) et
+doit rendre 20 livres, code de sortie 0.
+
+`bash scripts/verifier_installation.sh` fait exactement ces commandes dans un dossier temporaire (clone local, outils uv à
+part, rien du poste touché) et ne rend 0 que si tout passe : `wisp --version` donne un numéro, `wisp --help` parle de
+`recolte`, l'extraction rend au moins 20 lignes. Il ne fait rien d'autre. `--garder` conserve le dossier temporaire.
+
+Le moteur `navigateur` lance le **Google Chrome installé sur la machine** (`channel: chrome`) : le script ne l'installe
+pas, et l'essai ci-dessus n'en a pas besoin (moteur `http`). Sous Linux sans Chrome (serveur, conteneur arm64), Wisp lance
+le Chromium de Patchright à la place et le dit : voir [`docs/serveur.md`](docs/serveur.md). Pour travailler sur Wisp
+lui-même : `uv sync --extra dev` (pytest, ruff), puis `uv run pytest -q`.
 
 Les fichiers écrits (récoltes, identités, mémoire des sites) vont sous `outputs/` à la racine du dépôt, dossier ignoré par git.
 

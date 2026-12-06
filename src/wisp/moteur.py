@@ -19,8 +19,10 @@ import os
 import platform
 import random
 import re
+import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -94,6 +96,36 @@ def _detecter_hote_os() -> str:
 
 
 _HOTE_OS = _detecter_hote_os()
+
+# Où se trouve un Google Chrome sous Linux : dans le PATH sous l'un de ces noms, ou à l'emplacement du paquet officiel.
+NOMS_CHROME_LINUX = ("google-chrome", "google-chrome-stable")
+CHEMIN_CHROME_LINUX = "/opt/google/chrome/chrome"
+
+
+def chrome_installe(
+    trouver: Callable[[str], str | None] = shutil.which, existe: Callable[[str], bool] = os.path.exists
+) -> bool:
+    """Un Google Chrome est-il installé sur cette machine Linux ? (`trouver` et `existe` : donnés par les tests.)"""
+    return any(trouver(nom) for nom in NOMS_CHROME_LINUX) or existe(CHEMIN_CHROME_LINUX)
+
+
+def canal_disponible(
+    canal: str | None, hote_os: str, chrome_present: Callable[[], bool] | None = None
+) -> tuple[str | None, str | None]:
+    """Le canal à lancer et, s'il a changé, l'avertissement à écrire au rapport.
+
+    Seul cas de repli : `channel: chrome` sous Linux sans Chrome (Google n'en publie pas pour Linux arm64) : le Chromium
+    que Patchright installe (`patchright install chromium`) est lancé à la place, et le rapport le dit. Sur macOS ou
+    Windows, un Chrome absent reste l'erreur franche de Patchright : rien n'est masqué."""
+    if canal != "chrome" or hote_os != "linux":
+        return canal, None
+    if (chrome_present or chrome_installe)():
+        return canal, None
+    return None, (
+        "Google Chrome est absent de cette machine Linux (`channel: chrome`) : repli sur le Chromium de Patchright. "
+        "Son empreinte n'est pas celle d'un Chrome de bureau."
+    )
+
 
 # Hôtes des widgets CAPTCHA — sous-ressources uniquement, jamais cibles de navigation.
 HOTES_CHALLENGES = (
@@ -234,6 +266,9 @@ class DriverWisp(Driver):
     def __init__(self, hotes_autorises: tuple[str, ...], options: dict[str, Any] | None = None) -> None:
         super().__init__(hotes_autorises, options)
         self._config = self._construire_config(self.options)
+        canal, self._canal_repli = canal_disponible(self._config.channel, _HOTE_OS)
+        if self._canal_repli is not None:
+            self._config = replace(self._config, channel=canal)
         self._bloquer_ressources = bool(self.options.get("bloquer_ressources", False))
         self._nb_essais = max(1, int(self.options.get("nb_essais", 1)))
         self._nom_identite: str | None = self._controler_identite(self.options)
@@ -384,6 +419,8 @@ class DriverWisp(Driver):
         if reecrite and self._nom_identite is None:
             # Réglage imposé : politique WebRTC de l'identité réécrite (avec proxy ou verrou, ou sans).
             conf["webrtc_politique"] = arguments_webrtc(avec_proxy=self._avec_proxy_navigateur())[0]
+        if self._canal_repli is not None:
+            conf["canal_repli"] = self._canal_repli  # Chrome absent sous Linux : `canal_disponible`
         if self._canal_de_lancement() != self._config.channel:
             conf["canal_sans_interface"] = self._canal_de_lancement()  # réglage imposé : voir CANAL_SANS_INTERFACE
         if self._nom_identite is not None:
@@ -425,6 +462,11 @@ class DriverWisp(Driver):
 
     # ── Cycle de vie ───────────────────────────────────────────────────
 
+    def _avertir_canal_de_repli(self) -> None:
+        """Journalise le repli de Chrome sur le Chromium de Patchright (Linux sans Chrome)."""
+        if self._canal_repli is not None:
+            log.warning(self._canal_repli)
+
     def _avertir_identite_native_sans_interface(self) -> None:
         """Journalise le piège de l'identité native sans interface (testable sans navigateur)."""
         if self._config.identite_native and self._config.headless:
@@ -437,6 +479,7 @@ class DriverWisp(Driver):
         from patchright.sync_api import sync_playwright
 
         self._avertir_identite_native_sans_interface()
+        self._avertir_canal_de_repli()
 
         if self._nom_identite is not None:
             # Le proxy se lit avant de prendre le verrou : un fichier refusé ne laisse pas l'identité prise.
