@@ -205,6 +205,40 @@ def test_deux_objets_sans_lien_ni_identifiant_ne_sont_pas_departages():
     assert isinstance(trouve, str) and "deux" in trouve
 
 
+def test_la_meme_annonce_a_deux_chemins_du_bloc_prend_le_chemin_le_plus_stable():
+    fiches = []
+    for i in range(3):
+        bloc = _bloc_fiche(i)
+        bloc["props"]["pageProps"]["queries"] = [{"state": {"data": _annonce(i)}}]  # la copie d'une requête en cache
+        fiches.append(_fiche(i, bloc))
+    trouve = objet_des_fiches(fiches, [DESCRIPTION])
+    assert not isinstance(trouve, str), trouve
+    assert trouve.chemin == "props.pageProps.ad"  # sans indice de liste
+    assert trouve.lien == "url"
+
+
+def test_deux_chemins_aux_textes_differents_ne_sont_toujours_pas_departages():
+    fiches = []
+    for i in range(3):
+        bloc = _bloc_fiche(i)
+        copie = {**_annonce(i), "body": f"Une autre description de l'annonce {i}."}
+        bloc["props"]["pageProps"]["queries"] = [{"state": {"data": copie}}]
+        fiches.append(_fiche(i, bloc))
+    trouve = objet_des_fiches(fiches, [DESCRIPTION])
+    assert isinstance(trouve, str) and "à égalité" in trouve
+
+
+def test_l_objet_qui_redit_l_identifiant_gagne_sur_un_autre_qui_ne_le_redit_pas():
+    fiches = []
+    for i in range(3):
+        bloc = _bloc_fiche(i, avec_url=False)  # `ad` porte le `list_id` de l'élément, pas le lien
+        bloc["props"]["pageProps"]["resume"] = {"body": f"Description complète de l'annonce {i}."}
+        fiches.append(_fiche(i, bloc))
+    trouve = objet_des_fiches(fiches, [DESCRIPTION])
+    assert not isinstance(trouve, str), trouve
+    assert trouve.chemin == "props.pageProps.ad"
+
+
 def _libelles(n: int) -> dict:
     """Des libellés d'interface (une page réelle en porte des milliers, avant l'annonce), avec des clés
     « description » dont la valeur est la même sur chaque fiche."""

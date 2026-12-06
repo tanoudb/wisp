@@ -906,6 +906,11 @@ def objet_des_fiches(fiches: list[FicheLue], manquants: list[SpecChamp]) -> Obje
         profond = max(egaux, key=lambda c: c.count(".") + c.count("["))
         if all(c == profond or not c or profond.startswith((f"{c}.", f"{c}[")) for c in egaux):
             chemin = profond
+        elif all(valeurs[c] == valeurs[chemin] for c in egaux):
+            # La même annonce à deux chemins du bloc (la copie d'un état de page, d'une requête mise en cache) : les
+            # mêmes textes sur chaque fiche lue, rien à deviner. Le chemin le plus court, sans indice de liste (un
+            # rang change d'une page à l'autre), est le plus stable.
+            chemin = min(egaux, key=lambda c: (c.count("["), len(c), c))
         else:
             autre = next(c for c in egaux if c != chemin)
             return f"deux objets de leur bloc portent {noms} à égalité (« {chemin} », « {autre} ») : rien n'est deviné"
