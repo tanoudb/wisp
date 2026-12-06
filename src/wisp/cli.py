@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import __version__, gestionnaire
+from . import __version__, gestionnaire, methodes_gardees
 from . import memoire as memoire_des_sites
 from .entetes_locaux import entetes_du_chrome_local
 from .escalade import moteur_auto_de
@@ -502,6 +502,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
                 lecteur_robots=lecteur,
                 choisir_transport=choisir_transport,
                 acces_de_defi=acces_de_defi,
+                regler_transport=http.regler_transport,
             )
         finally:
             chromes.fermer()
@@ -535,6 +536,8 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         respecter_robots=args.robots,
         robots_dit=lambda chemin: regles[0].dire(chemin) if regles else "robots.txt respecté",
         resoudre_defis=defis.resoudre,
+        memoire=None if args.sans_memoire else methodes_gardees.Memoire(),
+        sans_memoire=args.sans_memoire,
     )
     interactif = sys.stdin.isatty() and not args.oui
     try:
@@ -587,10 +590,50 @@ def _action_de_memoire(args: argparse.Namespace) -> int:
             "exporter": _memoire_exporter,
             "importer": _memoire_importer,
             "juger": _memoire_juger,
+            "methodes": _memoire_methodes,
+            "oublier-methodes": _memoire_oublier_methodes,
         }[args.action](args)
     except (commandes_memoire.MemoireRefusee, commandes_memoire.InstantaneRefuse) as erreur:
         _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
         return USAGE
+
+
+def _memoire_methodes(args: argparse.Namespace) -> int:
+    """Les méthodes gardées (étape 8) : jamais la recette ni les signatures, de quoi les reconnaître seulement."""
+    memoire = methodes_gardees.Memoire()
+    souvenirs = [
+        s for s in memoire.lister() if not args.hote or s.hote == methodes_gardees.hote_de(f"http://{args.hote}")
+    ]
+    for ligne in memoire.avertissements_de_liste:
+        _err(f"Attention : {_lignes_nettoyees(ligne)}")
+    if args.json:
+        print(_json([s.resume() for s in souvenirs]))
+        return OK
+    if not souvenirs:
+        print(f"Aucune méthode gardée dans {memoire.racine}")
+        return OK
+    print(f"{len(souvenirs)} méthode(s) gardée(s) dans {memoire.racine}")
+    for s in souvenirs:
+        r = s.resume()
+        cout = f" ; plan complet : {s.cout['secondes']:.1f} s" if s.cout.get("secondes") is not None else ""
+        print(
+            _lignes_nettoyees(
+                f"  {s.hote} {s.forme} · champs {','.join(s.champs)} · méthode {s.methode} · {s.passes} passe(s) "
+                f"· gardée le {s.maj[:10]} · clé {r['empreinte']}{cout}"
+            )
+        )
+    return OK
+
+
+def _memoire_oublier_methodes(args: argparse.Namespace) -> int:
+    memoire = methodes_gardees.Memoire()
+    hote = methodes_gardees.hote_de(f"http://{args.hote}")
+    retirees = memoire.oublier(hote, empreinte=args.cle)
+    if args.json:
+        print(_json({"hote": hote, "methodes_retirees": retirees}))
+        return OK
+    print(_lignes_nettoyees(f"{retirees} méthode(s) oubliée(s) pour {hote}"))
+    return OK
 
 
 def _memoire_voir(args: argparse.Namespace) -> int:
@@ -2327,6 +2370,27 @@ def _ajouter_groupe_memoire(groupes: Any) -> None:
     portee.add_argument("--hote", metavar="HÔTE")
     portee.add_argument("--mission", metavar="NOM")
     oublier.add_argument("--json", action="store_true", help="écrire le bilan en JSON")
+    methodes = actions.add_parser(
+        "methodes",
+        formatter_class=_formatter,
+        help='lister les méthodes gagnantes gardées par les commandes `wisp "<demande>" <adresse>`',
+        description="Les méthodes gardées après une commande réussie (docs/memoire.md, « La mémoire des méthodes ») : "
+        "par site, forme d'adresse et champs demandés. Aucune requête réseau ; ni la recette ni les signatures ne "
+        "sont affichées. Dossier : $WISP_METHODES, sinon ~/.local/state/wisp/methodes.",
+    )
+    methodes.add_argument("hote", metavar="HÔTE", nargs="?", help="ne montrer que ce site")
+    methodes.add_argument("--json", action="store_true", help="écrire en JSON")
+    oublier_methodes = actions.add_parser(
+        "oublier-methodes",
+        formatter_class=_formatter,
+        help="oublier les méthodes gardées d'un site",
+        description="Retire les méthodes gardées d'un site (toutes ses formes d'adresse), ou d'une seule avec --cle. "
+        "La commande suivante refait le plan complet. N'efface rien d'autre (ni la mémoire des sites, ni les "
+        "recettes).",
+    )
+    oublier_methodes.add_argument("hote", metavar="HÔTE")
+    oublier_methodes.add_argument("--cle", metavar="EMPREINTE", help="une seule méthode (la clé de `methodes`)")
+    oublier_methodes.add_argument("--json", action="store_true", help="écrire le bilan en JSON")
     exporter = actions.add_parser(
         "exporter",
         formatter_class=_formatter,
@@ -2490,6 +2554,15 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         help="reprendre la recette déjà écrite dans la sortie (avec ses signatures) ; si la récolte la montre cassée "
         "(champ qui se vide, valeurs d'une autre forme, volume qui chute), relocaliser les champs, ou refaire "
         "l'essai du plan ; l'ancienne recette est gardée (recette.vN.yaml), aucune valeur n'est devinée",
+    )
+    parser.add_argument(
+        "--sans-memoire",
+        action="store_true",
+        help="ignorer la mémoire des méthodes, dans les deux sens : la méthode gardée d'une commande précédente n'est "
+        "pas lue, celle de cette commande n'est pas écrite (la mémoire des sites, de `recolte lancer`, n'est pas "
+        "concernée). Sans cette option, une commande réussie garde sa méthode, et la suivante, sur le même site, la "
+        "même forme d'adresse et les mêmes champs, la vérifie sur quelques pages avant de s'en servir. "
+        "`wisp memoire methodes` les liste, `wisp memoire oublier-methodes HÔTE` les oublie",
     )
     return parser
 
