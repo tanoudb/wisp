@@ -46,6 +46,16 @@ def test_la_cle_d_identifiant_doit_etre_remplie_et_differente_partout():
     assert cle_identifiant([{"titre": "x"}]) is None
 
 
+def test_un_champ_image_garde_son_fichier_et_le_champ_lien_perd_le_pdf():
+    from wisp.plan import comme_la_recolte
+    from wisp.qualite import SpecChamp
+
+    champs = [SpecChamp("image", "lien"), SpecChamp("lien", "lien")]
+    ligne = {"image": "https://cdn.autre.net/a.jpg", "lien": "https://exemple.fr/frais.pdf"}
+    (rendue,) = comme_la_recolte([ligne], champs, [BASE])
+    assert rendue == {"image": "https://cdn.autre.net/a.jpg", "lien": None}
+
+
 def page(*hrefs: str) -> str:
     return "<html><body>" + "".join(f'<a class="x" href="{h}">fiche</a>' for h in hrefs) + "</body></html>"
 
