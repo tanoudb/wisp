@@ -356,7 +356,8 @@ class Mesure:
             p is not None
             and p.code == 0
             and p.etat == "verification_passee"
-            and p.secondes <= self.secondes * TOLERANCE_TEMPS  # une page de profil à sauter : rien à gagner, pas de perte
+            and p.secondes
+            <= self.secondes * TOLERANCE_TEMPS  # une page de profil à sauter : rien à gagner, pas de perte
             and p.memes_valeurs
             and p.completude >= self.completude - 1e-9
             and (p.exactitude or 0.0) >= (self.exactitude or 0.0) - 1e-9
@@ -561,9 +562,16 @@ def _pages_lues(sortie: str) -> str:
     return next((g for g in trouve.groups() if g), "?") if trouve else "?"
 
 
+def isoler_les_methodes(dossier: Path) -> None:
+    """La mémoire des méthodes du banc est `<sortie>/methodes` (le dossier du site est `<sortie>/<site>`) : le banc n'écrit
+    jamais dans celle de l'utilisateur, quelle que soit la façon dont ses fonctions sont appelées."""
+    os.environ["WISP_METHODES"] = str(dossier.parent / "methodes")
+
+
 def mesurer(site: Site, dossier: Path) -> Mesure:
     from wisp import cli
 
+    isoler_les_methodes(dossier)
     dossier.mkdir(parents=True, exist_ok=True)
     if site.reference_jsonl is not None:
         fichier = RACINE / "docs" / "essais" / "references" / site.reference_jsonl

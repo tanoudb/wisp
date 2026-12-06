@@ -231,3 +231,19 @@ def test_un_champ_en_liste_ne_fait_pas_echouer_la_verification(tmp_path, capsys)
         assert cli.main([demande, adresse, "--sortie", str(tmp_path / "deux")]) == 0
     sortie = capsys.readouterr().out
     assert "vérification passée" in sortie, sortie
+
+
+def test_un_site_local_n_ecrit_jamais_dans_la_memoire_de_l_utilisateur(tmp_path, monkeypatch):
+    """Sans `WISP_METHODES` explicite, un hôte local (banc, faux site, essai) ne garde aucune méthode : la mémoire de
+    l'utilisateur (`~/.local/state/wisp/methodes`) ne se remplit pas de `127.0.0.1_<port>` (essais réels du 06/12)."""
+    monkeypatch.delenv("WISP_METHODES", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "etat"))
+    with Serveur(lambda r: html_ssr(r, 3)) as serveur:
+        assert lancer(serveur, tmp_path / "un") == 0
+    assert not (tmp_path / "etat").exists(), list((tmp_path / "etat").rglob("*"))
+
+
+def test_avec_wisp_methodes_explicite_un_site_local_garde_sa_methode(tmp_path):
+    with Serveur(lambda r: html_ssr(r, 3)) as serveur:
+        assert lancer(serveur, tmp_path / "un") == 0
+    assert [s.methode for s in souvenirs()] == ["M6"]  # `WISP_METHODES` posé par conftest : un dossier de test
