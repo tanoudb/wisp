@@ -33,6 +33,7 @@ import contextlib
 import datetime
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -293,6 +294,24 @@ class MesureDebit:
 
 
 @dataclass
+class Passe2:
+    """La 2ᵉ commande identique (étape 8) : elle doit partir de la méthode gardée, plus vite, à qualité égale."""
+
+    code: int | None = None
+    secondes: float = 0.0
+    lignes: int = 0
+    completude: float = 0.0
+    exactitude: float | None = None
+    rappel: float = 0.0
+    requetes: str = ""
+    requetes_total: int | None = None
+    etat: str = "—"  # verification_passee · reparee · plan_complet · absente
+    gain_secondes: float | None = None
+    gain_requetes: int | None = None
+    memes_valeurs: bool = False  # les lignes de la 2ᵉ passe sont celles de la 1ʳᵉ (champs de la demande)
+
+
+@dataclass
 class Mesure:
     site: str
     methode: str = "—"
@@ -311,6 +330,8 @@ class Mesure:
     code: int | None = None
     arret: str = ""
     ecarts: list[str] = field(default_factory=list)
+    requetes_total: int | None = None
+    passe2: Passe2 | None = None  # la même commande relancée : elle repart de la mémoire des méthodes
 
     @property
     def rapport_plancher(self) -> float | None:
@@ -324,6 +345,25 @@ class Mesure:
             and self.exactitude >= SEUIL_EXACTITUDE
             and self.rappel >= SEUIL_RAPPEL
         )
+
+    def memoire_tenue(self) -> bool:
+        """Étape 8 : la 2ᵉ passe part de la mémoire (vérification passée), elle est plus rapide, la qualité est égale."""
+        p = self.passe2
+        return (
+            p is not None
+            and p.code == 0
+            and p.etat == "verification_passee"
+            and p.secondes < self.secondes
+            and p.memes_valeurs
+            and p.completude >= self.completude - 1e-9
+            and (p.exactitude or 0.0) >= (self.exactitude or 0.0) - 1e-9
+            and p.rappel >= self.rappel - 1e-9
+        )
+
+
+def _total_requetes(ligne: str) -> int | None:
+    trouve = re.search(r"(\d+) au total", ligne)
+    return int(trouve.group(1)) if trouve else None
 
 
 def _lignes(dossier: Path, collection: str) -> list[dict[str, Any]]:
@@ -471,8 +511,8 @@ def mesurer_debit(dossier: Path) -> MesureDebit:
     with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
         code = cli.main(
             [site.demande, site.adresse, "--sortie", str(dossier / "commande"), "--pages-max", str(site.pages_commande),
-             "--autorisation", AUTORISATION, *site.options]
-        )  # fmt: skip
+             "--autorisation", AUTORISATION, "--sans-memoire", *site.options]
+        )  # fmt: skip  # le débit se mesure toujours depuis le plan complet, comme avant l'étape 8
     secondes = time.perf_counter() - debut
     sortie = tampon.getvalue()
     (dossier / "commande.txt").write_text(sortie, encoding="utf-8")
@@ -568,7 +608,60 @@ def mesurer(site: Site, dossier: Path) -> Mesure:
         f"plancher {plancher:.2f} s (rapport {secondes / plancher:.1f})",
         flush=True,
     )
+    m.requetes_total = _total_requetes(m.requetes)
+    if code == 0 and ours:
+        time.sleep(PAUSE_ENTRE_SITES_S)
+        m.passe2 = deuxieme_passe(site, dossier, m, ours, ref)
     return m
+
+
+def _sans_marques(lignes: list[dict[str, Any]]) -> list[str]:
+    """Les lignes sans leurs champs de service (`_vu_le`…), triées : de quoi dire que deux passes ont lu la même chose."""
+    return sorted(
+        json.dumps({k: v for k, v in ligne.items() if not k.startswith("_")}, sort_keys=True, ensure_ascii=False)
+        for ligne in lignes
+    )
+
+
+def deuxieme_passe(
+    site: Site, dossier: Path, m: Mesure, ours: list[dict[str, Any]], ref: list[dict[str, Any]]
+) -> Passe2:
+    """La même commande, relancée dans un dossier neuf : la méthode gardée par la 1ʳᵉ passe doit la faire partir de la
+    mémoire (le dossier des méthodes est celui du banc, jamais celui de l'utilisateur)."""
+    from wisp import cli
+
+    tampon = io.StringIO()
+    debut = time.perf_counter()
+    with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
+        code = cli.main(
+            [site.demande, site.adresse, "--sortie", str(dossier / "commande-2"), "--pages-max", str(site.pages_commande),
+             "--autorisation", AUTORISATION, *site.options]
+        )  # fmt: skip
+    secondes = time.perf_counter() - debut
+    sortie = tampon.getvalue()
+    (dossier / "commande-2.txt").write_text(sortie, encoding="utf-8")
+    lignes = _lignes(dossier / "commande-2", site.collection)
+    mesure = comparer(site, lignes, ref)
+    p = Passe2(code=code, secondes=secondes, lignes=len(lignes), completude=mesure.completude)
+    p.exactitude, p.rappel = mesure.exactitude, mesure.rappel
+    p.memes_valeurs = _sans_marques(lignes) == _sans_marques(ours)
+    p.requetes = next(
+        (ligne.removeprefix("Requêtes").strip() for ligne in sortie.splitlines() if ligne.startswith("Requêtes")), ""
+    )
+    p.requetes_total = _total_requetes(p.requetes)
+    journal = dossier / "commande-2" / "essai.json"
+    if journal.is_file():
+        memoire = json.loads(journal.read_text(encoding="utf-8")).get("memoire") or {}
+        p.etat = memoire.get("etat", "—")
+        p.gain_secondes, p.gain_requetes = memoire.get("gain_secondes"), memoire.get("gain_requetes")
+    gagne = m.secondes - secondes
+    print(
+        f"  2ᵉ passe  : code {code}, {len(lignes)} lignes, mémoire : {p.etat}, {secondes:.1f} s (1ʳᵉ passe {m.secondes:.1f} s, "
+        f"gain {gagne:.1f} s), requêtes {p.requetes_total}/{m.requetes_total}, mêmes valeurs : {p.memes_valeurs}, "
+        f"complétude {p.completude:.0%}, exactitude {'—' if p.exactitude is None else format(p.exactitude, '.0%')}",
+        flush=True,
+    )
+    return p
 
 
 def rapport(mesures: list[Mesure], sites: list[Site], date: str, debit: MesureDebit | None = None) -> str:
@@ -608,6 +701,7 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str, debit: MesureDe
         "session neuve, médiane de 3) ; « Temps / plancher » : temps de la commande entière (garde, robots.txt, profil, "
         "essai, recette, récolte, exports ; sans le démarrage du programme) divisé par ce plancher.",
     ]
+    lignes += _section_memoire(mesures)
     if debit is not None:
         lignes += _section_debit(debit)
     lignes += ["", "## Par site"]
@@ -639,6 +733,59 @@ def rapport(mesures: list[Mesure], sites: list[Site], date: str, debit: MesureDe
         for ecart in m.ecarts:
             lignes.append(f"- Écart : {ecart}")
     return "\n".join(lignes) + "\n"
+
+
+def _section_memoire(mesures: list[Mesure]) -> list[str]:
+    """Étape 8 : chaque cas passe deux fois ; la 2ᵉ passe part de la méthode gardée par la 1ʳᵉ (dossier des méthodes
+    vide au départ). Les temps sont ceux de la commande entière."""
+
+    def pct(x: float | None) -> str:
+        return "—" if x is None else f"{x:.1%}".replace(".", ",")
+
+    tenus = [m for m in mesures if m.memoire_tenue()]
+    lignes = [
+        "",
+        "## La mémoire des méthodes : deux passes par cas",
+        "",
+        f"**{len(tenus)} cas sur {len(mesures)}** : la 2ᵉ passe part de la méthode gardée (vérification passée), elle est plus "
+        f"rapide, avec les mêmes valeurs et une qualité au moins égale : "
+        f"{'**critère tenu**' if len(tenus) == len(mesures) else '**critère non tenu**'}.",
+        "",
+        "| Site | 1ʳᵉ passe | 2ᵉ passe | Gain | Requêtes 1ʳᵉ / 2ᵉ | Mémoire (2ᵉ passe) | Complétude 1ʳᵉ / 2ᵉ | Exactitude 1ʳᵉ / 2ᵉ "
+        "| Mêmes valeurs |",
+        "|---|---:|---:|---:|---:|---|---:|---:|---|",
+    ]
+    for m in mesures:
+        p = m.passe2
+        if p is None:
+            lignes.append(f"| {m.site} | {m.secondes:.1f} s | — | — | — | pas de 2ᵉ passe | — | — | — |")
+            continue
+        gain = m.secondes - p.secondes
+        part = f"{gain / m.secondes:.0%}" if m.secondes else "—"
+        lignes.append(
+            f"| {m.site} | {m.secondes:.1f} s | {p.secondes:.1f} s | {gain:+.1f} s ({part}) | "
+            f"{m.requetes_total if m.requetes_total is not None else '?'} / "
+            f"{p.requetes_total if p.requetes_total is not None else '?'} | {p.etat} | "
+            f"{pct(m.completude)} / {pct(p.completude)} | {pct(m.exactitude)} / {pct(p.exactitude)} | "
+            f"{'oui' if p.memes_valeurs else '**non**'} |"
+        )
+    avec = [m for m in mesures if m.passe2 is not None]
+    if avec:
+        premiere, seconde = sum(m.secondes for m in avec), sum(m.passe2.secondes for m in avec if m.passe2)
+        lignes += [
+            "",
+            f"Total des {len(avec)} cas : {premiere:.1f} s à la 1ʳᵉ passe, {seconde:.1f} s à la 2ᵉ "
+            f"({premiere - seconde:+.1f} s, {(premiere - seconde) / premiere:.0%}).",
+        ]
+    lignes += [
+        "",
+        "La 1ʳᵉ passe est un plan complet (profil, plan de méthodes, essai, recette, récolte) ; la 2ᵉ relit quelques pages avec "
+        "la recette gardée (et ses signatures de champs), saute le profil et l'essai, puis récolte. Le gain est celui du profil "
+        "et de l'essai : il est faible quand la récolte domine la durée de la commande (la récolte de la 2ᵉ passe lit les "
+        "mêmes pages). Les passes se suivent à 3 s d'écart ; une variation du réseau d'un site à l'autre se lit dans la "
+        "colonne des requêtes.",
+    ]
+    return lignes
 
 
 def _section_debit(d: MesureDebit) -> list[str]:
@@ -691,6 +838,9 @@ def main(argv: list[str]) -> int:
     # Un dossier neuf par lancement : sinon la récolte reprend la passe d'un lancement précédent (code 2) et le banc
     # relirait d'anciennes données.
     sortie = RACINE / "outputs" / "sites-reels" / f"{date}-{datetime.datetime.now():%H%M%S}"
+    # Les méthodes gardées du banc sont à lui : vides au départ (la 1ʳᵉ passe de chaque site est un plan complet), jamais
+    # celles de l'utilisateur (étape 8).
+    os.environ["WISP_METHODES"] = str(sortie / "methodes")
     mesures: list[Mesure] = []
     for i, site in enumerate(voulus):
         if i:
@@ -719,7 +869,8 @@ def main(argv: list[str]) -> int:
     (sortie / "mesures.json").write_text(
         json.dumps([m.__dict__ for m in mesures], ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
-    return 0 if all(m.reussi() for m in mesures) and (debit is None or debit.reussi()) else 1
+    tenu = all(m.reussi() and m.memoire_tenue() for m in mesures) and (debit is None or debit.reussi())
+    return 0 if tenu else 1
 
 
 if __name__ == "__main__":
