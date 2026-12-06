@@ -25,6 +25,7 @@ catégorie : une annonce rangée ailleurs ne doit pas arrêter la passe).
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from banc_marchands import ServeurMarchand, Site
@@ -58,7 +59,10 @@ def annonces() -> list[dict[str, Any]]:
 
 
 def _chemin(a: dict[str, Any]) -> str:
-    """Le chemin de la fiche : `/annonce/<id>`, ou `/annonce/<rubrique>/<id>` quand l'annonce a une rubrique."""
+    """Le chemin de la fiche : `/annonce/<id>`, ou `/annonce/<rubrique>/<id>` quand l'annonce a une rubrique, ou celui
+    que l'annonce donne (`chemin`, avec ou sans paramètres)."""
+    if a.get("chemin"):
+        return a["chemin"]
     return f"/annonce/{a['rubrique']}/{a['id']}" if a.get("rubrique") else f"/annonce/{a['id']}"
 
 
@@ -69,8 +73,8 @@ def _annonce_brute(racine: str, a: dict[str, Any], corps: bool = True) -> dict[s
         "list_id": a["id"],
         "subject": a["titre"],
         "body": a["description"] if corps else "",
-        "price": [a["prix"]],
-        "price_cents": a["prix"] * 100,
+        "price": [math.ceil(a["prix"])],  # arrondi au-dessus, comme une annonce de professionnel
+        "price_cents": round(a["prix"] * 100),
         "location": {"city": a["ville"], "department_name": "Morbihan", "zipcode": "56100"},
         "first_publication_date": a["date"],
         "index_date": a["mise_en_avant"],
@@ -117,11 +121,22 @@ def _bloc(racine: str, numero: int, toutes: list[dict[str, Any]], corps: bool = 
     }
 
 
-def _page(titre: str, bloc: dict[str, Any]) -> str:
+PIED_DE_PAGE = (
+    "<footer>"
+    + " ".join(
+        f"<p>Conditions générales d'utilisation, article {i} : le site met en relation des particuliers et des "
+        "professionnels, il n'intervient ni dans la vente ni dans la livraison des objets annoncés.</p>"
+        for i in range(1, 6)
+    )
+    + "</footer>"
+)  # du texte de page qui ne dit rien de l'annonce : la page d'une fiche n'est pas une coquille vide
+
+
+def _page(titre: str, bloc: dict[str, Any], pied: str = "") -> str:
     return (
         f"<html><head><title>{titre}</title>"
         f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(bloc, ensure_ascii=False)}</script>'
-        '</head><body><div id="__next"></div><script src="/_next/app.js"></script></body></html>'
+        f'</head><body><div id="__next">{pied}</div><script src="/_next/app.js"></script></body></html>'
     )
 
 
@@ -146,10 +161,34 @@ def _bloc_fiche(racine: str, a: dict[str, Any], toutes: list[dict[str, Any]]) ->
     }
 
 
-def _site(racine: str, nom: str, corps_dans_la_liste: bool, fiche_json: bool, rubriques: bool = False) -> Site:
+def _chemins_varies(toutes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Les trois dernières annonces (page 3, que ni l'essai ni la fabrique ne lisent) ont une adresse d'une autre
+    forme : une rubrique à deux niveaux, des paramètres, un autre premier segment."""
+    formes = (
+        "/annonce/informatique/ordinateurs/{id}",
+        "/annonce/{id}?origine=recherche&rang=12",
+        "/vente/mini-pc/{id}",
+    )
+    debut = len(toutes) - len(formes)
+    return [{**a, "chemin": formes[k - debut].format(id=a["id"])} if k >= debut else a for k, a in enumerate(toutes)]
+
+
+def _site(
+    racine: str,
+    nom: str,
+    corps_dans_la_liste: bool,
+    fiche_json: bool,
+    rubriques: bool = False,
+    adresses: bool = False,
+    centimes: bool = False,
+) -> Site:
     toutes = annonces()
     if rubriques:
         toutes = [{**a, "rubrique": "accessoires" if k == TOTAL - 1 else "informatique"} for k, a in enumerate(toutes)]
+    if adresses:
+        toutes = _chemins_varies(toutes)
+    if centimes:  # une annonce sur trois est celle d'un professionnel : prix à 0,46 près, arrondi dans `price`
+        toutes = [{**a, "prix": a["prix"] + 0.46} if k % 3 == 0 else a for k, a in enumerate(toutes)]
 
     def recherche(chemin: str) -> tuple[int, str, str, dict[str, str]]:
         requete = dict(p.split("=", 1) for p in chemin.partition("?")[2].split("&") if "=" in p)
@@ -167,7 +206,7 @@ def _site(racine: str, nom: str, corps_dans_la_liste: bool, fiche_json: bool, ru
         if a is None:
             return 404, "text/html", "<html><body>introuvable</body></html>", {}
         if fiche_json:
-            return 200, "text/html", _page(a["titre"], _bloc_fiche(racine, a, toutes)), {}
+            return 200, "text/html", _page(a["titre"], _bloc_fiche(racine, a, toutes), PIED_DE_PAGE), {}
         return (
             200,
             "text/html",
@@ -176,7 +215,7 @@ def _site(racine: str, nom: str, corps_dans_la_liste: bool, fiche_json: bool, ru
         )
 
     routes = {"/recherche": recherche}
-    routes.update({_chemin(a): fiche for a in toutes})
+    routes.update({_chemin(a).split("?")[0]: fiche for a in toutes})
     verite = [{**a, "lien": f"{racine}{_chemin(a)}"} for a in toutes]
     return Site(
         nom,
@@ -203,6 +242,16 @@ def nextdata_rubriques(racine: str) -> Site:
     return _site(racine, "nextdata_rubriques", corps_dans_la_liste=False, fiche_json=True, rubriques=True)
 
 
+def nextdata_adresses(racine: str) -> Site:
+    """Comme `nextdata_fiches`, mais les fiches de la page 3 ont des adresses d'autres formes."""
+    return _site(racine, "nextdata_adresses", corps_dans_la_liste=False, fiche_json=True, adresses=True)
+
+
+def nextdata_centimes(racine: str) -> Site:
+    """Comme `nextdata_fiches`, avec des prix à 0,46 près : `price` est arrondi, `price_cents` est exact."""
+    return _site(racine, "nextdata_centimes", corps_dans_la_liste=False, fiche_json=True, centimes=True)
+
+
 __all__ = [
     "DEMANDE",
     "PAGES",
@@ -211,6 +260,8 @@ __all__ = [
     "annonces",
     "mesurer",
     "nextdata",
+    "nextdata_adresses",
+    "nextdata_centimes",
     "nextdata_fiches",
     "nextdata_rubriques",
 ]

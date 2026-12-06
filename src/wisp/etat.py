@@ -59,6 +59,7 @@ class Page:
     canon: str
     lastmod: str | None = None  # la date de modification que le sitemap donnait pour cette adresse
     depuis_lastmod: bool = False  # vrai : inchangée depuis la dernière lecture, cette adresse n'est pas relue
+    donnee: bool = False  # donnée par le lien propre d'un élément de la liste : lue même hors du motif de son type
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ CREATE TABLE IF NOT EXISTS pages (
     enregistrements INTEGER NOT NULL DEFAULT 0, liens_neufs INTEGER NOT NULL DEFAULT 0,
     liens_hors_site INTEGER NOT NULL DEFAULT 0, liens_exclus INTEGER NOT NULL DEFAULT 0,
     relocalisations INTEGER NOT NULL DEFAULT 0,
-    lastmod TEXT, depuis_lastmod INTEGER NOT NULL DEFAULT 0,
+    lastmod TEXT, depuis_lastmod INTEGER NOT NULL DEFAULT 0, donnee INTEGER NOT NULL DEFAULT 0,
     etag TEXT, last_modified TEXT, octets INTEGER,
     UNIQUE (passe, canon)
 );
@@ -193,6 +194,7 @@ class Etat:
         for colonne, definition in (
             ("lastmod", "TEXT"),
             ("depuis_lastmod", "INTEGER NOT NULL DEFAULT 0"),
+            ("donnee", "INTEGER NOT NULL DEFAULT 0"),
             ("etag", "TEXT"),
             ("last_modified", "TEXT"),
             ("octets", "INTEGER"),
@@ -363,6 +365,15 @@ class Etat:
                 )
         return Empilement(len(neufs), deja_vus, exclus)
 
+    def marquer_donnees(self, passe: int, adresses: Iterable[str], ignores: Iterable[str] = ()) -> None:
+        """Marque « donnée par la liste » les pages de ces adresses (mises en file par un lien propre à un élément)."""
+        ignores = list(ignores)
+        with self.transaction():
+            for adresse in adresses:
+                self._cx.execute(
+                    "UPDATE pages SET donnee = 1 WHERE passe = ? AND canon = ?", (passe, canonique(adresse, ignores))
+                )
+
     @staticmethod
     def _page(ligne: sqlite3.Row) -> Page:
         return Page(
@@ -373,6 +384,7 @@ class Etat:
             ligne["canon"],
             ligne["lastmod"],
             bool(ligne["depuis_lastmod"]),
+            bool(ligne["donnee"]),
         )
 
     def prochaine(self, passe: int, identite: str | None = None) -> Page | None:

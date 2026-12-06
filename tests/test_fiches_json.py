@@ -390,6 +390,28 @@ def test_une_fiche_d_une_categorie_jamais_vue_reste_une_fiche():
     assert any(a.startswith("adresse des fiches") for a in fab.avertissements), fab.avertissements
 
 
+# ── une adresse donnée par la liste est lue hors du motif ; le motif garde tout autre lien ─────────────────────
+
+
+def test_hors_motif_est_accepte_sur_un_lien_json_et_refuse_avec_une_suite():
+    regle = _recette(REGLE[:-1] + ", hors_motif: true}").pages["liste"].suivre[0]
+    assert regle.hors_motif is True
+    assert _recette().pages["liste"].suivre[0].hors_motif is False
+    with pytest.raises(RecetteInvalide):
+        _recette("{suite: {parametre: page}, vers: liste, hors_motif: true}")
+
+
+def test_une_page_hors_du_motif_n_est_lue_que_si_la_liste_la_donne():
+    page = _html(_bloc_fiche(7))
+    ailleurs = f"{BASE}/vente/mini-pc/507"
+    recette = _recette()
+    refusee = extraire(recette, page, ailleurs, "fiche")
+    assert not refusee.conforme and "hors du motif" in refusee.alertes[0]
+    lue = extraire(recette, page, ailleurs, "fiche", hors_motif_permis=True)
+    assert lue.conforme and lue.enregistrements
+    assert any("hors du motif" in a and "la liste la donne" in a for a in lue.alertes), lue.alertes
+
+
 # ── le contrôle de qualité juge chaque champ là où la recette le prend ─────────────────────────────────────────
 
 

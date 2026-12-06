@@ -2529,7 +2529,9 @@ class Parcours:
             dans_le_motif = True
             if rep.statut is not None and 200 <= rep.statut < 300:
                 cible = chemin_et_parametres(rep.adresse_finale, self._ignores)
-                dans_le_motif = re.search(recette.pages[page.type].url, cible) is not None  # regex-recette
+                dans_le_motif = (
+                    page.donnee or re.search(recette.pages[page.type].url, cible) is not None
+                )  # regex-recette
             return self._sentinelle.examiner(
                 type_page=page.type,
                 adresse=page.adresse,
@@ -2969,7 +2971,13 @@ class Parcours:
         etat = self._etat
         try:
             resultat = extraire(
-                self.recette, reponse.html, reponse.adresse_finale, page.type, self.options.tranche, self._signatures
+                self.recette,
+                reponse.html,
+                reponse.adresse_finale,
+                page.type,
+                self.options.tranche,
+                self._signatures,
+                hors_motif_permis=page.donnee,
             )
         except (DestinationRefusee, IdentiteRefusee, RefusParcours):
             raise  # un refus voulu n'est pas un défaut de lecture : la passe s'arrête visiblement
@@ -2991,6 +2999,7 @@ class Parcours:
         if resultat.alertes:  # alertes de lecture d'une page conforme (une page anormale a déjà son compteur)
             etat.noter_alertes(self._passe, page.type, reponse.adresse_finale, resultat.alertes)
         liens: list[tuple[str, str]] = []
+        donnees: list[str] = []  # les adresses que la liste donne pour ses fiches (`hors_motif`)
         trouves: list[tuple[str, str]] = []  # tous les liens du site, `--sans` compris : gardés pour un 304
         hors_site, exclus = resultat.hors_site, 0  # l'extraction écarte déjà les liens hors de `hotes` et les compte
         par_hote: Counter[str] = Counter(resultat.hors_site_hotes)
@@ -3004,6 +3013,8 @@ class Parcours:
                 exclus += 1
             else:
                 liens.append((lien.adresse, lien.type))
+                if lien.hors_motif:
+                    donnees.append(lien.adresse)
         etag, modifiee = _valider(reponse.entetes, "etag"), _valider(reponse.entetes, "last-modified")
         with etat.transaction():
             etat.terminer_page(
@@ -3025,6 +3036,7 @@ class Parcours:
                 octets=len(reponse.html.encode("utf-8")),
             )
             etat.noter_hors_site_hotes(self._passe, par_hote)
+            etat.marquer_donnees(self._passe, donnees, self._ignores)
             if etag or modifiee:  # sans validateur, la page ne sera jamais demandée conditionnellement
                 etat.garder_liens(page.canon, trouves)
         self._deviner_la_suite(page, liens, resultat.suites_max)
