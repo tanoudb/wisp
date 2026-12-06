@@ -445,15 +445,18 @@ def specs_de_recette(recette: Recette) -> dict[str, SpecCollection]:
     """Ce que la recette demande, par collection. La recette ne distingue pas encore obligatoire et optionnel : tous
     ses champs sont obligatoires (comme dans la conception, « tous obligatoires »). Un champ `lien: true` est une
     adresse ; `entier`, `nombre` et `duree_ms` gardent leur type ; le reste est du texte."""
-    specs: dict[str, SpecCollection] = {}
+    champs: dict[str, dict[str, SpecChamp]] = {}
+    cles: dict[str, tuple[str, ...]] = {}
     for page in recette.pages.values():
         for regle in page.enregistrements:
-            champs = [
-                SpecChamp(nom, "lien" if c.lien else c.format if c.format != "texte" else "texte")
-                for nom, c in regle.champs.items()
-            ]
-            specs[regle.collection] = SpecCollection(champs, tuple(regle.cle))
-    return specs
+            # une collection lue à deux niveaux (liste puis fiche) : chaque champ est jugé là où la recette le prend
+            deja = champs.setdefault(regle.collection, {})
+            for nom, c in regle.champs.items():
+                spec = SpecChamp(nom, "lien" if c.lien else c.format if c.format != "texte" else "texte")
+                if nom not in deja or deja[nom].type == "texte":
+                    deja[nom] = spec
+            cles[regle.collection] = tuple(regle.cle)
+    return {collection: SpecCollection(list(deja.values()), cles[collection]) for collection, deja in champs.items()}
 
 
 # --- Rapport -------------------------------------------------------------------------------------
