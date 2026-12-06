@@ -1313,6 +1313,17 @@ class _ChargeurSansAlias(yaml.SafeLoader):
         return super().compose_node(parent, index)
 
 
+def niveaux_par_collection(recette: Recette) -> dict[str, tuple[str, ...]]:
+    """Les collections lues à deux niveaux (la liste puis la fiche, `fusion`) : les types de page qui y écrivent. Une
+    ligne n'est complète que lue par chacun d'eux. Une collection d'un seul type n'y figure pas."""
+    types: dict[str, list[str]] = {}
+    for nom, page in recette.pages.items():
+        for regle in page.enregistrements:
+            if regle.fusion and nom not in types.setdefault(regle.collection, []):
+                types[regle.collection].append(nom)
+    return {collection: tuple(noms) for collection, noms in types.items() if len(noms) > 1}
+
+
 def charger_yaml(source):
     return yaml.load(source, Loader=_ChargeurSansAlias)
 

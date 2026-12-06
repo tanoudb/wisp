@@ -33,7 +33,7 @@ from .hotes import normaliser
 from .parcours import Reponse, nettoyer
 from .plan import Acces, Essai, Methode, dresser_plan, essayer
 from .profil import Profil, chemin_et_requete, profiler
-from .recettes import _est_local, lire_texte
+from .recettes import _est_local, lire_texte, niveaux_par_collection
 from .requetes import Compteur
 from .robots_lecteur import LecteurRobots
 from .rythme import RYTHME_PAR_DEFAUT
@@ -573,9 +573,12 @@ def _essai(
 ) -> int:
     dossier = options.sortie / "essai"
     _etape(options, "récolte")
-    code = recolter(recette, dossier, PAGES_ESSAI)
+    # Une ligne à deux niveaux (liste puis fiche) n'est écrite que si sa fiche est lue : une page de liste, puis une
+    # fiche par ligne montrée.
+    pages = PAGES_ESSAI + 1 if niveaux_par_collection(fabrication.recette) else PAGES_ESSAI
+    code = recolter(recette, dossier, pages)
     lignes = _lignes_de(dossier, demande.collection)[:LIGNES_ESSAI]
-    _dire(f"Essai : {LIGNES_ESSAI} premières lignes (récolte limitée à {PAGES_ESSAI} pages, dans {dossier})")
+    _dire(f"Essai : {LIGNES_ESSAI} premières lignes (récolte limitée à {pages} pages, dans {dossier})")
     for ligne in lignes:
         _dire("  " + " | ".join(f"{k} = {v}" for k, v in ligne.items() if not k.startswith("_")))
     if not lignes:

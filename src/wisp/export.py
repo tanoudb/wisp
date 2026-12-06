@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -101,7 +102,11 @@ def _ecrire_fichiers(dossier: Path, nom: str, lignes: list[dict[str, Any]], colo
 
 
 def ecrire_exports(
-    etat: Etat, dossier: Path, passe: int | None = None, retenues: dict[str, list[dict[str, Any]]] | None = None
+    etat: Etat,
+    dossier: Path,
+    passe: int | None = None,
+    retenues: dict[str, list[dict[str, Any]]] | None = None,
+    en_attente: Collection[tuple[str, str]] = (),
 ) -> list[str]:
     """Écrit `<collection>.jsonl` et `<collection>.csv` pour chaque collection ; rend les noms de fichiers, triés.
 
@@ -115,5 +120,7 @@ def ecrire_exports(
         lignes = retenues[collection] if retenues and collection in retenues else etat.enregistrements(collection)
         fichiers += _ecrire_fichiers(dossier, collection, lignes, [])
     if passe is not None:
-        fichiers += _ecrire_fichiers(dossier, "nouveautes", etat.nouveautes(passe), ["_collection", "_changement"])
+        fichiers += _ecrire_fichiers(
+            dossier, "nouveautes", etat.nouveautes(passe, en_attente), ["_collection", "_changement"]
+        )
     return sorted(fichiers)
