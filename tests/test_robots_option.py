@@ -1,4 +1,4 @@
-"""`robots.txt` est ignoré par défaut (comme Scrapling, Crawl4AI et Crawlee) et respecté sur option (`--robots`, ou
+"""`robots.txt` est ignoré par défaut (comme Scrapling et Crawl4AI) et respecté sur option (`--robots`, ou
 `robots: {respecter: true}` dans la recette). Ignoré : ni `Disallow`, ni `Crawl-delay`. Respecté : les pages interdites
 et le `Crawl-delay` strict. Dans les deux cas, le ralentissement sur 429 et `Retry-After` reste actif."""
 

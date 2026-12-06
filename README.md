@@ -326,7 +326,7 @@ exports sont réécrits en entier à chaque arrêt.
 
 ## Garde-fous
 
-- **`robots.txt` est ignoré par défaut** (comme Scrapling, Crawl4AI et Crawlee, décision du 05/12) : ni `Disallow`, ni
+- **`robots.txt` est ignoré par défaut** (comme Scrapling et Crawl4AI, décision du 05/12) : ni `Disallow`, ni
   `Crawl-delay`. Seules les lignes `Sitemap:` en sont lues quand le profil ou `sitemap: robots` en ont besoin. **`--robots`
   le fait respecter** (ou `robots: {respecter: true}` dans la recette) : une page qu'il interdit n'est pas demandée, un
   `robots.txt` illisible ou en erreur serveur interdit tout, et le `Crawl-delay` est strict (chaque requête vers l'hôte,

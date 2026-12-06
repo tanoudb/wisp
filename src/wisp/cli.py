@@ -1884,7 +1884,7 @@ def _ajouter_robots(parser: argparse.ArgumentParser) -> None:
         "--robots",
         action="store_true",
         help="respecter robots.txt : pages interdites et `Crawl-delay` strict (chaque requête vers l'hôte, dès la "
-        "première). Sans cette option, robots.txt est ignoré, comme Scrapling, Crawl4AI et Crawlee ; le ralentissement "
+        "première). Sans cette option, robots.txt est ignoré, comme Scrapling et Crawl4AI ; le ralentissement "
         "sur 429, 503 et `Retry-After` reste toujours actif. La recette peut le demander : `robots: {respecter: true}`",
     )
 

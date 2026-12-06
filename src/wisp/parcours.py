@@ -311,7 +311,7 @@ class Options:
     sans: tuple[str, ...] = ()
     tout_refaire: bool = False
     # `--robots` : respecter robots.txt (pages interdites, `Crawl-delay` strict). Par défaut il est ignoré, comme dans
-    # Scrapling, Crawl4AI et Crawlee ; la recette peut le demander aussi (`robots: {respecter: true}`).
+    # Scrapling et Crawl4AI ; la recette peut le demander aussi (`robots: {respecter: true}`).
     respecter_robots: bool = False
     sans_cache: bool = False  # `--sans-cache` : aucune requête conditionnelle (ETag, Last-Modified), robots.txt relu
     proxy_robots: str | None = (
