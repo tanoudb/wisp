@@ -89,7 +89,11 @@ def test_deux_sous_cles_de_ville_ne_sont_pas_devinees():
 
 
 def test_le_prix_en_liste_est_le_premier_nombre():
-    assert chemin_json(PRIX, ANNONCE) == ("price[0]", False)
+    sans_centimes = {k: v for k, v in ANNONCE.items() if k != "price_cents"}
+    assert chemin_json(PRIX, sans_centimes) == ("price[0]", False)
+    assert [ligne["prix"] for ligne in _lignes_json([sans_centimes], [PRIX], "https://exemple.test/", 10)] == [149]
+    # le même objet porte le prix en centimes : c'est lui, divisé par 100 (le prix exact)
+    assert chemin_json(PRIX, ANNONCE) == ("price_cents", False)
     assert [ligne["prix"] for ligne in _lignes_json([ANNONCE], [PRIX], "https://exemple.test/", 10)] == [149]
 
 
