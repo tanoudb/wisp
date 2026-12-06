@@ -60,7 +60,7 @@ def test_la_taille_visee_est_dite():
 
 
 def test_dockerignore_garde_les_dossiers_lus_a_l_execution():
-    # Écartés : pas dans l'image. Lus : les seuils (`docs/essais`), les recettes de référence (`exemples`), le banc (`scripts`).
+    # Lus à l'exécution : seuils (`docs/essais`), recettes de référence (`exemples`), banc (`scripts`).
     ecartes = {ligne.strip() for ligne in IGNORE if ligne.strip() and not ligne.startswith("#")}
     for dossier in ("src", "scripts", "exemples", "experiences", "pyproject.toml", "uv.lock", "README.md"):
         assert dossier not in ecartes, f"{dossier} est lu à la construction ou à l'exécution"
