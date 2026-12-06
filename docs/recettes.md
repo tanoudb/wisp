@@ -322,6 +322,7 @@ suivre:
   - {suite: {parametre: page, dernier: meta.total_pages}, vers: api}                 # jusqu'au numéro de la dernière page
   - {suite: {parametre: offset, premier: 0, pas: 20, total: total}, vers: api}       # décalage, par lots de 20
   - {suite: {parametre: pageToken, jeton: nextPageToken}, vers: api}                 # curseur donné par le corps
+  - {suite: {parametre: filters, dans: from, premier: 0, pas: 24, total: total}, vers: api}  # décalage dans un JSON
 ```
 
 | Clé de `suite` | Rôle |
@@ -333,6 +334,7 @@ suivre:
 | `dernier` | Chemin du numéro de la dernière page : la suite s'arrête au-delà. |
 | `total` | Chemin du nombre total d'éléments : la suite s'arrête quand le décalage l'atteint. |
 | `jeton` | Chemin d'un curseur dans le corps : sa valeur devient celle du paramètre ; absent, nul ou vide, c'est la fin. Ne va pas avec `pas`, `dernier` ni `total`. |
+| `dans` | Le nombre n'est pas le paramètre mais une clé de l'objet JSON que le paramètre porte (`filters={"size":24,"from":0,"page":1}` : `parametre: filters`, `dans: from`). La clé avance, le reste de l'objet et des autres paramètres est gardé tel quel. Ne va pas avec `jeton`. Un paramètre qui n'est pas un JSON lisible est une alerte et la fin de la suite. |
 
 Un seul signe de fin parmi `tant_que`, `dernier` et `total` ; sans aucun, la suite s'arrête au premier lot vide. Un `next`
 qui est déjà une adresse se lit plus simplement avec `json: "next"`.

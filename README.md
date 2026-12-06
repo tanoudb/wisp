@@ -119,8 +119,13 @@ commande, **sans modifier le fichier de la recette** : `--hote livres.exemple.fr
 sous-domaines d'`exemple.fr`. Il est gardé dans l'état de la récolte : une reprise garde le même périmètre (et le dit).
 
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
-interrompue, notation sous le seuil, page non lue, erreur inattendue) ; `2` erreur d'usage, refusée avant toute requête
-(option, recette invalide, autorisation absente, `robots.txt`, verrou pris, récolte inconnue).
+interrompue, notation sous le seuil, contrôle de qualité `BLOQUÉ`, page non lue, erreur inattendue) ; `2` erreur d'usage,
+refusée avant toute requête (option, recette invalide, autorisation absente, `robots.txt`, verrou pris, récolte inconnue) ;
+`3` pour `wisp "<demande>"` : la page de départ a répondu par un défi ou un refus (403, DataDome…) que Wisp ne franchit pas.
+
+**Garder et rejouer les pages lues.** `wisp "<demande>" <adresse> --garder-pages <dossier>` range chaque page lue
+(`NNN-<étape>-<hôte>.<ext>` et `index.jsonl`, secrets masqués, 200 pages au plus) ; `--rejouer-pages <dossier>` refait la commande
+**sans aucun accès au réseau**, depuis ces fichiers (une adresse absente est dite, jamais lue). Guide : `docs/essais/a-rejouer.md`.
 
 ## Faire écrire la recette par un modèle local
 
