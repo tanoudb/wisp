@@ -38,6 +38,7 @@ from .pagination import Suivi, drapeau_de_suite, reconnaitre, variables_de_page
 from .parcours import Reponse
 from .plan import (
     Etape,
+    Fiches,
     Methode,
     _json_de,
     _juger,
@@ -45,8 +46,10 @@ from .plan import (
     _meilleure_liste,
     _meme_hote,
     _racine,
+    champs_a_completer,
     charger_seuils,
     chemin_json,
+    lire_les_fiches,
 )
 from .qualite import SpecChamp
 from .recettes import CORPS_POST_MAX, Recette, RecetteInvalide, corps_avec_valeur, extraire, lire_texte
@@ -793,8 +796,106 @@ def _suite_du_bloc(
     return regle
 
 
+def _fiches_du_bloc(
+    etape: Etape,
+    base: str,
+    elements: list[dict[str, Any]],
+    champs: list[SpecChamp],
+    lire: Callable[[str], Reponse],
+    n: list[int],
+    seuils: dict[str, Any],
+    avertissements: list[str],
+) -> tuple[Fiches, list[SpecChamp]] | None:
+    """M4 dont la liste ne passe pas les seuils : les fiches (au plus `PAGES_MODELES`, celles que l'essai a lues) et
+    l'objet de leur bloc qui porte les champs manquants (`plan.lire_les_fiches`, la même recherche que l'essai), avec
+    ces champs ; None quand la liste suffit ou que la fiche n'apporte rien (la raison aux avertissements)."""
+    assert etape.bloc is not None
+    manquants = champs_a_completer(_lignes_json(elements, champs, etape.adresse, 500), champs, seuils)
+    if not manquants:
+        return None
+    fiches = lire_les_fiches(lambda a: _lire(lire, a, n), etape.bloc, elements, base, manquants, PAGES_MODELES)
+    if fiches.objet is None:
+        avertissements.append(f"fiches : {fiches.raison}")
+        return None
+    return fiches, manquants
+
+
+def _deux_niveaux(
+    page: dict[str, Any],
+    chemin: str,
+    bloc: str,
+    fiches: Fiches,
+    manquants: list[SpecChamp],
+    champs: list[SpecChamp],
+    collection: str,
+    avertissements: list[str],
+) -> dict[str, Any]:
+    """La liste lue dans le bloc, puis la fiche de chaque élément (`suivre: json` + `bloc`) : les champs trouvés dans la
+    fiche n'y sont lus qu'à cet endroit (retirés de la liste), la clé des deux est le lien (`fusion` : la fiche complète
+    la ligne de la liste, une valeur vide n'efface rien). Modifie `page` (la liste) et rend le type de page `fiche`."""
+    objet = fiches.objet
+    assert objet is not None and fiches.lien is not None
+    enregistrement = page["enregistrements"][0]
+    de_la_liste = {nom: d for nom, d in enregistrement["champs"].items() if nom not in objet.champs}
+    de_la_liste.setdefault("lien", {"json": fiches.lien, "lien": True})
+    page["enregistrements"] = [
+        {
+            "collection": collection,
+            "cle": ["lien"],
+            "fusion": True,
+            "json": enregistrement["json"],
+            "champs": de_la_liste,
+        }
+    ]
+    page["suivre"] = [{"json": f"{chemin}.{fiches.lien}", "bloc": bloc, "vers": "fiche"}, *page.get("suivre", [])]
+    specs = {c.nom: c for c in champs}
+    de_la_fiche: dict[str, Any] = {"lien": {"json": objet.lien, "lien": True} if objet.lien else {"adresse_page": True}}
+    for nom, (chemin_champ, tous) in objet.champs.items():
+        detail: dict[str, Any] = {"json": chemin_champ, **_format(specs[nom])}
+        if tous:
+            detail["tous"] = True
+        if specs[nom].type == "lien":
+            detail["lien"] = True
+        de_la_fiche[nom] = detail
+    cle = f"« {objet.lien} » de la fiche" if objet.lien else "l'adresse de la fiche"
+    # « non lu » (dit en lisant la liste seule, `_champs_json`) ne vaut plus pour un champ que la fiche donne
+    avertissements[:] = [a for a in avertissements if not any(a.startswith(f"champ « {nom} »") for nom in objet.champs)]
+    avertissements.append(
+        f"champs lus dans la fiche de chaque élément : {', '.join(objet.champs)} (objet "
+        f"« {objet.chemin or 'bloc entier'} » du bloc {bloc}, vu sur {len(fiches.lues)} fiches) ; la fiche complète la "
+        f"ligne de la liste par le lien (lien de la liste = {cle}), une valeur vide n'efface rien"
+    )
+    for champ in manquants:
+        if champ.nom not in objet.champs:
+            avertissements.append(f"champ « {champ.nom} » : trop vide dans la liste et absent des fiches lues")
+    adresses = [f.adresse for f in fiches.lues]
+    motif = motif_de_fiches(adresses, par_forme=True)
+    if motif != motif_de_fiches(adresses):
+        avertissements.append(
+            f"adresse des fiches : « {motif} », seul le premier segment gardé tel quel (une rubrique ou un nom que les "
+            f"{len(adresses)} fiches lues ne montrent pas reste une fiche, au lieu d'arrêter la passe)"
+        )
+    return {
+        "url": motif,
+        "enregistrements": [
+            {
+                "collection": collection,
+                "cle": ["lien"],
+                "fusion": True,
+                "json": {"bloc": bloc, **({"elements": objet.chemin} if objet.chemin else {})},
+                "champs": de_la_fiche,
+            }
+        ],
+    }
+
+
 def _json_embarque(
-    etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
+    etape: Etape,
+    champs: list[SpecChamp],
+    collection: str,
+    lire: Callable[[str], Reponse],
+    n: list[int],
+    seuils: dict[str, Any],
 ) -> _Plan:
     assert etape.adresse is not None and etape.bloc is not None
     reponse = _lire(lire, etape.adresse, n)
@@ -850,15 +951,23 @@ def _json_embarque(
         page["suivre"] = [suite_du_bloc]
     elif suivre and len(adresses) > 1:
         page["suivre"] = [{"liens": suivre, "vers": "liste"}]
+    pages: dict[str, dict[str, Any]] = {"liste": page}
+    niveaux: dict[str, list[tuple[str, str]]] | None = None
+    deux = None if produits else _fiches_du_bloc(etape, base, elements, champs, lire, n, seuils, avertissements)
+    if deux is not None:
+        fiches, manquants = deux
+        pages["fiche"] = _deux_niveaux(page, chemin, etape.bloc, fiches, manquants, champs, collection, avertissements)
+        niveaux = {"liste": modeles, "fiche": [(f.adresse, f.corps) for f in fiches.lues]}
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
         hotes_du_site(etape.adresse),
         "liste",
         adresses,
-        {"liste": page},
+        pages,
         "auto",
-        modeles,
+        modeles + (niveaux["fiche"] if niveaux else []),
         avertissements,
+        niveaux=niveaux,
     )
 
 
@@ -1365,7 +1474,7 @@ def fabriquer(
     elif m is Methode.M3:
         preparation = _api_post(etape, champs, collection, post, n)
     elif m is Methode.M4:
-        preparation = _json_embarque(etape, champs, collection, lire, n)
+        preparation = _json_embarque(etape, champs, collection, lire, n, seuils)
     elif m is Methode.M5:
         preparation = _sitemap(etape, champs, collection, lire, n)
     elif m is Methode.M9:

@@ -112,13 +112,25 @@ def _segment(segments: set[str]) -> str:
     return formes.pop() if len(formes) == 1 else "[^/]+"
 
 
-def motif_de_fiches(adresses: list[str]) -> str:
+def motif_de_fiches(adresses: list[str], *, par_forme: bool = False) -> str:
     """Le motif `url` d'un type de fiche : le chemin des adresses vues, chaque suite de chiffres devenue `\\d+` et
     chaque segment qui change d'une fiche à l'autre (un nom, une référence) `[^/]+`. Adresses de même forme (même
-    nombre de segments, sans paramètres) : un seul motif ; sinon, une alternative exacte par forme."""
+    nombre de segments, sans paramètres) : un seul motif ; sinon, une alternative exacte par forme.
+
+    `par_forme` : seul le premier segment garde son nom ; chaque autre segment devient `\\d+` s'il n'est fait que de
+    chiffres sur chaque fiche vue, sinon `[^/]+`. Pour des fiches dont la liste donne le lien : quelques fiches lues ne
+    montrent pas toutes les rubriques d'une recherche (`/annonce/informatique/1`, puis `/annonce/accessoires/2` plus
+    loin), et une fiche hors du motif arrête la passe (`hors_motif`)."""
     decoupees = [urlsplit(a) for a in adresses]
     chemins = [d.path.split("/") for d in decoupees]
+
+    def forme(rang: int) -> str:
+        vus = {c[rang] for c in chemins}
+        if not par_forme or rang <= 1 or vus == {""}:
+            return _segment(vus)
+        return r"\d+" if all(v.isdigit() for v in vus) else "[^/]+"
+
     if len({len(c) for c in chemins}) == 1 and not any(d.query for d in decoupees):
-        return "^" + "/".join(_segment({c[rang] for c in chemins}) for rang in range(len(chemins[0]))) + "$"
+        return "^" + "/".join(forme(rang) for rang in range(len(chemins[0]))) + "$"
     formes = list(dict.fromkeys(_en_motif(chemin_et_parametres(a)) for a in adresses))
     return f"^{formes[0]}$" if len(formes) == 1 else "^(?:" + "|".join(formes) + ")$"
