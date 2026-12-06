@@ -51,6 +51,14 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   (le taux du banc s'affiche, environ 7 s) ; `uv run wisp "prix, ville et lien de chaque annonce" <adresse> --essai`
   (s'arrête à la recette et aux 5 premières lignes). Guide : `docs/demande.md`.
 
+- Installation, serveur, essais réels (06/12/2026, branche `installation` ; **écrits et testés sans réseau ni Docker, lancés par
+  la coordination**) : `bash scripts/verifier_installation.sh` (clone local, `uv tool install --editable .`, `wisp --version`
+  et `--help`, une extraction sur books.toscrape.com, outils uv temporaires ; `--garder` conserve le dossier) ;
+  `docker build -t wisp .` puis `bash scripts/banc_conteneur.sh [image]` (cas HTTP du banc et profil Chromium dans le
+  conteneur) ; `uv run python scripts/rejouer_essais.py --a-blanc` (jamais sans `--a-blanc` hors de la coordination ou d'Ethan :
+  il visite de vrais sites), puis `rejouer_essais.py [nom…]`. Tests : `tests/test_installation.py`, `test_conteneur.py`,
+  `test_canal_navigateur.py`, `test_veille_navigateur.py`, `test_rejouer_essais.py`.
+
 ## Carte du code : décision apprise (partie 2)
 - `src/wisp/ia/` : `contexte` (`ContexteV1`, mêmes champs à l'entraînement et à la décision), `jeux` (échantillons, séparation
   des lots), `bandit` (tête logistique par cran, têtes linéaires rythme et retrait, Thompson, poids en JSON, NumPy seulement
@@ -260,6 +268,22 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   renommées, champ déplacé, clé JSON, liste JSON, API, pagination, valeurs neuves, champ supprimé), `tests/test_reparation_banc.py`
   (`uv run python -m pytest tests/test_reparation_banc.py -q -s`, environ 15 s : champs retrouvés et exactitude),
   `tests/test_reparation.py`, `tests/test_cli_reparation.py`. Rapport : `docs/essais/reparation-2026-12-04.md`.
+
+## Carte du code : installation, serveur Linux, essais réels (branche `installation`, 06/12/2026)
+- `scripts/verifier_installation.sh` : les lignes `#README:` sont les commandes de la section « Installation » du README, mot pour mot
+  (`tests/test_installation.py` les garde d'accord, dans l'ordre). Installation **éditable** (`uv tool install --editable .`) : `reglages.RACINE`
+  (`parents[2]` de `reglages.py`) sert à écrire `outputs/` et `qualite.DOSSIER_SEUILS` à lire `docs/essais/` ; installé non éditable, l'un
+  tomberait dans le dossier de l'environnement de l'outil et l'autre ne trouverait rien. Le dossier cloné doit donc rester.
+- `Dockerfile` + `.dockerignore` : Python 3.12 slim, `uv sync --frozen --no-dev` (éditable, dans `/opt/wisp`), Chromium de Patchright
+  dans `/opt/navigateurs`, Xvfb (`xvfb-run` en tête du point d'entrée), utilisateur `wisp` (1000), `VOLUME /opt/wisp/outputs`.
+  `.dockerignore` garde `src`, `scripts`, `exemples`, `experiences`, `docs/essais`. Guide : `docs/serveur.md`. Banc : `scripts/banc_conteneur.sh`
+  (lignes `#CAS <nom>` = cas de `banc_sites_reels.py`, un test les garde existants).
+- Canal du navigateur : `moteur.canal_disponible(canal, hote_os)` / `chrome_installe()` ; `DriverWisp.__init__` remplace `channel: chrome` par
+  `None` (Chromium de Patchright) sous Linux sans Chrome, journalise (`_avertir_canal_de_repli` à `open()`) et écrit `canal_repli` dans
+  `configuration()`. Jamais de repli sur macOS ni Windows. `navigateur._garder_le_mac_eveille` ne dit rien hors macOS.
+- `scripts/essais_reels.yaml` (sept essais : lot du 05/12 et leboncoin ; attendus = objectifs) et `scripts/rejouer_essais.py`
+  (`charger_liste`, `arguments`, `lancer`, `lire_obtenu`, `juger`, `bilan`, `dossier_du_lancement`) : traces sous `outputs/essais-<date>[-N]/<nom>/`
+  (`essai.json` de wisp, `journal.txt`, `execution.json`) et `bilan.md`. Guide : `docs/essais/a-rejouer.md`.
 
 ## Pièges
 - Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,

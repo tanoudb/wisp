@@ -8,6 +8,13 @@ type: note
 
 Ce qui attend Ethan.
 
+## Installation et serveur (2026-12-06, branche `installation`)
+1. **Installer Wisp sans garder le dossier cloné ?** Aujourd'hui l'installation est **éditable** (`uv tool install --editable .`) et le dossier
+   cloné doit rester : Wisp lit ses seuils de qualité dans `docs/essais/` et écrit `outputs/` à côté de `src/` (`reglages.RACINE`). Un
+   `uv tool install .` ordinaire déplacerait les deux dans l'environnement de l'outil (seuils introuvables). Pour un produit livré à un
+   client, il faudrait embarquer les seuils dans le paquet et choisir le dossier de travail par une variable (`WISP_DONNEES`). Recommandation :
+   le faire après les critères 1 à 3 ; c'est un changement de `src/` (`qualite.py`, `plan.py`, `reglages.py`) que cette mission n'a pas fait.
+
 ## Étape 3 : la commande `wisp "<demande>" <adresse>` (2026-12-04)
 1. ~~**Un seul registre pour deux droits.**~~ **Réglée (04/12, décision de la coordination)** : deux registres. La garde de
    `wisp "<demande>"` lit `autorisations.yaml` (emplacement réglable par `WISP_AUTORISATIONS`, absent du dépôt, absent ou vide =
