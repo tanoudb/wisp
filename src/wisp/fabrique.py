@@ -712,6 +712,87 @@ def _variable_de(variable: dict[str, str]) -> Any:
     return VariablePost(**variable)
 
 
+def _suite_du_bloc(
+    etape: Etape,
+    valeur: Any,
+    chemin: str,
+    cle: str,
+    ecrits: dict[str, Any],
+    collection: str,
+    nb_elements: int,
+    lire: Callable[[str], Reponse],
+    n: list[int],
+    modeles: list[tuple[str, str]],
+    avertissements: list[str],
+) -> dict[str, Any] | None:
+    """La suite `page=N` d'une page dont le JSON embarqué dit où finit la liste (`max_pages`, `total`) : la règle que
+    `pagination.reconnaitre` propose, prouvée en lisant la page suivante (son bloc porte d'autres éléments) avant d'être
+    écrite. Rend la règle `suivre`, et ajoute les pages lues (jusqu'à `PAGES_MODELES`) à `modeles` ; `None` sans signe
+    reconnu ou si la preuve manque (l'avertissement le dit : une seule page est lue)."""
+    assert etape.adresse is not None and etape.bloc is not None
+    suivi = reconnaitre(etape.adresse, valeur, nb_elements, bloc=etape.bloc)
+    if suivi is None:
+        return None
+    regle = {**suivi.regle, "vers": "liste"}
+    hote = urlsplit(etape.adresse).hostname or ""
+    page_essai = {
+        "url": "^/",
+        "enregistrements": [
+            {
+                "collection": collection,
+                "cle": cle,
+                "json": {"bloc": etape.bloc, "elements": chemin},
+                "champs": ecrits,
+            }
+        ],
+        "suivre": [regle],
+    }
+    recette = lire_texte(
+        yaml.safe_dump(
+            {
+                "recette": 1, "nom": "essai", "autorisation": "essai de la suite, aucune récolte",
+                "hotes": [hote] if hote else ["*"],
+                "depart": [{"url": etape.adresse, "type": "liste"}], "pages": {"liste": page_essai},
+            },
+            allow_unicode=True,
+        ),
+        "essai de la suite",
+    )  # fmt: skip
+    pages = [modeles[0]]
+    vus = _cles_de_lignes([e for e in evaluer(valeur, chemin) if isinstance(e, dict)])
+    echec = f"la suite reconnue ({suivi.raison}) n'a pas pu être vérifiée sur la page suivante : elle n'est pas écrite"
+    while len(pages) < PAGES_MODELES:
+        adresse, html = pages[-1]
+        liens = extraire(recette, html, adresse, "liste").liens
+        if not liens:
+            break
+        suivante = liens[0].adresse
+        if suivante in {a for a, _ in pages}:
+            avertissements.append(echec)
+            return None
+        try:
+            reponse = _lire(lire, suivante, n)
+        except Exception as erreur:  # noqa: BLE001 — refus de périmètre ou de robots.txt, réseau : la règle n'est pas prouvée
+            avertissements.append(f"{echec} ({erreur})")
+            return None
+        lu = lire_bloc(reponse.html, etape.bloc) if reponse.statut is not None and 200 <= reponse.statut < 300 else None
+        try:
+            trouves = [e for e in evaluer(lu.valeur, chemin) if isinstance(e, dict)] if lu is not None else []
+        except ValueError:
+            trouves = []
+        if not trouves or _cles_de_lignes(trouves) <= vus:
+            avertissements.append(echec)
+            return None
+        vus |= _cles_de_lignes(trouves)
+        pages.append((reponse.adresse_finale or suivante, reponse.html))
+    if len(pages) < 2:
+        avertissements.append(echec)
+        return None
+    modeles.extend(pages[1:])
+    avertissements.append(f"suite de la page écrite : {suivi.raison}")
+    return regle
+
+
 def _json_embarque(
     etape: Etape, champs: list[SpecChamp], collection: str, lire: Callable[[str], Reponse], n: list[int]
 ) -> _Plan:
@@ -737,6 +818,14 @@ def _json_embarque(
     suivre = _regle_page_suivante(racine, base, avertissements) if racine is not None else None
     adresses = [etape.adresse]
     modeles = [(etape.adresse, reponse.html)]
+    suite_du_bloc: dict[str, Any] | None = None
+    if not suivre and not produits:
+        cle = _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500))
+        suite_du_bloc = _suite_du_bloc(
+            etape, lecture.valeur, chemin, cle, ecrits, collection, len(elements), lire, n, modeles, avertissements
+        )
+        if suite_du_bloc is not None:
+            adresses = [a for a, _ in modeles]
     if suivre:
         suivante = lien_page_suivante(racine, base)
         if suivante and _meme_hote(suivante, etape.adresse) and suivante != etape.adresse:
@@ -744,8 +833,10 @@ def _json_embarque(
             if suite.statut is not None and 200 <= suite.statut < 300 and lire_bloc(suite.html, etape.bloc).trouve:
                 adresses.append(suivante)
                 modeles.append((suivante, suite.html))
+    # Avec la suite du bloc, les numéros de page changent à chaque page : le motif ne garde que le chemin.
+    motif = f"^{re.escape(urlsplit(etape.adresse).path)}(?:\\?.*)?$" if suite_du_bloc else motif_d_adresses(adresses)
     page: dict[str, Any] = {
-        "url": motif_d_adresses(adresses),
+        "url": motif,
         "enregistrements": [
             {
                 "collection": collection,
@@ -755,7 +846,9 @@ def _json_embarque(
             }
         ],
     }
-    if suivre and len(adresses) > 1:
+    if suite_du_bloc is not None:
+        page["suivre"] = [suite_du_bloc]
+    elif suivre and len(adresses) > 1:
         page["suivre"] = [{"liens": suivre, "vers": "liste"}]
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
