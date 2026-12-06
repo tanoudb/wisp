@@ -42,7 +42,7 @@ ou un refus, monte de moitié quand une réponse est deux fois plus lente que la
 le plafond par hôte ; sans l'option (le défaut) robots.txt n'est pas lu. Le `Retry-After`, le ralentissement sur 429 et 503
 et l'attente après un blocage restent ceux de `DebitHote`, **toujours actifs**.
 
-`robots.txt` (décision du 05/12) : ignoré par défaut, comme Scrapling, Crawl4AI et Crawlee. `--robots` ou `robots: {respecter: true}`
+`robots.txt` (décision du 05/12) : ignoré par défaut, comme Scrapling et Crawl4AI. `--robots` ou `robots: {respecter: true}`
 dans la recette l'applique (pages interdites, `Crawl-delay` strict dès la première requête). La ligne « Cible » du rapport dit
 lequel des deux s'est produit et, avec `--robots`, le groupe retenu, les règles qui touchent l'adresse et le `Crawl-delay`.
 
@@ -76,7 +76,7 @@ Pendant l'essai, une page déjà lue (profil, méthode précédente, fabrique) n
 | Méthode retenue | Recette écrite |
 |---|---|
 | M1, M2 (API GET) | type `reponse: json`, `json: {bloc: reponse, elements: <chemin de la liste>}` ; M2 ajoute l'hôte de l'API à `hotes` |
-| M4 (JSON embarqué) | `json: {bloc: <next_data, ld+json…>, elements: <chemin>}` |
+| M4 (JSON embarqué) | `json: {bloc: <next_data, ld+json…>, elements: <chemin>}` ; le tableau est celui qui porte le plus de champs demandés (jamais le premier ni le plus long), les champs se lisent à plat, imbriqués (`location.city`) ou en liste (`price[0]`) ; sans lien « page suivante », la suite `page=N` est lue dans le bloc (`max_pages`, `total`) et prouvée sur la page 2 |
 | M5 (sitemap) | départ `sitemap:`, un type `fiche`, un enregistrement par fiche |
 | M6 (HTML servi) | blocs répétés (`similaires`), liens « page suivante » suivis |
 | M7 (page rendue par Chrome) | comme M6, avec `moteur: navigateur` et `requis` (le bloc répété) ; demande `--navigateur` |
