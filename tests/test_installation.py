@@ -1,0 +1,90 @@
+"""Le script `scripts/verifier_installation.sh` et la section « Installation » du README disent les mêmes commandes.
+
+Le script n'est pas lancé ici (il clone, installe, ouvre le réseau) : la coordination le lance. Ce test garde le
+README et le script d'accord, et vérifie les garde-fous du script (outils jamais ceux du poste, code de sortie).
+
+Convention : chaque commande du README est reprise dans le script sur une ligne `#README: <commande>`, juste avant
+la commande réelle (qui, elle, a ses chemins temporaires). Les deux listes doivent être identiques, dans l'ordre."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parent.parent
+SCRIPT = RACINE / "scripts" / "verifier_installation.sh"
+README = RACINE / "README.md"
+
+
+def _section_installation() -> str:
+    texte = README.read_text(encoding="utf-8")
+    debut = texte.index("\n## Installation")
+    suite = texte.find("\n## ", debut + 1)
+    return texte[debut:suite]
+
+
+def _commandes_du_readme() -> list[str]:
+    """Les lignes du premier bloc `bash` de la section, sans commentaire de fin de ligne ni ligne vide."""
+    bloc = re.search(r"```bash\n(.*?)```", _section_installation(), re.S)
+    assert bloc, "la section Installation du README n'a pas de bloc bash"
+    lignes = []
+    for ligne in bloc.group(1).splitlines():
+        ligne = re.sub(r"\s+#\s.*$", "", ligne).strip()
+        if ligne and not ligne.startswith("#"):
+            lignes.append(ligne)
+    return lignes
+
+
+def _commandes_du_script() -> list[str]:
+    return [m.group(1).strip() for m in re.finditer(r"^#README: (.+)$", SCRIPT.read_text(encoding="utf-8"), re.M)]
+
+
+def test_le_script_existe_et_se_lance_avec_bash():
+    # Lancé par `bash scripts/verifier_installation.sh` : le bit exécutable n'est pas exigé.
+    assert SCRIPT.is_file()
+    assert SCRIPT.read_text(encoding="utf-8").startswith("#!/usr/bin/env bash\n")
+
+
+def test_readme_et_script_disent_les_memes_commandes_dans_le_meme_ordre():
+    assert _commandes_du_readme() == _commandes_du_script()
+
+
+def test_les_commandes_attendues_y_sont():
+    commandes = _commandes_du_readme()
+    assert any(c.startswith("git clone ") for c in commandes)
+    assert "uv tool install --editable ." in commandes
+    assert "uv tool run --from . patchright install chromium" in commandes
+    assert "wisp --version" in commandes
+    assert "wisp --help" in commandes
+    assert any(c.startswith('wisp "titre et prix de chaque livre" https://books.toscrape.com/') for c in commandes)
+
+
+def test_le_premier_essai_du_script_est_celui_du_readme():
+    script = SCRIPT.read_text(encoding="utf-8")
+    ligne = next(c for c in _commandes_du_readme() if c.startswith('wisp "'))
+    demande_et_adresse = re.match(r'(wisp "[^"]+" \S+)', ligne)
+    assert demande_et_adresse and demande_et_adresse.group(1) in script
+    for option in ("--oui", "--autorisation", "--pages-max"):
+        assert option in ligne
+
+
+def test_le_script_n_utilise_jamais_les_outils_du_poste():
+    script = SCRIPT.read_text(encoding="utf-8")
+    assert "UV_TOOL_DIR=" in script and "UV_TOOL_BIN_DIR=" in script
+    assert "mktemp -d" in script
+    assert "git clone" in script
+    assert "uv tool uninstall" not in script
+    assert "sudo" not in script
+
+
+def test_le_script_ne_rend_zero_qu_a_la_fin_et_dit_chaque_etape_ratee():
+    script = SCRIPT.read_text(encoding="utf-8")
+    assert "set -e" not in script.replace("set -euo", "").replace("set -eu", "")  # chaque étape a son message
+    assert re.search(r"^echec\(\)", script, re.M)
+    assert script.count("etape ") >= 6  # prérequis, clone, installation, version, aide, navigateur, extraction
+    assert script.rstrip().endswith("exit 0")
+
+
+def test_le_readme_dit_le_dossier_clone_doit_rester():
+    # Sans `--editable`, les seuils de qualité et le dossier outputs/ seraient cherchés dans l'outil installé.
+    assert "dossier cloné" in _section_installation()

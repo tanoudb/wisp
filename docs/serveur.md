@@ -1,0 +1,101 @@
+# Wisp sur un serveur Linux
+
+Wisp tourne dans un conteneur Docker (Linux x86-64 ou arm64) : `Dockerfile` à la racine du dépôt. État au 06/12/2026 : le
+fichier est écrit et ses tests de cohérence passent ; la construction et le banc du conteneur sont lancés par la
+coordination (voir « Ce qui est vérifié »).
+
+## Construire
+
+```bash
+docker build -t wisp .
+docker image ls wisp        # la taille : à noter ici (visée : moins de 1,5 Go)
+```
+
+L'image contient : Python 3.12 (image `slim`), `uv`, Wisp installé depuis le dépôt (`uv sync --frozen --no-dev`, en mode
+éditable : Wisp lit ses seuils de qualité dans `docs/essais/` et écrit `outputs/` à côté de `src/`), le **Chromium de
+Patchright** avec ses bibliothèques système, et **Xvfb** (un écran virtuel). Elle tourne sous l'utilisateur `wisp`
+(numéro 1000), jamais en root. `.dockerignore` écarte `.git`, `outputs`, `tests`, `notes` et les environnements.
+
+**Pourquoi le Chromium de Patchright et pas Google Chrome.** Google ne publie pas de Chrome pour Linux arm64 (les serveurs
+Ampere, Graviton, un Mac qui fait tourner Docker en arm64). Le moteur `navigateur` demande `channel: chrome` ; si Chrome
+est absent d'une machine **Linux**, Wisp lance à la place le Chromium de Patchright (`wisp.moteur.canal_disponible`) et le
+dit : un avertissement dans le journal à l'ouverture et la clé `canal_repli` dans la configuration enregistrée avec la
+récolte. Sur macOS et Windows rien ne change : un Chrome absent reste une erreur franche. Un Chromium n'a pas l'empreinte
+d'un Chrome de bureau : sur un site qui s'oppose aux navigateurs automatisés, la lecture peut échouer là où un Chrome de
+bureau aurait passé. Le moteur `http` n'a besoin d'aucun navigateur.
+
+## Lancer une extraction
+
+```bash
+mkdir -p sortie
+docker run --rm --shm-size=1g --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/sortie:/opt/wisp/outputs" \
+  wisp "titre et prix de chaque livre" https://books.toscrape.com/ \
+  --oui --autorisation "Lecture d'essai d'un site d'entraînement" --pages-max 1
+```
+
+Le point d'entrée est `wisp` (derrière `xvfb-run`, qui lui donne un écran virtuel) : tout ce qui suit le nom de l'image
+est une commande `wisp` (`wisp --help` par défaut). Une récolte par recette : `wisp recolte lancer exemples/annonces.yaml`
+(les `exemples/` sont dans l'image ; pour une recette à vous, montez-la avec `-v "$PWD/ma-recette.yaml:/opt/wisp/ma-recette.yaml:ro"`).
+
+**Le dossier de sortie.** Tout ce que Wisp écrit (récoltes, identités, mémoire des sites, cache de `robots.txt`) va sous
+`/opt/wisp/outputs`, déclaré `VOLUME` : montez-y un dossier de la machine pour le garder, et pour reprendre une récolte
+coupée (`wisp recolte reprendre <nom>`). Les résultats d'une commande sont sous `outputs/boucle/<nom>/passe-001/` (ou
+`--sortie /opt/wisp/outputs/<dossier>`). Le dossier monté doit être écrivable par l'utilisateur du conteneur : d'où
+`--user "$(id -u):$(id -g)"` (sinon, le numéro 1000 de l'image). `-e HOME=/tmp` donne un dossier personnel à ce numéro
+quand il n'existe pas dans l'image.
+
+**`--shm-size=1g`.** Chromium partage sa mémoire par `/dev/shm` ; les 64 Mo de Docker par défaut le font planter sur une
+page lourde. `--ipc=host` convient aussi.
+
+## Limites
+
+- **Chromium sous Linux.** Il pèse plusieurs centaines de Mo sur le disque et de 300 à 500 Mo de mémoire par instance en
+  marche (plus avec des identités qui tournent ensemble : un navigateur par identité). Mesures de mémoire dans le
+  conteneur : non faites.
+- **Pas de carte graphique.** Sans nœud `/dev/dri` ni pilote NVIDIA, un navigateur à interface n'a pas de WebGL de
+  lui-même : Wisp lui passe déjà des arguments pour un WebGL logiciel (SwiftShader), voir
+  `wisp.moteur.ARGUMENTS_WEBGL_SANS_GPU` et `webgl_sans_carte_graphique_arguments` dans la configuration enregistrée. Un
+  site qui compare le rendu à celui d'une vraie carte verra un rendu logiciel.
+- **Écran virtuel.** Le navigateur à interface (méthode M8, identités) tourne sur Xvfb : aucune personne ne peut intervenir
+  sur un défi (`--humain` n'a pas de sens ici ; un défi arrête la récolte avec une alerte).
+- **Sandbox de Chromium.** Dans un conteneur sans droits supplémentaires, Chromium tourne sans son bac à sable interne
+  (c'est le conteneur qui isole). Ne lisez dans ce conteneur que des sites que vous avez le droit de lire.
+- **Architectures.** L'image se construit sur la machine qui l'exécute (`docker build`) ; pour une autre architecture,
+  `docker buildx build --platform linux/arm64 …` (non essayé).
+
+## Blocage au démarrage (corrigé le 06/12)
+
+Premier essai : `docker run wisp --version` restait bloqué (le banc 18 minutes) : `xvfb-run`, processus 1 du conteneur,
+attend un signal d'`Xvfb` qu'il ne reçoit pas. Correction : `tini` en tête du point d'entrée (`ENTRYPOINT ["tini", "--",
+"xvfb-run", …]`) ; le banc ajoute `--init` à ses `docker run`, car il remplace le point d'entrée.
+
+## Taille
+
+Mesurée le 06/12 avant correction : **2,32 Go** (cible écrite : moins de 1,5 Go). Causes : le Chromium complet **et** son
+« headless shell » en double (Wisp ne lance que le Chromium complet), les bibliothèques système et polices du navigateur,
+le cache de `uv`. Réduit : `patchright install --no-shell`, `UV_NO_CACHE=1`. Taille visée après correction : environ
+1,7 à 1,9 Go. Moins de 1,5 Go n'est sans doute pas atteignable avec un navigateur complet (le moteur `http` seul tiendrait
+en moins de 0,5 Go). Le chiffre réel est à mesurer par la coordination et à noter ici.
+
+## Ce qui est vérifié
+
+- Écrit et testé sans Docker : le repli de canal (`tests/test_canal_navigateur.py`, faux Playwright, aucun navigateur) ;
+  la cohérence du `Dockerfile`, de `.dockerignore`, du banc et de ce guide (`tests/test_conteneur.py`).
+- **À lancer par la coordination** : `docker build -t wisp .` (taille à noter ci-dessus), puis `bash scripts/banc_conteneur.sh`.
+
+## Rejouer le banc dans le conteneur
+
+```bash
+bash scripts/banc_conteneur.sh          # l'image « wisp » ; un autre nom : bash scripts/banc_conteneur.sh mon-image
+```
+
+Deux passes, code 0 seulement si les deux le sont :
+
+1. les cas HTTP du banc des sites d'entraînement (`scripts/banc_sites_reels.py` : livres avec fiches, pays, API des citations,
+   Oscars, témoignages de `web-scraping.dev`), une passe chacun, dans le conteneur ;
+2. un cas Chromium : le profil de la page des témoignages de `web-scraping.dev` lue **aussi par le navigateur** (`wisp profiler
+   <adresse> --navigateur`). Les témoignages eux-mêmes se lisent aujourd'hui en HTTP (lots htmx) : seul ce profil ouvre
+   Chromium, et c'est lui qui prouve que le navigateur démarre dans l'image.
+
+Les sorties sont sous `outputs/banc-conteneur/` (le rapport du banc et `profil-temoignages.json`).
