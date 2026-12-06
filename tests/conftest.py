@@ -61,6 +61,16 @@ def _modeles_isoles(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _methodes_gardees_isolees(monkeypatch, tmp_path_factory):
+    """Les méthodes gardées (`~/.local/state/wisp/methodes`, étape 8) : chaque test a les siennes, vides. Jamais de
+    méthode lue ou écrite dans le dossier de l'utilisateur, jamais de variable du poste."""
+    dossier = tmp_path_factory.mktemp("methodes")
+    monkeypatch.setenv("WISP_METHODES", str(dossier))
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    return dossier
+
+
+@pytest.fixture(autouse=True)
 def _cache_machine_isole(monkeypatch, tmp_path_factory):
     """La version de Chrome et la langue de la machine sont gardées sur disque (`entetes_locaux`) : chaque test a son
     cache, vide. Jamais d'écriture dans `outputs/cache/` du dépôt."""
