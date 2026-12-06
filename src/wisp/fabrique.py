@@ -847,7 +847,10 @@ def _deux_niveaux(
             "champs": de_la_liste,
         }
     ]
-    page["suivre"] = [{"json": f"{chemin}.{fiches.lien}", "bloc": bloc, "vers": "fiche"}, *page.get("suivre", [])]
+    page["suivre"] = [
+        {"json": f"{chemin}.{fiches.lien}", "bloc": bloc, "vers": "fiche", "hors_motif": True},
+        *page.get("suivre", []),
+    ]
     specs = {c.nom: c for c in champs}
     de_la_fiche: dict[str, Any] = {"lien": {"json": objet.lien, "lien": True} if objet.lien else {"adresse_page": True}}
     for nom, (chemin_champ, tous) in objet.champs.items():
@@ -1336,7 +1339,7 @@ def _liste_puis_fiches(
     pages: dict[str, dict[str, Any]] = {}
     pages["liste"] = {
         "url": motif_d_adresses([a for a, _ in listes]),
-        "suivre": [{"liens": liens_css, "vers": "fiche"}],
+        "suivre": [{"liens": liens_css, "vers": "fiche", "hors_motif": True}],
     }
     if fusion:
         pages["liste"]["enregistrements"] = [

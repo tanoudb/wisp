@@ -13,7 +13,16 @@ from collections import Counter
 
 import pytest
 import yaml
-from banc_nextdata import DEMANDE, PAGES, TOTAL, ServeurMarchand, mesurer, nextdata_fiches, nextdata_rubriques
+from banc_nextdata import (
+    DEMANDE,
+    PAGES,
+    TOTAL,
+    ServeurMarchand,
+    mesurer,
+    nextdata_adresses,
+    nextdata_fiches,
+    nextdata_rubriques,
+)
 
 from wisp import cli
 
@@ -115,7 +124,12 @@ def test_la_recette_a_deux_types_et_la_fiche_complete_la_liste(resultat):
     assert enr_fiche["champs"]["description"]["json"] == "body"
     assert enr_fiche["champs"]["lien"] == {"json": "url", "lien": True}  # la clé que la fiche redit, pas son adresse
     regles = {r["vers"]: r for r in liste["suivre"]}
-    assert regles["fiche"] == {"json": "props.pageProps.searchData.ads[*].url", "bloc": "next_data", "vers": "fiche"}
+    assert regles["fiche"] == {
+        "json": "props.pageProps.searchData.ads[*].url",
+        "bloc": "next_data",
+        "vers": "fiche",
+        "hors_motif": True,  # l'adresse que la liste donne elle-même est lue même hors du motif
+    }
     assert "suite" in regles["liste"]  # la pagination de la liste est gardée
 
 
@@ -145,3 +159,26 @@ def test_une_annonce_d_une_autre_rubrique_n_arrete_pas_la_recolte(rubriques):
     assert _description(rubriques) >= DESCRIPTION_MIN
     lues_a_l_essai = [q for q in rubriques["requetes"] if "/accessoires/" in q]
     assert len(lues_a_l_essai) <= 2, rubriques["requetes"]  # lue par la récolte seule (une relecture au plus)
+
+
+@pytest.fixture(scope="module")
+def adresses(tmp_path_factory):
+    return _lancer(nextdata_adresses, tmp_path_factory.mktemp("nextdata_adresses"))
+
+
+def test_des_adresses_de_profondeurs_et_de_formes_differentes_sont_lues_sans_arreter_la_passe(adresses):
+    """Les trois dernières annonces (page 3) ont `/annonce/informatique/ordinateurs/<id>`, `/annonce/<id>?origine=…`
+    et `/vente/mini-pc/<id>` : aucune n'est dans le motif tiré de l'essai, la liste les donne, elles sont lues."""
+    assert adresses["code"] == 0, adresses["essai"]
+    assert len(adresses["lignes"]) == TOTAL
+    assert _description(adresses) >= DESCRIPTION_MIN
+    m = adresses["mesure"]
+    assert m["rappel"] >= RAPPEL_MIN and m["exactitude"] >= EXACTITUDE_MIN, m
+
+
+def test_les_adresses_lues_hors_du_motif_sont_comptees_au_rapport(adresses):
+    resume = json.loads(sorted(adresses["sortie"].glob("passe-*/resume.json"))[-1].read_text(encoding="utf-8"))
+    alertes = resume["alertes_lecture"]
+    hors = [g for g in alertes["groupes"] if "hors du motif" in g["message"]]
+    assert hors and sum(g["nb"] for g in hors) >= 2, alertes
+    assert "lue, la liste la donne" in hors[0]["message"]

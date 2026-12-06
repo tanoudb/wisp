@@ -462,7 +462,12 @@ class RegleSuivre(_Modele):
     `Suite`). Un seul des trois.
 
     Sur une page HTML, `json` lit l'adresse dans le JSON embarqué que `bloc` désigne (`next_data`, `etat:NOM`…) : les
-    fiches d'une liste écrite par JavaScript (`props.pageProps.searchData.ads[*].url`)."""
+    fiches d'une liste écrite par JavaScript (`props.pageProps.searchData.ads[*].url`).
+
+    `hors_motif` : ces adresses sont celles que la liste donne elle-même pour ses fiches (le champ de lien de chaque
+    élément). Elles sont lues même si elles n'entrent pas dans le motif `url` de leur type (une rubrique ou des
+    paramètres que l'échantillon n'a pas montrés), à condition d'être du site : l'écart n'arrête pas la passe, il est
+    dit et compté dans les alertes de lecture. Le motif reste le garde-fou de tout autre lien."""
 
     liens: str | None = None
     chemin_json: str | None = Field(default=None, alias="json")
@@ -470,6 +475,7 @@ class RegleSuivre(_Modele):
     vers: str
     garder_si: GarderSi | None = None
     bloc: str | None = None
+    hors_motif: bool = False
 
     @field_validator("bloc")
     @classmethod
@@ -511,6 +517,8 @@ class RegleSuivre(_Modele):
             raise ValueError("garder_si ne se combine pas avec json ni suite : il lit le texte d'un lien HTML")
         if self.bloc is not None and self.chemin_json is None:
             raise ValueError("bloc ne sert qu'à json : il désigne le JSON embarqué où se lit l'adresse à suivre")
+        if self.hors_motif and self.suite is not None:
+            raise ValueError("hors_motif ne se combine pas avec suite : la page suivante reste dans le motif")
         return self
 
 
@@ -1367,6 +1375,9 @@ class Lien:
     adresse: str  # absolue, sans fragment
     type: str  # type de page de la cible (`vers`)
     texte: str
+    hors_motif: bool = (
+        False  # donnée par le lien propre de l'élément (`RegleSuivre.hors_motif`) : lue même hors du motif
+    )
 
 
 @dataclass
@@ -1880,7 +1891,7 @@ class _Lecteur:
                 continue
             if adresse not in vues:
                 vues.add(adresse)
-                liens.append(Lien(adresse, regle.vers, ""))
+                liens.append(Lien(adresse, regle.vers, "", regle.hors_motif))
         return liens
 
     def liens_suite(self, regle: RegleSuivre) -> list[Lien]:
@@ -1979,7 +1990,7 @@ class _Lecteur:
             if not correspond(urlsplit(adresse).hostname or "", self.recette.hotes):
                 self.noter_hors_site(adresse)
                 continue
-            liens.append(Lien(adresse, regle.vers, _nettoyer(element.texte)))
+            liens.append(Lien(adresse, regle.vers, _nettoyer(element.texte), regle.hors_motif))
         return liens
 
     @staticmethod
@@ -2000,11 +2011,15 @@ def extraire(
     type_page: str,
     variables: Mapping[str, str] | None = None,
     signatures: Signatures | None = None,
+    *,
+    hors_motif_permis: bool = False,
 ) -> Resultat:
     """Lit UNE page : ses enregistrements et les liens à suivre. Ne fait aucune requête.
 
     `variables` remplace la valeur par défaut des variables de la recette (`*` = tout garder).
     `signatures` donne la mémoire de l'extraction adaptative (sans elle, aucun champ n'est relocalisé).
+    `hors_motif_permis` : l'adresse est celle que la liste donne pour cette page (`RegleSuivre.hors_motif`) : hors du
+    motif `url`, elle est lue quand même, avec un avertissement.
     Une page dont l'adresse ne correspond pas au motif `url` du type, ou sans son sélecteur `requis`, est
     `conforme=False` : rien n'est lu, l'appelant décide (page anormale, alerte).
     """
@@ -2023,9 +2038,14 @@ def extraire(
     lecteur = _Lecteur(recette, type_page, adresse, analyseur, html)
     resultat = Resultat()
     if len(lecteur.cible) > BORNE_TEXTE or not re.search(page.url, lecteur.cible):
-        resultat.conforme = False
-        resultat.alertes.append(f"adresse {lecteur.cible} hors du motif url du type « {type_page} » ({page.url})")
-        return resultat
+        if not hors_motif_permis or len(lecteur.cible) > BORNE_TEXTE:
+            resultat.conforme = False
+            resultat.alertes.append(f"adresse {lecteur.cible} hors du motif url du type « {type_page} » ({page.url})")
+            return resultat
+        resultat.alertes.append(
+            f"adresse « {lecteur.cible} » hors du motif url du type « {type_page} » (« {page.url} ») : lue, "
+            "la liste la donne"
+        )
     if json_:
         attendu = contenu_json(page)
         if attendu is not None and not attendu(html):  # le contenu attendu d'une API : un JSON valide avec un élément
