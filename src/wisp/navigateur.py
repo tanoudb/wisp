@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from typing import Any
 
 from .api_json import Releve
@@ -136,8 +137,9 @@ class MoteurNavigateur(MoteurDriver):
 
     def _garder_le_mac_eveille(self) -> None:
         """Le Mac s'endort après 1 minute sans activité : `caffeinate` le tient éveillé tant que cette passe vit
-        (il s'arrête seul avec le processus : `-w`). S'il manque, on continue (le document § 6 demande de le dire)."""
-        if not self._empecher_veille:
+        (il s'arrête seul avec le processus : `-w`). S'il manque, on continue (le document § 6 demande de le dire).
+        Sous Linux (serveur, conteneur) la question ne se pose pas : rien n'est lancé ni dit."""
+        if not self._empecher_veille or sys.platform != "darwin":
             return
         if shutil.which("caffeinate") is None:
             print("ATTENTION : `caffeinate` introuvable, le Mac peut s'endormir pendant la passe.", flush=True)
