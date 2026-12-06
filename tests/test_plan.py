@@ -92,6 +92,34 @@ def test_plan_du_moins_cher_au_plus_cher_avec_une_raison_par_rang():
     assert plan[3].corps == '{"q":1}'
 
 
+@pytest.mark.parametrize(
+    "adresse",
+    [
+        "http://exemple.test/recherche?text=mini+pc",
+        "http://exemple.test/annonces?q=mini+pc&page=2",
+        "http://exemple.test/liste?category=informatique",
+        "http://exemple.test/s?query=tiny",
+        "http://exemple.test/search/mini-pc",
+        "http://exemple.test/resultats",
+    ],
+)
+def test_m5_n_est_jamais_propose_pour_une_page_de_recherche(adresse):
+    """Les fiches d'un sitemap n'ont aucun rapport avec une recherche ou une liste filtrée."""
+    sitemap = ProfilSitemap("http://exemple.test/sitemap.xml", 200, 50, adresses=50)
+    methodes = [e.methode for e in dresser_plan(profil(adresse=adresse, sitemap=sitemap))]
+    assert Methode.M5 not in methodes, methodes
+    assert Methode.M6 in methodes  # le reste du plan ne change pas
+
+
+@pytest.mark.parametrize(
+    "adresse",
+    ["http://exemple.test/", "http://exemple.test/catalogue/page-2.html", "http://exemple.test/pays?page=2"],
+)
+def test_m5_reste_permis_pour_le_site_entier(adresse):
+    sitemap = ProfilSitemap("http://exemple.test/sitemap.xml", 200, 50, adresses=50)
+    assert Methode.M5 in [e.methode for e in dresser_plan(profil(adresse=adresse, sitemap=sitemap))]
+
+
 def test_une_page_ecrite_par_javascript_saute_http_et_va_au_navigateur():
     p = profil(js=js(probable=True, racine_vide="root"), recommandation="navigateur", raison="conteneur #root vide")
     assert [e.methode for e in dresser_plan(p)] == ["M7"]
