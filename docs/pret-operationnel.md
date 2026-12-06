@@ -5,7 +5,7 @@ Wisp est **prêt à servir** quand chaque ligne ci-dessous est vraie et prouvée
 
 | # | Critère | Preuve attendue | État |
 |---|---|---|---|
-| 1 | **Petites annonces de bout en bout** : liste puis fiches (description et prix justes), une borne (`--pages-max`, `--essai`) ne laisse jamais une ligne à moitié, contrôle de qualité des deux niveaux, réparation d'une fiche qui change | bancs locaux `nextdata_*` à ≥ 90 / 95 / 95 %, tests | en cours (branche `fiches-json`) |
+| 1 | **Petites annonces de bout en bout** : liste puis fiches (description et prix justes), une borne (`--pages-max`, `--essai`) ne laisse jamais une ligne à moitié, contrôle de qualité des deux niveaux, réparation d'une fiche qui change | bancs locaux `nextdata_*` à ≥ 90 / 95 / 95 %, tests | tenu le 06/12 : faux site 100 / 100 / 100 %, description et prix justes, `--pages-max` puis `reprendre` complet ; suite 2 791 réussis ; débit égal avant et après (26,6 et 30,8 pages/s contre 27,7 et 25,4) |
 | 2 | **La boucle se souvient** (étape 8) : une 2ᵉ commande sur le même site et la même forme d'adresse repart de la méthode gagnante, après une courte vérification ; réparation ou plan complet si elle échoue | 2ᵉ passe plus rapide à qualité égale sur le banc des sites d'entraînement ; test d'un site qui change | à faire |
 | 3 | **Fiable** : suite complète verte deux fois de suite, aucun test intermittent connu | deux sorties `pytest` complètes | à faire (`test_plafond_hote` échoue sous charge) |
 | 4 | **Rapide et juste sur les sites d'entraînement** | `scripts/banc_sites_reels.py` code 0, débit ≥ 80 % du client nu | tenu le 06/12 (code 0, 92 %) |
