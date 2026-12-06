@@ -55,9 +55,9 @@ from .recettes import (
     _est_local,
     chemin_et_parametres,
     contenu_json,
-    niveaux_par_collection,
     corps_avec_valeur,
     extraire,
+    niveaux_par_collection,
 )
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
 from .reglages import charger
@@ -3532,9 +3532,7 @@ class Parcours:
             hotes=tuple(self.recette.hotes),
             precedent=qualite.volumes_precedents(self.dossier, passe),
         )
-        controle.en_attente = {
-            nom: sum(1 for c, _ in attente if c == nom) for nom in sorted({c for c, _ in attente})
-        }
+        controle.en_attente = {nom: sum(1 for c, _ in attente if c == nom) for nom in sorted({c for c, _ in attente})}
         resume["qualite"] = controle.resume()
         if controle.en_attente:
             resume["en_attente"] = controle.en_attente

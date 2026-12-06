@@ -1,5 +1,5 @@
-"""Une borne (`--pages-max`, `--essai`) ne laisse jamais une ligne à moitié : une ligne à deux niveaux (liste puis fiche)
-n'est écrite que si ses deux niveaux sont lus. Les autres restent dans l'état, en attente, pour `reprendre`."""
+"""Une borne (`--pages-max`, `--essai`) ne laisse jamais une ligne à moitié : une ligne à deux niveaux (liste puis
+fiche) n'est écrite que si ses deux niveaux sont lus. Les autres restent dans l'état, en attente, pour `reprendre`."""
 
 from __future__ import annotations
 
