@@ -33,10 +33,23 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 from parsel import Selector
 
 from . import pages_gardees
+from .fiches_structurees import Structure
+from .fiches_structurees import chercher as chercher_structure
+from .fiches_structurees import lire as lire_structure
+from .fiches_structurees import prefere as prefere_la_structure
+from .hotes import hotes_du_site, meme_domaine
 from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
-from .lien_fiche import Modele, cle_identifiant, lien_du_site, modele_de_lien
-from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, pourquoi_sans_lien, repartir
+from .lien_fiche import (
+    IDENTIFIANTS_MIN,
+    Modele,
+    cle_identifiant,
+    est_document,
+    lien_du_site,
+    liens_exacts,
+    modele_de_lien,
+)
+from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, motif_de_fiches, pourquoi_sans_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
 from .marchands import (
     BLOCS_SCHEMA_ORG,
@@ -48,8 +61,18 @@ from .marchands import (
 )
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence, lire_json, peu_de_texte
-from .qualite import CHAMPS_MEDIA, DOSSIER_SEUILS, SpecChamp, _bon_type, _vide, completude_globale, completude_par_champ
-from .reperage import lignes_de_pages
+from .qualite import (
+    CHAMPS_MEDIA,
+    DOSSIER_SEUILS,
+    SpecChamp,
+    _bon_type,
+    _dans_le_perimetre,
+    _vide,
+    completude_globale,
+    completude_par_champ,
+)
+from .recettes import chemin_et_parametres
+from .reperage import Repere, lignes_de_pages
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
@@ -406,6 +429,10 @@ class _Mesure:
         noms = ",".join(sorted(entetes))
         return self._appel("entetes", adresse, noms, lambda: self._acces.lire_entetes(adresse, entetes))  # type: ignore[misc]
 
+    @property
+    def a_un_rendu(self) -> bool:
+        return self._acces.rendu is not None
+
     def peut_envoyer_des_entetes(self) -> bool:
         return self._acces.lire_entetes is not None
 
@@ -439,6 +466,24 @@ class ResultatMethode:
     fiches: str = ""
     # M7 dont les annonces sont dans un bloc JSON de la page rendue (`__NEXT_DATA__`…) : le bloc, que la fabrique lira
     bloc_rendu: str | None = None
+    # M9 : les lignes lues dans la liste seule, gardées avant la lecture des fiches (une fiche refusée ou en échec ne
+    # les fait pas disparaître de l'essai)
+    liste_lue: list[dict[str, Any]] = field(default_factory=list)
+    # M4 : les hôtes exacts d'autres sous-domaines du site dont la fiche a été lue, après lecture de leur robots.txt ;
+    # la recette les porte (la récolte garde les adresses de ces hôtes, et d'eux seuls)
+    hotes_admis: list[str] = field(default_factory=list)
+
+
+# Écrits dans `essai.json` seulement quand ils disent quelque chose (le fichier d'un essai sans eux ne change pas) ;
+# la liste lue ne l'est que pour la méthode retenue ou en échec : celle d'une méthode simplement rejetée n'est pas la
+# valeur que Wisp aurait rendue.
+_CHAMPS_SI_REMPLIS = frozenset({"liste_lue", "hotes_admis"})
+
+
+def _ecrit(resultat: ResultatMethode, cle: str, valeur: Any) -> bool:
+    if cle not in _CHAMPS_SI_REMPLIS:
+        return True
+    return bool(valeur) and not (cle == "liste_lue" and resultat.statut == "rejetée")
 
 
 @dataclass
@@ -477,7 +522,12 @@ class Essai:
             "secondes": round(self.secondes, 3),
             "seuils": self.seuils,
             "methodes": [
-                {**r.__dict__, "methode": r.methode.value, "secondes": round(r.secondes, 3)} for r in self.resultats
+                {
+                    **{k: v for k, v in r.__dict__.items() if _ecrit(r, k, v)},
+                    "methode": r.methode.value,
+                    "secondes": round(r.secondes, 3),
+                }
+                for r in self.resultats
             ],
         }
 
@@ -740,13 +790,27 @@ class LienAppris:
     modele: Modele | None
     cle: str | None  # la clé JSON qui porte l'identifiant
     raison: str
+    # Sans modèle commun : l'adresse exacte de chaque annonce, lue dans la page de liste (identifiant → adresse). Elle
+    # remplit les lignes de l'essai ; une recette ne sait pas l'écrire (rien ne la construit depuis l'identifiant).
+    liens: dict[str, str] = field(default_factory=dict)
 
 
-def apprendre_le_lien(elements: list[Any], depart: str | None, base: str, lire: Callable[[str], Reponse]) -> LienAppris:
+def apprendre_le_lien(
+    elements: list[Any],
+    depart: str | None,
+    base: str,
+    lire: Callable[[str], Reponse],
+    lire_rendu: Callable[[str], Reponse] | None = None,
+    *,
+    exacts_d_abord: bool = False,
+) -> LienAppris:
     """Quand l'API ne donne aucun lien de fiche du site, le modèle d'adresse que porte la page de liste (`depart`) :
     ses `<a href>` qui contiennent les identifiants lus. Appris sur l'échantillon et vérifié (`modele_de_lien`) ;
     sinon le lien reste vide et la raison le dit : jamais un faux lien. `lire` : l'unique accès aux pages (une requête
-    de plus pour la page de liste, et celles qui prouvent un modèle raccourci)."""
+    de plus pour la page de liste, et celles qui prouvent un modèle raccourci). `lire_rendu` : la page de liste rendue
+    par Chrome, lue quand la page servie ne porte pas les liens (une coquille que JavaScript remplit). `exacts_d_abord`
+    (l'essai) : quand les adresses diffèrent, celles de la page de liste sont lues une à une, sans requête de preuve ;
+    la fabrique de la recette, elle, prouve un modèle raccourci."""
     dicts = [e for e in elements if isinstance(e, dict)]
     cle = cle_identifiant(dicts)
     if cle is None:
@@ -757,21 +821,53 @@ def apprendre_le_lien(elements: list[Any], depart: str | None, base: str, lire: 
     if page.statut is None or not 200 <= page.statut < 300:
         return LienAppris(None, cle, f"la page de liste ne répond pas ({_decrire(page)}) : aucun lien appris")
 
+    class _SansPreuve(Exception):
+        """Le modèle n'est pas commun à toutes les annonces : seule une requête de plus le prouverait."""
+
     def verifier(adresse: str) -> bool:
+        if exacts_d_abord:
+            raise _SansPreuve
         reponse = lire(adresse)
         return reponse.statut is not None and 200 <= reponse.statut < 300
 
-    modele, raison = modele_de_lien(page.html, page.adresse_finale or depart, [str(d[cle]) for d in dicts], verifier)
+    identifiants = [str(d[cle]) for d in dicts]
+
+    def modele_de(page_lue: Reponse) -> tuple[Modele | None, str]:
+        try:
+            return modele_de_lien(page_lue.html, page_lue.adresse_finale or depart, identifiants, verifier)
+        except _SansPreuve:
+            return None, "les adresses de fiche diffèrent d'une annonce à l'autre"
+
+    modele, raison = modele_de(page)
+    if modele is None and lire_rendu is not None and not liens_exacts(page.html, depart, identifiants):
+        rendue = lire_rendu(depart)
+        if rendue.statut is not None and 200 <= rendue.statut < 300:
+            page = rendue
+            modele, raison = modele_de(page)
+    if modele is None:
+        liens = liens_exacts(page.html, page.adresse_finale or depart, identifiants)
+        if exacts_d_abord and len(liens) >= IDENTIFIANTS_MIN:
+            return LienAppris(
+                None,
+                cle,
+                "les adresses de fiche diffèrent d'une annonce à l'autre : lues une à une dans la page de liste, sans "
+                "modèle que la recette puisse écrire",
+                liens,
+            )
     return LienAppris(modele, cle, raison)
 
 
 def appliquer_le_modele(lignes: list[dict[str, Any]], elements: list[Any], appris: LienAppris) -> None:
     """Le lien de chaque ligne : le modèle appris avec l'identifiant de son élément (ligne et élément se suivent)."""
-    if appris.modele is None or appris.cle is None:
+    if appris.cle is None:
         return
     dicts = [e for e in elements if isinstance(e, dict)]
     for ligne, element in zip(lignes, dicts, strict=False):
-        ligne["lien"] = appris.modele.gabarit.replace("{id}", str(element[appris.cle]))
+        identifiant = str(element[appris.cle])
+        if appris.modele is not None:
+            ligne["lien"] = appris.modele.gabarit.replace("{id}", identifiant)
+        elif identifiant in appris.liens:
+            ligne["lien"] = appris.liens[identifiant]
 
 
 def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str, Any]]]:
@@ -843,6 +939,7 @@ class Fiches:
     objet: ObjetDeFiche | None
     raison: str = ""
     manquees: list[dict[str, Any]] = field(default_factory=list)
+    hotes: list[str] = field(default_factory=list)  # les hôtes voisins admis (robots.txt lu), exacts
 
     def dire(self, bloc: str) -> str:
         assert self.objet is not None
@@ -1029,6 +1126,8 @@ def lire_les_fiches(
     lues: list[FicheLue] = []
     manquees: list[dict[str, Any]] = []
     essayees: set[str] = set()
+    admis: list[str] = []
+    refuses: dict[str, str] = {}
     for element in dicts:
         if len(essayees) >= n:
             break
@@ -1040,8 +1139,22 @@ def lire_les_fiches(
         if not isinstance(valeur, str) or not valeur.strip():
             continue
         adresse = urldefrag(urljoin(base, valeur.strip()))[0]
-        if adresse in essayees or urlsplit(adresse).scheme not in ("http", "https") or not _meme_hote(adresse, base):
+        if adresse in essayees or urlsplit(adresse).scheme not in ("http", "https"):
             continue
+        hote = urlsplit(adresse).hostname or ""
+        if not _meme_hote(adresse, base) and hote not in admis:
+            # Un autre sous-domaine du même site (`ssl-api.` pour `world.`) : seulement cet hôte exact, après la
+            # lecture de son robots.txt (jamais le domaine entier ; `a.co.uk` et `b.co.uk` ne sont pas le même site).
+            if hote in refuses or est_document(adresse) or not meme_domaine(urlsplit(base).hostname or "", hote):
+                continue
+            try:
+                lire(f"{urlsplit(adresse).scheme}://{hote}/robots.txt")
+            except BorneAtteinte:
+                raise
+            except Exception as erreur:  # noqa: BLE001 — refus, périmètre, réseau, page absente du rejeu : dit dans le motif
+                refuses[hote] = f"robots.txt de {hote} non lu ({type(erreur).__name__}: {str(erreur)[:300]})"
+                continue
+            admis.append(hote)
         essayees.add(adresse)
         try:
             reponse = lire(adresse)
@@ -1057,15 +1170,22 @@ def lire_les_fiches(
         finale = urldefrag(reponse.adresse_finale or adresse)[0]
         lues.append(FicheLue(adresse, finale, lecture.valeur, element, reponse.html))
     if not essayees:
-        return Fiches(chemin, [], None, "aucun lien de fiche sur l'hôte de la liste")
+        return Fiches(
+            chemin, [], None, " ; ".join(["aucun lien de fiche sur l'hôte de la liste", *refuses.values()]), hotes=admis
+        )
     if not lues:
         return Fiches(
-            chemin, [], None, f"aucune des {len(essayees)} fiches essayées ne se lit avec un bloc {bloc}", manquees
+            chemin,
+            [],
+            None,
+            f"aucune des {len(essayees)} fiches essayées ne se lit avec un bloc {bloc}",
+            manquees,
+            admis,
         )
     trouve = objet_des_fiches(lues, manquants)
     if isinstance(trouve, str):
-        return Fiches(chemin, lues, None, trouve, manquees)
-    return Fiches(chemin, lues, trouve, "", manquees)
+        return Fiches(chemin, lues, None, trouve, manquees, admis)
+    return Fiches(chemin, lues, trouve, "", manquees, admis)
 
 
 def lignes_des_fiches(fiches: Fiches, elements: list[Any], champs: list[SpecChamp], base: str) -> list[dict[str, Any]]:
@@ -1179,14 +1299,17 @@ def _lire_fiches(
     n: int,
     sortie: list[dict[str, Any]],
     mesure: _Mesure | None = None,
+    resultat: ResultatMethode | None = None,
 ) -> None:
     pages: list[tuple[Any, str]] = []
+    htmls: list[str] = []
     statuts: list[str] = []
     for adresse in adresses[:n]:
         reponse = lire(adresse)
         racine = _racine(reponse)
         if racine is not None:
             pages.append((racine, reponse.adresse_finale or adresse))
+            htmls.append(reponse.html)
         else:
             statuts.append(str(reponse.statut))
     if mesure is not None and not pages and adresses:
@@ -1194,16 +1317,47 @@ def _lire_fiches(
             f"aucune fiche lisible sur {len(adresses[:n])} adresses lues (statuts {', '.join(sorted(set(statuts)))})"
         )
     lignes, reperes, _ = lignes_de_pages(pages, champs, fiche=True)
+    structure = chercher_structure(htmls, champs)
+    if prefere_la_structure(structure, sum(isinstance(r, Repere) for nom, r in reperes.items() if nom != "lien")):
+        assert structure is not None
+        lignes = lignes_structurees(structure, [(h, b) for h, (_, b) in zip(htmls, pages, strict=True)], champs)
+        if resultat is not None:
+            resultat.fiches = structure.decrire()
+        sortie.extend(lignes)
+        return
     if mesure is not None and pages and _raisons_du_reperage(reperes):
         mesure.dire(f"champs non repérés dans les fiches : {_raisons_du_reperage(reperes)}")
     sortie.extend(lignes)
+
+
+def lignes_structurees(
+    structure: Structure, fiches: list[tuple[str, str]], champs: list[SpecChamp]
+) -> list[dict[str, Any]]:
+    """Une ligne par fiche `(html, adresse)` lue dans ses données structurées ; le lien est l'adresse de la fiche, un
+    champ que la fiche ne donne pas reste vide."""
+    lignes = []
+    for html, base in fiches:
+        lues = lire_structure(html, structure)
+        ligne: dict[str, Any] = {}
+        for champ in champs:
+            if champ.nom == "lien" and champ.type == "lien":
+                ligne["lien"] = urldefrag(base)[0]
+            else:
+                ligne[champ.nom] = _typer(lues.get(champ.nom), champ)
+        lignes.append(ligne)
+    return lignes
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
 
 
 def _api(
-    etape: Etape, mesure: _Mesure, champs: list[SpecChamp], seuils: dict[str, Any], sortie: list[dict[str, Any]]
+    etape: Etape,
+    mesure: _Mesure,
+    champs: list[SpecChamp],
+    seuils: dict[str, Any],
+    sortie: list[dict[str, Any]],
+    resultat: ResultatMethode | None = None,
 ) -> None:
     assert etape.adresse is not None
     reponse = (
@@ -1253,6 +1407,8 @@ def _api(
     maximum = seuils["echantillon"]["elements_api"]
     lignes = _lignes_json(elements, champs, etape.adresse, maximum)
     _lien_des_fiches(etape, mesure, champs, elements[:maximum], lignes)
+    if resultat is not None:
+        resultat.liste_lue = [dict(ligne) for ligne in lignes]
     sortie.extend(lignes)
 
 
@@ -1265,8 +1421,15 @@ def _lien_des_fiches(
         return
     if all(ligne.get("lien") not in (None, "") for ligne in lignes):
         return  # l'API donne un vrai lien de fiche
-    appris = apprendre_le_lien(elements, etape.depart, etape.adresse or "", mesure.http)
-    if appris.modele is None:
+    appris = apprendre_le_lien(
+        elements,
+        etape.depart,
+        etape.adresse or "",
+        mesure.http,
+        mesure.rendu if mesure.a_un_rendu else None,
+        exacts_d_abord=True,
+    )
+    if appris.modele is None and not appris.liens:
         mesure.dire(f"lien : l'API ne donne aucun lien de fiche du site et {appris.raison}")
         return
     appliquer_le_modele(lignes, elements, appris)
@@ -1318,6 +1481,8 @@ def _json_embarque(
     if not elements:
         mesure.dire(f"bloc JSON {etape.bloc} lu ({_forme_json(lecture.valeur)}) mais aucune liste n'a de champ demandé")
     lignes = _lignes_json(elements, champs, etape.adresse, seuils["echantillon"]["elements_api"])
+    if resultat is not None:
+        resultat.liste_lue = [dict(ligne) for ligne in lignes[: seuils["echantillon"]["elements_api"]]]
     debut = len(sortie)
     sortie.extend(lignes)  # une borne atteinte pendant la lecture des fiches laisse juger la liste
     manquants = champs_a_completer(lignes, champs, seuils)
@@ -1326,6 +1491,7 @@ def _json_embarque(
     ech = seuils["echantillon"]
     n = ech["pages"] if ech["pages"] >= ech["enregistrements_min"] else ech["pages"] + ech["pages_en_plus"]
     fiches = lire_les_fiches(mesure.http, etape.bloc, elements, reponse.adresse_finale or etape.adresse, manquants, n)
+    resultat.hotes_admis = list(fiches.hotes)
     if fiches.objet is None:
         resultat.fiches = f"fiches{f' ({len(fiches.lues)} lues)' if fiches.lues else ''} : {fiches.raison}"
         return
@@ -1334,7 +1500,37 @@ def _json_embarque(
     resultat.fiches = fiches.dire(etape.bloc)
 
 
-def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]) -> None:
+def _qui_ressemblent_aux_fiches_de_la_liste(adresses: list[str], depart: str | None, mesure: _Mesure) -> list[str]:
+    """Un sitemap liste aussi des pages qui ne sont pas des fiches (avis, estimer, mentions) : quand la page de départ
+    donne elle-même les liens de ses fiches (au moins trois, chacun avec son identifiant), seules les adresses du
+    sitemap qui ont cette forme sont lues. Sans liens lisibles dans la page de départ, rien n'est écarté."""
+    if not depart or not adresses:
+        return adresses
+    reponse = mesure.http(depart)
+    racine = _racine(reponse)
+    if racine is None:
+        return adresses
+    blocs, lien = blocs_et_lien(racine)
+    if lien is None:
+        return adresses
+    vues = [a for a in adresses_de_fiches(blocs, lien, reponse.adresse_finale or depart) if _meme_hote(a, depart)]
+    # Une page de départ dont les liens ne portent pas d'identifiant (des rubriques, des villes) ne montre pas la forme
+    # des fiches : le sitemap n'est pas filtré.
+    avec_identifiant = [a for a in vues if re.search(r"\d{4,}", urlsplit(a).path.rstrip("/").rsplit("/", 1)[-1])]
+    if len(vues) < 3 or len(avec_identifiant) < len(vues):
+        return adresses
+    motif = re.compile(motif_de_fiches(vues, par_forme=True))
+    return [a for a in adresses if motif.match(chemin_et_parametres(a))]
+
+
+def _sitemap(
+    etape: Etape,
+    mesure: _Mesure,
+    champs: list[SpecChamp],
+    n: int,
+    sortie: list[dict[str, Any]],
+    resultat: ResultatMethode | None = None,
+) -> None:
     assert etape.adresse is not None
     hote = urlsplit(etape.adresse).hostname or ""
 
@@ -1344,15 +1540,24 @@ def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sor
 
     lu = lire_sitemap(etape.adresse, lecteur, {hote}, fichiers_max=2, adresses_max=200, adresses_total_max=200)
     adresses = [e.adresse for e in lu.entrees if _meme_hote(e.adresse, etape.adresse)]
-    if not adresses:
+    du_site = len(adresses)
+    adresses = _qui_ressemblent_aux_fiches_de_la_liste(adresses, etape.depart, mesure)
+    if du_site and not adresses:
+        mesure.dire(f"sitemap : {du_site} adresses, aucune ne ressemble aux liens de fiche de la page de départ")
+    elif not adresses:
         fichiers = ", ".join(f"statut {f.statut}{f' ({f.motif})' if f.motif else ''}" for f in lu.fichiers[:2])
         autre = f", {lu.hors_hotes} d'un autre hôte" if lu.hors_hotes else ""
         mesure.dire(f"sitemap : aucune adresse du site ({fichiers or 'aucun fichier lu'}{autre})")
-    _lire_fiches(mesure.http, adresses, champs, n, sortie, mesure)
+    _lire_fiches(mesure.http, adresses, champs, n, sortie, mesure, resultat)
 
 
 def _liste_puis_fiches(
-    etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]
+    etape: Etape,
+    mesure: _Mesure,
+    champs: list[SpecChamp],
+    n: int,
+    sortie: list[dict[str, Any]],
+    resultat: ResultatMethode | None = None,
 ) -> None:
     """M9 : les liens des fiches sont dans les blocs répétés de la liste ; `n` fiches sont lues, chaque champ est pris
     où le repérage est le plus sûr (la liste ou la fiche), et une ligne est rendue par fiche (`liste_fiches`)."""
@@ -1378,6 +1583,8 @@ def _liste_puis_fiches(
                 else " (le lien repéré ne donne aucune adresse)"
             )
         )
+    if resultat is not None:
+        resultat.liste_lue = lignes_de_pages([(racine, base)], champs)[0][:n]
     fiches: list[tuple[Any, str]] = []
     statuts: list[str] = []
     for adresse in adresses:
@@ -1415,11 +1622,11 @@ def _jouer(
     m = etape.methode
     assert etape.adresse is not None
     if m in (Methode.M1, Methode.M2, Methode.M3):
-        _api(etape, mesure, champs, seuils, sortie)
+        _api(etape, mesure, champs, seuils, sortie, resultat)
     elif m is Methode.M4:
         _json_embarque(etape, mesure, champs, seuils, sortie, resultat)
     elif m is Methode.M5:
-        _sitemap(etape, mesure, champs, n, sortie)
+        _sitemap(etape, mesure, champs, n, sortie, resultat)
     elif m is Methode.M6:
         _lire_pages_liste(mesure.http, etape.adresse, champs, n, sortie, mesure)
     elif m is Methode.M7:
@@ -1444,7 +1651,7 @@ def _jouer(
     elif m is Methode.M8:
         _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie, mesure)
     elif m is Methode.M9:
-        _liste_puis_fiches(etape, mesure, champs, n, sortie)
+        _liste_puis_fiches(etape, mesure, champs, n, sortie, resultat)
 
 
 def _json_de_la_page_rendue(
@@ -1475,11 +1682,29 @@ def _json_de_la_page_rendue(
     lignes = _lignes_json(elements, champs, base, seuils["echantillon"]["elements_api"])
     lignes = comme_la_recolte(lignes, champs, [a for a in (base, etape.depart) if a])
     meilleure = _juger(lignes, champs, seuils)[0]
-    if lignes and (not sortie or meilleure > _juger(comme_la_recolte(sortie, champs, [base]), champs, seuils)[0]):
+    if lignes and (not sortie or meilleure >= _juger(comme_la_recolte(sortie, champs, [base]), champs, seuils)[0]):
         sortie[:] = _lignes_json(elements, champs, base, seuils["echantillon"]["elements_api"])
         if resultat is not None:
             resultat.bloc_rendu = bloc.bloc
-            resultat.fiches = f"M4 sur la page rendue : bloc {bloc.bloc}, {len(sortie)} lignes (aucune requête de plus)"
+            resultat.liste_lue = [dict(ligne) for ligne in sortie]
+            resultat.fiches = "; ".join(
+                [
+                    f"M4 sur la page rendue : bloc {bloc.bloc}, {len(sortie)} lignes (aucune requête de plus)",
+                    *_champs_absents_de_la_liste(elements, champs, base),
+                ]
+            )
+
+
+def _champs_absents_de_la_liste(elements: list[Any], champs: list[SpecChamp], base: str) -> list[str]:
+    """Un champ demandé vide dans **tous** les éléments de la liste (pas seulement l'échantillon) : la cause est dite,
+    c'est elle qui explique un champ à 0 % (« la description n'est que sur la fiche »)."""
+    toutes = _lignes_json(elements, champs, base, len(elements))
+    return [
+        f"{c.nom} absente de la liste (vide dans {len(toutes)} annonces sur {len(toutes)}) : "
+        "elle n'est que sur la fiche"
+        for c in champs
+        if c.nom != "lien" and toutes and all(_vide(ligne.get(c.nom)) for ligne in toutes)
+    ]
 
 
 _PAR_PAGES = (Methode.M5, Methode.M6, Methode.M7, Methode.M8, Methode.M9)
@@ -1517,16 +1742,22 @@ def _juger(
 
 def etape_retenue(plan: list[Etape], essai: Essai) -> Etape:
     """L'étape du plan que l'essai a retenue, avec ce qu'il a appris d'elle (le bloc JSON d'une page rendue)."""
-    etape = next(e for e in plan if e.methode == essai.retenue)
-    bloc = next((r.bloc_rendu for r in essai.resultats if r.methode == essai.retenue and r.bloc_rendu), None)
-    return replace(etape, bloc=bloc) if bloc else etape
+    gardee = next((r for r in essai.resultats if r.statut == "retenue"), None)
+    if gardee is not None and gardee.bloc_rendu:  # M4 sur la page rendue par une méthode à navigateur : son étape
+        return replace(next(e for e in plan if e.rang == gardee.rang), bloc=gardee.bloc_rendu)
+    return next(e for e in plan if e.methode == essai.retenue)
 
 
-def comme_la_recolte(lignes: list[dict[str, Any]], champs: list[SpecChamp], bases: list[str]) -> list[dict[str, Any]]:
+def comme_la_recolte(
+    lignes: list[dict[str, Any]], champs: list[SpecChamp], bases: list[str], hotes_en_plus: tuple[str, ...] = ()
+) -> list[dict[str, Any]]:
     """Les lignes de l'échantillon telles que le contrôle de qualité de la récolte les verrait : un lien qui n'est pas
-    une page du site (un document, un autre hôte : `lien_du_site`) et une valeur qui n'a pas son type
+    une page des hôtes de la recette (un document, un autre hôte : `qualite._dans_le_perimetre`, la fonction de la
+    récolte ; `hotes_en_plus` : les hôtes exacts ajoutés après lecture de leur robots.txt) et une valeur qui n'a
+    pas son type
     (`qualite._bon_type`) sont vides. L'essai juge ainsi comme la récolte : un essai à 100 % ne peut plus être suivi
     d'une récolte qui ne garde aucune ligne. Les lignes reçues ne sont pas modifiées."""
+    hotes = tuple(dict.fromkeys([*(h for b in bases for h in hotes_du_site(b)), *hotes_en_plus]))
     rendues = []
     for ligne in lignes:
         copie = dict(ligne)
@@ -1538,7 +1769,10 @@ def comme_la_recolte(lignes: list[dict[str, Any]], champs: list[SpecChamp], base
                 if (
                     champ.nom not in CHAMPS_MEDIA
                     and isinstance(valeur, str)
-                    and not any(lien_du_site(valeur, base) for base in bases)
+                    and not (
+                        lien_du_site(valeur, "")
+                        and _dans_le_perimetre(urljoin(bases[0] if bases else "", valeur), hotes)
+                    )
                 ):
                     copie[champ.nom] = None
             elif not _bon_type(valeur, champ.type):
@@ -1593,7 +1827,9 @@ def essayer(
             if borne.portee == "essai":
                 arret_essai = "borne de l'essai atteinte"
         except Exception as erreur:  # noqa: BLE001 — une méthode qui échoue ne casse pas l'essai : son motif est dit
-            resultat.statut, resultat.motif = "échec", f"{type(erreur).__name__}: {str(erreur)[:100]}"
+            # Une page absente du rejeu dit laquelle : son adresse est le renseignement (elle dépasse cent signes).
+            coupe = 300 if type(erreur).__name__ == "PageAbsente" else 100
+            resultat.statut, resultat.motif = "échec", f"{type(erreur).__name__}: {str(erreur)[:coupe]}"
         resultat.pages, resultat.secondes = mesure.pages, mesure.secondes()
         if motif_borne and mesure.pages == 0:  # la borne a refusé la toute première page : rien n'a été essayé
             resultat.statut, resultat.motif = "non essayée", motif_borne
@@ -1602,7 +1838,9 @@ def essayer(
             resultat.par_champ = completude_par_champ([], champs)
             resultat.completude = 0.0
             continue
-        lignes = comme_la_recolte(lignes, champs, [a for a in (etape.adresse, etape.depart) if a])
+        lignes = comme_la_recolte(
+            lignes, champs, [a for a in (etape.adresse, etape.depart) if a], tuple(resultat.hotes_admis)
+        )
         globale, par_champ, rejet = _juger(lignes, champs, seuils)
         resultat.enregistrements, resultat.completude, resultat.par_champ = len(lignes), globale, par_champ
         if rejet and mesure.cause:  # l'étape qui a échoué, pas seulement le taux : le journal doit suffire à corriger
@@ -1631,9 +1869,12 @@ def essayer(
             )
         else:
             avertissement = "aucune méthode n'a donné d'enregistrement : rien à récolter avec ce plan"
+    # Les données structurées de la page rendue (M4) l'emportent sur le repérage du HTML rendu : M4 est retenue
+    # (l'étape jouée reste celle du navigateur, `etape_retenue`).
+    nom_retenu = Methode.M4 if choisie and choisie.bloc_rendu else (choisie.methode if choisie else None)
     return Essai(
         resultats,
-        choisie.methode if choisie else None,
+        nom_retenu,
         avertissement,
         mesure.pages_total,
         horloge() - mesure.debut_total,

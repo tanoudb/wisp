@@ -334,6 +334,39 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - Tests : `test_pages_gardees.py`, `test_plan_motifs.py`, `test_sitemap_borne_essai.py`, `test_pagination_json_encode.py`, `test_lien_fiche.py`,
   `test_bienici_bout_en_bout.py` (faux site `banc_bienici.py`), `test_verdict_sans_ligne_gardee.py`, `test_defi_depart.py`, `test_m7_json_rendu.py`.
 
+## Carte du code : essais réels du 07/12/2026, tour 2 (branche `essais-reels-2`)
+Jugés sur les **valeurs attendues** des pages gardées du lot (`outputs/essais-2026-12-07/<nom>/pages`, lecture seule).
+- `scripts/accepter_lot.py` + `scripts/essais_attendus/2026-12-07.yaml` : rejoue un lot hors ligne (sortie temporaire, aucun réseau) et compare
+  `code`, `methode`, `lignes` (récolte), `liste` (la `liste_lue` de `essai.json`), `fiche_demandee` (arrêt `PageAbsente` sur une adresse
+  attendue), `arret_contient`, `identique_au_lot` (ewrc : `essai`, `arret`, `methode` inchangés). Une espace insécable vaut une espace.
+  `uv run python scripts/accepter_lot.py <lot> --attendus <yaml> [nom…]` : code 0 si tous tenus.
+- Appels d'API observés par Chrome gardés (`pages_gardees.APPEL`, `Rejeu.appels_observes`) et rejoués par `navigateur.DriverRejeu.releve_json`.
+- Données structurées schema.org d'une fiche = source de champs (`fiches_structurees.py`, `plan.lignes_structurees`, `fabrique._page_de_fiche`) ;
+  une valeur identique dans toutes les fiches (≥ 3 pages différentes) est rejetée (`reperage._regle_des_constantes`) : foncia.
+- Repérage des cartes (laforet, iad) : `reperage.blocs_candidats` (les groupes de blocs répétés, `liste_fiches.blocs_et_lien` prend le premier qui
+  porte un lien par bloc) ; budget de recherches **partagé équitablement** entre les champs (`reserve`), un échec de sélecteur n'est pas gardé
+  d'un champ à l'autre ; `_selecteur_unique` essaie la descendance puis l'enfant direct (`>`) ; un attribut `data-*` lu n'est pas contaminé par
+  les autres `data-*` de l'élément ; un attribut de suivi n'est jamais un titre ; le lien d'un titre se lit avant les liens des photos ;
+  deux candidats numériques qui lisent la même valeur (« 420 000 € » et `data-…-price`) ne sont pas ambigus ; la surface sans classe ni
+  place fixe se lit par son **contenu** (`reperage._sources_par_unite` : `li:contains("m²"):not(:contains("terrain"))`).
+- M9 garde la liste lue avant les fiches (`ResultatMethode.liste_lue`, aussi M1–M3, M4 et M4 sur page rendue) : une fiche absente du rejeu
+  (`PageAbsente`, motif jusqu'à 300 signes) n'efface pas les valeurs. `essai.json` n'écrit `liste_lue` que pour une méthode retenue ou en
+  échec, et `hotes_admis` que s'il est rempli (un essai sans eux garde le même fichier : ewrc).
+- M5 : le sitemap n'est lu que pour les adresses qui ont la **forme des liens de fiche de la page de départ** (`plan._qui_ressemblent_aux_fiches_de_la_liste` :
+  au moins 3 liens, chacun avec un identifiant de 4 chiffres ou plus ; des liens de rubrique ne filtrent rien) : iad.
+- Périmètre (openfoodfacts) : `comme_la_recolte(…, hotes_en_plus)` juge un lien par `qualite._dans_le_perimetre`, la fonction de la récolte, sur
+  `hotes_du_site` des adresses de l'essai ; une fiche sur un autre sous-domaine du même parent (`hotes.meme_domaine`, jamais un suffixe
+  partagé) n'est suivie qu'après la lecture de `https://<hôte>/robots.txt` ; l'hôte **exact** est alors dans `ResultatMethode.hotes_admis` et
+  dans les hôtes de la recette (`fabrique`). `lire_les_fiches` dit pourquoi un hôte n'est pas admis. La marque n'est jamais tirée du nom.
+- bienici : page de liste servie = coquille → `apprendre_le_lien(…, lire_rendu, exacts_d_abord=True)` lit les adresses exactes de la page rendue
+  (`lien_fiche.liens_exacts`, ville/type/requête compris) sans requête de preuve ; l'essai les met dans les lignes, **la recette ne sait pas les
+  écrire** (aucun modèle commun) : le code reste 1, « la recette ne relit pas son échantillon (lien 0 %) ». Voir `docs/essais/a-rejouer.md`.
+- leboncoin : un défi que Chrome a passé et dont des annonces ont été lues n'est plus un code 3 (`boucle._a_lu_des_annonces`) ; M4 lue sur la page
+  rendue est la méthode **retenue** (`plan.essayer` : `retenue` = M4, l'étape jouée reste celle du navigateur, `etape_retenue` par `rang`) ; un champ
+  vide dans tous les éléments de la liste en dit la cause (`plan._champs_absents_de_la_liste`). Pas de lecture de fiche par Chrome (décision d'Ethan).
+- Tests : `test_accepter_lot.py`, `test_appels_observes.py`, `test_fiches_structurees.py`, `test_reperage_cartes.py` (extraits inventés),
+  `test_hotes_des_fiches.py`, `test_liens_page_rendue.py`.
+
 ## Pièges
 - Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.

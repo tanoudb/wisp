@@ -58,7 +58,10 @@ def jouer(avec_json: bool = True):
 def test_m7_tente_m4_sur_la_page_rendue_sans_requete_de_plus():
     essai, etape, serveur = jouer()
     resultat = essai.resultats[0]
-    assert essai.retenue is Methode.M7 and resultat.statut == "retenue", resultat.motif
+    # Les données structurées de la page rendue l'emportent : M4 est retenue, la ligne du navigateur reste celle de M7.
+    assert essai.retenue is Methode.M4 and resultat.methode is Methode.M7 and resultat.statut == "retenue", (
+        resultat.motif
+    )
     assert resultat.enregistrements == 20
     assert resultat.par_champ["titre"] == resultat.par_champ["prix"] == resultat.par_champ["lien"] == 1.0
     assert etape_retenue([etape], essai).bloc == "next_data"  # la fabrique lit ce bloc sur la page rendue

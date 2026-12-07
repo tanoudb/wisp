@@ -86,6 +86,28 @@ l'exécution, pas une erreur d'usage ni un défi : aucune réponse n'a eu lieu).
 appels d'API que le navigateur observe (`--navigateur`, relevé de l'API de la page) : seule la page rendue est rejouée.
 Sert à corriger un site réel à partir de ses traces, sans y retourner.
 
+## Accepter un lot sur ses valeurs (`scripts/accepter_lot.py`)
+
+```bash
+uv run python scripts/accepter_lot.py /chemin/du/lot --attendus scripts/essais_attendus/2026-12-07.yaml          # tous
+uv run python scripts/accepter_lot.py /chemin/du/lot --attendus scripts/essais_attendus/2026-12-07.yaml iad ewrc  # ceux-là
+```
+
+Chaque essai du lot est rejoué hors ligne (`--rejouer-pages <lot>/<nom>/pages`, sortie et mémoire des méthodes temporaires : rien n'est
+écrit dans le lot) et jugé sur ce que la liste attendue dit : `code`, `methode`, `lignes` (la récolte), `liste` (les lignes lues dans la
+liste avant l'arrêt, `liste_lue` de `essai.json`), `fiche_demandee` (le rejeu s'arrête en demandant l'une de ces adresses : `PageAbsente`),
+`arret_contient`, `identique_au_lot` (ewrc : l'essai rejoué redonne les mêmes valeurs que `essai.json` du lot). Une valeur attendue `null`
+veut dire « vide » ; une liste de valeurs : l'une d'elles. Code 0 si tout est tenu.
+
+Les appels d'API que Chrome observe (`--navigateur`) sont gardés avec les pages et rejoués hors ligne (bienici).
+
+### État sur le lot du 07/12 (tour 2)
+Tous tenus, **avec une limite connue pour bienici** : l'essai (M1) lit titre, prix, surface, ville et les liens exacts dans la page rendue ;
+la recette ne peut pas écrire ce lien (la ville, le type de bien et la requête de recherche varient d'une annonce à l'autre, rien ne les
+reconstruit depuis l'identifiant), donc le code reste **1** (« la recette ne relit pas son échantillon : lien 0 % »). Écrire ce lien exige une
+règle prouvée sur la page (ex. gabarit avec `correspondance` house → maison), à décider. leboncoin : la description n'est que sur la fiche
+(vide dans 35 annonces sur 35) ; lire les fiches par Chrome est refusé (décision d'Ethan).
+
 ## Codes de sortie de `wisp "<demande>" <adresse>`
 
 | Code | Sens |
@@ -93,6 +115,6 @@ Sert à corriger un site réel à partir de ses traces, sans y retourner.
 | `0` | fait |
 | `1` | arrêt : aucune méthode ne donne les champs, méthode non fabriquée, récolte arrêtée, contrôle de qualité `BLOQUÉ` (dont : des lignes lues, aucune gardée ; la cause est dite en une ligne) |
 | `2` | refus avant toute page (garde, demande vide ou ambiguë, option) |
-| `3` | la page de départ a **répondu** par un **défi ou un refus** (403, DataDome, Cloudflare…) et aucune méthode n'atteint le seuil : l'arrêt dit lequel. Wisp ne franchit pas ce défi plus loin : reformuler la demande n'y change rien. Une page **sans réponse** (réseau coupé, délai, nom introuvable, certificat, adresse absente d'un rejeu hors ligne) n'est pas un défi : code `1`, « aucune réponse du site : … » |
+| `3` | la page de départ a **répondu** par un **défi ou un refus** (403, DataDome, Cloudflare…) et aucune méthode n'a lu une page qui n'en est pas un (si Chrome l'a passé et a lu des annonces, c'est le code `1` avec la cause du champ manquant) : l'arrêt dit lequel. Wisp ne franchit pas ce défi plus loin : reformuler la demande n'y change rien. Une page **sans réponse** (réseau coupé, délai, nom introuvable, certificat, adresse absente d'un rejeu hors ligne) n'est pas un défi : code `1`, « aucune réponse du site : … » |
 
 `recolte lancer` rend `1` quand le contrôle de qualité est `BLOQUÉ` (jamais un succès silencieux).
