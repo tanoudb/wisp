@@ -35,6 +35,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 import httpx
 from curl_cffi.requests.exceptions import RequestException as _ErreurCurl
 
+from . import pages_gardees
 from .hotes import correspond, meme_site
 from .perimetre import DestinationRefusee, verifier_url
 from .proxy_identite import ProxyInvalide, analyser
@@ -271,13 +272,15 @@ class LecteurRobots:
         if not correspond(urlsplit(origine).hostname or "", self.hotes):
             raise DestinationRefusee(f"hôte hors de la recette : {urlsplit(origine).hostname}")
         with self._verrou(origine):
-            if not self.sans_cache:
+            # Pages gardées : la garde lit le réseau (pour noter robots.txt), le rejeu ne lit que le dossier.
+            if not self.sans_cache and pages_gardees.garde() is None and pages_gardees.rejeu() is None:
                 gardee = self._du_cache(origine)
                 if gardee is not None:
                     return gardee
             lecture = self._depuis_le_reseau(origine)
             if lecture.statut is not None and lecture.statut != 429 and lecture.statut < 500:
-                self._au_cache(lecture)  # une panne ou un 5xx n'est jamais gardé : la prochaine passe relit
+                if pages_gardees.rejeu() is None:
+                    self._au_cache(lecture)  # une panne ou un 5xx n'est jamais gardé : la prochaine passe relit
             return lecture
 
     # ── réseau ──────────────────────────────────────────────────────────
@@ -285,7 +288,21 @@ class LecteurRobots:
     def _client(self) -> Iterator[Callable[[str], tuple[int, str | None, str]]]:
         """Le client d'une lecture : une fonction `url -> (statut, location, texte)`. Par défaut le client HTTP de Wisp
         (`curl_cffi`, empreinte TLS et HTTP/2 de Chrome : la même que le cran HTTP de la récolte), jamais une
-        empreinte Python reconnaissable ; `httpx` seulement quand un transport est injecté (tests)."""
+        empreinte Python reconnaissable ; `httpx` seulement quand un transport est injecté (tests). En rejeu hors ligne
+        (`pages_gardees`), le fichier vient du dossier de pages gardées, jamais du réseau (absent : 404, comme un site
+        sans robots.txt)."""
+        rejeu = pages_gardees.rejeu()
+        if rejeu is not None:
+
+            def lire_rejeu(url: str) -> tuple[int, str | None, str]:
+                try:
+                    page = rejeu.trouver(url, moteur=pages_gardees.ROBOTS)
+                except pages_gardees.PageAbsente:
+                    return 404, None, ""
+                return page.statut or 404, page.location, page.corps.decode("utf-8", errors="replace")
+
+            yield lire_rejeu
+            return
         if self._transport is not None:
             entetes = {"Accept": "text/plain, */*;q=0.1"}
             if self.user_agent:
@@ -362,6 +379,10 @@ class LecteurRobots:
             with self._client() as lire:
                 for _ in range(REDIRECTIONS_MAX + 1):
                     statut, cible, texte = lire(courante)
+                    pages_gardees.noter(
+                        courante, moteur=pages_gardees.ROBOTS, statut=statut, type_contenu="text/plain",
+                        corps=texte, location=cible,
+                    )  # fmt: skip
                     if statut in (301, 302, 303, 307, 308) and cible:
                         courante = urldefrag(urljoin(courante, cible))[0]
                         try:

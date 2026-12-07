@@ -309,6 +309,31 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   (`charger_liste`, `arguments`, `lancer`, `lire_obtenu`, `juger`, `bilan`, `dossier_du_lancement`) : traces sous `outputs/essais-<date>[-N]/<nom>/`
   (`essai.json` de wisp, `journal.txt`, `execution.json`) et `bilan.md`. Guide : `docs/essais/a-rejouer.md`.
 
+## Carte du code : corrections des essais réels du 06/12/2026 (branche `essais-reels`)
+- `pages_gardees.py` : garder les pages lues (`--garder-pages`, `Gardeur` : `NNN-<étape>-<hôte>.<ext>` + `index.jsonl`, secrets masqués par
+  `masquer_adresse`, bornes 200 pages / 5 Mo / 100 Mo) et les rejouer (`--rejouer-pages`, `Rejeu`, `PageAbsente`). État global
+  (`activer_garde`, `activer_rejeu`, `desactiver`, `noter`, `definir_etape`) ; points d'entrée uniques : `rapide.MoteurRapide._envoyer`,
+  `lire_nu`, `lire_borne`, `parcours.MoteurDriver.lire`, `robots_lecteur.LecteurRobots._client`. En rejeu : `navigateur.DriverRejeu`
+  remplace Chrome (le relevé des appels d'API observés n'est pas rejoué). Branché dans `cli._demande` (`_demande_avec_pages`).
+- `plan._Mesure.cause` / `dire` : la cause précise du rejet de chaque méthode, composée dans `essayer` (`« M6 : aucune liste repérée »`).
+- Mémoire des méthodes par lot : `WISP_METHODES=<lot>/methodes` (`rejouer_essais.environnement`, `banc_sites_reels.isoler_les_methodes`) ;
+  `cli._memoire_des_methodes` ne la lit pas en rejeu ni sur un hôte local sans `WISP_METHODES`.
+- Sitemap borné : `parcours.SITEMAP_FACTEUR_PAGES` (10) et `SITEMAP_PLANCHER` (20) ; avec `--essai` ou `--pages-max`, le sitemap n'est pas mis
+  en file en entier (`bornee_a`, `restantes` dans l'événement) et `reprendre` continue où il s'est arrêté.
+- Pagination dans un paramètre JSON : `recettes.Suite.dans` (clé de l'objet JSON du paramètre, `filters={"from":0}`), appliquée par
+  `liens_suite`, reconnue par `pagination.reconnaitre` (`_parametres_json`) ; la fabrique n'écrit alors que le chemin dans le motif `url`.
+- Lien d'une ligne d'API (`lien_fiche.py`) : `lien_du_site` (jamais un document ni un autre site ; une IP ou `*.localhost` est un seul site),
+  `plan._cle_json` écarte la clé de lien dont les valeurs ne sont pas des pages du site ; sans lien de fiche, `plan.apprendre_le_lien`
+  apprend un modèle d'adresse des `<a href>` de la page de liste (`Etape.depart`), exact ou raccourci et prouvé par requêtes, écrit en
+  `gabarit` sur la clé d'identifiant (`fabrique._lien_depuis_l_identifiant`) ; sinon le lien reste vide et la cause est dite.
+- L'essai juge comme la récolte : `plan.comme_la_recolte` (lien hors site ou mal typé = vide). `fabrique._cle_de` ne prend un lien comme clé
+  que s'il est rempli partout. `qualite._controler_collection` : des lignes lues et aucune gardée = `BLOQUÉ` (`_pourquoi_aucune`) ;
+  `parcours._conclure` rend alors le code 1.
+- Défi au départ : `boucle.DEFI` (code 3), `_defi_du_depart` (seulement si la page a répondu : sans statut, code 1 « aucune réponse du site ») ; aucun contournement ajouté. M7 tente aussi M4 sur la page rendue :
+  `plan._json_de_la_page_rendue`, `ResultatMethode.bloc_rendu`, `plan.etape_retenue`, `fabrique.fabriquer` (M7 avec bloc : moteur navigateur).
+- Tests : `test_pages_gardees.py`, `test_plan_motifs.py`, `test_sitemap_borne_essai.py`, `test_pagination_json_encode.py`, `test_lien_fiche.py`,
+  `test_bienici_bout_en_bout.py` (faux site `banc_bienici.py`), `test_verdict_sans_ligne_gardee.py`, `test_defi_depart.py`, `test_m7_json_rendu.py`.
+
 ## Pièges
 - Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.

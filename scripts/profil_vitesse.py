@@ -88,6 +88,7 @@ def profiler(nom: str, pages_max: int | None, sortie: Path, options: list[str]) 
         str(sortie),
         "--autorisation",
         AUTORISATION,
+        "--sans-memoire",  # jamais la mémoire des méthodes de l'utilisateur
         *site.options,
         *options,
     ]

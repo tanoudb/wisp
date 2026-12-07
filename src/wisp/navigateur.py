@@ -32,10 +32,12 @@ import subprocess
 import sys
 from typing import Any
 
+from . import pages_gardees
 from .api_json import Releve
 from .chargement import charger_la_suite
 from .moteur import DriverWisp
 from .parcours import MoteurDriver, RefusParcours, Reponse, type_de_page
+from .perimetre import verifier_url
 from .recettes import Chargement, Recette, _est_local
 from .reglages import Reglages
 
@@ -64,6 +66,58 @@ def options_navigateur(recette: Recette, identite: str | None = None, *, resoudr
     if identite is not None:
         options["identite"] = identite
     return options
+
+
+class DriverRejeu:
+    """Le pilote du rejeu hors ligne (`pages_gardees`) : aucun Chrome. `navigate` rend le HTML **rendu** que Chrome
+    avait lu et que `--garder-pages` a gardé ; une adresse absente est refusée (`PageAbsente`). Il ne joue aucun
+    geste (pas de défilement ni de clic : le HTML gardé est déjà celui d'après) et ne relève aucune API
+    (`releve_json` est vide)."""
+
+    executes_javascript = False
+
+    def __init__(self, hotes_autorises: tuple[str, ...], options: dict[str, Any]) -> None:
+        self.hotes_autorises = tuple(hotes_autorises)
+        self.options = dict(options)
+        self.hotes_navigation: tuple[str, ...] = ()
+        self.location: str | None = None
+        self._page: Any = None
+
+    def open(self) -> None: ...
+    def close(self) -> None: ...
+    def start_session(self) -> None: ...
+    def close_session(self) -> None: ...
+
+    def verifier(self, url: str) -> None:
+        verifier_url(url, self.hotes_autorises)
+
+    def navigate(self, url: str) -> Any:
+        from .base import ResultatNavigation
+
+        rejeu = pages_gardees.rejeu()
+        if rejeu is None:
+            raise pages_gardees.PageAbsente("rejeu hors ligne : aucun dossier de pages gardées actif")
+        self._page = rejeu.trouver(url, moteur=pages_gardees.CHROME)
+        self.location = self._page.location
+        return ResultatNavigation(self._page.statut, url, 0.0)
+
+    def etat_page(self) -> tuple[int | None, str, dict[str, str]]:
+        page = self._page
+        return page.statut, page.adresse, ({"content-type": page.type_contenu} if page.type_contenu else {})
+
+    def dom(self) -> str:
+        return self._page.corps.decode("utf-8", errors="replace")
+
+    content = dom
+
+    def compter(self, _selecteur: str) -> int:
+        return 0
+
+    def releve_json(self, _hote: str) -> Releve:
+        return Releve()
+
+    def cliquer_une_fois(self, _selecteur: str) -> None:
+        raise ValueError("rejeu hors ligne : aucun clic n'est joué")
 
 
 class MoteurNavigateur(MoteurDriver):
@@ -98,9 +152,11 @@ class MoteurNavigateur(MoteurDriver):
         l'option des défis ; sans valeur, celle de la recette (vraie par défaut)."""
         if resoudre_defis is None:
             resoudre_defis = recette.resoudre_defis
-        pilote = DriverWisp(
-            reglages.hotes_autorises, options_navigateur(recette, identite, resoudre_defis=resoudre_defis)
-        )
+        options = options_navigateur(recette, identite, resoudre_defis=resoudre_defis)
+        if pages_gardees.rejeu() is not None:  # rejeu hors ligne : aucun Chrome, le HTML rendu gardé tient lieu de page
+            return cls(DriverRejeu(reglages.hotes_autorises, options), tuple(recette.hotes), empecher_veille=False,
+                       recette=recette)  # fmt: skip
+        pilote = DriverWisp(reglages.hotes_autorises, options)
         return cls(pilote, tuple(recette.hotes), empecher_veille=empecher_veille, recette=recette)
 
     @property
@@ -119,7 +175,7 @@ class MoteurNavigateur(MoteurDriver):
         return DriverWisp.manque() or None
 
     def ouvrir(self) -> None:
-        manque = DriverWisp.manque()
+        manque = None if isinstance(self.driver, DriverRejeu) else DriverWisp.manque()
         if manque:
             raise RefusParcours(f"moteur navigateur indisponible : {manque}")
         self._garder_le_mac_eveille()

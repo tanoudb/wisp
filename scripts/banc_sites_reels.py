@@ -48,6 +48,13 @@ SEUIL_COMPLETUDE, SEUIL_EXACTITUDE, SEUIL_RAPPEL = 0.90, 0.95, 0.95
 # Étape 8 : la 2ᵉ passe ne doit pas être plus lente que la 1ʳᵉ (5 % de bruit de réseau permis) ; le gain du total, lui,
 # doit être positif. Un site d'une seule page (le profil lit la page que la récolte relit) ne laisse rien à gagner.
 TOLERANCE_TEMPS = 1.05
+# ... et d'une marge fixe : 5 % de 0,3 s font 15 ms, moins que le bruit du réseau sur un cas d'une seule requête.
+MARGE_TEMPS_S = 0.15
+
+
+def plus_lente(passe2_s: float, passe1_s: float) -> bool:
+    """La 2ᵉ passe est plus lente seulement au-delà de 5 % ET de la marge fixe (le total des cas, lui, doit gagner)."""
+    return passe2_s > passe1_s * TOLERANCE_TEMPS and passe2_s > passe1_s + MARGE_TEMPS_S
 
 
 @dataclass
@@ -356,7 +363,7 @@ class Mesure:
             p is not None
             and p.code == 0
             and p.etat == "verification_passee"
-            and p.secondes <= self.secondes * TOLERANCE_TEMPS  # une page de profil à sauter : rien à gagner, pas de perte
+            and not plus_lente(p.secondes, self.secondes)  # une page de profil à sauter : rien à gagner, pas de perte
             and p.memes_valeurs
             and p.completude >= self.completude - 1e-9
             and (p.exactitude or 0.0) >= (self.exactitude or 0.0) - 1e-9
@@ -561,9 +568,16 @@ def _pages_lues(sortie: str) -> str:
     return next((g for g in trouve.groups() if g), "?") if trouve else "?"
 
 
+def isoler_les_methodes(dossier: Path) -> None:
+    """La mémoire des méthodes du banc est `<sortie>/methodes` (le dossier du site est `<sortie>/<site>`) : le banc n'écrit
+    jamais dans celle de l'utilisateur, quelle que soit la façon dont ses fonctions sont appelées."""
+    os.environ["WISP_METHODES"] = str(dossier.parent / "methodes")
+
+
 def mesurer(site: Site, dossier: Path) -> Mesure:
     from wisp import cli
 
+    isoler_les_methodes(dossier)
     dossier.mkdir(parents=True, exist_ok=True)
     if site.reference_jsonl is not None:
         fichier = RACINE / "docs" / "essais" / "references" / site.reference_jsonl
