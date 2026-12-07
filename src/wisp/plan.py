@@ -34,7 +34,7 @@ from parsel import Selector
 
 from . import pages_gardees
 from .blocage import juger
-from .fiches_structurees import Structure
+from .fiches_structurees import Structure, noms_du_site
 from .fiches_structurees import chercher as chercher_structure
 from .fiches_structurees import lire as lire_structure
 from .fiches_structurees import prefere as prefere_la_structure
@@ -986,9 +986,11 @@ def fiches_en_html(pages: list[FicheLue], manquants: list[SpecChamp]) -> FichesH
             pages, None, {}, {}, "la fiche ne redit pas le lien de la liste (redirigée) : pas de rassemblement"
         )
     htmls = [f.corps for f in pages]
-    structure = chercher_structure(htmls, manquants)
+    structure = chercher_structure(htmls, manquants, [f.adresse for f in pages])
     restants = [c for c in manquants if structure is None or c.nom not in structure.chemins]
-    reperes = reperer([corps_de(Selector(text=h).root) for h in htmls], restants, fiche=True) if restants else {}
+    noms = noms_du_site([f.adresse for f in pages], htmls)
+    racines = [corps_de(Selector(text=h).root) for h in htmls]
+    reperes = reperer(racines, restants, fiche=True, noms_du_site=noms) if restants else {}
     lus = {n: "structure" for n in (structure.chemins if structure else {})}
     lus.update({n: "html" for n, r in reperes.items() if isinstance(r, Repere)})
     raison = ""
@@ -1428,8 +1430,10 @@ def _lire_fiches(
         mesure.dire(
             f"aucune fiche lisible sur {len(adresses[:n])} adresses lues (statuts {', '.join(sorted(set(statuts)))})"
         )
-    lignes, reperes, _ = lignes_de_pages(pages, champs, fiche=True)
-    structure = chercher_structure(htmls, champs)
+    lignes, reperes, _ = lignes_de_pages(
+        pages, champs, fiche=True, noms_du_site=noms_du_site([b for _, b in pages], htmls)
+    )
+    structure = chercher_structure(htmls, champs, [base for _, base in pages])
     if prefere_la_structure(structure):
         assert structure is not None
         lignes = lignes_structurees(
@@ -1731,7 +1735,7 @@ def _liste_puis_fiches(
                 f"aucune fiche lisible : {len(adresses)} adresses lues, statuts {', '.join(sorted(set(statuts)))}"
             )
         return
-    deux = repartir(champs, blocs, lien, [r for r, _ in fiches], htmls=htmls)
+    deux = repartir(champs, blocs, lien, [r for r, _ in fiches], htmls=htmls, adresses=[b for _, b in fiches])
     lues = lignes_deux_niveaux(deux, [(racine, base)], fiches, htmls=htmls, typer=_typer)
     autres = [c for c in champs if c.nom != "lien"]
     if not lues or (autres and not any(deux.ou.get(c.nom) for c in autres)):

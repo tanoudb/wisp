@@ -31,6 +31,7 @@ from parsel import Selector
 from .bouton import bouton_de_chargement
 from .fiches_structurees import champs_de_recette as champs_de_la_structure
 from .fiches_structurees import chercher as chercher_structure
+from .fiches_structurees import noms_du_site
 from .fiches_structurees import prefere as prefere_la_structure
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
@@ -1117,8 +1118,8 @@ def _page_de_fiche(
     """Le type de page d'une fiche (un enregistrement par page) : champs cherchés sur toutes les pages modèles. Quand
     les fiches portent des données structurées (schema.org) qui lisent plus de champs que le repérage HTML, la règle
     lit ce bloc JSON (`fiches_structurees`), comme l'essai (`plan._lire_fiches`)."""
-    reperes = reperer([corps_de(r) for r in racines], champs, fiche=True)
-    structure = chercher_structure(htmls or [], champs)
+    reperes = reperer([corps_de(r) for r in racines], champs, fiche=True, noms_du_site=noms_du_site(adresses, htmls))
+    structure = chercher_structure(htmls or [], champs, adresses)
     if prefere_la_structure(structure):
         assert structure is not None
         ecrits = champs_de_la_structure(structure, champs)
@@ -1504,7 +1505,14 @@ def _liste_puis_fiches(
             modeles_fiches.append((reponse.adresse_finale or adresse, reponse.html))
     if not racines_fiches:
         raise Infabricable("aucune fiche de la liste ne se lit : rien pour trouver les champs")
-    deux = repartir(champs, blocs, lien, racines_fiches, htmls=[h for _, h in modeles_fiches])
+    deux = repartir(
+        champs,
+        blocs,
+        lien,
+        racines_fiches,
+        htmls=[h for _, h in modeles_fiches],
+        adresses=[a for a, _ in modeles_fiches],
+    )
     avertissements: list[str] = []
     de_la_liste: dict[str, Any] = {"lien": lien.detail()}
     de_la_fiche: dict[str, Any] = {"lien": {"adresse_page": True}}

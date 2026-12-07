@@ -387,6 +387,12 @@ Lot de l'après-midi (`outputs/essais-2026-12-07-2`, attendus `scripts/essais_at
   `fabrique._page_de_fiche` : deux enregistrements `fusion` par le lien ; M9 : `liste_fiches.repartir(…, htmls=)`, `ou = "structure"`,
   `DeuxNiveaux.structure`, enregistrement `json` en plus sur la page `fiche`). Un texte qui n'est qu'une adresse (microdonnée `brand` d'un lien) n'est
   pas la valeur d'un champ texte (`_scalaire`).
+- **Le nom du site n'est la valeur d'aucun champ** (web-scraping.dev : `Product.brand` = « web-scraping.dev » sur toutes les fiches) :
+  `fiches_structurees.noms_du_site(adresses, htmls)` = nom d'hôte sans `www.`, domaine sans suffixe (`foncia`), `og:site_name`, comparés sans casse.
+  Rejeté, motif dit, quelle que soit la source : structurée (`chercher(…, adresses)`, `Structure.noms`, `lire`) et HTML (`reperer(…, noms_du_site=)`).
+- **Constante structurée contre HTML qui varie** : un champ que la structure donne identique sur toutes les fiches (≥ `FICHES_MIN`) alors que le repérage
+  HTML en lit des valeurs différentes d'une fiche à l'autre n'est pas lu par la structure (le HTML le lit) ; motif dit dans `Structure.rejets`
+  (`_constante_contre_html`). Structuré qui varie, ou commun et d'accord avec le HTML : gardé. Tests : `test_nom_du_site_et_constantes.py`.
 - **Garde-fou « liste de liens »** (`reperage._liste_de_liens`) : un champ texte dont l'élément contient ≥ 2 liens vers des adresses différentes est
   refusé, motif dit (« liste de liens »), pour les fiches et les cartes. **Exception** : chaque lien porte lui-même l'indice du champ
   (`itemprop="brand"` sur chaque lien) — la page dit que c'est la valeur ; les liens d'une même facette sans `itemprop` ne passent **pas** (rien n'est deviné).
