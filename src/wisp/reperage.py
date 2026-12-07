@@ -471,7 +471,9 @@ def _selecteur_multiple(el: Any, bloc: Any) -> str | None:
 
 
 def _texte(el: Any) -> str:
-    return " ".join("".join(el.itertext()).split())
+    """Le texte de l'élément, espaces réduites ; une espace avant une virgule (`<a>A</a> , <a>B</a>`) n'est que de la
+    mise en page : « A, B »."""
+    return " ".join("".join(el.itertext()).split()).replace(" ,", ",")
 
 
 def _valeur(el: Any, attribut: str | None) -> str:

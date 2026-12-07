@@ -75,7 +75,7 @@ from .qualite import (
     completude_par_champ,
 )
 from .recettes import chemin_et_parametres
-from .reperage import Repere, corps_de, lignes_de_pages
+from .reperage import Repere, corps_de, lignes_de_pages, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
@@ -957,6 +957,53 @@ class ObjetDeFiche:
 
 
 @dataclass
+class FichesHtml:
+    """Les fiches d'une liste JSON lues **en HTML** (aucun bloc JSON utile dans la fiche) : les données structurées
+    (`structure`) d'abord, puis le repérage HTML (`reperes`) pour les champs qu'elles ne donnent pas. `lus` : champ →
+    « structure » ou « html » ; `pages` : les fiches lues (`corps` = leur HTML)."""
+
+    pages: list[FicheLue]
+    structure: Structure | None
+    reperes: dict[str, Any]
+    lus: dict[str, str]
+    raison: str = ""
+
+    def dire(self) -> str:
+        lus = ", ".join(f"{n} ({o})" for n, o in self.lus.items())
+        return f"lu dans le HTML de la fiche : {lus} ({len(self.pages)} fiches lues)"
+
+
+FICHES_HTML_MIN = 3  # « identique partout » et le repérage d'une fiche ne prouvent rien sur moins de fiches
+
+
+def fiches_en_html(pages: list[FicheLue], manquants: list[SpecChamp]) -> FichesHtml:
+    """Cherche les champs manquants dans le HTML des fiches lues, avec les sources de M9 : les données structurées
+    (schema.org, microdonnées), puis le repérage HTML. La fiche doit redire le lien de la liste (son adresse)."""
+    if len(pages) < FICHES_HTML_MIN:
+        return FichesHtml(pages, None, {}, {})  # trop peu de fiches pour rien prouver : aucune lecture, rien à dire
+    if any(f.adresse != f.lien for f in pages):
+        return FichesHtml(
+            pages, None, {}, {}, "la fiche ne redit pas le lien de la liste (redirigée) : pas de rassemblement"
+        )
+    htmls = [f.corps for f in pages]
+    structure = chercher_structure(htmls, manquants)
+    restants = [c for c in manquants if structure is None or c.nom not in structure.chemins]
+    reperes = reperer([corps_de(Selector(text=h).root) for h in htmls], restants, fiche=True) if restants else {}
+    lus = {n: "structure" for n in (structure.chemins if structure else {})}
+    lus.update({n: "html" for n, r in reperes.items() if isinstance(r, Repere)})
+    raison = ""
+    if not lus:
+        raison = "aucun champ manquant ne se lit dans le HTML des fiches : " + (
+            _raisons_du_reperage(reperes) or "rien ne le donne"
+        )
+    return FichesHtml(pages, structure, reperes, lus, raison)
+
+
+def _html_des_fiches(pages: list[FicheLue], manquants: list[SpecChamp]) -> FichesHtml | None:
+    return fiches_en_html(pages, manquants) if pages else None
+
+
+@dataclass
 class Fiches:
     """Ce que les fiches d'une liste apportent : le chemin du lien dans les éléments de la liste, les fiches lues, et
     l'objet de leur bloc qui porte les champs manquants (`None` : `raison` dit pourquoi rien n'est pris). `manquees` :
@@ -969,6 +1016,7 @@ class Fiches:
     raison: str = ""
     manquees: list[dict[str, Any]] = field(default_factory=list)
     hotes: list[str] = field(default_factory=list)  # les hôtes voisins admis (robots.txt lu), exacts
+    html: FichesHtml | None = None  # sans objet JSON : les fiches lues en HTML (champs trouvés dans `html.lus`)
 
     def dire(self, bloc: str) -> str:
         assert self.objet is not None
@@ -1153,6 +1201,7 @@ def lire_les_fiches(
     if chemin is None:
         return Fiches(None, [], None, "les éléments de la liste ne portent pas de lien : aucune fiche à lire")
     lues: list[FicheLue] = []
+    en_html: list[FicheLue] = []  # toute fiche lue (2xx), avec ou sans bloc JSON
     manquees: list[dict[str, Any]] = []
     essayees: set[str] = set()
     admis: list[str] = []
@@ -1192,11 +1241,14 @@ def lire_les_fiches(
         except Exception:  # noqa: BLE001 — robots.txt, périmètre, réseau : cette fiche ne se lit pas, la suivante peut-être
             manquees.append(element)
             continue
-        lecture = lire_bloc(reponse.html, bloc) if reponse.statut is not None and 200 <= reponse.statut < 300 else None
+        lisible = reponse.statut is not None and 200 <= reponse.statut < 300
+        lecture = lire_bloc(reponse.html, bloc) if lisible else None
+        finale = urldefrag(reponse.adresse_finale or adresse)[0]
+        if lisible:
+            en_html.append(FicheLue(adresse, finale, None, element, reponse.html))
         if lecture is None or not lecture.trouve:
             manquees.append(element)
             continue
-        finale = urldefrag(reponse.adresse_finale or adresse)[0]
         lues.append(FicheLue(adresse, finale, lecture.valeur, element, reponse.html))
     if not essayees:
         return Fiches(
@@ -1210,10 +1262,11 @@ def lire_les_fiches(
             f"aucune des {len(essayees)} fiches essayées ne se lit avec un bloc {bloc}",
             manquees,
             admis,
+            _html_des_fiches(en_html, manquants),
         )
     trouve = objet_des_fiches(lues, manquants)
     if isinstance(trouve, str):
-        return Fiches(chemin, lues, None, trouve, manquees, admis)
+        return Fiches(chemin, lues, None, trouve, manquees, admis, _html_des_fiches(en_html, manquants))
     return Fiches(chemin, lues, trouve, "", manquees, admis)
 
 
@@ -1239,6 +1292,36 @@ def lignes_des_fiches(fiches: Fiches, elements: list[Any], champs: list[SpecCham
                 ligne[champ.nom] = _ligne_json(
                     dans_la_fiche, [champ], {champ.nom: objet.champs[champ.nom]}, fiche.adresse
                 )[champ.nom]
+        lignes.append(ligne)
+    return lignes
+
+
+def lignes_des_fiches_html(
+    fiches: Fiches, elements: list[Any], champs: list[SpecChamp], base: str
+) -> list[dict[str, Any]]:
+    """Les lignes de la recette à deux niveaux quand la fiche se lit en HTML : une par fiche demandée, les champs de la
+    liste lus dans l'élément qui y mène, ceux de la fiche dans ses données structurées puis par le repérage HTML (vides
+    si la fiche ne s'est pas lue)."""
+    html = fiches.html
+    assert html is not None
+    chemins = _chemins_json([e for e in elements if isinstance(e, dict)], champs, base)
+    specs = {c.nom: c for c in champs}
+    lignes = []
+    vues = {id(f.element) for f in html.pages}
+    illisibles = [FicheLue("", "", None, e) for e in fiches.manquees if id(e) not in vues]
+    for fiche in [*html.pages, *illisibles]:
+        ligne = dict(_ligne_json(fiche.element, champs, chemins, base))
+        if fiche.corps:
+            lus_structure = lire_structure(fiche.corps, html.structure) if html.structure else {}
+            corps = corps_de(Selector(text=fiche.corps).root) if html.reperes else None
+            for nom, origine in html.lus.items():
+                if origine == "structure":
+                    ligne[nom] = _typer(lus_structure.get(nom), specs[nom])
+                else:
+                    ligne[nom] = lire_bloc_html(corps, html.reperes[nom], fiche.adresse)
+        else:
+            for nom in html.lus:
+                ligne[nom] = None
         lignes.append(ligne)
     return lignes
 
@@ -1532,7 +1615,14 @@ def _json_embarque(
     fiches = lire_les_fiches(mesure.http, etape.bloc, elements, reponse.adresse_finale or etape.adresse, manquants, n)
     resultat.hotes_admis = list(fiches.hotes)
     if fiches.objet is None:
-        resultat.fiches = f"fiches{f' ({len(fiches.lues)} lues)' if fiches.lues else ''} : {fiches.raison}"
+        html = fiches.html
+        if html is not None and html.lus:
+            sortie[debut:] = lignes_des_fiches_html(fiches, elements, champs, etape.adresse)
+            resultat.de_la_fiche = list(html.lus)
+            resultat.fiches = html.dire()
+            return
+        suite = f" ; en HTML : {html.raison}" if html is not None and html.raison else ""
+        resultat.fiches = f"fiches{f' ({len(fiches.lues)} lues)' if fiches.lues else ''} : {fiches.raison}{suite}"
         return
     sortie[debut:] = lignes_des_fiches(fiches, elements, champs, etape.adresse)
     resultat.de_la_fiche = list(fiches.objet.champs)

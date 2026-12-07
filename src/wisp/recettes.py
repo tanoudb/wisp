@@ -1474,7 +1474,7 @@ def _nombre_hors_limites(brut: Any) -> bool:
 
 
 def _nettoyer(texte: str) -> str:
-    return " ".join(texte.split())
+    return " ".join(texte.split()).replace(" ,", ",")  # comme `reperage._texte` : « A , B » est « A, B »
 
 
 def chemin_et_parametres(adresse: str, ignores: Iterable[str] = ()) -> str:

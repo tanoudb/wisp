@@ -379,6 +379,23 @@ Jugés sur les **valeurs attendues** des pages gardées du lot (`outputs/essais-
 - Tests : `test_accepter_lot.py`, `test_appels_observes.py`, `test_fiches_structurees.py`, `test_reperage_cartes.py` (extraits inventés),
   `test_hotes_des_fiches.py`, `test_liens_page_rendue.py`.
 
+## Carte du code : essais réels du 07/12/2026, tour 4 (branche `essais-reels-4`)
+Lot de l'après-midi (`outputs/essais-2026-12-07-2`, attendus `scripts/essais_attendus/2026-12-07-2.yaml`) : les **deux lots** sont acceptés 7 sur 7.
+- `accepter_lot.py` : `aucun_champ_contient: {ville: "à vendre"}` (aucune ligne de l'échantillon) et `{commence_par: "…"}` (début d'un long texte).
+- **Données structurées champ par champ** (iad) : `fiches_structurees.prefere(structure)` ne compare plus le nombre de champs ; un champ que la
+  structure donne sur `PART_MIN` des fiches est lu par elle, le repérage HTML ne lit que les autres (`plan.lignes_structurees(…, reperes)`,
+  `fabrique._page_de_fiche` : deux enregistrements `fusion` par le lien ; M9 : `liste_fiches.repartir(…, htmls=)`, `ou = "structure"`,
+  `DeuxNiveaux.structure`, enregistrement `json` en plus sur la page `fiche`). Un texte qui n'est qu'une adresse (microdonnée `brand` d'un lien) n'est
+  pas la valeur d'un champ texte (`_scalaire`).
+- **Garde-fou « liste de liens »** (`reperage._liste_de_liens`) : un champ texte dont l'élément contient ≥ 2 liens vers des adresses différentes est
+  refusé, motif dit (« liste de liens »), pour les fiches et les cartes. **Exception** : chaque lien porte lui-même l'indice du champ
+  (`itemprop="brand"` sur chaque lien) — la page dit que c'est la valeur ; les liens d'une même facette sans `itemprop` ne passent **pas** (rien n'est deviné).
+- **Fiches lues en HTML après une liste JSON** (openfoodfacts, `plan.FichesHtml`, `fiches_en_html`, `lire_les_fiches` → `Fiches.html`) : quand aucun
+  objet du bloc JSON des fiches ne porte le champ vide, ses sources sont celles de M9 (structure, puis repérage HTML) sur ≥ 3 fiches qui redisent
+  le lien de la liste ; la recette (`fabrique._fiche_en_html`) a un enregistrement `json` et/ou un enregistrement HTML, `fusion` par le lien.
+  Une espace avant une virgule n'est que de la mise en page (`reperage._texte`, `recettes._nettoyer`). La marque n'est jamais tirée du nom.
+- Tests : `test_champ_par_champ.py`, `test_fiches_html_apres_json.py`, `test_accepter_lot.py`.
+
 ## Pièges
 - Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.
