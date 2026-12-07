@@ -1,0 +1,178 @@
+"""Les données structurées d'une fiche (schema.org : `ld+json`, microdonnées) comme source de champs.
+
+Une fiche d'annonce porte souvent, dans un script `ld+json`, ce que sa page montre : `name`, `floorSize.value`,
+`address.addressLocality`, `offers.price`. C'est une source plus sûre que le repérage dans le HTML (qui peut prendre une
+carte « annonces similaires » pour la fiche). Ce module la cherche sur **plusieurs fiches de même forme** et la décrit
+comme une règle de recette (`json: {bloc, elements: "[@type=Nom]"}`), lue de la même façon à l'essai et à la récolte.
+
+Deux garde-fous, écrits ici et jamais ajustés après une mesure :
+- **une valeur identique dans toutes les fiches de l'échantillon n'est pas un champ de l'élément** (un intertitre, un
+  libellé, le nom du site : `Product.name = « Foncia »` sur chaque fiche) : candidat rejeté, le motif est dit
+  (`CHAMPS_SANS_CONSTANTE`) ;
+- une source ne sert que si elle lit **plus de champs** que le repérage HTML (`prefere`) : à égalité, le HTML reste.
+
+Rien n'est deviné : un champ qu'aucun chemin schema.org ne donne sur la plupart des fiches reste vide.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from .json_embarque import evaluer, lire_bloc
+from .marchands import BLOCS_SCHEMA_ORG, CHEMINS_PRODUIT
+from .qualite import SpecChamp
+
+# Les champs d'identité d'un élément : un même texte sur toutes les fiches est un intertitre ou le nom du site, jamais
+# le titre de chaque annonce. (Une ville, une catégorie, une marque peuvent, elles, être communes à un échantillon.)
+CHAMPS_SANS_CONSTANTE = ("titre", "nom", "description")
+FICHES_MIN = 3  # en dessous, « identique partout » ne prouve rien : la règle ne s'applique pas
+PART_MIN = 0.8  # part des fiches où un chemin doit donner une valeur
+
+
+@dataclass(frozen=True)
+class Structure:
+    """Où lire les champs : le bloc (`ld+json` ou `microdata`), le type d'objet, et le chemin de chaque champ."""
+
+    bloc: str
+    type: str
+    chemins: dict[str, str]
+    rejets: tuple[str, ...] = field(default=(), compare=False)
+
+    def elements(self) -> str:
+        return f"[@type={self.type}]"
+
+    def decrire(self) -> str:
+        lus = ", ".join(f"{n} ← {c}" for n, c in self.chemins.items())
+        return f"données structurées {self.bloc} (objet {self.type}) : {lus}"
+
+
+def _objets(html: str, bloc: str) -> list[dict[str, Any]]:
+    """Les objets de premier niveau d'un bloc (un script `ld+json` peut être un tableau ou porter un `@graph`)."""
+    lecture = lire_bloc(html, bloc)
+    if not lecture.trouve:
+        return []
+    objets: list[dict[str, Any]] = []
+
+    def parcourir(valeur: Any, profondeur: int) -> None:
+        if isinstance(valeur, list) and profondeur < 3:
+            for e in valeur:
+                parcourir(e, profondeur + 1)
+        elif isinstance(valeur, dict):
+            graphe = valeur.get("@graph")
+            if isinstance(graphe, list):
+                parcourir(graphe, profondeur + 1)
+            else:
+                objets.append(valeur)
+
+    parcourir(lecture.valeur, 0)
+    return objets
+
+
+def _type_de(objet: dict[str, Any]) -> str | None:
+    genre = objet.get("@type")
+    genre = genre[0] if isinstance(genre, list) and genre else genre
+    return genre.rsplit("/", 1)[-1] if isinstance(genre, str) and genre else None
+
+
+def _scalaire(objet: dict[str, Any], chemin: str) -> Any:
+    for valeur in evaluer(objet, chemin):
+        if not isinstance(valeur, dict | list) and valeur != "":
+            return valeur
+    return None
+
+
+def _sans_constante(nom: str, valeurs: list[Any], fiches: int) -> str | None:
+    """Le motif de rejet si le champ est d'identité et que toutes les fiches donnent la même valeur."""
+    if nom not in CHAMPS_SANS_CONSTANTE or fiches < FICHES_MIN:
+        return None
+    pleines = {str(v).strip() for v in valeurs if v not in (None, "")}
+    if len(pleines) == 1 and len([v for v in valeurs if v not in (None, "")]) == fiches:
+        return f"« {next(iter(pleines))[:40]} » sur chacune des {fiches} fiches : un intertitre ou un nom de site"
+    return None
+
+
+def chercher(htmls: list[str], champs: list[SpecChamp]) -> Structure | None:
+    """La source structurée qui lit le plus de champs sur ces fiches, ou None. Les champs sont ceux de la demande ; le
+    lien (adresse de la page) n'en est jamais un. Un chemin doit donner une valeur sur `PART_MIN` des fiches et, pour un
+    champ d'identité, des valeurs qui ne sont pas partout les mêmes (`CHAMPS_SANS_CONSTANTE`)."""
+    voulus = [c for c in champs if c.nom != "lien" and c.nom in CHEMINS_PRODUIT]
+    if not htmls or not voulus:
+        return None
+    meilleure: Structure | None = None
+    rejets_vus: list[str] = []
+    for bloc in BLOCS_SCHEMA_ORG:
+        par_fiche = [_objets(h, bloc) for h in htmls]
+        for types in _groupes_de_types(par_fiche):
+            objets_du_type = [next((o for o in objets if _type_de(o) in types), None) for objets in par_fiche]
+            if sum(o is not None for o in objets_du_type) < PART_MIN * len(htmls):
+                continue
+            nom_du_type = "|".join(types)
+            chemins: dict[str, str] = {}
+            rejets: list[str] = []
+            for champ in voulus:
+                for chemin in CHEMINS_PRODUIT[champ.nom]:
+                    valeurs = [_scalaire(o, chemin) if o is not None else None for o in objets_du_type]
+                    if sum(v is not None for v in valeurs) < PART_MIN * len(htmls):
+                        continue
+                    motif = _sans_constante(champ.nom, valeurs, len(htmls))
+                    if motif:
+                        rejets.append(f"{champ.nom} ← {bloc} {nom_du_type}.{chemin} rejeté : {motif}")
+                        continue
+                    chemins[champ.nom] = chemin
+                    break
+            rejets_vus += rejets
+            if chemins and (meilleure is None or len(chemins) > len(meilleure.chemins)):
+                meilleure = Structure(bloc, nom_du_type, chemins)
+    if meilleure is not None:
+        return Structure(meilleure.bloc, meilleure.type, meilleure.chemins, tuple(rejets_vus))
+    return None
+
+
+def _groupes_de_types(par_fiche: list[list[dict[str, Any]]]) -> list[tuple[str, ...]]:
+    """Les types d'objets des fiches, ceux qui ne se trouvent jamais dans une même fiche étant réunis : le bien d'une
+    fiche est un `Apartment` ou une `House`, jamais les deux, et c'est le même emplacement. Un type que le chemin
+    `[@type=Nom]` ne sait pas écrire est ignoré."""
+    pages: dict[str, set[int]] = {}
+    for i, objets in enumerate(par_fiche):
+        for objet in objets:
+            t = _type_de(objet)
+            if t and re.fullmatch(r"[\w.:-]+", t):
+                pages.setdefault(t, set()).add(i)
+    groupes: list[tuple[list[str], set[int]]] = []
+    for t in sorted(pages, key=lambda x: -len(pages[x])):
+        for membres, vues in groupes:
+            if not (vues & pages[t]):
+                membres.append(t)
+                vues |= pages[t]
+                break
+        else:
+            groupes.append(([t], set(pages[t])))
+    return [tuple(membres) for membres, _ in groupes]
+
+
+def lire(html: str, structure: Structure) -> dict[str, Any]:
+    """Les champs de la structure lus dans une fiche (`None` : absent de celle-ci, jamais deviné)."""
+    types = tuple(structure.type.split("|"))
+    objet = next((o for o in _objets(html, structure.bloc) if _type_de(o) in types), None)
+    return {nom: (_scalaire(objet, chemin) if objet is not None else None) for nom, chemin in structure.chemins.items()}
+
+
+def prefere(structure: Structure | None, lus_en_html: int) -> bool:
+    """La source structurée l'emporte quand elle lit **plus** de champs que le repérage HTML ; à égalité, le HTML."""
+    return structure is not None and len(structure.chemins) > lus_en_html
+
+
+def champs_de_recette(structure: Structure, champs: list[SpecChamp]) -> dict[str, Any]:
+    """Les champs d'une règle `json` de recette : un chemin par champ lu ; le lien est l'adresse de la page."""
+    ecrits: dict[str, Any] = {}
+    for champ in champs:
+        if champ.nom == "lien" and champ.type == "lien":
+            ecrits["lien"] = {"adresse_page": True}
+        elif champ.nom in structure.chemins:
+            detail: dict[str, Any] = {"json": structure.chemins[champ.nom]}
+            if champ.nom in ("prix", "loyer"):
+                detail |= {"format": "nombre", "decimale": "point"}
+            ecrits[champ.nom] = detail
+    return ecrits

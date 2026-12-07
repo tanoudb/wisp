@@ -31,6 +31,7 @@ from parsel import Selector
 from parsel.csstranslator import HTMLTranslator
 
 from . import recettes
+from .fiches_structurees import CHAMPS_SANS_CONSTANTE, FICHES_MIN
 from .lexique import CONCEPTS, Concept, jeton, jetons
 from .qualite import SpecChamp
 from .sans_recette import EXCLUS, _groupes, _masque, _texte_direct, typer
@@ -996,8 +997,39 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
             titres = [_titre_de_page(b) for b in echantillon]
             for n in notes:
                 n.accord = _accord_avec_le_titre(n.source.valeurs, titres)
-        resultat[champ.nom] = _choisir(champ, notes, fiche)
+        rejetees = (
+            [n for n in notes if _identique_partout(n.source.valeurs)]
+            if _regle_des_constantes(champ, fiche, echantillon)
+            else []
+        )
+        if rejetees:
+            ids = {id(n) for n in rejetees}
+            notes = [n for n in notes if id(n) not in ids]
+        choix = _choisir(champ, notes, fiche)
+        if rejetees and isinstance(choix, Vide):
+            pire = max(rejetees, key=lambda n: n.score)
+            choix = Vide(
+                champ.nom,
+                f"{pire.source.css} lit « {pire.source.valeurs[0][:40]} » sur chacune des {len(echantillon)} fiches : "
+                "un intertitre ou un libellé, pas un champ de la fiche",
+                pire.score,
+            )
+        resultat[champ.nom] = choix
     return resultat
+
+
+def _regle_des_constantes(champ: SpecChamp, fiche: bool, echantillon: list[Any]) -> bool:
+    """Une valeur identique dans toutes les fiches de l'échantillon n'est pas un champ de l'élément (intertitre,
+    libellé, nom du site) : vrai pour les champs d'identité d'une fiche lus sur `FICHES_MIN` fiches **différentes**
+    au moins (la même page donnée trois fois ne prouve rien)."""
+    if not (fiche and champ.nom in CHAMPS_SANS_CONSTANTE) or len(echantillon) < FICHES_MIN:
+        return False
+    return len({" ".join(" ".join(b.itertext()).split()) for b in echantillon}) >= FICHES_MIN
+
+
+def _identique_partout(valeurs: list[str]) -> bool:
+    pleines = [" ".join(v.split()) for v in valeurs if v and v.strip()]
+    return len(pleines) == len(valeurs) and len(set(pleines)) == 1
 
 
 def _titre_de_page(corps: Any) -> str:
