@@ -471,7 +471,9 @@ def _selecteur_multiple(el: Any, bloc: Any) -> str | None:
 
 
 def _texte(el: Any) -> str:
-    return " ".join("".join(el.itertext()).split())
+    """Le texte de l'élément, espaces réduites ; une espace avant une virgule (`<a>A</a> , <a>B</a>`) n'est que de la
+    mise en page : « A, B »."""
+    return " ".join("".join(el.itertext()).split()).replace(" ,", ",")
 
 
 def _valeur(el: Any, attribut: str | None) -> str:
@@ -973,9 +975,12 @@ def _sources_par_unite(css_blocs: list[Selector], premier: Any) -> list[tuple[st
     return [("contenu : un nombre suivi de l'unité", _Source(premier, None, sel, valeurs, 0, False, []))]
 
 
-def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -> dict[str, Repere | Vide]:
+def reperer(
+    blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False, noms_du_site: frozenset[str] = frozenset()
+) -> dict[str, Repere | Vide]:
     """Pour chaque champ demandé, le repère trouvé ou `Vide` avec la raison. `blocs` : les blocs répétés d'une page
-    (`blocs_repetes`), ou, avec `fiche=True`, la racine de quelques fiches de même forme (un « bloc » par fiche)."""
+    (`blocs_repetes`), ou, avec `fiche=True`, la racine de quelques fiches de même forme (un « bloc » par fiche).
+    `noms_du_site` : un élément qui ne lit que le nom du site n'est la valeur d'aucun champ."""
     resultat: dict[str, Repere | Vide] = {}
     if not blocs:
         return {c.nom: Vide(c.nom, "aucun bloc répété dans la page") for c in champs}
@@ -1068,6 +1073,7 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
         if champ.nom == "lien":  # le lien du titre d'abord : les dix liens des photos d'une carte ne l'affament pas
             a_lire.sort(key=lambda c: not _autour_d_un_titre(c[0], premier))
         notes_rangees: list[tuple[int, _Note]] = []
+        refus_liens: list[tuple[_Source, str]] = []
         for el, attribut, hint, origine, contre in a_lire:
             src = source(el, attribut, plusieurs)
             if src is None or not src.remplies:
@@ -1078,6 +1084,9 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                     continue
                 note_tous = _Note(min(1.0, src.support * (0.25 + 0.65 * hint)), origine, src, {"tous": True})
                 notes_rangees.append((ordre, note_tous))
+                continue
+            if attribut is None and _texte_a_lire(champ) and (motif := _liste_de_liens(el, premier, ind)):
+                refus_liens.append((src, motif))
                 continue
             note = _noter(champ, concept, src, hint, contre, origine, premier)
             if note is not None:
@@ -1104,10 +1113,21 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
             if _regle_des_constantes(champ, fiche, echantillon)
             else []
         )
+        du_site = [n for n in notes if noms_du_site and _nom_du_site_partout(n.source.valeurs, noms_du_site)]
+        if du_site:
+            notes = [n for n in notes if n not in du_site]
         if rejetees:
             ids = {id(n) for n in rejetees}
             notes = [n for n in notes if id(n) not in ids]
         choix = _choisir(champ, notes, fiche)
+        if du_site and isinstance(choix, Vide):
+            pire_du_site = max(du_site, key=lambda n: n.score)
+            choix = Vide(
+                champ.nom,
+                f"{pire_du_site.source.css} lit « {pire_du_site.source.valeurs[0][:40]} », le nom du site, pas la "
+                "valeur du champ",
+                pire_du_site.score,
+            )
         if rejetees and isinstance(choix, Vide):
             pire = max(rejetees, key=lambda n: n.score)
             choix = Vide(
@@ -1116,9 +1136,44 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                 "un intertitre ou un libellé, pas un champ de la fiche",
                 pire.score,
             )
+        if isinstance(choix, Vide) and refus_liens:
+            source_refusee, motif = max(refus_liens, key=lambda r: len(r[0].remplies))
+            choix = Vide(champ.nom, f"{source_refusee.css} {motif}", choix.score)
         resultat[champ.nom] = choix
         budget[0] += reserve
     return resultat
+
+
+def _texte_a_lire(champ: SpecChamp) -> bool:
+    """Le champ est un texte (une ville, un titre, une marque…), pas un nombre, une date, une adresse ou une image."""
+    return not (
+        champ.nom in ("lien", "image", "prix", "loyer", "surface", "date")
+        or champ.nom in _TYPES_NUMERIQUES
+        or champ.type in ("entier", "nombre", "lien", "date", "image")
+    )
+
+
+def _liens_differents(el: Any) -> list[Any]:
+    """Les liens de l'élément qui vont à des adresses différentes (un lien par adresse, fragment ignoré)."""
+    vus: dict[str, Any] = {}
+    for a in el.iter("a"):
+        adresse = urldefrag((a.get("href") or "").strip())[0]
+        if adresse and not adresse.lower().startswith(("javascript:", "mailto:", "tel:")):
+            vus.setdefault(adresse, a)
+    return list(vus.values())
+
+
+def _liste_de_liens(el: Any, bloc: Any, ind: _Indices) -> str | None:
+    """Le motif de rejet d'un élément dont le texte réunit **plusieurs liens vers des adresses différentes** (un menu,
+    une liste de « villes à proximité », des rubriques) : ce n'est pas la valeur de l'élément mais une liste de liens.
+    Sauf si chaque lien porte lui-même l'indice du champ (`itemprop="brand"` sur chacun : la page dit que c'est la
+    valeur, et plusieurs marques en sont plusieurs). Rend None quand l'élément n'a pas plusieurs liens différents."""
+    liens = _liens_differents(el)
+    if len(liens) < 2:
+        return None
+    if all(any(j in ind.forts for v in (a.get("itemprop") or "").split() for j in jetons(v)) for a in liens):
+        return None
+    return f"contient {len(liens)} liens vers des adresses différentes : une liste de liens, pas la valeur du champ"
 
 
 def _regle_des_constantes(champ: SpecChamp, fiche: bool, echantillon: list[Any]) -> bool:
@@ -1128,6 +1183,12 @@ def _regle_des_constantes(champ: SpecChamp, fiche: bool, echantillon: list[Any])
     if not (fiche and champ.nom in CHAMPS_SANS_CONSTANTE) or len(echantillon) < FICHES_MIN:
         return False
     return len({" ".join(" ".join(b.itertext()).split()) for b in echantillon}) >= FICHES_MIN
+
+
+def _nom_du_site_partout(valeurs: list[str], noms: frozenset[str]) -> bool:
+    """Toutes les valeurs lues (au moins une) sont le nom du site (comparé sans casse)."""
+    pleines = [" ".join(v.split()).casefold() for v in valeurs if v and v.strip()]
+    return bool(pleines) and all(v in noms for v in pleines)
 
 
 def _identique_partout(valeurs: list[str]) -> bool:
@@ -1263,7 +1324,11 @@ def corps_de(racine: Any) -> Any:
 
 
 def lignes_de_pages(
-    pages: list[tuple[Any, str]], champs: list[SpecChamp], *, fiche: bool | None = None
+    pages: list[tuple[Any, str]],
+    champs: list[SpecChamp],
+    *,
+    fiche: bool | None = None,
+    noms_du_site: frozenset[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], dict[str, Repere | Vide], bool]:
     """Les lignes lues dans des pages `(racine, adresse)` : les repères sont trouvés sur la première page, dans ses
     blocs répétés (une ligne par bloc) ou, sans bloc, sur les pages elles-mêmes (une fiche, une ligne par page), puis
@@ -1274,7 +1339,7 @@ def lignes_de_pages(
     premiers, signature = ([], None) if fiche else blocs_pour_champs(pages[0][0], champs)
     fiche = not premiers
     modeles = [corps_de(r) for r, _ in pages] if fiche else premiers
-    reperes = reperer(modeles, champs, fiche=fiche)
+    reperes = reperer(modeles, champs, fiche=fiche, noms_du_site=noms_du_site)
     lignes: list[dict[str, Any]] = []
     for racine, base in pages:
         blocs = [corps_de(racine)] if fiche else blocs_comme(racine, signature)

@@ -113,6 +113,15 @@ le titre ou le prix de l'annonce. Les attendus comptent aussi les enregistrement
 liens en double (`liens_distincts`). leboncoin : la description n'est que sur la fiche
 (vide dans 35 annonces sur 35) ; la lecture des fiches par Chrome n'est pas construite : Ethan n'a pas encore décidé.
 
+### État sur le lot du 07/12 de l'après-midi (tour 4)
+```bash
+uv run python scripts/accepter_lot.py /chemin/essais-2026-12-07-2 --attendus scripts/essais_attendus/2026-12-07-2.yaml
+```
+Sept sur sept, et le lot du matin aussi (`2026-12-07.yaml`). Nouvelles vérifications : `aucun_champ_contient` (`{ville: "à vendre"}` : aucune ligne de
+l'échantillon) et `{commence_par: "…"}` pour un début de description. **iad** : la ville vient des données structurées de la fiche
+(`addressLocality`), plus du bloc « Villes à proximité » ; un champ texte dont l'élément réunit plusieurs liens vers des adresses différentes est
+refusé. **openfoodfacts** : la marque, absente de la liste JSON, se lit dans le HTML des fiches (`itemprop="brand"`), la recette la lit pareil.
+
 ## Codes de sortie de `wisp "<demande>" <adresse>`
 
 | Code | Sens |

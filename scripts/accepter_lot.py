@@ -16,10 +16,11 @@ Le fichier d'attendus (un dictionnaire `nom → attendu`) ne porte que des donn�
     enregistrements le nombre d'enregistrements de la méthode retenue (`essai.json`) : un découpage qui lit 138 blocs
                     pour 40 cartes ne passe pas
     liens_distincts true : aucun lien en double dans les lignes de l'échantillon et dans la liste lue
+    aucun_champ_contient  {champ: texte} : aucune ligne de l'échantillon n'a ce champ contenant ce texte (casse ignorée)
     arret_contient  des morceaux de texte qui doivent figurer dans l'arrêt ou dans le motif d'une méthode
     identique_au_lot  l'essai du `essai.json` rejoué (clés `essai`, `arret`, `methode`) = celui du lot, durées exceptées
                     (le transport, lui, ne se rejoue pas : aucune requête n'est envoyée)
-Une valeur attendue peut être une liste (« l'une de ») ; `null` veut dire « vide ». Un champ absent de l'attendu n'est pas jugé.
+Une valeur attendue peut être une liste (« l'une de »), ou `{commence_par: "…"}` (le début d'un long texte) ; `null` veut dire « vide ». Un champ absent de l'attendu n'est pas jugé.
 """
 
 from __future__ import annotations
@@ -92,6 +93,8 @@ def _espaces(texte: str) -> str:
 
 
 def _egal(obtenu: Any, voulu: Any) -> bool:
+    if isinstance(voulu, dict) and "commence_par" in voulu:
+        return isinstance(obtenu, str) and _espaces(obtenu).startswith(_espaces(str(voulu["commence_par"])))
     if isinstance(voulu, list):
         return any(_egal(obtenu, v) for v in voulu)
     if voulu is None:
@@ -119,7 +122,13 @@ def comparer_lignes(nom: str, obtenues: list[dict[str, Any]], voulues: list[dict
             ecarts.append(f"{nom} : la ligne {lien} n'est pas lue (liens lus : {vus or 'aucun'})")
             continue
         for champ, valeur in voulue.items():
-            if not _egal(ligne.get(champ), valeur):
+            if isinstance(valeur, dict) and "commence_par" in valeur:
+                if not _egal(ligne.get(champ), valeur):
+                    ecarts.append(
+                        f"{nom} {lien.rsplit('/', 1)[-1]} : {champ} {_montrer(ligne.get(champ))} "
+                        f"ne commence pas par {valeur['commence_par']!r}"
+                    )
+            elif not _egal(ligne.get(champ), valeur):
                 ecarts.append(
                     f"{nom} {lien.rsplit('/', 1)[-1]} : {champ} {_montrer(ligne.get(champ))} au lieu de {_montrer(valeur)}"
                 )
@@ -193,6 +202,14 @@ def juger(attendu: dict[str, Any], rejeu: Rejeu, lot_essai: Path) -> list[str]:
             ecarts.append("liens_distincts : aucune ligne ni liste lue")
         for nom_liste, lignes in listes:
             ecarts += _doubles(nom_liste, lignes)
+    if "aucun_champ_contient" in attendu:
+        if not rejeu.lignes:
+            ecarts.append("aucun_champ_contient : aucune ligne lue")
+        for champ, morceau in attendu["aucun_champ_contient"].items():
+            for ligne in rejeu.lignes:
+                valeur = ligne.get(champ)
+                if isinstance(valeur, str) and morceau.lower() in valeur.lower():
+                    ecarts.append(f"ligne {ligne.get('lien')} : {champ} {valeur[:60]!r} contient « {morceau} »")
     if "fiche_demandee" in attendu:
         motifs = _motifs(rejeu.essai)
         if "PageAbsente" not in motifs or not any(a in motifs for a in attendu["fiche_demandee"]):

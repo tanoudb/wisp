@@ -1043,3 +1043,15 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 **Décisions.** Deux sources pour un morceau = arrêt net (pas de repli sur le modèle raccourci) ; « aucune source » laisse le repli prouvé. Les champs constants qui expliquent un morceau constant sont tous surveillés. Le faux site `banc_bienici` renvoie maintenant une vraie fiche (titre de l'annonce) ; `faux_bienici_page_unique` rend la coquille.
 **Pas pu faire.** Aucun site réel visité. Une valeur jamais vue (7 pièces) reste sans lien tant que l'essai n'est pas rejoué.
 **Reste.** La coordination rejoue le lot réel ; décision d'Ethan sur la lecture des fiches leboncoin par Chrome.
+
+## 2026-12-07 — Essais réels, tour 4 : iad (ville fausse) et openfoodfacts (marque dans la fiche) (branche `essais-reels-4`)
+**Fait.** Partie 0 : rejeu hors ligne du lot de l'après-midi (6 essais sur 7 redonnent le même `essai.json` ; bienici diffère : le tour 3 l'a corrigé) ; `scripts/essais_attendus/2026-12-07-2.yaml` ; `accepter_lot.py` : `aucun_champ_contient`, `commence_par`. Partie 1 : données structurées champ par champ (`fiches_structurees.prefere`, `plan.lignes_structurees`, `fabrique._page_de_fiche`, M9 `liste_fiches.repartir(htmls=)`), garde-fou « liste de liens » (`reperage._liste_de_liens`), adresse refusée comme valeur de champ texte. Partie 2 : fiches lues en HTML après une liste JSON (`plan.FichesHtml`, `fabrique._fiche_en_html`), espace avant virgule normalisée.
+**Fichiers.** `src/wisp/{fiches_structurees,liste_fiches,plan,fabrique,reperage,recettes}.py`, `scripts/{accepter_lot.py,essais_attendus/2026-12-07-2.yaml}`, `tests/{test_champ_par_champ,test_fiches_html_apres_json,test_accepter_lot,test_fiches_structurees}.py`, `AGENTS.md`, `docs/essais/a-rejouer.md`.
+**Décisions.** Les liens portant chacun `itemprop` du champ sont une valeur légitime ; des liens de facette sans `itemprop` ne le sont pas (prudence, rien n'est deviné). Lecture HTML des fiches : au moins 3 fiches qui redisent le lien de la liste, sinon rien. Aucun site réel visité, aucune page gardée commitée.
+**Reste.** La coordination rejoue le lot réel. Une marque à plusieurs liens se lit entière quand un élément la porte (« A, B »), sinon la première.
+
+## 2026-12-07 — Essais réels, tour 4b : un faux plein (marque = nom du site) trouvé par le banc (branche `essais-reels-4`)
+**Fait.** Le nom du site (hôte sans `www.`, domaine sans suffixe, `og:site_name`) n'est la valeur d'aucun champ, structuré ou HTML (`fiches_structurees.noms_du_site`, `chercher(…, adresses)`, `reperer(…, noms_du_site=)`). Une constante structurée (≥ 3 fiches) contre un HTML qui varie fiche par fiche : le HTML lit le champ, motif dit.
+**Fichiers.** `src/wisp/{fiches_structurees,reperage,plan,fabrique,liste_fiches}.py`, `tests/test_nom_du_site_et_constantes.py`, `AGENTS.md`.
+**Décisions.** Structuré qui varie, ou commun et d'accord avec le HTML : gardé (iad inchangé). Banc non lancé (la coordination le relance), aucun site réel visité.
+**Reste.** La coordination relance le banc : web-scraping-dev-produits doit revenir à 100 %.
