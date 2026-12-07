@@ -33,6 +33,10 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 from parsel import Selector
 
 from . import pages_gardees
+from .fiches_structurees import Structure
+from .fiches_structurees import chercher as chercher_structure
+from .fiches_structurees import lire as lire_structure
+from .fiches_structurees import prefere as prefere_la_structure
 from .json_embarque import evaluer, lire_bloc
 from .lexique import CONCEPTS, jeton, jetons
 from .lien_fiche import Modele, cle_identifiant, lien_du_site, modele_de_lien
@@ -49,7 +53,7 @@ from .marchands import (
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence, lire_json, peu_de_texte
 from .qualite import CHAMPS_MEDIA, DOSSIER_SEUILS, SpecChamp, _bon_type, _vide, completude_globale, completude_par_champ
-from .reperage import lignes_de_pages
+from .reperage import Repere, lignes_de_pages
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
@@ -1179,14 +1183,17 @@ def _lire_fiches(
     n: int,
     sortie: list[dict[str, Any]],
     mesure: _Mesure | None = None,
+    resultat: ResultatMethode | None = None,
 ) -> None:
     pages: list[tuple[Any, str]] = []
+    htmls: list[str] = []
     statuts: list[str] = []
     for adresse in adresses[:n]:
         reponse = lire(adresse)
         racine = _racine(reponse)
         if racine is not None:
             pages.append((racine, reponse.adresse_finale or adresse))
+            htmls.append(reponse.html)
         else:
             statuts.append(str(reponse.statut))
     if mesure is not None and not pages and adresses:
@@ -1194,9 +1201,35 @@ def _lire_fiches(
             f"aucune fiche lisible sur {len(adresses[:n])} adresses lues (statuts {', '.join(sorted(set(statuts)))})"
         )
     lignes, reperes, _ = lignes_de_pages(pages, champs, fiche=True)
+    structure = chercher_structure(htmls, champs)
+    if prefere_la_structure(structure, sum(isinstance(r, Repere) for nom, r in reperes.items() if nom != "lien")):
+        assert structure is not None
+        lignes = lignes_structurees(structure, [(h, b) for h, (_, b) in zip(htmls, pages, strict=True)], champs)
+        if resultat is not None:
+            resultat.fiches = structure.decrire()
+        sortie.extend(lignes)
+        return
     if mesure is not None and pages and _raisons_du_reperage(reperes):
         mesure.dire(f"champs non repérés dans les fiches : {_raisons_du_reperage(reperes)}")
     sortie.extend(lignes)
+
+
+def lignes_structurees(
+    structure: Structure, fiches: list[tuple[str, str]], champs: list[SpecChamp]
+) -> list[dict[str, Any]]:
+    """Une ligne par fiche `(html, adresse)` lue dans ses données structurées ; le lien est l'adresse de la fiche, un
+    champ que la fiche ne donne pas reste vide."""
+    lignes = []
+    for html, base in fiches:
+        lues = lire_structure(html, structure)
+        ligne: dict[str, Any] = {}
+        for champ in champs:
+            if champ.nom == "lien" and champ.type == "lien":
+                ligne["lien"] = urldefrag(base)[0]
+            else:
+                ligne[champ.nom] = _typer(lues.get(champ.nom), champ)
+        lignes.append(ligne)
+    return lignes
 
 
 # ── Les méthodes ────────────────────────────────────────────────────────────────────────────────────
@@ -1334,7 +1367,14 @@ def _json_embarque(
     resultat.fiches = fiches.dire(etape.bloc)
 
 
-def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sortie: list[dict[str, Any]]) -> None:
+def _sitemap(
+    etape: Etape,
+    mesure: _Mesure,
+    champs: list[SpecChamp],
+    n: int,
+    sortie: list[dict[str, Any]],
+    resultat: ResultatMethode | None = None,
+) -> None:
     assert etape.adresse is not None
     hote = urlsplit(etape.adresse).hostname or ""
 
@@ -1348,7 +1388,7 @@ def _sitemap(etape: Etape, mesure: _Mesure, champs: list[SpecChamp], n: int, sor
         fichiers = ", ".join(f"statut {f.statut}{f' ({f.motif})' if f.motif else ''}" for f in lu.fichiers[:2])
         autre = f", {lu.hors_hotes} d'un autre hôte" if lu.hors_hotes else ""
         mesure.dire(f"sitemap : aucune adresse du site ({fichiers or 'aucun fichier lu'}{autre})")
-    _lire_fiches(mesure.http, adresses, champs, n, sortie, mesure)
+    _lire_fiches(mesure.http, adresses, champs, n, sortie, mesure, resultat)
 
 
 def _liste_puis_fiches(
@@ -1419,7 +1459,7 @@ def _jouer(
     elif m is Methode.M4:
         _json_embarque(etape, mesure, champs, seuils, sortie, resultat)
     elif m is Methode.M5:
-        _sitemap(etape, mesure, champs, n, sortie)
+        _sitemap(etape, mesure, champs, n, sortie, resultat)
     elif m is Methode.M6:
         _lire_pages_liste(mesure.http, etape.adresse, champs, n, sortie, mesure)
     elif m is Methode.M7:
