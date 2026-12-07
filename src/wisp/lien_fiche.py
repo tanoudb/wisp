@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from html import unescape
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
+from . import hotes
+
 EXTENSIONS_DOCUMENT = frozenset(
     {
         "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "csv", "txt", "rtf", "zip", "rar", "7z",
@@ -32,18 +34,21 @@ VERIFIES = 3  # fiches demandées pour prouver un modèle raccourci
 _RE_HREF = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE | re.DOTALL)
 
 
-def _site(hote: str) -> str:
-    """Le nom de domaine sans `www.` : `www.exemple.fr` et `api.exemple.fr` partagent `exemple.fr`."""
-    hote = (hote or "").lower()
-    if re.fullmatch(r"[\d.]+|[0-9a-f:]+", hote) or hote == "localhost" or hote.endswith(".localhost"):
-        return "machine-locale"  # le banc et les sites locaux : une adresse IP ou `*.localhost` sont un seul site
-    morceaux = (hote or "").lower().removeprefix("www.").split(".")
-    return ".".join(morceaux[-2:]) if len(morceaux) >= 2 else ".".join(morceaux)
+def _machine_locale(hote: str) -> bool:
+    """Le banc et les sites locaux : une adresse IP ou `*.localhost` sont un seul site."""
+    return bool(re.fullmatch(r"[\d.]+|[0-9a-f:]+", hote)) or hote == "localhost" or hote.endswith(".localhost")
 
 
 def meme_site(adresse: str, base: str) -> bool:
-    hote = urlsplit(adresse).hostname or ""
-    return bool(hote) and _site(hote) == _site(urlsplit(base).hostname or "")
+    """Le lien est-il sur le site de `base` ? La règle de la récolte (`hotes.meme_site`, `hotes.meme_domaine` : un
+    suffixe partagé comme `co.uk` ou `github.io` ne fait pas un site), et la machine locale est un seul site."""
+    hote = (urlsplit(adresse).hostname or "").lower()
+    origine = (urlsplit(base).hostname or "").lower()
+    if not hote or not origine:
+        return False
+    if _machine_locale(hote) or _machine_locale(origine):
+        return _machine_locale(hote) and _machine_locale(origine)
+    return hotes.meme_site(origine, hote) or hotes.meme_domaine(origine, hote)
 
 
 def est_document(adresse: str) -> bool:
