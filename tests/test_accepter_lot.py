@@ -129,6 +129,42 @@ def test_le_fichier_d_attendus_du_07_12_est_lisible_et_sans_nom_de_personne():
             assert "lien" in ligne
 
 
+def test_un_debut_de_valeur_attendu_est_juge():
+    voulu = [{"lien": LIEN, "description": {"commence_par": "Je propose des capots"}}]
+    assert (
+        accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "description": "Je propose des capots, très"}], voulu)
+        == []
+    )
+    (ecart,) = accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "description": "Autre texte"}], voulu)
+    assert "description 'Autre texte' ne commence pas par 'Je propose des capots'" in ecart
+    (ecart,) = accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "description": None}], voulu)
+    assert "description vide ne commence pas par" in ecart
+
+
+def test_aucun_champ_ne_doit_contenir_un_morceau_de_texte():
+    attendu = {"aucun_champ_contient": {"ville": "à vendre"}}
+    bonne = _rejeu(lignes=[{"lien": LIEN, "ville": "SAVIGNY"}])
+    assert accepter_lot.juger(attendu, bonne, Path(".")) == []
+    fausse = _rejeu(lignes=[{"lien": LIEN, "ville": "Maison à vendre Ancy (69490)"}])
+    (ecart,) = accepter_lot.juger(attendu, fausse, Path("."))
+    assert "ville" in ecart and "à vendre" in ecart and LIEN in ecart
+
+
+def test_aucun_champ_contient_ne_tient_pas_sans_ligne_lue():
+    (ecart,) = accepter_lot.juger({"aucun_champ_contient": {"ville": "à vendre"}}, _rejeu(), Path("."))
+    assert "aucune ligne" in ecart
+
+
+def test_les_deux_fichiers_d_attendus_ont_les_sept_essais_et_pas_de_nom_de_personne():
+    for fichier in ("2026-12-07.yaml", "2026-12-07-2.yaml"):
+        attendus = yaml.safe_load((RACINE / "scripts" / "essais_attendus" / fichier).read_text(encoding="utf-8"))
+        noms = {
+            e.nom
+            for e in accepter_lot.rejouer_essais.charger_liste(accepter_lot.rejouer_essais.LISTE_PAR_DEFAUT).essais
+        }
+        assert set(attendus) == noms, fichier
+
+
 def test_un_dossier_de_lot_inconnu_est_une_erreur_d_usage(tmp_path, capsys):
     attendus = RACINE / "scripts" / "essais_attendus" / "2026-12-07.yaml"
     assert accepter_lot.main([str(tmp_path / "absent"), "--attendus", str(attendus)]) == 2

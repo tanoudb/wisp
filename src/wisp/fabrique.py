@@ -31,6 +31,7 @@ from parsel import Selector
 from .bouton import bouton_de_chargement
 from .fiches_structurees import champs_de_recette as champs_de_la_structure
 from .fiches_structurees import chercher as chercher_structure
+from .fiches_structurees import noms_du_site
 from .fiches_structurees import prefere as prefere_la_structure
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
@@ -878,7 +879,10 @@ def _fiches_du_bloc(
         return None
     fiches = lire_les_fiches(lambda a: _lire(lire, a, n), etape.bloc, elements, base, manquants, PAGES_MODELES)
     if fiches.objet is None:
-        avertissements.append(f"fiches : {fiches.raison}")
+        if fiches.html is not None and fiches.html.lus:
+            return fiches, manquants  # les fiches se lisent en HTML (`_deux_niveaux_html`)
+        suite = f" ; en HTML : {fiches.html.raison}" if fiches.html is not None and fiches.html.raison else ""
+        avertissements.append(f"fiches : {fiches.raison}{suite}")
         return None
     return fiches, manquants
 
@@ -897,9 +901,11 @@ def _deux_niveaux(
     fiche n'y sont lus qu'à cet endroit (retirés de la liste), la clé des deux est le lien (`fusion` : la fiche complète
     la ligne de la liste, une valeur vide n'efface rien). Modifie `page` (la liste) et rend le type de page `fiche`."""
     objet = fiches.objet
-    assert objet is not None and fiches.lien is not None
+    html = fiches.html if objet is None else None
+    assert (objet is not None or html is not None) and fiches.lien is not None
+    lus = list(objet.champs) if objet is not None else list(html.lus)  # type: ignore[union-attr]
     enregistrement = page["enregistrements"][0]
-    de_la_liste = {nom: d for nom, d in enregistrement["champs"].items() if nom not in objet.champs}
+    de_la_liste = {nom: d for nom, d in enregistrement["champs"].items() if nom not in lus}
     de_la_liste.setdefault("lien", {"json": fiches.lien, "lien": True})
     page["enregistrements"] = [
         {
@@ -914,6 +920,8 @@ def _deux_niveaux(
         {"json": f"{chemin}.{fiches.lien}", "bloc": bloc, "vers": "fiche", "hors_motif": True},
         *page.get("suivre", []),
     ]
+    if objet is None:
+        return _fiche_en_html(page, html, manquants, champs, collection, avertissements)  # type: ignore[arg-type]
     specs = {c.nom: c for c in champs}
     de_la_fiche: dict[str, Any] = {"lien": {"json": objet.lien, "lien": True} if objet.lien else {"adresse_page": True}}
     for nom, (chemin_champ, tous) in objet.champs.items():
@@ -955,6 +963,65 @@ def _deux_niveaux(
             }
         ],
     }
+
+
+def _fiche_en_html(
+    page: dict[str, Any],
+    html: Any,
+    manquants: list[SpecChamp],
+    champs: list[SpecChamp],
+    collection: str,
+    avertissements: list[str],
+) -> dict[str, Any]:
+    """Le type de page `fiche` d'une liste JSON dont les fiches se lisent en HTML : un enregistrement pour les données
+    structurées (`json`, les champs que la structure donne) et un pour le repérage HTML (les autres), tous deux
+    `fusion` par le lien (l'adresse de la fiche, redite par la liste). Rend la page `fiche`."""
+    adresses = [f.adresse for f in html.pages]
+    motif = motif_de_fiches(adresses, par_forme=True)
+    regles: list[dict[str, Any]] = []
+    structure = html.structure
+    specs = {c.nom: c for c in champs}
+    de_la_structure = (
+        {
+            n: d
+            for n, d in champs_de_la_structure(
+                structure, [specs[n] for n in html.lus if html.lus[n] == "structure"]
+            ).items()
+        }
+        if structure is not None
+        else {}
+    )
+    if de_la_structure:
+        regles.append(
+            {
+                "collection": collection,
+                "cle": ["lien"],
+                "fusion": True,
+                "json": {"bloc": structure.bloc, "elements": structure.elements()},
+                "champs": {"lien": {"adresse_page": True}, **de_la_structure},
+            }
+        )
+        avertissements.append(structure.decrire())
+    en_html = {n: html.reperes[n].detail() for n, o in html.lus.items() if o == "html"}
+    if en_html:
+        regles.append(
+            {
+                "collection": collection,
+                "cle": ["lien"],
+                "fusion": True,
+                "champs": {"lien": {"adresse_page": True}, **en_html},
+            }
+        )
+    avertissements[:] = [a for a in avertissements if not any(a.startswith(f"champ « {n} »") for n in html.lus)]
+    avertissements.append(
+        f"champs lus dans le HTML de la fiche de chaque élément : {', '.join(html.lus)} (données structurées d'abord, "
+        f"puis repérage HTML ; vus sur {len(html.pages)} fiches) ; la fiche complète la ligne de la liste par le lien "
+        "(l'adresse de la fiche), une valeur vide n'efface rien"
+    )
+    for champ in manquants:
+        if champ.nom not in html.lus:
+            avertissements.append(f"champ « {champ.nom} » : trop vide dans la liste et absent des fiches lues")
+    return {"url": motif, "enregistrements": regles}
 
 
 def _json_embarque(
@@ -1025,7 +1092,8 @@ def _json_embarque(
     if deux is not None:
         fiches, manquants = deux
         pages["fiche"] = _deux_niveaux(page, chemin, etape.bloc, fiches, manquants, champs, collection, avertissements)
-        niveaux = {"liste": modeles, "fiche": [(f.adresse, f.corps) for f in fiches.lues]}
+        lues = fiches.lues if fiches.objet is not None else fiches.html.pages  # type: ignore[union-attr]
+        niveaux = {"liste": modeles, "fiche": [(f.adresse, f.corps) for f in lues]}
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
         [*hotes_du_site(etape.adresse), *(deux[0].hotes if deux is not None else [])],
@@ -1050,24 +1118,45 @@ def _page_de_fiche(
     """Le type de page d'une fiche (un enregistrement par page) : champs cherchés sur toutes les pages modèles. Quand
     les fiches portent des données structurées (schema.org) qui lisent plus de champs que le repérage HTML, la règle
     lit ce bloc JSON (`fiches_structurees`), comme l'essai (`plan._lire_fiches`)."""
-    reperes = reperer([corps_de(r) for r in racines], champs, fiche=True)
-    structure = chercher_structure(htmls or [], champs)
-    if prefere_la_structure(structure, sum(isinstance(r, Repere) for nom, r in reperes.items() if nom != "lien")):
+    reperes = reperer([corps_de(r) for r in racines], champs, fiche=True, noms_du_site=noms_du_site(adresses, htmls))
+    structure = chercher_structure(htmls or [], champs, adresses)
+    if prefere_la_structure(structure):
         assert structure is not None
         ecrits = champs_de_la_structure(structure, champs)
+        # Le repérage HTML lit ce que la structure ne donne pas (à la condition d'avoir un lien pour rassembler les deux
+        # lectures d'une même fiche).
+        a_lire_en_html = [
+            c for c in champs if c.nom not in ecrits and c.nom != "lien" and isinstance(reperes.get(c.nom), Repere)
+        ]
+        avec_lien = "lien" in ecrits
+        html = {c.nom: reperes[c.nom].detail() for c in a_lire_en_html} if avec_lien else {}  # type: ignore[union-attr]
         for champ in champs:
-            if champ.nom not in ecrits:
+            if champ.nom not in ecrits and champ.nom not in html:
                 avertissements.append(f"champ « {champ.nom} » : non lu, aucun chemin des données structurées n'y mène")
         avertissements.append(structure.decrire())
         avertissements.extend(f"champ écarté : {motif}" for motif in structure.rejets)
-        lignes = lignes_structurees(structure, list(zip(htmls or [], adresses, strict=True)), champs)
+        lignes = lignes_structurees(
+            structure, list(zip(htmls or [], adresses, strict=True)), champs, reperes if html else None
+        )
         regle = {
             "collection": collection,
-            "cle": _cle_de(champs, ecrits, lignes),
+            "cle": ["lien"] if html else _cle_de(champs, ecrits, lignes),
             "json": {"bloc": structure.bloc, "elements": structure.elements()},
             "champs": ecrits,
         }
-        return {"url": motif_d_adresses(adresses), "enregistrements": [regle]}, {}
+        regles = [regle]
+        if html:
+            regle["fusion"] = True
+            regles.append(
+                {
+                    "collection": collection,
+                    "cle": ["lien"],
+                    "fusion": True,
+                    "champs": {"lien": {"adresse_page": True}, **html},
+                }
+            )
+            avertissements.append(f"lus par le repérage HTML (la structure ne les donne pas) : {', '.join(html)}")
+        return {"url": motif_d_adresses(adresses), "enregistrements": regles}, {}
     ecrits = _champs_html(reperes, champs, avertissements)
     page = {
         "url": motif_d_adresses(adresses),
@@ -1416,7 +1505,14 @@ def _liste_puis_fiches(
             modeles_fiches.append((reponse.adresse_finale or adresse, reponse.html))
     if not racines_fiches:
         raise Infabricable("aucune fiche de la liste ne se lit : rien pour trouver les champs")
-    deux = repartir(champs, blocs, lien, racines_fiches)
+    deux = repartir(
+        champs,
+        blocs,
+        lien,
+        racines_fiches,
+        htmls=[h for _, h in modeles_fiches],
+        adresses=[a for a, _ in modeles_fiches],
+    )
     avertissements: list[str] = []
     de_la_liste: dict[str, Any] = {"lien": lien.detail()}
     de_la_fiche: dict[str, Any] = {"lien": {"adresse_page": True}}
@@ -1426,9 +1522,26 @@ def _liste_puis_fiches(
         reperes[champ.nom] = repere
         if isinstance(repere, Vide):
             avertissements.append(f"champ « {champ.nom} » : non lu, {repere.raison}")
-        elif champ.nom != "lien":
+        elif champ.nom != "lien" and deux.ou[champ.nom] != "structure":
             (de_la_liste if deux.ou[champ.nom] == "liste" else de_la_fiche)[champ.nom] = repere.detail()
-    fusion = len(de_la_liste) > 1  # des champs lus dans la liste : ils complètent la fiche de même lien
+    structure = deux.structure
+    de_la_structure = (
+        {
+            n: d
+            for n, d in champs_de_la_structure(structure, champs).items()
+            if n != "lien" and deux.ou.get(n) == "structure"
+        }
+        if structure is not None
+        else {}
+    )
+    if de_la_structure:
+        avertissements.append(structure.decrire())  # type: ignore[union-attr]
+        avertissements.extend(f"champ écarté : {m}" for m in structure.rejets)  # type: ignore[union-attr]
+        avertissements.append(
+            f"lus dans les données structurées de la fiche (avant le repérage HTML) : {', '.join(de_la_structure)}"
+        )
+    # Des champs lus dans la liste, ou deux lectures de la fiche (structure, HTML) : elles se rassemblent par le lien.
+    fusion = len(de_la_liste) > 1 or bool(de_la_structure)
     pages: dict[str, dict[str, Any]] = {}
     pages["liste"] = {
         "url": motif_d_adresses([a for a, _ in listes]),
@@ -1453,6 +1566,17 @@ def _liste_puis_fiches(
             {"collection": collection, "cle": ["lien"], **({"fusion": True} if fusion else {}), "champs": de_la_fiche}
         ],
     }
+    if de_la_structure:
+        assert structure is not None
+        pages["fiche"]["enregistrements"].append(
+            {
+                "collection": collection,
+                "cle": ["lien"],
+                "fusion": True,
+                "json": {"bloc": structure.bloc, "elements": structure.elements()},
+                "champs": {"lien": {"adresse_page": True}, **de_la_structure},
+            }
+        )
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
         hotes_du_site(etape.adresse),

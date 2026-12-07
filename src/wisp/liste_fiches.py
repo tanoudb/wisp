@@ -3,8 +3,9 @@
 Une page de liste porte des blocs répétés ; chaque bloc a un lien vers une fiche, et les adresses des fiches suivent le
 même modèle. Quelques fiches sont lues pour l'échantillon. Chaque champ demandé est cherché **aux deux endroits** (le
 même repérage, `reperage.reperer`) et pris là où la confiance est la plus haute ; à égalité, dans la fiche (la page
-complète de l'enregistrement). Un champ que ni l'une ni l'autre ne donne reste vide, la raison est dite : rien n'est
-deviné.
+complète de l'enregistrement). **Les données structurées de la fiche (`fiches_structurees`) passent avant, champ par
+champ** : un champ qu'elles donnent sur la plupart des fiches est lu par elles (`ou = « structure »`), le repérage ne
+lit que les autres. Un champ que rien ne donne reste vide, la raison est dite : rien n'est deviné.
 
 Le lien de la fiche est la clé qui rassemble les deux lectures d'un même enregistrement (`fusion` de la recette).
 """
@@ -12,10 +13,12 @@ Le lien de la fiche est la clé qui rassemble les deux lectures d'un même enreg
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
 
+from .fiches_structurees import Structure, chercher, lire, noms_du_site
 from .qualite import SpecChamp
 from .recettes import chemin_et_parametres
 from .reperage import Repere, Vide, blocs_candidats, corps_de, lire_bloc, reperer
@@ -31,13 +34,15 @@ class DeuxNiveaux:
     lien: Repere  # comment lire, dans un bloc de la liste, l'adresse de sa fiche
     reperes_liste: dict[str, Repere | Vide]
     reperes_fiche: dict[str, Repere | Vide]
-    ou: dict[str, str] = field(default_factory=dict)  # champ → « liste », « fiche » ou « » (non lu)
+    ou: dict[str, str] = field(default_factory=dict)  # champ → « structure », « liste », « fiche » ou « » (non lu)
+    structure: Structure | None = None  # les données structurées des fiches (schema.org), quand elles lisent un champ
+    champs: dict[str, SpecChamp] = field(default_factory=dict)  # les champs demandés (pour typer ceux de la structure)
 
     def repere(self, nom: str) -> Repere | Vide:
         """Le repère retenu pour ce champ, marqué de l'endroit où il est lu ; `Vide` (la raison dite) quand il n'est
         lu nulle part."""
         endroit = self.ou.get(nom, "")
-        if endroit == "fiche":
+        if endroit in ("fiche", "structure"):
             return replace(self.reperes_fiche[nom], ou="fiche")  # type: ignore[type-var]
         if endroit == "liste":
             return replace(self.reperes_liste[nom], ou="liste")  # type: ignore[type-var]
@@ -79,28 +84,48 @@ def adresses_de_fiches(blocs: list[Any], lien: Repere, base: str) -> list[str]:
     return list(dict.fromkeys(a for a in vues if isinstance(a, str) and a))
 
 
-def repartir(champs: list[SpecChamp], blocs: list[Any], lien: Repere, fiches: list[Any]) -> DeuxNiveaux:
+def repartir(
+    champs: list[SpecChamp],
+    blocs: list[Any],
+    lien: Repere,
+    fiches: list[Any],
+    *,
+    htmls: list[str] | None = None,
+    adresses: list[str] | None = None,
+) -> DeuxNiveaux:
     """Cherche chaque champ dans les blocs de la liste et dans quelques fiches (`fiches` : leurs racines), puis le prend
-    où le repère est le plus sûr."""
+    où le repère est le plus sûr. `htmls` : le texte de ces mêmes fiches (données structurées lues d'abord)."""
     voulus = [c for c in champs if c.nom != "lien"] + [LIEN]
     reperes_liste = reperer(blocs, voulus)
     reperes_liste["lien"] = lien
-    reperes_fiche = reperer([corps_de(r) for r in fiches], voulus, fiche=True)
+    noms = noms_du_site(adresses, htmls)
+    reperes_fiche = reperer([corps_de(r) for r in fiches], voulus, fiche=True, noms_du_site=noms)
+    structure = chercher(htmls, champs, adresses) if htmls else None
     ou: dict[str, str] = {}
     for champ in voulus:
         liste, fiche = reperes_liste[champ.nom], reperes_fiche[champ.nom]
-        if isinstance(fiche, Repere) and (not isinstance(liste, Repere) or fiche.score >= liste.score):
+        if structure is not None and champ.nom in structure.chemins:
+            ou[champ.nom] = "structure"
+        elif isinstance(fiche, Repere) and (not isinstance(liste, Repere) or fiche.score >= liste.score):
             ou[champ.nom] = "fiche"
         elif isinstance(liste, Repere):
             ou[champ.nom] = "liste"
         else:
             ou[champ.nom] = ""
-    return DeuxNiveaux(lien, reperes_liste, reperes_fiche, ou)
+    return DeuxNiveaux(lien, reperes_liste, reperes_fiche, ou, structure, {c.nom: c for c in champs})
 
 
-def lignes(deux: DeuxNiveaux, listes: list[tuple[Any, str]], fiches: list[tuple[Any, str]]) -> list[dict[str, Any]]:
+def lignes(
+    deux: DeuxNiveaux,
+    listes: list[tuple[Any, str]],
+    fiches: list[tuple[Any, str]],
+    *,
+    htmls: list[str] | None = None,
+    typer: Callable[[Any, SpecChamp], Any] | None = None,
+) -> list[dict[str, Any]]:
     """Les lignes que la recette lirait : une par fiche `(racine, adresse)`, les champs pris dans la liste étant ceux du
-    bloc dont le lien est l'adresse de la fiche. Le lien est toujours l'adresse de la fiche."""
+    bloc dont le lien est l'adresse de la fiche. Le lien est toujours l'adresse de la fiche. `htmls` : le texte des
+    fiches (dans le même ordre), d'où se lisent les champs « structure », que `typer` met au type du champ."""
     de_la_liste: dict[str, dict[str, Any]] = {}
     for racine, base in listes:
         for bloc in blocs_et_lien(racine)[0]:
@@ -111,9 +136,13 @@ def lignes(deux: DeuxNiveaux, listes: list[tuple[Any, str]], fiches: list[tuple[
                     {n: lire_bloc(bloc, r, base) for n, r in deux.reperes_liste.items() if deux.ou[n] == "liste"},
                 )
     resultat = []
-    for racine, base in fiches:
+    for rang, (racine, base) in enumerate(fiches):
         corps = corps_de(racine)
         ligne = dict(de_la_liste.get(base, {}))
+        if deux.structure is not None and htmls is not None:
+            for n, v in lire(htmls[rang], deux.structure).items():
+                if deux.ou.get(n) == "structure":
+                    ligne[n] = typer(v, deux.champs[n]) if typer is not None else v
         ligne.update({n: lire_bloc(corps, r, base) for n, r in deux.reperes_fiche.items() if deux.ou[n] == "fiche"})
         ligne["lien"] = base
         resultat.append(ligne)
