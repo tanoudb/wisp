@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from .qualite import SpecChamp
 from .recettes import chemin_et_parametres
-from .reperage import Repere, Vide, blocs_repetes, corps_de, lire_bloc, reperer
+from .reperage import Repere, Vide, blocs_candidats, corps_de, lire_bloc, reperer
 
 LIEN = SpecChamp("lien", "lien")
 _ATTENDUS = (Repere, Vide)
@@ -47,12 +47,17 @@ class DeuxNiveaux:
 
 def blocs_et_lien(racine: Any) -> tuple[list[Any], Repere | None]:
     """Les blocs répétés d'une page de liste et le repère du lien de chaque bloc vers sa fiche (`None` si la page
-    n'a pas de bloc, ou si aucun lien n'est propre à chaque bloc)."""
-    blocs = blocs_repetes(racine)
-    if not blocs:
+    n'a pas de bloc, ou si aucun lien n'est propre à chaque bloc). Le groupe de blocs qui porte le plus de contenu n'est
+    pas toujours la liste : les meilleurs groupes sont essayés l'un après l'autre, et le premier où chaque bloc a son
+    lien de fiche est la liste (sinon, les blocs du meilleur groupe sont rendus sans lien, pour dire pourquoi)."""
+    groupes = blocs_candidats(racine)
+    if not groupes:
         return [], None
-    repere = reperer(blocs, [LIEN])["lien"]
-    return blocs, repere if isinstance(repere, Repere) and not repere.adresse_page else None
+    for blocs in groupes:
+        repere = reperer(blocs, [LIEN])["lien"]
+        if isinstance(repere, Repere) and not repere.adresse_page:
+            return blocs, repere
+    return groupes[0], None
 
 
 def pourquoi_sans_lien(blocs: list[Any]) -> str:
@@ -98,7 +103,7 @@ def lignes(deux: DeuxNiveaux, listes: list[tuple[Any, str]], fiches: list[tuple[
     bloc dont le lien est l'adresse de la fiche. Le lien est toujours l'adresse de la fiche."""
     de_la_liste: dict[str, dict[str, Any]] = {}
     for racine, base in listes:
-        for bloc in blocs_repetes(racine):
+        for bloc in blocs_et_lien(racine)[0]:
             adresse = lire_bloc(bloc, deux.lien, base)
             if isinstance(adresse, str):
                 de_la_liste.setdefault(

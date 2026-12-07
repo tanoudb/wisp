@@ -1016,7 +1016,7 @@ def _json_embarque(
         niveaux = {"liste": modeles, "fiche": [(f.adresse, f.corps) for f in fiches.lues]}
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
-        hotes_du_site(etape.adresse),
+        [*hotes_du_site(etape.adresse), *(deux[0].hotes if deux is not None else [])],
         "liste",
         adresses,
         pages,

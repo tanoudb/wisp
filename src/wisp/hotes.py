@@ -128,6 +128,18 @@ def meme_site(origine: str, cible: str) -> bool:
     return correspond(cible, hotes_du_site(f"https://{origine}/"))
 
 
+def meme_domaine(origine: str, cible: str) -> bool:
+    """`cible` est-il un sous-domaine du domaine parent de `origine` (`ssl-api.exemple.fr` pour `world.exemple.fr`) ?
+    Le parent est l'hôte sans son premier label, et seulement si un joker sur lui serait permis (`controler_motif` :
+    `co.uk`, `github.io` sont des suffixes partagés, `a.co.uk` et `b.co.uk` ne sont pas le même site). Ne donne aucun
+    droit : l'hôte voisin n'entre dans une recette qu'exact, après la lecture de son robots.txt."""
+    hote, voisin = normaliser(origine), normaliser(cible)
+    if not hote or not voisin or hote.count(".") < 2 or _est_adresse_ip(hote):
+        return False
+    parent = hote.split(".", 1)[1]
+    return controler_motif(f"{JOKER}{parent}") is None and voisin.endswith("." + parent)
+
+
 def _est_adresse_ip(hote: str) -> bool:
     try:
         ipaddress.ip_address(hote)
