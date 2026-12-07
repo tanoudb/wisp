@@ -18,6 +18,8 @@ bienici:
 
 laforet:
   code: 1
+  enregistrements: 40 # les 40 cartes de la page, pas davantage
+  liens_distincts: true
   liste:
     - lien: "https://www.laforet.com/agence-immobiliere/antibes/acheter/antibes/appartement-4-pieces-53058645"
       prix: 420000
@@ -42,6 +44,8 @@ foncia:
 
 iad:
   code: 1
+  enregistrements: 30 # les 30 cartes de la page
+  liens_distincts: true
   liste:
     - lien: "https://www.iadfrance.fr/annonce/maison-vente-3-pieces-brignon-58m2/r2175154"
       prix: 84000
