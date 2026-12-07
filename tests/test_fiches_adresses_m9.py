@@ -1,6 +1,6 @@
 """M9 (liste CSS puis fiches) : une fiche que la liste donne par son lien est lue même si son adresse n'entre pas
-dans le motif tiré de l'échantillon (autre rubrique, autre profondeur, paramètres). Elle n'arrête pas la passe : un
-avertissement, compté. Faux site local, aucun réseau hors de la machine."""
+dans le motif (autre rubrique, autre profondeur, paramètres). Elle n'arrête pas la passe ; depuis le tour 5 le motif
+couvre tous les liens de la liste, donc aucun avertissement. Faux site local, aucun réseau hors de la machine."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def _site(racine: str) -> Cas:
     return Cas("liste_fiches_adresses", "M9", routes)
 
 
-def test_des_fiches_d_autres_formes_sont_lues_et_comptees(tmp_path):
+def test_des_fiches_d_autres_formes_sont_lues_et_couvertes_par_le_motif(tmp_path):
     with Serveur(_site) as serveur:
         code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path)])
     fichiers = sorted(tmp_path.glob("passe-*/annonces.jsonl"))
@@ -63,5 +63,7 @@ def test_des_fiches_d_autres_formes_sont_lues_et_comptees(tmp_path):
     assert len(lignes) == NOMBRE, lignes
     assert all(ligne.get("prix") and ligne.get("ville") for ligne in lignes), lignes
     resume = json.loads(sorted(tmp_path.glob("passe-*/resume.json"))[-1].read_text(encoding="utf-8"))
+    # Tour 5 : le motif est appris sur tous les liens de la liste, donc ces formes entrent dans le motif
+    # (avant : lues « hors du motif », avec un avertissement compté).
     hors = [g for g in resume["alertes_lecture"]["groupes"] if "hors du motif" in g["message"]]
-    assert hors and sum(g["nb"] for g in hors) >= 2, resume["alertes_lecture"]
+    assert not hors, resume["alertes_lecture"]

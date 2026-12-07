@@ -155,8 +155,8 @@ def test_aucun_champ_contient_ne_tient_pas_sans_ligne_lue():
     assert "aucune ligne" in ecart
 
 
-def test_les_deux_fichiers_d_attendus_ont_les_sept_essais_et_pas_de_nom_de_personne():
-    for fichier in ("2026-12-07.yaml", "2026-12-07-2.yaml"):
+def test_les_trois_fichiers_d_attendus_ont_les_sept_essais_et_pas_de_nom_de_personne():
+    for fichier in ("2026-12-07.yaml", "2026-12-07-2.yaml", "2026-12-07-3.yaml"):
         attendus = yaml.safe_load((RACINE / "scripts" / "essais_attendus" / fichier).read_text(encoding="utf-8"))
         noms = {
             e.nom
@@ -175,3 +175,37 @@ def test_un_dossier_de_lot_inconnu_est_une_erreur_d_usage(tmp_path, capsys):
 def test_un_essai_inconnu_est_une_erreur_d_usage(tmp_path, capsys, nom):
     attendus = RACINE / "scripts" / "essais_attendus" / "2026-12-07.yaml"
     assert accepter_lot.main([str(tmp_path), "--attendus", str(attendus), nom]) == 2
+
+
+# ── Tour 5 : la marque « vide dans la source » et le jugement de `rejouer_essais` ──────────────────────────────
+
+
+def test_la_marque_vide_dans_la_source_se_compare_a_un_morceau_de_liste():
+    voulu = [{"lien": LIEN, "_vide_dans_la_source": {"contient": "titre"}}]
+    assert accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "_vide_dans_la_source": ["titre"]}], voulu) == []
+    (ecart,) = accepter_lot.comparer_lignes("ligne", [{"lien": LIEN}], voulu)
+    assert "_vide_dans_la_source vide ne contient pas 'titre'" in ecart
+    (ecart,) = accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "_vide_dans_la_source": ["prix"]}], voulu)
+    assert "ne contient pas 'titre'" in ecart
+
+
+def _essai_avec(champs):
+    re = accepter_lot.rejouer_essais
+    return re.Essai("e", "d", "http://a", [], re.Attendu(code=0, champs_a_100=champs))
+
+
+def test_le_jugement_de_rejouer_essais_dit_tenu_avec_des_vides_marques():
+    lignes = [
+        {"lien": f"{LIEN}/{i}", "titre": "" if i < 4 else "T", "_vide_dans_la_source": ["titre"] if i < 4 else None}
+        for i in range(100)
+    ]
+    attendu = {"rejouer_essais": "tenu"}
+    rejeu = accepter_lot.Rejeu(0, Path("."), "", {"methode": "M1"}, lignes)
+    assert accepter_lot.juger(attendu, rejeu, Path("."), _essai_avec(["titre", "lien"])) == []
+
+
+def test_le_jugement_de_rejouer_essais_dit_non_tenu_sans_la_marque():
+    lignes = [{"lien": f"{LIEN}/{i}", "titre": "" if i < 4 else "T"} for i in range(100)]
+    rejeu = accepter_lot.Rejeu(0, Path("."), "", {"methode": "M1"}, lignes)
+    (ecart,) = accepter_lot.juger({"rejouer_essais": "tenu"}, rejeu, Path("."), _essai_avec(["titre"]))
+    assert "rejouer_essais" in ecart and "champ titre à 96%" in ecart

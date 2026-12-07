@@ -1,0 +1,104 @@
+# Les valeurs attendues du lot du 2026-12-07 de 16 h (rejeu d'Ethan après le tour 4 ; pages gardées dans le lot, jamais dans git).
+# Lues par `scripts/accepter_lot.py` ; format : voir son en-tête. Données d'annonces seulement, aucun nom de personne.
+# laforet, foncia, openfoodfacts, leboncoin, ewrc : les valeurs lues au rejeu de 16 h, contrôlées par la coordination sur les pages.
+# iad : les trois premières fiches lues sont trois lots d'un même programme d'appartements ; les deux autres sont des maisons,
+#   dont les valeurs sont celles que la page porte (`SingleFamilyResidence`, `floorSize`, `addressLocality`).
+# bienici : quatre annonces ont `"title": ""` dans l'API elle-même ; le titre vide est marqué « vide dans la source ».
+
+bienici:
+  code: 0
+  methode: M1
+  rejouer_essais: tenu # le jugement de `rejouer_essais.py` : le titre vide de la source ne le fait pas manquer
+  lignes:
+    - lien: "https://www.bienici.com/annonce/vente/bordeaux/maison/6pieces/immo-facile-61724175?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
+      titre: "Chartrons - Maison de ville rénovée 6 pièces 159 m², patio, terrasse et garage"
+      prix: 769500
+      surface: 159
+      ville: "Bordeaux"
+    - lien: "https://www.bienici.com/annonce/vente/bordeaux/maison/5pieces/century-21-202_520_27052?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
+      titre: null
+      _vide_dans_la_source: {contient: titre}
+      prix: 430000
+      surface: 135
+      ville: "Bordeaux"
+
+laforet:
+  code: 0
+  methode: M9
+  lignes:
+    - lien: "https://www.laforet.com/agence-immobiliere/nice-gambetta/acheter/nice/appartement-2-pieces-53059045"
+      titre: "Appartement T2 NICE à vendre"
+      prix: 135000
+      ville: "NICE"
+    - lien: "https://www.laforet.com/agence-immobiliere/paris15vaugirard/acheter/clamart/maison-4-pieces-53058874"
+      titre: "Maison T4 CLAMART à vendre"
+      prix: 500000
+      ville: "CLAMART"
+
+foncia:
+  code: 0
+  methode: M5
+  lignes:
+    - lien: "https://fr.foncia.com/achat/cannes-06/appartement/00822660.htm"
+      titre: "À vendre Appartement 2 pièces 47 m² - Cannes 06400"
+      surface: 47
+      ville: "Cannes"
+    - lien: "https://fr.foncia.com/achat/dijon-21000/appartement/00798683.htm"
+      titre: "À vendre Appartement 5 pièces 88 m² - Dijon 21000"
+      surface: 88
+      ville: "Dijon"
+
+iad:
+  code: 0
+  methode: M9
+  aucun_champ_contient: {ville: "à vendre"} # le bloc « Villes à proximité » n'est la ville d'aucune annonce
+  lignes:
+    - lien: "https://www.iadfrance.fr/annonce/appartement-vente-3-pieces-rochetaillee-sur-saone-61m2/r2175588-18"
+      prix: 315000
+      surface: 61
+      ville: "ROCHETAILLÉE-SUR-SAÔNE"
+    - lien: "https://www.iadfrance.fr/annonce/maison-vente-4-pieces-champigny-110m2/r2175164"
+      prix: 200000
+      surface: 110
+      ville: "Champigny"
+    - lien: "https://www.iadfrance.fr/annonce/maison-vente-3-pieces-billere-61m2/r2175430"
+      prix: 155000
+      surface: 61
+      ville: "Billère"
+
+openfoodfacts:
+  code: 0
+  methode: M4
+  lignes:
+    - lien: "https://world.openfoodfacts.org/product/6111246721261/fromage-blanc-nature-milky-food-professional"
+      nom: "Fromage Blanc Nature – Milky Food Professional – 1 kg" # espace insécable avant « kg » : comparé comme un espace
+      marque: ["Milky Food Professional, SODIPOL", "Milky Food Professional"]
+    - lien: "https://world.openfoodfacts.org/product/6111035000430/sidi-ali"
+      nom: "sidi ali – 33 cl"
+      marque: ["Sidi Ali, سيدي علي", "Sidi Ali"]
+    - lien: "https://world.openfoodfacts.org/product/6111035000058/eau-minerale-naturelle-sidi-ali"
+      marque: "Sidi Ali"
+
+ewrc:
+  code: 0
+  methode: M5
+  identique_au_lot: true # les titres sont des noms de personnes : jamais écrits ici, comparés au lot
+
+leboncoin:
+  code: 0
+  methode: M4
+  lignes:
+    - lien: "https://www.leboncoin.fr/ad/accessoires_informatique/3322789275"
+      titre: "Capot Lenovo ThinkCentre M720q / M920q"
+      prix: 16
+      ville: "Agen"
+      date: "2026-12-03 18:17:11"
+      description:
+        commence_par: "Je propose des capots personnalisés pour Lenovo ThinkCentre Tiny M720q et M920q."
+    - lien: "https://www.leboncoin.fr/ad/accessoires_informatique/3320040267"
+      titre: "Processeur INTEL G9400T"
+      prix: 10
+      ville: "Colombes"
+      date: "2026-11-29 13:31:03"
+      description:
+        commence_par: "Suite à l'upgrade de mon m920q ThinkCentre, je mets en vente ce processeur Intel Celeron G4900T"

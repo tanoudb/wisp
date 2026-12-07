@@ -18,6 +18,12 @@ Deux garde-fous, écrits ici et jamais ajustés après une mesure :
   ne donne pas. Un texte qui n'est qu'une adresse (`/facets/brands/Sidi%20Ali` : un microdonnée `itemprop="brand"` sur
   un lien vaut l'adresse du lien) n'est pas la valeur d'un champ texte : il reste vide, rien n'est deviné.
 
+- **la famille du bien, pas le seul type vu à l'essai** : trois fiches d'un même programme d'appartements ne disent pas
+  que la fiche suivante, une maison, n'est pas un `SingleFamilyResidence`. La règle vise la famille schema.org du bien
+  (`FAMILLES` : `Accommodation` et ses sous-types, `Product` et les siens), écrite en clair dans la recette. Jamais
+  l'agence, l'organisation, la personne, le site ou le fil d'Ariane (`NON_BIENS`) : l'adresse de l'agence n'est pas
+  celle du bien.
+
 Rien n'est deviné : un champ qu'aucun chemin schema.org ne donne sur la plupart des fiches reste vide.
 """
 
@@ -37,6 +43,55 @@ from .qualite import SpecChamp
 # Les champs d'identité d'un élément : un même texte sur toutes les fiches est un intertitre ou le nom du site, jamais
 # le titre de chaque annonce. (Une ville, une catégorie, une marque peuvent, elles, être communes à un échantillon.)
 CHAMPS_SANS_CONSTANTE = ("titre", "nom", "description")
+# Les familles schema.org d'un bien : le type vu à l'essai n'est qu'un membre de sa famille. Les noms sont ceux de
+# schema.org (le chemin `[@type=…]` les compare sans casse).
+FAMILLES: dict[str, tuple[str, ...]] = {
+    "Logement": (
+        "Accommodation",
+        "Apartment",
+        "House",
+        "SingleFamilyResidence",
+        "Room",
+        "HotelRoom",
+        "MeetingRoom",
+        "Suite",
+        "CampingPitch",
+    ),
+    "Produit": (
+        "Product",
+        "ProductGroup",
+        "ProductModel",
+        "IndividualProduct",
+        "SomeProducts",
+        "Vehicle",
+        "Car",
+        "Motorcycle",
+        "MotorizedBicycle",
+        "BusOrCoach",
+    ),
+}
+# Les objets qui accompagnent une fiche sans en être le bien : jamais la source d'un champ (leur adresse, leur nom
+# sont ceux de l'agence, du réseau, du site ou de la page).
+NON_BIENS = frozenset(
+    t.casefold()
+    for t in (
+        "RealEstateAgent",
+        "Organization",
+        "Corporation",
+        "LocalBusiness",
+        "NGO",
+        "Person",
+        "WebSite",
+        "WebPage",
+        "BreadcrumbList",
+        "ListItem",
+        "ItemList",
+        "ImageObject",
+        "PostalAddress",
+        "ReadAction",
+        "SearchAction",
+    )
+)
 FICHES_MIN = 3  # en dessous, « identique partout » ne prouve rien : la règle ne s'applique pas
 PART_MIN = 0.8  # part des fiches où un chemin doit donner une valeur
 
@@ -50,13 +105,17 @@ class Structure:
     chemins: dict[str, str]
     rejets: tuple[str, ...] = field(default=(), compare=False)
     noms: frozenset[str] = field(default=frozenset(), compare=False)  # les noms du site : jamais la valeur d'un champ
+    famille: str = field(
+        default="", compare=False
+    )  # le nom de la famille schema.org (`FAMILLES`), vide si un type seul
 
     def elements(self) -> str:
         return f"[@type={self.type}]"
 
     def decrire(self) -> str:
         lus = ", ".join(f"{n} ← {c}" for n, c in self.chemins.items())
-        return f"données structurées {self.bloc} (objet {self.type}) : {lus}"
+        objet = f"famille {self.famille} : {self.type.replace('|', ', ')}" if self.famille else f"objet {self.type}"
+        return f"données structurées {self.bloc} ({objet}) : {lus}"
 
 
 def _objets(html: str, bloc: str) -> list[dict[str, Any]]:
@@ -178,8 +237,11 @@ def chercher(htmls: list[str], champs: list[SpecChamp], adresses: list[str] | No
     rejets_vus: list[str] = []
     for bloc in BLOCS_SCHEMA_ORG:
         par_fiche = [_objets(h, bloc) for h in htmls]
-        for types in _groupes_de_types(par_fiche):
-            objets_du_type = [next((o for o in objets if _type_de(o) in types), None) for objets in par_fiche]
+        for types, famille in _groupes_de_types(par_fiche):
+            minuscules = {t.casefold() for t in types}
+            objets_du_type = [
+                next((o for o in objets if (_type_de(o) or "").casefold() in minuscules), None) for objets in par_fiche
+            ]
             if sum(o is not None for o in objets_du_type) < PART_MIN * len(htmls):
                 continue
             nom_du_type = "|".join(types)
@@ -212,38 +274,53 @@ def chercher(htmls: list[str], champs: list[SpecChamp], adresses: list[str] | No
                     break
             rejets_vus += rejets
             if chemins and (meilleure is None or len(chemins) > len(meilleure.chemins)):
-                meilleure = Structure(bloc, nom_du_type, chemins)
+                meilleure = Structure(bloc, nom_du_type, chemins, famille=famille)
     if meilleure is not None:
-        return Structure(meilleure.bloc, meilleure.type, meilleure.chemins, tuple(rejets_vus), noms)
+        return Structure(
+            meilleure.bloc, meilleure.type, meilleure.chemins, tuple(rejets_vus), noms, famille=meilleure.famille
+        )
     return None
 
 
-def _groupes_de_types(par_fiche: list[list[dict[str, Any]]]) -> list[tuple[str, ...]]:
-    """Les types d'objets des fiches, ceux qui ne se trouvent jamais dans une même fiche étant réunis : le bien d'une
-    fiche est un `Apartment` ou une `House`, jamais les deux, et c'est le même emplacement. Un type que le chemin
-    `[@type=Nom]` ne sait pas écrire est ignoré."""
+def _groupes_de_types(par_fiche: list[list[dict[str, Any]]]) -> list[tuple[tuple[str, ...], str]]:
+    """Les sources possibles d'une fiche : `(types, famille)`.
+
+    D'abord les **familles** de biens (`FAMILLES`) dont au moins un objet se trouve dans les fiches : la règle
+    vise toute
+    la famille (un `Apartment` vu à l'essai, une maison `SingleFamilyResidence` à la fiche suivante), jamais le seul
+    type vu. Puis les autres types, ceux qui ne se trouvent jamais dans une même fiche étant réunis (même emplacement) ;
+    un type que le chemin `[@type=Nom]` ne sait pas écrire est ignoré, et jamais l'agence, l'organisation, la personne,
+    le site ou le fil d'Ariane (`NON_BIENS`)."""
+    groupes: list[tuple[tuple[str, ...], str]] = []
+    de_famille: set[str] = set()
     pages: dict[str, set[int]] = {}
     for i, objets in enumerate(par_fiche):
         for objet in objets:
             t = _type_de(objet)
             if t and re.fullmatch(r"[\w.:-]+", t):
                 pages.setdefault(t, set()).add(i)
-    groupes: list[tuple[list[str], set[int]]] = []
-    for t in sorted(pages, key=lambda x: -len(pages[x])):
-        for membres, vues in groupes:
+    for nom, membres in FAMILLES.items():
+        minuscules = {m.casefold() for m in membres}
+        if any(t.casefold() in minuscules for t in pages):
+            groupes.append((membres, nom))
+            de_famille |= minuscules
+    restants = [t for t in pages if t.casefold() not in de_famille and t.casefold() not in NON_BIENS]
+    reunis: list[tuple[list[str], set[int]]] = []
+    for t in sorted(restants, key=lambda x: -len(pages[x])):
+        for membres, vues in reunis:
             if not (vues & pages[t]):
                 membres.append(t)
                 vues |= pages[t]
                 break
         else:
-            groupes.append(([t], set(pages[t])))
-    return [tuple(membres) for membres, _ in groupes]
+            reunis.append(([t], set(pages[t])))
+    return groupes + [(tuple(membres), "") for membres, _ in reunis]
 
 
 def lire(html: str, structure: Structure) -> dict[str, Any]:
     """Les champs de la structure lus dans une fiche (`None` : absent de celle-ci, jamais deviné)."""
-    types = tuple(structure.type.split("|"))
-    objet = next((o for o in _objets(html, structure.bloc) if _type_de(o) in types), None)
+    types = {t.casefold() for t in structure.type.split("|")}
+    objet = next((o for o in _objets(html, structure.bloc) if (_type_de(o) or "").casefold() in types), None)
     lus = {
         nom: (_scalaire(objet, chemin, nom) if objet is not None else None) for nom, chemin in structure.chemins.items()
     }

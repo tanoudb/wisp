@@ -8,6 +8,7 @@ pleines mais fausses. Les pages de ces tests sont des extraits réduits et inven
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from parsel import Selector
@@ -79,7 +80,9 @@ def test_les_champs_se_lisent_dans_l_objet_du_bien_et_pas_dans_le_nom_du_site():
     htmls = [_fiche(0), _fiche(1), _fiche(2, type_="House"), _fiche(3, type_="House")]
     structure = chercher(htmls, _champs())
     assert structure is not None and structure.bloc == "ld+json"
-    assert set(structure.type.split("|")) == {"apartment", "house"}  # le bien est l'un ou l'autre, même emplacement
+    # la règle vise la famille du logement : l'appartement et la maison en font partie, comme leurs autres sous-types
+    assert {"apartment", "house"} <= {t.casefold() for t in structure.type.split("|")}
+    assert structure.famille == "Logement"
     assert structure.chemins == {"titre": "name", "surface": "floorSize.value", "ville": "address.addressLocality"}
     assert lire(htmls[2], structure) == {
         "titre": "À vendre House 52 m² - Plaine 56000",
@@ -210,4 +213,6 @@ def test_le_rejeu_lit_titre_surface_ville_dans_les_donnees_structurees(tmp_path,
     assert par_lien[adresses[2]]["ville"] == "Plaine" and par_lien[adresses[2]]["surface"] == 52
     assert all(ligne["titre"] != "Exemple Immo" for ligne in lignes)
     recette = (tmp_path / "sortie" / "recette.yaml").read_text(encoding="utf-8")
-    assert "[@type=apartment|house]" in recette and "adresse_page" in recette
+    elements = re.search(r"\[@type=([\w|]+)\]", recette)
+    assert elements is not None and {"apartment", "house"} <= {t.casefold() for t in elements.group(1).split("|")}
+    assert "adresse_page" in recette

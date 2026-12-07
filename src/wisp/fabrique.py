@@ -35,7 +35,14 @@ from .fiches_structurees import noms_du_site
 from .fiches_structurees import prefere as prefere_la_structure
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
-from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
+from .liste_fiches import (
+    adresses_de_fiches,
+    blocs_et_lien,
+    echantillon_varie,
+    motif_de_fiches,
+    motif_de_la_liste,
+    repartir,
+)
 from .lots_htmx import AppelHtmx, EntetesProuves, appel_htmx, prouver_les_entetes
 from .marchands import BLOCS_SCHEMA_ORG, SHOPIFY, champs_de, champs_schema, elements_de, liste_de_produits
 from .pagination import Suivi, drapeau_de_suite, reconnaitre, variables_de_page
@@ -1497,7 +1504,8 @@ def _liste_puis_fiches(
         )
     modeles_fiches: list[tuple[str, str]] = []
     racines_fiches = []
-    for adresse in [a for a in adresses if _meme_hote(a, etape.adresse)][:PAGES_MODELES]:
+    liens_de_la_liste = [a for a in adresses if _meme_hote(a, etape.adresse)]
+    for adresse in echantillon_varie(liens_de_la_liste, PAGES_MODELES):  # une fiche de chaque forme d'abord
         reponse = _lire(lire, adresse, n)
         racine = _racine(reponse)
         if racine is not None:
@@ -1518,6 +1526,8 @@ def _liste_puis_fiches(
     de_la_fiche: dict[str, Any] = {"lien": {"adresse_page": True}}
     reperes: dict[str, Repere | Vide] = {}
     for champ in champs:
+        if champ.nom != "lien" and deux.ou[champ.nom] == "structure":
+            continue  # lu par la donnée structurée : le repérage HTML (écarté ou non) ne s'affiche ni ne s'écrit
         repere = deux.repere(champ.nom)
         reperes[champ.nom] = repere
         if isinstance(repere, Vide):
@@ -1561,7 +1571,8 @@ def _liste_puis_fiches(
     if suivre:
         pages["liste"]["suivre"].append({"liens": suivre, "vers": "liste"})
     pages["fiche"] = {
-        "url": motif_de_fiches([a for a, _ in modeles_fiches]),
+        # appris sur tous les liens de fiche de la liste, pas sur les seules fiches lues
+        "url": motif_de_la_liste([*liens_de_la_liste, *(a for a, _ in modeles_fiches if a not in liens_de_la_liste)]),
         "enregistrements": [
             {"collection": collection, "cle": ["lien"], **({"fusion": True} if fusion else {}), "champs": de_la_fiche}
         ],
