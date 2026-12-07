@@ -135,6 +135,15 @@ def test_la_recette_lit_la_marque_dans_la_fiche_comme_l_essai():
     assert regle.chemin_json and regle.bloc == "next_data"
 
 
+def test_une_espace_avant_une_virgule_n_est_que_de_la_mise_en_page():
+    from parsel import Selector
+
+    from wisp.reperage import _texte
+
+    racine = Selector(text='<p><a href="/a">Alpha</a> , <a href="/b">Beta</a></p>').root
+    assert _texte(racine.find(".//p")) == "Alpha, Beta"
+
+
 def test_la_recette_rend_sur_une_fiche_la_meme_marque_que_l_essai():
     fab = _fabrication()
     resultat = extraire(fab.recette, _fiche(1), f"{BASE}/produit/901", "fiche")
