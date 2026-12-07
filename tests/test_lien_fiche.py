@@ -60,7 +60,7 @@ def page(*hrefs: str) -> str:
     return "<html><body>" + "".join(f'<a class="x" href="{h}">fiche</a>' for h in hrefs) + "</body></html>"
 
 
-def jamais(_adresse: str) -> bool:
+def jamais(_adresse: str, _identifiant: str = "") -> bool:
     raise AssertionError("aucune requête pour un modèle exact")
 
 
@@ -79,7 +79,7 @@ def test_un_modele_raccourci_est_prouve_par_des_requetes():
     )
     demandees: list[str] = []
 
-    def verifier(adresse: str) -> bool:
+    def verifier(adresse: str, _identifiant: str) -> bool:
         demandees.append(adresse)
         return True
 
@@ -90,7 +90,7 @@ def test_un_modele_raccourci_est_prouve_par_des_requetes():
 
 def test_un_modele_raccourci_non_prouve_n_est_pas_ecrit():
     html = page("/annonce/vente/paris/2pieces/a1", "/annonce/vente/lyon/5pieces/a2")
-    modele, raison = modele_de_lien(html, BASE, ["a1", "a2"], lambda _a: False)
+    modele, raison = modele_de_lien(html, BASE, ["a1", "a2"], lambda _a, _i: False)
     assert modele is None and "pas été prouvé" in raison
 
 
