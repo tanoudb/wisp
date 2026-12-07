@@ -13,6 +13,7 @@ Le lien de la fiche est la clé qui rassemble les deux lectures d'un même enreg
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -181,3 +182,79 @@ def motif_de_fiches(adresses: list[str], *, par_forme: bool = False) -> str:
         return "^" + "/".join(forme(rang) for rang in range(len(chemins[0]))) + "$"
     formes = list(dict.fromkeys(_en_motif(chemin_et_parametres(a)) for a in adresses))
     return f"^{formes[0]}$" if len(formes) == 1 else "^(?:" + "|".join(formes) + ")$"
+
+
+# ── Les formes d'adresse d'une liste : l'échantillon varié et le motif de toutes les fiches (tour 5) ─────────────────
+
+
+def _cle_de_segment(segment: str) -> str:
+    """Un segment d'adresse réduit à sa forme : les suites de chiffres deviennent `0` (`r2175588-18` → `r0-0`) ; un nom
+    long (un slug : `appartement-vente-3-pieces-lyon-46m2`) ne garde que son premier mot (`appartement`)."""
+    forme = re.sub(r"\d+", "0", segment.lower())
+    if len(re.findall(r"[a-z]", forme)) >= 5:
+        return forme.split("-")[0]
+    return forme
+
+
+def formes_des_adresses(adresses: list[str]) -> list[tuple[str, ...]]:
+    """La forme de chaque adresse de la liste : ses segments réduits (`_cle_de_segment`), sauf les places où presque
+    chaque adresse a sa propre valeur (un nom d'agence, de ville : plus de la moitié de valeurs différentes, au moins
+    trois), qui ne distinguent rien. Deux fiches de même forme sont deux lots d'un même programme ;
+    `appartement-vente-…`
+    et `maison-vente-…` sont deux formes, comme un suffixe de lot `r2175588-18` contre `r2175164`."""
+    chemins = [[_cle_de_segment(s) for s in urlsplit(a).path.split("/")] for a in adresses]
+    noms: set[int] = set()
+    for rang in range(max((len(c) for c in chemins), default=0)):
+        valeurs = [c[rang] for c in chemins if rang < len(c)]
+        if len(set(valeurs)) >= 3 and len(set(valeurs)) * 2 > len(valeurs):
+            noms.add(rang)
+    return [tuple(("*" if i in noms else s) for i, s in enumerate(c)) for c in chemins]
+
+
+FORME_PART_MIN = 0.10  # une forme compte quand elle couvre au moins un dixième des liens (et au moins deux)
+# Les fiches que l'essai peut lire : `echantillon.pages` + `echantillon.pages_en_plus` de `seuils-plan-2026-12-04.json`
+# (un test les garde d'accord). Le choix d'une fiche par forme se fait parmi elles : aucune requête de plus, aucune page
+# que l'essai n'aurait pas lue de toute façon.
+FENETRE_DE_FORMES = 6
+
+
+def echantillon_varie(adresses: list[str], n: int, fenetre: int = FENETRE_DE_FORMES) -> list[str]:
+    """`n` adresses de la liste (au plus), **une de chaque forme d'abord**, dans l'ordre de la liste, puis les suivantes
+    dans l'ordre : trois fiches du même programme ne disent pas ce qu'est une maison. Le choix se fait parmi les
+    `fenetre` premières adresses (les pages que l'essai peut lire : jamais une requête de plus, jamais une page hors de
+    celles-là) ; les formes sont celles de **toute** la liste. Une forme qui ne couvre qu'une poignée de liens (un
+    immeuble, un local au milieu de maisons : moins d'un dixième, `FORME_PART_MIN`) ne passe pas avant les formes
+    courantes. Une seule forme, ou des formes toutes différentes : l'ordre de la liste, comme avant."""
+    if n <= 0:
+        return []
+    uniques = list(dict.fromkeys(adresses))
+    formes = formes_des_adresses(uniques)
+    effectifs = Counter(formes)
+    seuil = max(2, -(-len(uniques) * 10 // 100))  # un dixième des liens, arrondi en haut, deux au moins
+    premieres: list[int] = [0] if uniques and fenetre > 0 else []  # le premier lien est toujours lu, comme avant
+    vues: set[tuple[str, ...]] = {formes[0]} if premieres else set()
+    for rang, forme in enumerate(formes[:fenetre]):
+        if forme not in vues and effectifs[forme] >= seuil:
+            vues.add(forme)
+            premieres.append(rang)
+    choisies = set(premieres)
+    ordre = premieres + [r for r in range(len(uniques)) if r not in choisies]
+    return [uniques[r] for r in ordre[:n]]
+
+
+def motif_de_la_liste(adresses: list[str]) -> str:
+    """Le motif `url` des fiches appris sur **tous les liens de fiche de la liste**, pas sur les quelques fiches lues :
+    chaque forme de chemin (même nombre de segments) a son motif, joint par une alternative ; chaque nom qui change est
+    `[^/]+`, chaque suite de chiffres `\\d+` (`motif_de_fiches`). Aucun nom de ville ni de programme n'y reste quand il
+    change d'un lien à l'autre."""
+    par_longueur: dict[tuple[int, bool], list[str]] = {}
+    for a in dict.fromkeys(adresses):
+        d = urlsplit(a)
+        par_longueur.setdefault((len(d.path.split("/")), bool(d.query)), []).append(a)
+    if len(par_longueur) <= 1:
+        return motif_de_fiches(adresses, par_forme=True)
+    morceaux = []
+    for groupe in par_longueur.values():
+        motif = motif_de_fiches(groupe, par_forme=True)
+        morceaux.append(motif.removeprefix("^").removesuffix("$"))
+    return "^(?:" + "|".join(dict.fromkeys(morceaux)) + ")$"
