@@ -83,6 +83,11 @@ def rejouer(essai: rejouer_essais.Essai, liste: rejouer_essais.Liste, lot: Path)
 # ── La comparaison ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
+def _espaces(texte: str) -> str:
+    """Le texte, espaces insécables comprises, réduit à des espaces simples : « 1\u00a0kg » et « 1 kg » sont la même valeur."""
+    return " ".join(texte.split())
+
+
 def _egal(obtenu: Any, voulu: Any) -> bool:
     if isinstance(voulu, list):
         return any(_egal(obtenu, v) for v in voulu)
@@ -90,7 +95,7 @@ def _egal(obtenu: Any, voulu: Any) -> bool:
         return obtenu in (None, "", [], {})
     if isinstance(voulu, (int, float)) and not isinstance(voulu, bool):
         return isinstance(obtenu, (int, float)) and not isinstance(obtenu, bool) and abs(obtenu - voulu) < 1e-9
-    return isinstance(obtenu, str) and obtenu.strip() == str(voulu).strip()
+    return isinstance(obtenu, str) and _espaces(obtenu) == _espaces(str(voulu))
 
 
 def _montrer(valeur: Any) -> str:
