@@ -9,18 +9,18 @@ défaut). Sites : ceux de `exemples/`, publiés pour s'entraîner à la récolte
 
 | Site | Méthode | Lignes | Complétude | Exactitude | Rappel | Temps (commande) | Plancher | Temps / plancher | Pages | Verdict |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| books-toscrape | M6 | 60 | 100,0% | 100,0% | 100,0% (20/20) | 1.21 s | 0.38 s | 3.2 | 3 | tenu |
-| quotes-toscrape | M6 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 1.51 s | 0.29 s | 5.1 | 10 | tenu |
-| pays-scrapethissite | M6 | 250 | 99,8% | 100,0% | 100,0% (250/250) | 0.95 s | 0.74 s | 1.3 | ? | tenu |
-| web-scraping-dev | M6 | 10 | 100,0% | 100,0% | 100,0% (8/8) | 3.08 s | 0.55 s | 5.6 | 2 | tenu |
-| books-toscrape-fiches | M9 | 20 | 100,0% | 100,0% | 100,0% (20/20) | 2.53 s | 0.38 s | 6.6 | 21 | tenu |
-| web-scraping-dev-produits | M9 | 10 | 100,0% | 100,0% | 100,0% (10/10) | 4.05 s | 0.55 s | 7.4 | 12 | tenu |
-| web-scraping-dev-avis | M3 | 96 | 100,0% | 100,0% | 100,0% (96/96) | 5.89 s | 0.55 s | 10.7 | 5 | tenu |
-| web-scraping-dev-temoignages | M7 | 60 | 100,0% | 100,0% | 100,0% (60/60) | 2.93 s | 0.55 s | 5.3 | 7 | tenu |
-| quotes-toscrape-scroll | M1 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 4.07 s | 0.29 s | 14.0 | 10 | tenu |
-| quotes-toscrape-api | M1 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 1.52 s | 0.29 s | 5.2 | 10 | tenu |
-| oscars-scrapethissite | M1 | 16 | 100,0% | 100,0% | 100,0% (16/16) | 0.33 s | 0.19 s | 1.8 | ? | tenu |
-| quotes-toscrape-js | M4 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 1.27 s | 0.29 s | 4.3 | 10 | tenu |
+| books-toscrape | M6 | 60 | 100,0% | 100,0% | 100,0% (20/20) | 1.58 s | 0.38 s | 4.1 | 3 | tenu |
+| quotes-toscrape | M6 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 1.84 s | 0.30 s | 6.2 | 10 | tenu |
+| pays-scrapethissite | M6 | 250 | 99,8% | 100,0% | 100,0% (250/250) | 1.03 s | 0.67 s | 1.6 | ? | tenu |
+| web-scraping-dev | M6 | 10 | 100,0% | 100,0% | 100,0% (8/8) | 3.69 s | 0.55 s | 6.7 | 2 | tenu |
+| books-toscrape-fiches | M9 | 20 | 100,0% | 100,0% | 100,0% (20/20) | 2.58 s | 0.39 s | 6.7 | 21 | tenu |
+| web-scraping-dev-produits | M9 | 10 | 100,0% | 100,0% | 100,0% (10/10) | 4.04 s | 0.55 s | 7.4 | 12 | tenu |
+| web-scraping-dev-avis | M3 | 96 | 100,0% | 100,0% | 100,0% (96/96) | 5.36 s | 0.55 s | 9.7 | 5 | tenu |
+| web-scraping-dev-temoignages | M7 | 60 | 100,0% | 100,0% | 100,0% (60/60) | 2.92 s | 0.55 s | 5.3 | 7 | tenu |
+| quotes-toscrape-scroll | M1 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 4.06 s | 0.30 s | 13.7 | 10 | tenu |
+| quotes-toscrape-api | M1 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 1.54 s | 0.30 s | 5.2 | 10 | tenu |
+| oscars-scrapethissite | M1 | 16 | 100,0% | 100,0% | 100,0% (16/16) | 0.32 s | 0.18 s | 1.7 | ? | tenu |
+| quotes-toscrape-js | M4 | 100 | 99,0% | 100,0% | 100,0% (100/100) | 1.23 s | 0.30 s | 4.2 | 10 | tenu |
 
 Définitions (écrites avant la mesure) : complétude = valeurs remplies sur les champs de la demande ; exactitude = parmi
 les valeurs remplies des lignes retrouvées dans la référence, part égale à la référence ; rappel = lignes de la
@@ -33,20 +33,20 @@ référence que la commande a aussi lues. « Pages » : pages lues par la récol
 
 | Site | 1ʳᵉ passe | 2ᵉ passe | Gain | Requêtes 1ʳᵉ / 2ᵉ | Mémoire (2ᵉ passe) | Complétude 1ʳᵉ / 2ᵉ | Exactitude 1ʳᵉ / 2ᵉ | Mêmes valeurs |
 |---|---:|---:|---:|---:|---|---:|---:|---|
-| books-toscrape | 1.2 s | 0.8 s | +0.5 s (37%) | 4 / 3 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
-| quotes-toscrape | 1.5 s | 1.2 s | +0.3 s (23%) | 11 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
-| pays-scrapethissite | 0.9 s | 0.9 s | +0.1 s (7%) | 1 / 1 | verification_passee | 99,8% / 99,8% | 100,0% / 100,0% | oui |
-| web-scraping-dev | 3.1 s | 0.9 s | +2.2 s (70%) | 11 / 3 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
-| books-toscrape-fiches | 2.5 s | 1.7 s | +0.8 s (33%) | 24 / 23 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
-| web-scraping-dev-produits | 4.1 s | 2.1 s | +1.9 s (47%) | 20 / 17 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
-| web-scraping-dev-avis | 5.9 s | 2.0 s | +3.9 s (66%) | 8 / 5 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
+| books-toscrape | 1.6 s | 0.8 s | +0.8 s (51%) | 5 / 3 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
+| quotes-toscrape | 1.8 s | 1.2 s | +0.7 s (36%) | 12 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
+| pays-scrapethissite | 1.0 s | 0.9 s | +0.1 s (14%) | 2 / 1 | verification_passee | 99,8% / 99,8% | 100,0% / 100,0% | oui |
+| web-scraping-dev | 3.7 s | 0.9 s | +2.8 s (75%) | 12 / 3 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
+| books-toscrape-fiches | 2.6 s | 1.7 s | +0.8 s (33%) | 24 / 23 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
+| web-scraping-dev-produits | 4.0 s | 2.1 s | +1.9 s (48%) | 20 / 17 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
+| web-scraping-dev-avis | 5.4 s | 2.0 s | +3.4 s (63%) | 8 / 5 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
 | web-scraping-dev-temoignages | 2.9 s | 1.5 s | +1.4 s (49%) | 13 / 8 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
-| quotes-toscrape-scroll | 4.1 s | 2.3 s | +1.8 s (44%) | 12 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
-| quotes-toscrape-api | 1.5 s | 1.2 s | +0.3 s (20%) | 11 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
-| oscars-scrapethissite | 0.3 s | 0.2 s | +0.1 s (38%) | 1 / 1 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
-| quotes-toscrape-js | 1.3 s | 1.0 s | +0.3 s (21%) | 11 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
+| quotes-toscrape-scroll | 4.1 s | 2.2 s | +1.9 s (47%) | 12 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
+| quotes-toscrape-api | 1.5 s | 1.2 s | +0.3 s (19%) | 11 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
+| oscars-scrapethissite | 0.3 s | 0.2 s | +0.1 s (33%) | 1 / 1 | verification_passee | 100,0% / 100,0% | 100,0% / 100,0% | oui |
+| quotes-toscrape-js | 1.2 s | 1.0 s | +0.2 s (19%) | 11 / 10 | verification_passee | 99,0% / 99,0% | 100,0% / 100,0% | oui |
 
-Total des 12 cas : 29.3 s à la 1ʳᵉ passe, 15.8 s à la 2ᵉ (+13.6 s, 46%).
+Total des 12 cas : 30.2 s à la 1ʳᵉ passe, 15.7 s à la 2ᵉ (+14.5 s, 48%).
 
 La 1ʳᵉ passe est un plan complet (profil, plan de méthodes, essai, recette, récolte) ; la 2ᵉ relit quelques pages avec la recette gardée (et ses signatures de champs), saute le profil et l'essai, puis récolte. Le gain est celui du profil et de l'essai : il est faible quand la récolte domine la durée de la commande (la récolte de la 2ᵉ passe lit les mêmes pages). Les passes se suivent à 3 s d'écart ; une variation du réseau d'un site à l'autre se lit dans la colonne des requêtes.
 
@@ -56,11 +56,11 @@ Rythme `rapide`, 8 pages à la fois pour Wisp (`--concurrence 8`) et pour le cli
 
 | | Pages | Secondes | Pages par seconde |
 |---|---:|---:|---:|
-| Wisp (récolte seule) | 1050 | 14.5 | 72.5 |
-| Wisp (commande entière) | 1050 | 16.4 | 64.2 |
-| Client nu | 1050 | 12.8 | 81.9 |
+| Wisp (récolte seule) | 1050 | 14.4 | 72.7 |
+| Wisp (commande entière) | 1050 | 16.3 | 64.2 |
+| Client nu | 1050 | 12.8 | 82.0 |
 
-**Wisp / client nu : 88%** (seuil 80%, sur la récolte seule : le client nu n'a ni garde, ni profil, ni recette). Qualité : complétude 100,0%, exactitude 99,9%, rappel 100,0% (1000/1000). Erreurs du client nu : 0. **Critère tenu.**
+**Wisp / client nu : 89%** (seuil 80%, sur la récolte seule : le client nu n'a ni garde, ni profil, ni recette). Qualité : complétude 100,0%, exactitude 99,9%, rappel 100,0% (1000/1000). Erreurs du client nu : 0. **Critère tenu.**
 
 Requêtes de la commande : robots.txt 0 · profil 2 · essai 8 · récolte 1045 — 1055 au total, 16 évitée(s) par la mémoire des pages.
 La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le client nu a téléchargées.
@@ -71,52 +71,52 @@ La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le cl
 
 - Adresse : `https://books.toscrape.com/`
 - Demande : « titre, prix, note et lien de chaque livre »
-- Référence : `exemples/books-toscrape.yaml` (`--pages-max 21`, 20 lignes, 26.1 s)
-- Commande : `--pages-max 3`, code de sortie 0, 60 lignes, 1.2 s
+- Référence : `exemples/books-toscrape.yaml` (`--pages-max 21`, 20 lignes, 23.0 s)
+- Commande : `--pages-max 3`, code de sortie 0, 60 lignes, 1.6 s
 - Champs remplis : titre 60/60, prix 60/60, note 60/60, lien 60/60
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
-- Requêtes : robots.txt 0 · profil 2 · essai 2 · récolte 0 — 4 au total, 7 évitée(s) par la mémoire des pages
+- Requêtes : robots.txt 1 · profil 2 · essai 2 · récolte 0 — 5 au total, 7 évitée(s) par la mémoire des pages
 - Remarque : liste de 20 livres par page ; la référence lit la fiche de chaque livre
 
 ### quotes-toscrape
 
 - Adresse : `https://quotes.toscrape.com/`
 - Demande : « texte, auteur et étiquettes de chaque citation »
-- Référence : `exemples/quotes-toscrape.yaml` (`--pages-max 10`, 100 lignes, 12.6 s)
-- Commande : `--pages-max 10`, code de sortie 0, 100 lignes, 1.5 s
+- Référence : `exemples/quotes-toscrape.yaml` (`--pages-max 10`, 100 lignes, 6.6 s)
+- Commande : `--pages-max 10`, code de sortie 0, 100 lignes, 1.8 s
 - Champs remplis : texte 100/100, auteur 100/100, etiquettes 97/100
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
-- Requêtes : robots.txt 0 · profil 2 · essai 2 · récolte 7 — 11 au total, 7 évitée(s) par la mémoire des pages
+- Requêtes : robots.txt 1 · profil 2 · essai 2 · récolte 7 — 12 au total, 7 évitée(s) par la mémoire des pages
 - Remarque : les 10 pages du site HTML (100 citations), la page suivante par le lien « Next »
 
 ### pays-scrapethissite
 
 - Adresse : `https://www.scrapethissite.com/pages/simple/`
 - Demande : « nom, capitale, population et superficie de chaque pays »
-- Référence : `exemples/pays-scrapethissite.yaml` (`--pages-max 1`, 250 lignes, 1.0 s)
-- Commande : `--pages-max 1`, code de sortie 0, 250 lignes, 0.9 s
+- Référence : `exemples/pays-scrapethissite.yaml` (`--pages-max 1`, 250 lignes, 0.9 s)
+- Commande : `--pages-max 1`, code de sortie 0, 250 lignes, 1.0 s
 - Champs remplis : nom 250/250, capitale 250/250, population 250/250, surface 248/250
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
-- Requêtes : robots.txt 0 · profil 1 · essai 0 · récolte 0 — 1 au total, 3 évitée(s) par la mémoire des pages
+- Requêtes : robots.txt 1 · profil 1 · essai 0 · récolte 0 — 2 au total, 3 évitée(s) par la mémoire des pages
 - Remarque : 250 pays sur une page
 
 ### web-scraping-dev
 
 - Adresse : `https://web-scraping.dev/products`
 - Demande : « titre, prix, lien et image de chaque produit »
-- Référence : `exemples/web-scraping-dev-sitemap.yaml` (`--pages-max 8`, 8 lignes, 9.1 s)
-- Commande : `--pages-max 2`, code de sortie 0, 10 lignes, 3.1 s
+- Référence : `exemples/web-scraping-dev-sitemap.yaml` (`--pages-max 8`, 8 lignes, 12.3 s)
+- Commande : `--pages-max 2`, code de sortie 0, 10 lignes, 3.7 s
 - Champs remplis : titre 10/10, prix 10/10, lien 10/10, image 10/10
 - Champs sans équivalent dans la référence (hors exactitude) : prix, image
-- Requêtes : robots.txt 0 · profil 3 · essai 8 · récolte 0 — 11 au total, 6 évitée(s) par la mémoire des pages
+- Requêtes : robots.txt 1 · profil 3 · essai 8 · récolte 0 — 12 au total, 6 évitée(s) par la mémoire des pages
 - Remarque : la référence lit les fiches du sitemap (ld+json), la commande la liste HTML
 
 ### books-toscrape-fiches
 
 - Adresse : `https://books.toscrape.com/`
 - Demande : « titre, prix, upc, stock et description de chaque livre »
-- Référence : `exemples/books-toscrape-fiches.yaml` (`--pages-max 21`, 20 lignes, 20.2 s)
-- Commande : `--pages-max 21`, code de sortie 0, 20 lignes, 2.5 s
+- Référence : `exemples/books-toscrape-fiches.yaml` (`--pages-max 21`, 20 lignes, 22.7 s)
+- Commande : `--pages-max 21`, code de sortie 0, 20 lignes, 2.6 s
 - Champs remplis : titre 20/20, prix 20/20, reference 20/20, stock 20/20, description 20/20
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
 - Requêtes : robots.txt 0 · profil 2 · essai 8 · récolte 14 — 24 au total, 14 évitée(s) par la mémoire des pages
@@ -126,8 +126,8 @@ La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le cl
 
 - Adresse : `https://web-scraping.dev/products`
 - Demande : « titre, prix, marque et description de chaque produit »
-- Référence : `exemples/web-scraping-dev-produits.yaml` (`--pages-max 12`, 10 lignes, 13.9 s)
-- Commande : `--pages-max 12`, code de sortie 0, 10 lignes, 4.1 s
+- Référence : `exemples/web-scraping-dev-produits.yaml` (`--pages-max 12`, 10 lignes, 13.2 s)
+- Commande : `--pages-max 12`, code de sortie 0, 10 lignes, 4.0 s
 - Champs remplis : titre 10/10, prix 10/10, marque 10/10, description 10/10
 - Champs sans équivalent dans la référence (hors exactitude) : prix
 - Requêtes : robots.txt 0 · profil 3 · essai 8 · récolte 9 — 20 au total, 14 évitée(s) par la mémoire des pages
@@ -138,7 +138,7 @@ La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le cl
 - Adresse : `https://web-scraping.dev/reviews`
 - Demande : « texte et date de chaque avis »
 - Référence : `docs/essais/references/web-scraping-dev-avis.jsonl` (lue hors de Wisp par `scripts/references_banc.py`, 96 lignes)
-- Commande : `--pages-max 8`, code de sortie 0, 96 lignes, 5.9 s
+- Commande : `--pages-max 8`, code de sortie 0, 96 lignes, 5.4 s
 - Champs remplis : texte 96/96, date 96/96
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
 - Requêtes : robots.txt 0 · profil 3 · essai 3 · récolte 2 — 8 au total, 4 évitée(s) par la mémoire des pages
@@ -159,7 +159,7 @@ La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le cl
 
 - Adresse : `https://quotes.toscrape.com/scroll`
 - Demande : « texte, auteur et étiquettes de chaque citation »
-- Référence : `exemples/quotes-toscrape-api.yaml` (`--pages-max 10`, 100 lignes, 10.9 s)
+- Référence : `exemples/quotes-toscrape-api.yaml` (`--pages-max 10`, 100 lignes, 9.5 s)
 - Commande : `--pages-max 30`, code de sortie 0, 100 lignes, 4.1 s
 - Champs remplis : texte 100/100, auteur 100/100, etiquettes 97/100
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
@@ -170,7 +170,7 @@ La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le cl
 
 - Adresse : `https://quotes.toscrape.com/api/quotes?page=1`
 - Demande : « texte, auteur et étiquettes de chaque citation »
-- Référence : `exemples/quotes-toscrape-api.yaml` (`--pages-max 10`, 100 lignes, 9.9 s)
+- Référence : `exemples/quotes-toscrape-api.yaml` (`--pages-max 10`, 100 lignes, 10.9 s)
 - Commande : `--pages-max 30`, code de sortie 0, 100 lignes, 1.5 s
 - Champs remplis : texte 100/100, auteur 100/100, etiquettes 97/100
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
@@ -192,8 +192,8 @@ La référence de qualité est lue sans Wisp (`parsel`) dans les pages que le cl
 
 - Adresse : `https://quotes.toscrape.com/js/`
 - Demande : « texte, auteur et étiquettes de chaque citation »
-- Référence : `exemples/quotes-toscrape-json.yaml` (`--pages-max 10`, 100 lignes, 12.8 s)
-- Commande : `--pages-max 10`, code de sortie 0, 100 lignes, 1.3 s
+- Référence : `exemples/quotes-toscrape-json.yaml` (`--pages-max 10`, 100 lignes, 13.0 s)
+- Commande : `--pages-max 10`, code de sortie 0, 100 lignes, 1.2 s
 - Champs remplis : texte 100/100, auteur 100/100, etiquettes 97/100
 - Champs sans équivalent dans la référence (hors exactitude) : aucun
 - Requêtes : robots.txt 0 · profil 2 · essai 1 · récolte 8 — 11 au total, 4 évitée(s) par la mémoire des pages
