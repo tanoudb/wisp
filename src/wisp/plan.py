@@ -33,6 +33,7 @@ from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
 from parsel import Selector
 
 from . import pages_gardees
+from .blocage import juger
 from .fiches_structurees import Structure
 from .fiches_structurees import chercher as chercher_structure
 from .fiches_structurees import lire as lire_structure
@@ -48,6 +49,8 @@ from .lien_fiche import (
     lien_du_site,
     liens_exacts,
     modele_de_lien,
+    page_porte_l_annonce,
+    rendre,
 )
 from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, motif_de_fiches, pourquoi_sans_lien, repartir
 from .liste_fiches import lignes as lignes_deux_niveaux
@@ -824,17 +827,27 @@ def apprendre_le_lien(
     class _SansPreuve(Exception):
         """Le modèle n'est pas commun à toutes les annonces : seule une requête de plus le prouverait."""
 
-    def verifier(adresse: str) -> bool:
+    par_identifiant = {str(d[cle]): d for d in dicts}
+
+    def verifier(adresse: str, identifiant: str) -> bool:
+        """Une fiche ne prouve le modèle que si sa page répond 2xx, n'est pas un défi et porte une valeur de l'annonce
+        qui n'est pas dans l'adresse : un site à page unique répond la même coquille à n'importe quelle adresse."""
         if exacts_d_abord:
             raise _SansPreuve
         reponse = lire(adresse)
-        return reponse.statut is not None and 200 <= reponse.statut < 300
+        if reponse.statut is None or not 200 <= reponse.statut < 300:
+            return False
+        if juger(reponse.statut, reponse.entetes, reponse.html).etat in ("defi", "bloque"):
+            return False
+        return page_porte_l_annonce(reponse.html, par_identifiant[identifiant], adresse)
 
-    identifiants = [str(d[cle]) for d in dicts]
+    identifiants = list(par_identifiant)
 
     def modele_de(page_lue: Reponse) -> tuple[Modele | None, str]:
         try:
-            return modele_de_lien(page_lue.html, page_lue.adresse_finale or depart, identifiants, verifier)
+            return modele_de_lien(
+                page_lue.html, page_lue.adresse_finale or depart, identifiants, verifier, elements=dicts, cle=cle
+            )
         except _SansPreuve:
             return None, "les adresses de fiche diffèrent d'une annonce à l'autre"
 
@@ -857,17 +870,32 @@ def apprendre_le_lien(
     return LienAppris(modele, cle, raison)
 
 
-def appliquer_le_modele(lignes: list[dict[str, Any]], elements: list[Any], appris: LienAppris) -> None:
-    """Le lien de chaque ligne : le modèle appris avec l'identifiant de son élément (ligne et élément se suivent)."""
+def appliquer_le_modele(lignes: list[dict[str, Any]], elements: list[Any], appris: LienAppris) -> list[str]:
+    """Le lien de chaque ligne : le modèle appris avec l'identifiant de son élément (ligne et élément se suivent).
+    Un modèle à correspondances laisse le lien vide quand l'annonce sort de ce qu'il connaît ; les alertes (une par
+    cause, avec le nombre d'annonces) sont rendues."""
     if appris.cle is None:
-        return
+        return []
+    cle = appris.cle
     dicts = [e for e in elements if isinstance(e, dict)]
+    alertes: dict[str, int] = {}
     for ligne, element in zip(lignes, dicts, strict=False):
-        identifiant = str(element[appris.cle])
-        if appris.modele is not None:
-            ligne["lien"] = appris.modele.gabarit.replace("{id}", identifiant)
+        identifiant = str(element[cle])
+        modele = appris.modele
+        if modele is not None and (modele.tables or modele.surveille or "|" in modele.gabarit):
+            ligne["lien"], dites = rendre(
+                modele.gabarit,
+                modele.tables,
+                modele.surveille,
+                lambda chemin, e=element: e.get(cle if chemin == "id" else chemin),
+            )
+            for dite in dites:
+                alertes[dite] = alertes.get(dite, 0) + 1
+        elif modele is not None:
+            ligne["lien"] = modele.gabarit.replace("{id}", identifiant)
         elif identifiant in appris.liens:
             ligne["lien"] = appris.liens[identifiant]
+    return [f"lien : {dite} ({nb} annonce(s))" for dite, nb in alertes.items()]
 
 
 def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str, Any]]]:
@@ -1432,7 +1460,8 @@ def _lien_des_fiches(
     if appris.modele is None and not appris.liens:
         mesure.dire(f"lien : l'API ne donne aucun lien de fiche du site et {appris.raison}")
         return
-    appliquer_le_modele(lignes, elements, appris)
+    for alerte in appliquer_le_modele(lignes, elements, appris):
+        mesure.dire(alerte)
 
 
 def _cause_sans_json(reponse: Reponse) -> str:

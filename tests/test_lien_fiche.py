@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from wisp.lien_fiche import cle_identifiant, lien_du_site, modele_de_lien
+from wisp.lien_fiche import cle_identifiant, lien_du_site, meme_site, modele_de_lien
 
 BASE = "https://www.exemple.fr/recherche/achat/paris"
 
@@ -60,7 +60,7 @@ def page(*hrefs: str) -> str:
     return "<html><body>" + "".join(f'<a class="x" href="{h}">fiche</a>' for h in hrefs) + "</body></html>"
 
 
-def jamais(_adresse: str) -> bool:
+def jamais(_adresse: str, _identifiant: str = "") -> bool:
     raise AssertionError("aucune requête pour un modèle exact")
 
 
@@ -79,7 +79,7 @@ def test_un_modele_raccourci_est_prouve_par_des_requetes():
     )
     demandees: list[str] = []
 
-    def verifier(adresse: str) -> bool:
+    def verifier(adresse: str, _identifiant: str) -> bool:
         demandees.append(adresse)
         return True
 
@@ -90,7 +90,7 @@ def test_un_modele_raccourci_est_prouve_par_des_requetes():
 
 def test_un_modele_raccourci_non_prouve_n_est_pas_ecrit():
     html = page("/annonce/vente/paris/2pieces/a1", "/annonce/vente/lyon/5pieces/a2")
-    modele, raison = modele_de_lien(html, BASE, ["a1", "a2"], lambda _a: False)
+    modele, raison = modele_de_lien(html, BASE, ["a1", "a2"], lambda _a, _i: False)
     assert modele is None and "pas été prouvé" in raison
 
 
@@ -114,3 +114,34 @@ def test_un_identifiant_qui_n_est_pas_un_mot_entier_ne_correspond_pas():
     html = page("/annonce/vente/xa1y", "/annonce/vente/xa2y")
     modele, _ = modele_de_lien(html, BASE, ["a1", "a2"], jamais)
     assert modele is None
+
+
+# --- Tour 3, partie 3 : la même règle de site que la récolte ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("adresse", "base"),
+    [
+        ("https://a.co.uk/annonce/1", "https://b.co.uk/recherche"),
+        ("https://x.com.au/annonce/1", "https://y.com.au/recherche"),
+        ("https://a.github.io/annonce/1", "https://b.github.io/recherche"),
+        ("https://autre.fr/annonce/1", "https://www.exemple.fr/recherche"),
+    ],
+)
+def test_deux_hotes_d_un_suffixe_partage_ne_sont_pas_le_meme_site(adresse, base):
+    assert not meme_site(adresse, base)
+    assert not lien_du_site(adresse, base)
+
+
+@pytest.mark.parametrize(
+    ("adresse", "base"),
+    [
+        ("https://api.exemple.fr/annonce/1", "https://www.exemple.fr/recherche"),
+        ("https://www.exemple.fr/annonce/1", "https://exemple.fr/recherche"),
+        ("https://ssl-api.openfoodfacts.org/product/1", "https://world.openfoodfacts.org/cgi/search.pl"),
+        ("http://127.0.0.1:8765/annonce/1", "http://localhost:9000/recherche"),
+        ("http://a.localhost:8765/annonce/1", "http://127.0.0.1:9000/recherche"),
+    ],
+)
+def test_les_hotes_du_meme_site_ou_de_la_machine_locale_restent_un_seul_site(adresse, base):
+    assert meme_site(adresse, base)

@@ -13,6 +13,9 @@ Le fichier d'attendus (un dictionnaire `nom → attendu`) ne porte que des donn�
     lignes          des lignes de l'échantillon (`essai/passe-001/*.jsonl`) : retrouvées par leur `lien`, champ par champ
     liste           les lignes lues dans la liste avant un arrêt du rejeu (`liste_lue` de `essai.json`) : même comparaison
     fiche_demandee  le rejeu s'arrête (`PageAbsente`) en demandant l'une de ces adresses
+    enregistrements le nombre d'enregistrements de la méthode retenue (`essai.json`) : un découpage qui lit 138 blocs
+                    pour 40 cartes ne passe pas
+    liens_distincts true : aucun lien en double dans les lignes de l'échantillon et dans la liste lue
     arret_contient  des morceaux de texte qui doivent figurer dans l'arrêt ou dans le motif d'une méthode
     identique_au_lot  l'essai du `essai.json` rejoué (clés `essai`, `arret`, `methode`) = celui du lot, durées exceptées
                     (le transport, lui, ne se rejoue pas : aucune requête n'est envoyée)
@@ -146,6 +149,25 @@ def _liste_lue(essai: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _enregistrements_retenus(essai: dict[str, Any]) -> int | None:
+    """Le nombre d'enregistrements de la méthode retenue (l'entrée `retenue` de la liste des méthodes essayées)."""
+    methodes = (essai.get("essai") or {}).get("methodes", [])
+    retenue = (essai.get("essai") or {}).get("retenue")
+    for methode in methodes:
+        if methode.get("statut") == "retenue" and methode.get("methode") == retenue:
+            return methode.get("enregistrements")
+    return None
+
+
+def _doubles(nom: str, lignes: list[dict[str, Any]]) -> list[str]:
+    liens = [str(ligne["lien"]) for ligne in lignes if ligne.get("lien")]
+    return [
+        f"{nom} : le lien {lien} est lu {liens.count(lien)} fois"
+        for lien in dict.fromkeys(liens)
+        if liens.count(lien) > 1
+    ]
+
+
 def juger(attendu: dict[str, Any], rejeu: Rejeu, lot_essai: Path) -> list[str]:
     """Les écarts entre ce qui a été lu et ce qui est attendu (liste vide : tenu)."""
     ecarts: list[str] = []
@@ -159,6 +181,18 @@ def juger(attendu: dict[str, Any], rejeu: Rejeu, lot_essai: Path) -> list[str]:
         ecarts += comparer_lignes("ligne", rejeu.lignes, attendu["lignes"])
     if "liste" in attendu:
         ecarts += comparer_lignes("liste", _liste_lue(rejeu.essai), attendu["liste"])
+    if "enregistrements" in attendu:
+        compte = _enregistrements_retenus(rejeu.essai)
+        if compte is None:
+            ecarts.append("enregistrements : aucune méthode retenue dans essai.json")
+        elif not _egal(compte, attendu["enregistrements"]):
+            ecarts.append(f"enregistrements {compte} au lieu de {attendu['enregistrements']}")
+    if attendu.get("liens_distincts"):
+        listes = [("ligne", rejeu.lignes), ("liste", _liste_lue(rejeu.essai))]
+        if not any(lignes for _, lignes in listes):
+            ecarts.append("liens_distincts : aucune ligne ni liste lue")
+        for nom_liste, lignes in listes:
+            ecarts += _doubles(nom_liste, lignes)
     if "fiche_demandee" in attendu:
         motifs = _motifs(rejeu.essai)
         if "PageAbsente" not in motifs or not any(a in motifs for a in attendu["fiche_demandee"]):
