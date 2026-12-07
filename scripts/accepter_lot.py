@@ -18,9 +18,12 @@ Le fichier d'attendus (un dictionnaire `nom → attendu`) ne porte que des donn�
     liens_distincts true : aucun lien en double dans les lignes de l'échantillon et dans la liste lue
     aucun_champ_contient  {champ: texte} : aucune ligne de l'échantillon n'a ce champ contenant ce texte (casse ignorée)
     arret_contient  des morceaux de texte qui doivent figurer dans l'arrêt ou dans le motif d'une méthode
+    rejouer_essais  `tenu` : le jugement de `rejouer_essais.py` (code, méthode, champs à 100 %, hors temps) sur les lignes du
+                    rejeu hors ligne ; un champ que la source elle-même laisse vide (`_vide_dans_la_source`) ne le fait pas manquer
     identique_au_lot  l'essai du `essai.json` rejoué (clés `essai`, `arret`, `methode`) = celui du lot, durées exceptées
                     (le transport, lui, ne se rejoue pas : aucune requête n'est envoyée)
-Une valeur attendue peut être une liste (« l'une de »), ou `{commence_par: "…"}` (le début d'un long texte) ; `null` veut dire « vide ». Un champ absent de l'attendu n'est pas jugé.
+Une valeur attendue peut être une liste (« l'une de »), `{commence_par: "…"}` (le début d'un long texte) ou
+`{contient: "…"}` (la liste d'une ligne, comme `_vide_dans_la_source`, contient ce nom) ; `null` veut dire « vide ». Un champ absent de l'attendu n'est pas jugé.
 """
 
 from __future__ import annotations
@@ -95,6 +98,8 @@ def _espaces(texte: str) -> str:
 def _egal(obtenu: Any, voulu: Any) -> bool:
     if isinstance(voulu, dict) and "commence_par" in voulu:
         return isinstance(obtenu, str) and _espaces(obtenu).startswith(_espaces(str(voulu["commence_par"])))
+    if isinstance(voulu, dict) and "contient" in voulu:
+        return isinstance(obtenu, list) and voulu["contient"] in obtenu
     if isinstance(voulu, list):
         return any(_egal(obtenu, v) for v in voulu)
     if voulu is None:
@@ -122,7 +127,13 @@ def comparer_lignes(nom: str, obtenues: list[dict[str, Any]], voulues: list[dict
             ecarts.append(f"{nom} : la ligne {lien} n'est pas lue (liens lus : {vus or 'aucun'})")
             continue
         for champ, valeur in voulue.items():
-            if isinstance(valeur, dict) and "commence_par" in valeur:
+            if isinstance(valeur, dict) and "contient" in valeur:
+                if not _egal(ligne.get(champ), valeur):
+                    ecarts.append(
+                        f"{nom} {lien.rsplit('/', 1)[-1]} : {champ} {_montrer(ligne.get(champ))} "
+                        f"ne contient pas {valeur['contient']!r}"
+                    )
+            elif isinstance(valeur, dict) and "commence_par" in valeur:
                 if not _egal(ligne.get(champ), valeur):
                     ecarts.append(
                         f"{nom} {lien.rsplit('/', 1)[-1]} : {champ} {_montrer(ligne.get(champ))} "
@@ -177,8 +188,11 @@ def _doubles(nom: str, lignes: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def juger(attendu: dict[str, Any], rejeu: Rejeu, lot_essai: Path) -> list[str]:
-    """Les écarts entre ce qui a été lu et ce qui est attendu (liste vide : tenu)."""
+def juger(
+    attendu: dict[str, Any], rejeu: Rejeu, lot_essai: Path, essai: rejouer_essais.Essai | None = None
+) -> list[str]:
+    """Les écarts entre ce qui a été lu et ce qui est attendu (liste vide : tenu). `essai` : l'essai de la liste, pour
+    `rejouer_essais: tenu`."""
     ecarts: list[str] = []
     if "code" in attendu and rejeu.code != attendu["code"]:
         ecarts.append(f"code {rejeu.code} au lieu de {attendu['code']}")
@@ -210,6 +224,18 @@ def juger(attendu: dict[str, Any], rejeu: Rejeu, lot_essai: Path) -> list[str]:
                 valeur = ligne.get(champ)
                 if isinstance(valeur, str) and morceau.lower() in valeur.lower():
                     ecarts.append(f"ligne {ligne.get('lien')} : {champ} {valeur[:60]!r} contient « {morceau} »")
+    if attendu.get("rejouer_essais") == "tenu":
+        if essai is None:
+            ecarts.append("rejouer_essais : l'essai de la liste manque")
+        else:
+            obtenu = rejouer_essais.obtenu_de_lignes(
+                rejeu.lignes,
+                rejeu.code,
+                0.0,
+                (rejeu.essai.get("essai") or {}).get("retenue"),
+                essai.attendu.champs_a_100,
+            )
+            ecarts += [f"rejouer_essais : {manque}" for manque in rejouer_essais.juger(essai.attendu, obtenu)]
     if "fiche_demandee" in attendu:
         motifs = _motifs(rejeu.essai)
         if "PageAbsente" not in motifs or not any(a in motifs for a in attendu["fiche_demandee"]):
@@ -245,7 +271,7 @@ def accepter(
             resultats.append((nom, [f"pas de pages gardées dans {lot / nom / 'pages'}"]))
             continue
         rejeu = rejouer(essai, liste, lot)
-        ecarts = juger(attendus[nom], rejeu, lot / nom)
+        ecarts = juger(attendus[nom], rejeu, lot / nom, essai)
         if ecarts and rejeu.code not in (0, 1):
             ecarts.append("fin du journal : " + " | ".join(rejeu.journal.strip().splitlines()[-2:])[:300])
         resultats.append((nom, ecarts))

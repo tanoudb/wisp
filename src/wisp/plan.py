@@ -39,7 +39,7 @@ from .fiches_structurees import chercher as chercher_structure
 from .fiches_structurees import lire as lire_structure
 from .fiches_structurees import prefere as prefere_la_structure
 from .hotes import hotes_du_site, meme_domaine
-from .json_embarque import evaluer, lire_bloc
+from .json_embarque import evaluer, lire_bloc, vide_dans_la_source
 from .lexique import CONCEPTS, jeton, jetons
 from .lien_fiche import (
     IDENTIFIANTS_MIN,
@@ -52,7 +52,15 @@ from .lien_fiche import (
     page_porte_l_annonce,
     rendre,
 )
-from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, motif_de_fiches, pourquoi_sans_lien, repartir
+from .liste_fiches import (
+    LIEN,
+    adresses_de_fiches,
+    blocs_et_lien,
+    echantillon_varie,
+    motif_de_fiches,
+    pourquoi_sans_lien,
+    repartir,
+)
 from .liste_fiches import lignes as lignes_deux_niveaux
 from .marchands import (
     BLOCS_SCHEMA_ORG,
@@ -73,6 +81,7 @@ from .qualite import (
     _vide,
     completude_globale,
     completude_par_champ,
+    vides_dans_la_source,
 )
 from .recettes import chemin_et_parametres
 from .reperage import Repere, corps_de, lignes_de_pages, reperer
@@ -462,6 +471,8 @@ class ResultatMethode:
     enregistrements: int = 0
     completude: float | None = None
     par_champ: dict[str, float] = field(default_factory=dict)
+    # Les champs que la source laisse vides (clé présente, valeur vide) : comptés à part, jamais remplis
+    vides_dans_la_source: dict[str, int] = field(default_factory=dict)
     pages: int = 0
     secondes: float = 0.0
     # M4 dont la liste ne suffit pas : les champs lus dans la fiche de chaque élément, et ce que la lecture des fiches a
@@ -481,13 +492,17 @@ class ResultatMethode:
 # Écrits dans `essai.json` seulement quand ils disent quelque chose (le fichier d'un essai sans eux ne change pas) ;
 # la liste lue ne l'est que pour la méthode retenue ou en échec : celle d'une méthode simplement rejetée n'est pas la
 # valeur que Wisp aurait rendue.
-_CHAMPS_SI_REMPLIS = frozenset({"liste_lue", "hotes_admis"})
+_CHAMPS_SI_REMPLIS = frozenset({"liste_lue", "hotes_admis", "vides_dans_la_source"})
 
 
 def _ecrit(resultat: ResultatMethode, cle: str, valeur: Any) -> bool:
     if cle not in _CHAMPS_SI_REMPLIS:
         return True
     return bool(valeur) and not (cle == "liste_lue" and resultat.statut == "rejetée")
+
+
+def _vides_en_texte(n: int) -> str:
+    return f" ({n} vide{'s' if n > 1 else ''} dans la source)" if n else ""
 
 
 @dataclass
@@ -504,7 +519,10 @@ class Essai:
         """Une ligne par méthode : le résultat, la complétude par champ, le coût (pages, secondes)."""
         lignes = []
         for r in self.resultats:
-            champs = "  ".join(f"{nom} {part:.0%}" for nom, part in r.par_champ.items())
+            champs = "  ".join(
+                f"{nom} {part:.0%}{_vides_en_texte(r.vides_dans_la_source.get(nom, 0))}"
+                for nom, part in r.par_champ.items()
+            )
             cout = f"{r.pages} page{'s' if r.pages > 1 else ''}, {r.secondes:.2f} s"
             if r.statut in ("retenue", "rejetée", "échec"):
                 lignes.append(
@@ -760,6 +778,7 @@ def _ligne_json(
     element: dict[str, Any], champs: list[SpecChamp], chemins: dict[str, tuple[str, bool] | None], base: str
 ) -> dict[str, Any]:
     ligne: dict[str, Any] = {}
+    vides: list[str] = []
     for champ in champs:
         chemin = chemins[champ.nom]
         if chemin is None:
@@ -778,6 +797,10 @@ def _ligne_json(
         if champ.type == "nombre" and en_centimes(chemin[0]) and isinstance(valeur, (int, float)):
             valeur = round(valeur / 100, 6)  # le `diviseur: 100` de la recette
         ligne[champ.nom] = _typer(valeur, champ)
+        if ligne[champ.nom] in (None, "") and vide_dans_la_source(element, chemin[0]):
+            vides.append(champ.nom)  # la clé existe et la source la laisse vide (jamais une clé absente)
+    if vides:
+        ligne["_vide_dans_la_source"] = vides
     return ligne
 
 
@@ -1706,7 +1729,9 @@ def _liste_puis_fiches(
         mesure.dire(pourquoi_sans_lien(blocs))
         return
     toutes = adresses_de_fiches(blocs, lien, base)
-    adresses = [a for a in toutes if _meme_hote(a, etape.adresse)][:n]
+    adresses = echantillon_varie(
+        [a for a in toutes if _meme_hote(a, etape.adresse)], n
+    )  # une fiche de chaque forme d'abord
     if not adresses:
         mesure.dire(
             f"aucune adresse de fiche du même hôte dans les {len(blocs)} blocs"
@@ -1978,6 +2003,7 @@ def essayer(
         )
         globale, par_champ, rejet = _juger(lignes, champs, seuils)
         resultat.enregistrements, resultat.completude, resultat.par_champ = len(lignes), globale, par_champ
+        resultat.vides_dans_la_source = vides_dans_la_source(lignes, champs)
         if rejet and mesure.cause:  # l'étape qui a échoué, pas seulement le taux : le journal doit suffire à corriger
             cause = f"{etape.methode} : {mesure.cause}"
             rejet = cause if not lignes else f"{rejet} ({cause})"

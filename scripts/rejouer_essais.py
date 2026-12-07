@@ -84,18 +84,44 @@ class Obtenu:
     lignes: int = 0
     champs: dict[str, float] = field(default_factory=dict)
     delai_depasse: bool = False
+    # Champs que la SOURCE laisse vides (clé présente, valeur vide : la ligne porte `_vide_dans_la_source`) et qui le
+    # sont restés : nombre de lignes par champ. Un champ vide sans cette marque n'est pas compté ici.
+    vides_source: dict[str, int] = field(default_factory=dict)
+
+    def part_de_la_source(self, champ: str) -> tuple[float, int]:
+        """(part des lignes où la source donne le champ qui sont remplies, vides non marqués). Sans vide marqué : la
+        part de toutes les lignes, comme avant. Une source qui ne donne rien nulle part : 0 %."""
+        brute = self.champs.get(champ, 0.0)
+        vides = self.vides_source.get(champ, 0)
+        if not vides:
+            return brute, round((1.0 - brute) * self.lignes) if self.lignes else 0
+        donnees = self.lignes - vides
+        if donnees <= 0:
+            return 0.0, 0
+        remplies = round(brute * self.lignes)
+        return remplies / donnees, donnees - remplies
 
     def en_texte(self, attendu: Attendu) -> str:
         if self.delai_depasse:
             return f"délai dépassé ({self.secondes:.0f} s)"
         morceaux = [f"code {self.code}", f"méthode {self.methode or '—'}"]
         if attendu.champs_a_100:
-            morceaux.append(
-                ", ".join(f"{c} {self.champs[c]:.0%}" if c in self.champs else f"{c} 0 %" for c in attendu.champs_a_100)
-            )
+            morceaux.append(", ".join(self._champ_en_texte(c) for c in attendu.champs_a_100))
         morceaux.append(f"{self.lignes} ligne(s)")
         morceaux.append(f"{self.secondes:.1f} s")
         return " · ".join(morceaux)
+
+    def _champ_en_texte(self, champ: str) -> str:
+        if champ not in self.champs:
+            return f"{champ} 0 %"
+        vides = self.vides_source.get(champ, 0)
+        if not vides:
+            return f"{champ} {self.champs[champ]:.0%}"
+        part, _ = self.part_de_la_source(champ)
+        return (
+            f"{champ} {part:.0%} des lignes où la source le donne ; "
+            f"{vides} vide{'s' if vides > 1 else ''} dans la source"
+        )
 
 
 # ── La liste ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -214,11 +240,33 @@ def lire_obtenu(dossier: Path, code: int | None, secondes: float, champs_voulus:
             methode = json.loads(journal.read_text(encoding="utf-8")).get("methode")
         except (OSError, ValueError):
             methode = None
-    lignes = _lignes_lues(dossier)
+    return obtenu_de_lignes(_lignes_lues(dossier), code, secondes, methode, champs_voulus, delai=delai)
+
+
+def obtenu_de_lignes(
+    lignes: list[dict[str, Any]],
+    code: int | None,
+    secondes: float,
+    methode: str | None,
+    champs_voulus: list[str],
+    *,
+    delai: bool = False,
+) -> Obtenu:
+    """Ce qu'une récolte a obtenu, depuis ses lignes : la part de chaque champ rempli, et les vides que la source elle-même
+    laisse (`_vide_dans_la_source`). Sert à `rejouer_essais` et, hors ligne, à `accepter_lot`."""
     champs = {
         c: (sum(_rempli(ligne.get(c)) for ligne in lignes) / len(lignes) if lignes else 0.0) for c in champs_voulus
     }
-    return Obtenu(code, secondes, methode, len(lignes), champs, delai)
+    vides = {
+        c: n
+        for c in champs_voulus
+        if (
+            n := sum(
+                c in (ligne.get("_vide_dans_la_source") or []) and not _rempli(ligne.get(c)) for ligne in lignes
+            )
+        )
+    }
+    return Obtenu(code, secondes, methode, len(lignes), champs, delai, vides)
 
 
 def juger(attendu: Attendu, obtenu: Obtenu) -> list[str]:
@@ -231,9 +279,21 @@ def juger(attendu: Attendu, obtenu: Obtenu) -> list[str]:
     if attendu.methode and obtenu.methode not in attendu.methode:
         manques.append(f"méthode {obtenu.methode or 'aucune'} hors de {'/'.join(attendu.methode)}")
     for champ in attendu.champs_a_100:
-        part = obtenu.champs.get(champ, 0.0)
-        if part < 1.0:
-            manques.append(f"champ {champ} à {part:.0%}")
+        if not obtenu.vides_source.get(champ):
+            part = obtenu.champs.get(champ, 0.0)
+            if part < 1.0:
+                manques.append(f"champ {champ} à {part:.0%}")
+            continue
+        # Des vides que la source elle-même donne vides (clé présente, valeur vide) : la part se mesure sur les lignes où
+        # la source donne le champ ; un vide sans cette marque reste un échec. Le critère mesurait le site, pas Wisp.
+        part, non_marques = obtenu.part_de_la_source(champ)
+        if obtenu.lignes - obtenu.vides_source[champ] <= 0:
+            manques.append(f"champ {champ} à 0% : vide dans toutes les lignes")
+        elif non_marques:
+            manques.append(
+                f"champ {champ} à {part:.0%} des lignes où la source le donne "
+                f"({non_marques} vide{'s' if non_marques > 1 else ''} non marqué{'s' if non_marques > 1 else ''})"
+            )
     if attendu.secondes_max is not None and obtenu.secondes > attendu.secondes_max:
         manques.append(f"temps {obtenu.secondes:.1f} s au-delà de {attendu.secondes_max:g} s")
     return manques
@@ -275,6 +335,7 @@ def lancer(essai: Essai, liste: Liste, dossier: Path, commande: list[str]) -> tu
                 "methode": obtenu.methode,
                 "lignes": obtenu.lignes,
                 "champs": obtenu.champs,
+                **({"vides_dans_la_source": obtenu.vides_source} if obtenu.vides_source else {}),
                 "attendu": attendu_en_dict(essai.attendu),
                 "tenu": not manques,
                 "manques": manques,

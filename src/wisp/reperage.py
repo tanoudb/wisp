@@ -1094,6 +1094,11 @@ def reperer(
         notes = [n for _, n in sorted(notes_rangees, key=lambda x: x[0])]
         if not plusieurs:
             for origine, src in _sources_par_libelle(ind, css_blocs, elements):
+                # Un libellé « Villes à proximité » suivi d'une liste de liens : la valeur voisine n'est pas la ville
+                # (même garde-fou que pour une source trouvée par sa classe).
+                if _texte_a_lire(champ) and (motif := _liste_de_liens(src.el, premier, ind)):
+                    refus_liens.append((src, motif))
+                    continue
                 note = _noter(champ, concept, src, FORCE_LIBELLE, False, origine, premier)
                 if note is not None:
                     notes.append(note)
