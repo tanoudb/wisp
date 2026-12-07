@@ -106,7 +106,7 @@ Tous tenus, **avec une limite connue pour bienici** : l'essai (M1) lit titre, pr
 la recette ne peut pas écrire ce lien (la ville, le type de bien et la requête de recherche varient d'une annonce à l'autre, rien ne les
 reconstruit depuis l'identifiant), donc le code reste **1** (« la recette ne relit pas son échantillon : lien 0 % »). Écrire ce lien exige une
 règle prouvée sur la page (ex. gabarit avec `correspondance` house → maison), à décider. leboncoin : la description n'est que sur la fiche
-(vide dans 35 annonces sur 35) ; lire les fiches par Chrome est refusé (décision d'Ethan).
+(vide dans 35 annonces sur 35) ; la lecture des fiches par Chrome n'est pas construite : Ethan n'a pas encore décidé.
 
 ## Codes de sortie de `wisp "<demande>" <adresse>`
 

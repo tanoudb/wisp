@@ -363,7 +363,7 @@ Jugés sur les **valeurs attendues** des pages gardées du lot (`outputs/essais-
   écrire** (aucun modèle commun) : le code reste 1, « la recette ne relit pas son échantillon (lien 0 %) ». Voir `docs/essais/a-rejouer.md`.
 - leboncoin : un défi que Chrome a passé et dont des annonces ont été lues n'est plus un code 3 (`boucle._a_lu_des_annonces`) ; M4 lue sur la page
   rendue est la méthode **retenue** (`plan.essayer` : `retenue` = M4, l'étape jouée reste celle du navigateur, `etape_retenue` par `rang`) ; un champ
-  vide dans tous les éléments de la liste en dit la cause (`plan._champs_absents_de_la_liste`). Pas de lecture de fiche par Chrome (décision d'Ethan).
+  vide dans tous les éléments de la liste en dit la cause (`plan._champs_absents_de_la_liste`). La lecture des fiches par Chrome n'est pas construite : Ethan n'a pas encore décidé.
 - Tests : `test_accepter_lot.py`, `test_appels_observes.py`, `test_fiches_structurees.py`, `test_reperage_cartes.py` (extraits inventés),
   `test_hotes_des_fiches.py`, `test_liens_page_rendue.py`.
 
