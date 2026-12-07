@@ -44,7 +44,7 @@ def main() -> None:
     options = ["--pages-max", str(args.pages_max)] if args.pages_max else []
     with contextlib.redirect_stdout(tampon), contextlib.redirect_stderr(tampon):
         code = cli.main(
-            [site.demande, site.adresse, "--sortie", str(sortie), "--autorisation", AUTORISATION,
+            [site.demande, site.adresse, "--sortie", str(sortie), "--autorisation", AUTORISATION, "--sans-memoire",
              *options, *site.options]
         )  # fmt: skip
     total = time.perf_counter() - debut

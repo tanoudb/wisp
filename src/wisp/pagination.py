@@ -12,6 +12,7 @@ Le texte venu du site (clés, valeurs) n'est jamais écrit tel quel dans une rè
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -118,6 +119,20 @@ def _entier(valeur: Any) -> int | None:
     return None
 
 
+def _parametres_json(parametres: list[tuple[str, str]]) -> list[tuple[str, dict[str, Any]]]:
+    """Les paramètres d'adresse dont la valeur est un objet JSON (`filters={"from":0,"size":24}`), avec cet objet."""
+    trouves = []
+    for nom, valeur in parametres:
+        if valeur.lstrip().startswith("{") and _RE_CLE.fullmatch(nom):
+            try:
+                interne = json.loads(valeur)
+            except ValueError:
+                continue
+            if isinstance(interne, dict):
+                trouves.append((nom, interne))
+    return trouves
+
+
 def reconnaitre(adresse: str, valeur: Any, elements: int = 0, *, bloc: str | None = None) -> Suivi | None:
     """La suite de l'API qui a répondu `valeur` à `adresse` (`elements` : la taille du lot lu), ou `None`.
 
@@ -162,13 +177,31 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0, *, bloc: str | Non
         and (next((_entier(v) for c, _, v in champs if c == total), 0) or 0) > elements
     )
 
-    # 3. un décalage : `offset` avec sa taille de lot
+    # 3. un décalage : `offset` avec sa taille de lot, dans l'adresse ou dans un paramètre JSON (`filters={"from":0}`)
+    internes = _parametres_json(parametres)
     decalage = next((noms[n] for n in noms if n in PARAMETRES_DECALAGE), None)
+    dans: str | None = None
+    lu: int | None = None
+    taille: int | None = None
     if decalage is not None:
         taille = next((_entier(valeurs[n]) for n in noms if n in PARAMETRES_TAILLE), None) or elements
         lu = _entier(valeurs[_norme(decalage)])
+    else:
+        for parametre, interne in internes:
+            cle = next(
+                (k for k in interne if _norme(k) in PARAMETRES_DECALAGE and _entier(interne[k]) is not None), None
+            )
+            if cle is not None:
+                decalage, dans, lu = parametre, cle, _entier(interne[cle])
+                taille = (
+                    next((_entier(v) for k, v in interne.items() if _norme(k) in PARAMETRES_TAILLE), None) or elements
+                )
+                break
+    if decalage is not None:
         if taille and lu is not None:
             suite: dict[str, Any] = {"parametre": decalage, "premier": lu if lu in (0, 1) else 0, "pas": taille}
+            if dans is not None:
+                suite = {"parametre": decalage, "dans": dans, **{k: v for k, v in suite.items() if k != "parametre"}}
             if total is not None:
                 suite["total"] = total
                 fin = f"jusqu'au total (« {total} »)"
@@ -179,10 +212,18 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0, *, bloc: str | Non
                 fin = "jusqu'au premier lot vide"
             if bloc and ("total" in suite or "tant_que" in suite):
                 suite["bloc"] = bloc
-            return Suivi({"suite": suite}, f"décalage « {decalage} » de {taille} en {taille}, {fin}")
+            nom = decalage if dans is None else f"{decalage}.{dans}"
+            return Suivi({"suite": suite}, f"décalage « {nom} » de {taille} en {taille}, {fin}")
 
     # 4. un numéro de page
     page = next((noms[n] for n in noms if n in PARAMETRES_PAGE), None)
+    page_dans: str | None = None
+    if page is None:
+        for parametre, interne in internes:
+            cle = next((k for k in interne if _norme(k) in PARAMETRES_PAGE and _entier(interne[k]) is not None), None)
+            if cle is not None:
+                page, page_dans = parametre, cle
+                break
     if page is None and any(k in ("page", "currentpage") and _entier(v) is not None for _, k, v in champs):
         page = "page"  # l'adresse ne dit pas la page, le corps la dit : le paramètre usuel (vérifié par la fabrique)
     if page is None and bloc and (drapeau or derniere or (total and total_en_pages)):
@@ -190,6 +231,9 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0, *, bloc: str | Non
     if page is not None:
         suite = {"parametre": page}
         lu = _entier(valeurs.get(_norme(page)))
+        if page_dans is not None:
+            suite["dans"] = page_dans
+            lu = _entier(dict(internes)[page][page_dans])
         if lu == 0:
             suite["premier"] = 0
         if drapeau is not None:
@@ -208,7 +252,8 @@ def reconnaitre(adresse: str, valeur: Any, elements: int = 0, *, bloc: str | Non
             fin = "jusqu'au premier lot vide"
         if bloc:
             suite["bloc"] = bloc
-        return Suivi({"suite": suite}, f"numéro de page « {page} » de 1 en 1, {fin}")
+        nom = page if page_dans is None else f"{page}.{page_dans}"
+        return Suivi({"suite": suite}, f"numéro de page « {nom} » de 1 en 1, {fin}")
     return None
 
 

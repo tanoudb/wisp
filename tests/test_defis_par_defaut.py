@@ -73,7 +73,7 @@ def test_un_defi_se_passe_par_chrome_sans_aucune_option(tmp_path, capsys):
 def test_defis_non_arrete_la_commande_et_le_message_nomme_l_option(tmp_path, capsys):
     code, options, appels, recoltes = _jouer(tmp_path, resoudre_defis=False)
     sortie = capsys.readouterr().out + capsys.readouterr().err
-    assert code == 1, sortie
+    assert code == 3, sortie  # le défi au départ a son code (boucle.DEFI)
     assert appels == [] and recoltes == []
     assert "--defis oui" in sortie and "--defis non" in sortie
 
@@ -81,7 +81,7 @@ def test_defis_non_arrete_la_commande_et_le_message_nomme_l_option(tmp_path, cap
 def test_sans_chrome_de_defi_branche_le_defi_arrete_la_commande(tmp_path, capsys):
     """Un défi sans le Chrome du défi (banc, hôte qui n'en fournit pas) : M7 et M8 ne sont pas jouables."""
     code, _, _, recoltes = _jouer(tmp_path, resoudre_defis=True, avec_chrome_de_defi=False)
-    assert code == 1 and recoltes == []
+    assert code == 3 and recoltes == []
 
 
 @pytest.mark.parametrize("ligne", [["--defis", "non"], ["--sans-defis"], ["--defis", "oui"], ["--identite", "mon-nom"]])
@@ -100,5 +100,5 @@ def test_la_commande_defis_non_s_arrete_sur_un_defi_local(tmp_path, capsys):
     with Serveur(lambda r: html_identite(r, False)) as serveur:
         code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path), "--defis", "non", "--essai"])
     sortie = capsys.readouterr()
-    assert code == 1, sortie.out
+    assert code == 3, sortie.out
     assert "--defis oui" in sortie.out + sortie.err

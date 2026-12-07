@@ -401,6 +401,14 @@ class Suite(_Modele):
     jeton: str | None = None
     bloc: str | None = None
     lot: int | None = None
+    dans: str | None = None
+
+    @field_validator("dans")
+    @classmethod
+    def dans_lisible(cls, valeur: str | None) -> str | None:
+        if valeur is not None and not _RE_PARAMETRE.match(valeur):
+            raise ValueError("dans : un nom de clé simple (lettres, chiffres, _ - .)")
+        return valeur
 
     @field_validator("bloc")
     @classmethod
@@ -449,6 +457,8 @@ class Suite(_Modele):
             raise ValueError(f"{' et '.join(fins)} : un seul signe de fin (tant_que, dernier ou total)")
         if self.jeton is not None and ((fins and fins != ["tant_que"]) or "pas" in self.model_fields_set):
             raise ValueError("jeton : un curseur ne se combine pas avec pas, dernier ni total")
+        if self.dans is not None and self.jeton is not None:
+            raise ValueError("dans : la valeur est un nombre dans un paramètre JSON, pas un jeton")
         if self.bloc is not None and not fins:
             raise ValueError("bloc : le JSON embarqué ne sert qu'à lire tant_que, dernier ou total (aucun n'est écrit)")
         if self.lot is not None and self.total is None:
@@ -1926,6 +1936,20 @@ class _Lecteur:
             nouveau = str(jeton)
         else:
             lu = next((v for k, v in parametres if k == suite.parametre), None)
+            interieur: dict[str, Any] | None = None
+            if suite.dans is not None:
+                # le nombre est une clé du JSON que porte le paramètre (`filters={"from":0,…}`)
+                try:
+                    interieur = json.loads(lu or "")
+                    if not isinstance(interieur, dict):
+                        raise ValueError
+                except ValueError:
+                    self.alerter(f"suite : « {suite.parametre} » n'est pas un JSON lisible : fin de la suite")
+                    return []
+                lu = interieur.get(suite.dans)
+                if isinstance(lu, bool) or not isinstance(lu, int | None):
+                    self.alerter(f"suite : « {suite.dans} » vaut « {lu} », pas un nombre : fin de la suite")
+                    return []
             try:
                 actuel = suite.premier if lu is None else int(lu)
             except ValueError:
@@ -1954,6 +1978,8 @@ class _Lecteur:
                 dernier_pas = -(-int(total) // unite)  # arrondi au-dessus : 13 éléments, 5 par page → 3 pages
                 self.suites_max[suite.parametre] = suite.premier + (dernier_pas if suite.lot else int(total)) - 1
             nouveau = str(suivant)
+            if interieur is not None and suite.dans is not None:
+                nouveau = json.dumps({**interieur, suite.dans: suivant}, separators=(",", ":"), ensure_ascii=False)
         if any(k == suite.parametre for k, _ in parametres):
             parametres = [(k, nouveau if k == suite.parametre else v) for k, v in parametres]
         else:

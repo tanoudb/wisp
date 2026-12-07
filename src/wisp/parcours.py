@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlsplit, urlunsplit
 
-from . import qualite
+from . import pages_gardees, qualite
 from .base import Driver
 from .blocage import contenu_attendu_present, juger
 from .devinette import deviner_la_suite, valeur_du_parametre
@@ -74,6 +74,8 @@ STATUTS_A_RETENTER = frozenset({500, 502, 504})
 ATTENTE_RETRY_MAX_S = ATTENTE_MAX_S
 ATTENTE_APRES_ALERTE_S = 3600  # « reprendre » conseille d'attendre 1 h (choix du document, § 5)
 PAS_AFFICHAGE = 25
+SITEMAP_FACTEUR_PAGES = 10  # `--pages-max N` : au plus 10 × N adresses de sitemap mises en file ...
+SITEMAP_PLANCHER = 20  # ... et au moins 20 (de quoi filtrer sans relire le fichier)
 LECTURE_AVANCE_MAX = 4  # pages d'après lues d'avance au plus quand la suite se devine (`devinette.py`)
 PAS_ATTENTE_PORTE_S = 1.0  # la porte d'entrée relit la page toutes les secondes, sans rien faire d'autre
 PAS_ATTENTE_HUMAIN_S = 1.0  # la pause d'un défi laissé à une personne relit la page toutes les secondes
@@ -231,6 +233,15 @@ class MoteurDriver:
         # Après la lecture du DOM : l'API synchrone de Playwright ne livre ses événements que pendant un appel.
         relever = getattr(self.driver, "ressources_de_la_page", None)
         demandees, refusees = relever() if relever is not None else (0, 0)
+        # Le HTML rendu par Chrome est gardé tel que lu (`--garder-pages`) : c'est lui que l'extraction a vu.
+        pages_gardees.noter(
+            adresse,
+            moteur=pages_gardees.CHROME,
+            statut=navigation.status,
+            type_contenu=entetes.get("content-type", "text/html"),
+            corps=html,
+            location=getattr(self.driver, "location", None),
+        )
         return Reponse(
             navigation.status,
             navigation.url,
@@ -1299,14 +1310,32 @@ class Parcours:
         """Lit le sitemap de chaque départ `sitemap` et met ses adresses en file, avec leur `lastmod`. Un départ lu est
         noté (événement `sitemap`) : une reprise ne relit que ceux qui ne l'étaient pas. Rend l'alerte qui arrête la
         passe (refus du site, ou aucune adresse lisible), sans rien avoir mis en file pour ce départ."""
-        faits = {e["detail"]["depart"] for e in etat.evenements(passe) if e["genre"] == "sitemap"}
+        lus: dict[int, dict[str, Any]] = {}  # la dernière lecture de chaque départ (une reprise en ajoute une)
+        for e in etat.evenements(passe):
+            if e["genre"] == "sitemap":
+                lus[e["detail"]["depart"]] = e["detail"]
+        limite = self._limite_sitemap()
         for i, depart in enumerate(self.recette.depart):
-            if depart.sitemap is None or i in faits:
+            if depart.sitemap is None:
+                continue
+            dernier = lus.get(i)
+            # Un départ déjà lu n'est relu que s'il avait été borné et que la limite d'aujourd'hui est plus large :
+            # la reprise continue le sitemap là où il s'était arrêté (les adresses déjà en file ne sont pas remises).
+            if dernier is not None and not (
+                (dernier.get("restantes") or 0) > 0 and (limite is None or limite > (dernier.get("bornee_a") or 0))
+            ):
                 continue
             alerte = self._lire_depart_sitemap(etat, passe, i, depart)
             if alerte is not None:
                 return alerte
         return None
+
+    def _limite_sitemap(self) -> int | None:
+        """Combien d'adresses d'un sitemap sont mises en file : quelques fois les pages que ce lancement doit lire
+        (`--essai`, `--pages-max N`), jamais le sitemap entier pour en lire cinq. Sans `--pages-max` : aucune borne."""
+        if self.options.pages_max is None:
+            return None
+        return max(SITEMAP_PLANCHER, SITEMAP_FACTEUR_PAGES * (self._decalage + self.options.pages_max))
 
     def _lire_depart_sitemap(self, etat: Etat, passe: int, rang: int, depart: Depart) -> Alerte | None:
         origine = _origine(_adresse_du_depart(depart))
@@ -1352,6 +1381,10 @@ class Parcours:
         exclues_sans = 0
         if depart.type in self._sans:
             exclues_sans, gardees = len(gardees), []
+        limite = self._limite_sitemap()
+        restantes = 0
+        if limite is not None and len(gardees) > limite:  # le fichier est lu en entier, la file seulement en partie
+            restantes, gardees = len(gardees) - limite, gardees[:limite]
         empilement = etat.empiler(
             passe,
             [(e.adresse, depart.type) for e in gardees],
@@ -1375,6 +1408,8 @@ class Parcours:
             "deja_vues": empilement.deja_vus,
             "exclues_par_plafond": empilement.exclus,
             "depuis_lastmod": depart.depuis_lastmod,
+            "bornee_a": limite,  # la file n'a reçu que ces adresses (`--pages-max`) ; None : aucune borne
+            "restantes": restantes,  # les adresses du sitemap pas encore mises en file : `reprendre` les lit
         }
         self._evenement(etat, passe, "sitemap", detail)
         self._ecran(
@@ -3412,6 +3447,8 @@ class Parcours:
             self._ecran(ligne)
         self._ecran(f"Données : {dossier_passe}")
         code = {"terminee": 0, "limitee": 0, "arretee": 3}.get(statut, 1)
+        if code == 0 and (resume.get("qualite") or {}).get("verdict") == qualite.BLOQUE:
+            code = 1  # des données non écrites par le contrôle de qualité : jamais un succès silencieux
         return Bilan(code, statut, passe, arret, resume, dossier_passe)
 
     def _resume(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> dict[str, Any]:

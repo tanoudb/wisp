@@ -55,6 +55,19 @@ def blocs_et_lien(racine: Any) -> tuple[list[Any], Repere | None]:
     return blocs, repere if isinstance(repere, Repere) and not repere.adresse_page else None
 
 
+def pourquoi_sans_lien(blocs: list[Any]) -> str:
+    """Pourquoi `blocs_et_lien` n'a rendu aucun lien de fiche : pas de bloc répété, aucun lien propre à chaque bloc,
+    ou un lien qui est l'adresse de la page elle-même. Une phrase pour le motif de rejet de M9."""
+    if not blocs:
+        return "aucune liste repérée dans la page de départ (aucun bloc répété)"
+    repere = reperer(blocs, [LIEN])["lien"]
+    if isinstance(repere, Repere):  # `adresse_page` : le lien repéré est celui de la page, pas celui d'une fiche
+        return (
+            f"aucun lien de fiche : dans les {len(blocs)} blocs répétés, le seul lien repéré est l'adresse de la page"
+        )
+    return f"aucun lien de fiche dans les {len(blocs)} blocs répétés ({repere.raison})"
+
+
 def adresses_de_fiches(blocs: list[Any], lien: Repere, base: str) -> list[str]:
     """Les adresses des fiches de la page, dans l'ordre, sans doublon."""
     vues = (lire_bloc(b, lien, base) for b in blocs)

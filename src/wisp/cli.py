@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import __version__, gestionnaire, methodes_gardees
+from . import __version__, gestionnaire, methodes_gardees, pages_gardees
 from . import memoire as memoire_des_sites
 from .entetes_locaux import entetes_du_chrome_local
 from .escalade import moteur_auto_de
@@ -393,6 +393,42 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
     except (boucle.Refus, ExperienceRefusee) as erreur:
         _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
         return USAGE
+    try:
+        _regler_les_pages_gardees(args)
+    except (OSError, pages_gardees.PageAbsente) as erreur:
+        _err(f"Refus : pages gardées : {_lignes_nettoyees(str(erreur))}")
+        return USAGE
+    try:
+        return _demande_avec_pages(args, reglages, adresse, sites)
+    finally:
+        pages_gardees.desactiver()
+
+
+def _memoire_des_methodes(args: argparse.Namespace, hote: str) -> methodes_gardees.Memoire | None:
+    """La mémoire des méthodes de la commande : aucune avec `--sans-memoire` ni en rejeu hors ligne (un rejeu ne
+    garde rien). Un site local (banc, essais, faux sites) n'écrit **jamais** dans la mémoire de l'utilisateur : sans
+    `WISP_METHODES` explicite, il n'y a pas de mémoire (sinon `~/.local/state/wisp/methodes/` se remplit de
+    `127.0.0.1_<port>`)."""
+    if args.sans_memoire or args.rejouer_pages:
+        return None
+    if _est_local(hote) and not os.environ.get(methodes_gardees.VARIABLE):
+        return None
+    return methodes_gardees.Memoire()
+
+
+def _regler_les_pages_gardees(args: argparse.Namespace) -> None:
+    """`--garder-pages` et `--rejouer-pages` : le réglage global des moteurs (`wisp.pages_gardees`). Un dossier de
+    rejeu qui n'existe pas ou n'a pas d'index est refusé avant toute page."""
+    pages_gardees.desactiver()
+    if args.rejouer_pages:
+        pages_gardees.activer_rejeu(Path(args.rejouer_pages))
+    if args.garder_pages:
+        pages_gardees.activer_garde(Path(args.garder_pages))
+
+
+def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: str, sites: Any) -> int:
+    from . import boucle
+
     nom = args.nom or boucle.nom_de_recette(adresse)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", nom):
         _err("Refus : --nom en minuscules, chiffres, - et _ (il sert de dossier de sortie)")
@@ -536,7 +572,7 @@ def _demande(args: argparse.Namespace, reglages: Reglages) -> int:
         respecter_robots=args.robots,
         robots_dit=lambda chemin: regles[0].dire(chemin) if regles else "robots.txt respecté",
         resoudre_defis=defis.resoudre,
-        memoire=None if args.sans_memoire else methodes_gardees.Memoire(),
+        memoire=_memoire_des_methodes(args, recette.hotes[0]),
         sans_memoire=args.sans_memoire,
     )
     interactif = sys.stdin.isatty() and not args.oui
@@ -2563,6 +2599,21 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         "concernée). Sans cette option, une commande réussie garde sa méthode, et la suivante, sur le même site, la "
         "même forme d'adresse et les mêmes champs, la vérifie sur quelques pages avant de s'en servir. "
         "`wisp memoire methodes` les liste, `wisp memoire oublier-methodes HÔTE` les oublie",
+    )
+    parser.add_argument(
+        "--garder-pages",
+        metavar="DOSSIER",
+        help="écrire dans ce dossier chaque page lue (profil, essai de chaque méthode, récolte) : HTML, JSON, sitemap "
+        "(coupé), HTML rendu par Chrome, et un index.jsonl (adresse, étape, moteur, statut, type, octets, fichier, "
+        "défi ou non, coupée ou non). Jamais un cookie, un en-tête ni un jeton ; un paramètre d'adresse au nom de "
+        "secret est masqué. Bornes : 200 pages, 5 Mo par page, 100 Mo au total (docs/essais/a-rejouer.md)",
+    )
+    parser.add_argument(
+        "--rejouer-pages",
+        metavar="DOSSIER",
+        help="rejouer hors ligne un dossier de pages gardées : aucune requête réseau, aucun Chrome ; une adresse "
+        "absente du dossier est refusée avec un message clair (robots.txt absent : 404). Les pages se relisent "
+        "comme au premier passage (même `essai.json`). Sans mémoire des méthodes",
     )
     return parser
 
