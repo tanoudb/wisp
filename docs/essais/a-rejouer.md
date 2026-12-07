@@ -96,17 +96,22 @@ uv run python scripts/accepter_lot.py /chemin/du/lot --attendus scripts/essais_a
 Chaque essai du lot est rejoué hors ligne (`--rejouer-pages <lot>/<nom>/pages`, sortie et mémoire des méthodes temporaires : rien n'est
 écrit dans le lot) et jugé sur ce que la liste attendue dit : `code`, `methode`, `lignes` (la récolte), `liste` (les lignes lues dans la
 liste avant l'arrêt, `liste_lue` de `essai.json`), `fiche_demandee` (le rejeu s'arrête en demandant l'une de ces adresses : `PageAbsente`),
-`arret_contient`, `identique_au_lot` (ewrc : l'essai rejoué redonne les mêmes valeurs que `essai.json` du lot). Une valeur attendue `null`
+`arret_contient`, `enregistrements` (le nombre d'enregistrements de la méthode retenue), `liens_distincts` (aucun lien en double), `identique_au_lot` (ewrc : l'essai rejoué redonne les mêmes valeurs que `essai.json` du lot). Une valeur attendue `null`
 veut dire « vide » ; une liste de valeurs : l'une d'elles. Code 0 si tout est tenu.
 
 Les appels d'API que Chrome observe (`--navigateur`) sont gardés avec les pages et rejoués hors ligne (bienici).
 
-### État sur le lot du 07/12 (tour 2)
-Tous tenus, **avec une limite connue pour bienici** : l'essai (M1) lit titre, prix, surface, ville et les liens exacts dans la page rendue ;
-la recette ne peut pas écrire ce lien (la ville, le type de bien et la requête de recherche varient d'une annonce à l'autre, rien ne les
-reconstruit depuis l'identifiant), donc le code reste **1** (« la recette ne relit pas son échantillon : lien 0 % »). Écrire ce lien exige une
-règle prouvée sur la page (ex. gabarit avec `correspondance` house → maison), à décider. leboncoin : la description n'est que sur la fiche
-(vide dans 35 annonces sur 35) ; lire les fiches par Chrome est refusé (décision d'Ethan).
+### État sur le lot du 07/12 (tour 3)
+Sept essais tenus sur sept (`scripts/accepter_lot.py`, réseau coupé). **bienici sort en code 0** : l'essai (M1) lit les liens exacts dans la
+page rendue et la recette sait les écrire, avec un **modèle à correspondances** :
+`https://www.bienici.com/annonce/vente/bordeaux/{propertyType|table:propertyType}/{roomsQuantity|table:roomsQuantity}/{id}?q=…`,
+tables `flat → appartement`, `house → maison`, `1 → 1piece`… ; `adTypeFR` et `city` (constants) sont surveillés. Chaque morceau a une seule
+source prouvée sur les 26 annonces ; deux sources candidates = pas de modèle (lien vide, candidats nommés). **Limite** : une valeur jamais
+vue (une annonce de 7 pièces, une annonce de Mérignac dans une recherche sur Bordeaux) donne un lien **vide** et une alerte qui nomme le
+champ et la valeur ; il faut rejouer l'essai pour l'apprendre. Un modèle raccourci n'est plus prouvé par une coquille : la fiche doit porter
+le titre ou le prix de l'annonce. Les attendus comptent aussi les enregistrements (`enregistrements` : laforet 40, iad 30) et refusent les
+liens en double (`liens_distincts`). leboncoin : la description n'est que sur la fiche
+(vide dans 35 annonces sur 35) ; la lecture des fiches par Chrome n'est pas construite : Ethan n'a pas encore décidé.
 
 ## Codes de sortie de `wisp "<demande>" <adresse>`
 

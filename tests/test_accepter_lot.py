@@ -80,6 +80,44 @@ def test_identique_au_lot_ignore_les_durees_et_le_transport(tmp_path):
     assert accepter_lot.juger({"identique_au_lot": True}, _rejeu(0, autre), tmp_path)
 
 
+def _methodes(*entrees):
+    return {"essai": {"retenue": "M6", "methodes": list(entrees)}}
+
+
+RETENUE_40 = {"methode": "M6", "statut": "retenue", "enregistrements": 40}
+
+
+def test_le_nombre_d_enregistrements_de_la_methode_retenue_est_juge():
+    essai = _methodes({"methode": "M4", "statut": "rejetée", "enregistrements": 5}, RETENUE_40)
+    assert accepter_lot.juger({"enregistrements": 40}, _rejeu(0, essai), Path(".")) == []
+    # un découpage qui lit 138 blocs pour 40 cartes ne passe plus
+    lu = _methodes({**RETENUE_40, "enregistrements": 138})
+    assert accepter_lot.juger({"enregistrements": 40}, _rejeu(0, lu), Path(".")) == [
+        "enregistrements 138 au lieu de 40"
+    ]
+
+
+def test_sans_methode_retenue_le_compte_est_dit_absent():
+    ecarts = accepter_lot.juger({"enregistrements": 40}, _rejeu(1, _methodes()), Path("."))
+    assert ecarts == ["enregistrements : aucune méthode retenue dans essai.json"]
+
+
+def test_un_lien_en_double_dans_la_liste_ou_l_echantillon_est_dit():
+    double = [{"lien": LIEN}, {"lien": LIEN}, {"lien": "https://e.test/annonce/2"}]
+    (ecart,) = accepter_lot.juger({"liens_distincts": True}, _rejeu(1, _methodes({"liste_lue": double})), Path("."))
+    assert "liste" in ecart and LIEN in ecart
+    (ecart,) = accepter_lot.juger({"liens_distincts": True}, _rejeu(0, lignes=double), Path("."))
+    assert "ligne" in ecart and LIEN in ecart
+
+
+def test_des_liens_tous_distincts_sont_tenus_et_sans_ligne_ce_n_est_pas_tenu():
+    distincts = [{"lien": LIEN}, {"lien": "https://e.test/annonce/2"}]
+    assert accepter_lot.juger({"liens_distincts": True}, _rejeu(0, lignes=distincts), Path(".")) == []
+    assert accepter_lot.juger({"liens_distincts": True}, _rejeu(0), Path(".")) == [
+        "liens_distincts : aucune ligne ni liste lue"
+    ]
+
+
 def test_le_fichier_d_attendus_du_07_12_est_lisible_et_sans_nom_de_personne():
     attendus = yaml.safe_load((RACINE / "scripts" / "essais_attendus" / "2026-12-07.yaml").read_text(encoding="utf-8"))
     noms = {

@@ -36,6 +36,7 @@ from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
 from .hotes import controler_motif, correspond
 from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, sous_elements, valider_bloc
+from .lien_fiche import rendre, texte_de
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
 from .robots_lecteur import CACHE_H_DEFAUT, controler_cache_h, controler_proxy, controler_user_agent
 from .sitemap import FICHIERS_MAX
@@ -122,6 +123,12 @@ class Champ(_Modele):
     # la valeur du chemin ; l'une manque ou n'est pas unique, le champ est vide). Sans accolade : une constante (la
     # devise d'une boutique à une seule devise).
     gabarit: str | None = None
+    # Avec un gabarit : `{chemin|adresse}` (la valeur mise en forme d'adresse) et `{chemin|table:nom}` (la table
+    # `nom` de `tables`, {valeur lue: morceau}) ; `surveille` : {chemin: valeur}, le champ reste vide (avec une
+    # alerte) quand l'annonce porte une autre valeur que celle sur laquelle le gabarit a été écrit. Une valeur
+    # absente de sa table : champ vide et alerte, jamais une valeur devinée.
+    tables: dict[str, dict[str, str]] | None = None
+    surveille: dict[str, str] | None = None
     correspondance: dict[str, Any] | None = None
     adresse_page: bool = False
     # `json` : chemin dans l'élément du bloc JSON de l'enregistrement (json_embarque.py) ; `json` est pris par pydantic
@@ -195,13 +202,49 @@ class Champ(_Modele):
     @classmethod
     def gabarit_lisible(cls, valeur: str | None) -> str | None:
         if valeur is not None:
-            for chemin in _RE_ACCOLADES.findall(valeur):
+            for accolade in _RE_ACCOLADES.findall(valeur):
+                chemin, _, filtre = accolade.partition("|")
                 analyser_chemin(chemin)  # ErreurChemin est une ValueError : le message nomme le chemin fautif
+                if filtre and filtre != "adresse" and not (filtre.startswith("table:") and filtre[6:].strip()):
+                    raise ValueError(f"gabarit : filtre « {filtre} » inconnu (adresse, ou table:<nom>)")
         return valeur
+
+    @field_validator("tables", mode="before")
+    @classmethod
+    def tables_lisibles(cls, valeur: Any) -> Any:
+        if valeur is None:
+            return None
+        if not isinstance(valeur, dict) or not valeur:
+            raise ValueError("tables : {nom: {valeur lue: morceau}}")
+        tables = {}
+        for nom, table in valeur.items():
+            if not isinstance(table, dict) or not table:
+                raise ValueError(f"tables : « {nom} » doit être une table {{valeur lue: morceau}} non vide")
+            tables[str(nom)] = {
+                texte_de(cle): texte_de(rendue) for cle, rendue in table.items() if not isinstance(rendue, dict | list)
+            }
+        return tables
+
+    @field_validator("surveille", mode="before")
+    @classmethod
+    def surveille_lisible(cls, valeur: Any) -> Any:
+        if valeur is None:
+            return None
+        if not isinstance(valeur, dict) or not valeur:
+            raise ValueError("surveille : {chemin: valeur attendue}")
+        for chemin in valeur:
+            analyser_chemin(str(chemin))
+        return {str(chemin): texte_de(attendue) for chemin, attendue in valeur.items()}
 
     @model_validator(mode="after")
     def coherent(self) -> Champ:
+        if self.gabarit is None and (self.tables is not None or self.surveille is not None):
+            raise ValueError("tables et surveille n'ont de sens qu'avec un gabarit")
         if self.gabarit is not None:
+            for accolade in _RE_ACCOLADES.findall(self.gabarit):
+                filtre = accolade.partition("|")[2]
+                if filtre.startswith("table:") and filtre[6:] not in (self.tables or {}):
+                    raise ValueError(f"gabarit : la table « {filtre[6:]} » n'est pas écrite dans tables")
             autres = [
                 n for n in ("css", "colonne", "attribut", "adresse", "chemin_json") if getattr(self, n) is not None
             ]
@@ -1757,19 +1800,15 @@ class _Lecteur:
         """Le texte du gabarit, chaque `{chemin}` remplacé par sa valeur ; une valeur absente, multiple ou qui n'est pas
         un texte, un nombre ou un booléen laisse le champ vide (jamais un texte à trous)."""
         assert champ.gabarit is not None
-        manque = False
 
-        def valeur_de(trouve: re.Match[str]) -> str:
-            nonlocal manque
-            valeurs = evaluer(portee.element_json, trouve.group(1))
-            if len(valeurs) != 1 or isinstance(valeurs[0], dict | list):
-                manque = True
-                return ""
-            v = valeurs[0]
-            return json.dumps(v) if isinstance(v, bool) else str(v)
+        def lire(chemin: str) -> object:
+            valeurs = evaluer(portee.element_json, chemin)
+            return valeurs[0] if len(valeurs) == 1 else None
 
-        texte = _RE_ACCOLADES.sub(valeur_de, champ.gabarit)
-        return self._finir(champ, nom, [] if manque else [texte])
+        texte, alertes = rendre(champ.gabarit, champ.tables or {}, champ.surveille or {}, lire)
+        for alerte in alertes:
+            self.alerter(f"champ « {nom} » : {alerte}")
+        return self._finir(champ, nom, [] if texte is None else [texte])
 
     def _champ_json(self, champ: Champ, nom: str, portee: _Portee) -> Any:
         valeurs = evaluer(portee.element_json, champ.chemin_json)

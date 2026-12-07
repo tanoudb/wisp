@@ -324,8 +324,18 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `liens_suite`, reconnue par `pagination.reconnaitre` (`_parametres_json`) ; la fabrique n'écrit alors que le chemin dans le motif `url`.
 - Lien d'une ligne d'API (`lien_fiche.py`) : `lien_du_site` (jamais un document ni un autre site ; une IP ou `*.localhost` est un seul site),
   `plan._cle_json` écarte la clé de lien dont les valeurs ne sont pas des pages du site ; sans lien de fiche, `plan.apprendre_le_lien`
-  apprend un modèle d'adresse des `<a href>` de la page de liste (`Etape.depart`), exact ou raccourci et prouvé par requêtes, écrit en
-  `gabarit` sur la clé d'identifiant (`fabrique._lien_depuis_l_identifiant`) ; sinon le lien reste vide et la cause est dite.
+  apprend un modèle d'adresse des `<a href>` de la page de liste (`Etape.depart`, ou la page rendue quand la servie est une coquille), écrit
+  en `gabarit` sur la clé d'identifiant (`fabrique._lien_depuis_l_identifiant`) ; sinon le lien reste vide et la cause est dite. Trois
+  modèles, dans cet ordre : **exact** (seul l'identifiant varie) ; **à correspondances** (`lien_fiche.modele_a_correspondances` : pour chaque
+  morceau du chemin et la requête, *une* source qui reproduit tous les exemples : champ brut, `{champ|adresse}`, ou table apprise
+  `{champ|table:champ}` si le champ est présent partout, un pour un et à valeurs répétées ; un morceau constant est écrit tel quel et les
+  champs constants qui l'expliquent sont **surveillés** (`surveille`) ; deux sources pour un morceau = pas de modèle, jamais de choix
+  arbitraire ; aucune requête de preuve) ; **raccourci**, prouvé par requêtes seulement si la fiche répond 2xx, n'est pas un défi et porte
+  une valeur de l'annonce absente de l'adresse (`lien_fiche.page_porte_l_annonce` : une coquille de site à page unique ne prouve rien).
+  La recette écrit `gabarit` + `tables` + `surveille` (`recettes.Champ`, rendu par `lien_fiche.rendre`, le même code à l'essai et à la
+  récolte). **Limite** : une valeur jamais vue (une annonce de 7 pièces, une autre ville que celle de la recherche) donne un lien vide et une
+  alerte qui nomme le champ et la valeur, jamais un lien deviné. `lien_fiche.meme_site` suit `hotes.meme_site`/`meme_domaine` (un suffixe
+  partagé comme `co.uk` ne fait pas un site ; la machine locale reste un seul site).
 - L'essai juge comme la récolte : `plan.comme_la_recolte` (lien hors site ou mal typé = vide). `fabrique._cle_de` ne prend un lien comme clé
   que s'il est rempli partout. `qualite._controler_collection` : des lignes lues et aucune gardée = `BLOQUÉ` (`_pourquoi_aucune`) ;
   `parcours._conclure` rend alors le code 1.
@@ -359,11 +369,13 @@ Jugés sur les **valeurs attendues** des pages gardées du lot (`outputs/essais-
   partagé) n'est suivie qu'après la lecture de `https://<hôte>/robots.txt` ; l'hôte **exact** est alors dans `ResultatMethode.hotes_admis` et
   dans les hôtes de la recette (`fabrique`). `lire_les_fiches` dit pourquoi un hôte n'est pas admis. La marque n'est jamais tirée du nom.
 - bienici : page de liste servie = coquille → `apprendre_le_lien(…, lire_rendu, exacts_d_abord=True)` lit les adresses exactes de la page rendue
-  (`lien_fiche.liens_exacts`, ville/type/requête compris) sans requête de preuve ; l'essai les met dans les lignes, **la recette ne sait pas les
-  écrire** (aucun modèle commun) : le code reste 1, « la recette ne relit pas son échantillon (lien 0 %) ». Voir `docs/essais/a-rejouer.md`.
+  (`lien_fiche.liens_exacts`, ville/type/requête compris) ; `modele_a_correspondances` les explique par `adTypeFR`, `city` (constants,
+  surveillés), `propertyType` et `roomsQuantity` (tables apprises) : la recette écrit le lien, code 0 sur le lot du 07/12 (`fabriquer(…, rendu=)`
+  passe la page rendue à `_api`). Voir `docs/essais/a-rejouer.md`.
 - leboncoin : un défi que Chrome a passé et dont des annonces ont été lues n'est plus un code 3 (`boucle._a_lu_des_annonces`) ; M4 lue sur la page
   rendue est la méthode **retenue** (`plan.essayer` : `retenue` = M4, l'étape jouée reste celle du navigateur, `etape_retenue` par `rang`) ; un champ
-  vide dans tous les éléments de la liste en dit la cause (`plan._champs_absents_de_la_liste`). Pas de lecture de fiche par Chrome (décision d'Ethan).
+  vide dans tous les éléments de la liste en dit la cause (`plan._champs_absents_de_la_liste`). La lecture des fiches par Chrome n'est pas construite : Ethan n'a pas encore décidé.
+- Tests du tour 3 : `test_lien_correspondances.py`, `test_lien_preuve.py`, `test_recettes_correspondances.py`, `test_lien_fiche.py` (sites).
 - Tests : `test_accepter_lot.py`, `test_appels_observes.py`, `test_fiches_structurees.py`, `test_reperage_cartes.py` (extraits inventés),
   `test_hotes_des_fiches.py`, `test_liens_page_rendue.py`.
 
