@@ -160,8 +160,9 @@ def analyser_chemin(chemin: str) -> tuple[str | int | DeType, ...]:
     return tuple(etapes)
 
 
-def evaluer(valeur: Any, chemin: str | tuple[str | int | DeType, ...]) -> list[Any]:
-    """Les valeurs que le chemin désigne dans `valeur` (liste vide si rien ; `null` n'est jamais rendu)."""
+def evaluer(valeur: Any, chemin: str | tuple[str | int | DeType, ...], *, garder_les_null: bool = False) -> list[Any]:
+    """Les valeurs que le chemin désigne dans `valeur` (liste vide si rien ; `null` n'est jamais rendu, sauf si
+    `garder_les_null` : il sert à distinguer une clé présente et vide d'une clé absente)."""
     etapes = analyser_chemin(chemin) if isinstance(chemin, str) else chemin
     courants = [valeur]
     for etape in etapes:
@@ -178,7 +179,24 @@ def evaluer(valeur: Any, chemin: str | tuple[str | int | DeType, ...]) -> list[A
             elif isinstance(noeud, dict) and etape in noeud:
                 suivants.append(noeud[etape])
         courants = suivants
-    return [v for v in courants if v is not None]
+    return courants if garder_les_null else [v for v in courants if v is not None]
+
+
+def _est_vide(valeur: Any) -> bool:
+    return (
+        valeur is None or (isinstance(valeur, str) and not valeur.strip()) or (isinstance(valeur, list) and not valeur)
+    )
+
+
+def vide_dans_la_source(valeur: Any, chemin: str | tuple[str | int | DeType, ...]) -> bool:
+    """Vrai quand la **clé existe** à ce chemin et que sa valeur est vide (`""`, `null`, liste vide) : c'est la source
+    qui ne donne rien. Une clé absente (ou dont le parent manque) n'est pas un vide de la source : le chemin peut être
+    faux, le champ reste « non lu ». Un zéro, un faux, un objet ne sont pas des vides."""
+    try:
+        trouvees = evaluer(valeur, chemin, garder_les_null=True)
+    except ValueError:
+        return False
+    return bool(trouvees) and all(_est_vide(v) for v in trouvees)
 
 
 def sous_elements(elements: list[Any], chemin: str) -> list[dict[str, Any]]:

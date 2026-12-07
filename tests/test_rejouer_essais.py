@@ -114,6 +114,67 @@ def test_juger_un_essai_tenu_et_un_essai_manque(re):
     assert any("titre" in e for e in re.juger(attendu, sans_ligne))
 
 
+# ── Un vide qui vient de la source ne fait pas manquer l'essai (tour 5) ─────────────────────────────────────
+# Raison (décidée par la coordination) : « champ à 100 % » mesurait le site, pas Wisp.
+
+
+def _ecrire_lignes(dossier, lignes):
+    passe = dossier / "essai" / "passe-001"
+    passe.mkdir(parents=True)
+    (passe / "annonces.jsonl").write_text("\n".join(json.dumps(x) for x in lignes), encoding="utf-8")
+
+
+def _cent_lignes(vides_marques=4, vides_sans_marque=0):
+    lignes = []
+    for i in range(100):
+        ligne = {"lien": f"http://h/{i}", "titre": f"T{i}", "prix": 1.0}
+        if i < vides_marques:
+            ligne |= {"titre": "", "_vide_dans_la_source": ["titre"]}
+        elif i < vides_marques + vides_sans_marque:
+            ligne["titre"] = ""
+        lignes.append(ligne)
+    return lignes
+
+
+def test_un_vide_marque_dans_la_source_ne_fait_pas_manquer_le_champ(re, tmp_path):
+    _ecrire_lignes(tmp_path, _cent_lignes(vides_marques=4))
+    obtenu = re.lire_obtenu(tmp_path, 0, 5.0, ["titre", "prix", "lien"], delai=False)
+    assert obtenu.champs["titre"] == pytest.approx(0.96) and obtenu.vides_source == {"titre": 4}
+    attendu = re.Attendu(code=0, champs_a_100=["titre", "prix", "lien"])
+    assert re.juger(attendu, obtenu) == []
+    texte = obtenu.en_texte(attendu)
+    assert "titre 100% des lignes où la source le donne" in texte and "4 vides dans la source" in texte
+
+
+def test_un_vide_sans_marque_reste_un_echec(re, tmp_path):
+    _ecrire_lignes(tmp_path, _cent_lignes(vides_marques=0, vides_sans_marque=4))
+    obtenu = re.lire_obtenu(tmp_path, 0, 5.0, ["titre", "prix", "lien"], delai=False)
+    assert obtenu.vides_source == {}
+    assert re.juger(re.Attendu(code=0, champs_a_100=["titre"]), obtenu) == ["champ titre à 96%"]
+
+
+def test_des_vides_marques_et_d_autres_non_marques_restent_un_echec_pour_les_seconds(re, tmp_path):
+    _ecrire_lignes(tmp_path, _cent_lignes(vides_marques=4, vides_sans_marque=2))
+    obtenu = re.lire_obtenu(tmp_path, 0, 5.0, ["titre"], delai=False)
+    manques = re.juger(re.Attendu(code=0, champs_a_100=["titre"]), obtenu)
+    assert manques == ["champ titre à 98% des lignes où la source le donne (2 vides non marqués)"]
+
+
+def test_une_ligne_marquee_mais_remplie_n_est_pas_un_vide_de_la_source(re, tmp_path):
+    lignes = _cent_lignes(vides_marques=0)
+    lignes[0] |= {"_vide_dans_la_source": ["titre"]}  # marque périmée : le champ est pourtant rempli
+    _ecrire_lignes(tmp_path, lignes)
+    obtenu = re.lire_obtenu(tmp_path, 0, 5.0, ["titre"], delai=False)
+    assert obtenu.vides_source == {}
+
+
+def test_un_champ_vide_dans_toutes_les_lignes_ne_passe_pas(re):
+    obtenu = re.Obtenu(code=0, secondes=1.0, methode="M1", lignes=4, champs={"titre": 0.0}, vides_source={"titre": 4})
+    assert re.juger(re.Attendu(code=0, champs_a_100=["titre"]), obtenu) == [
+        "champ titre à 0% : vide dans toutes les lignes"
+    ]
+
+
 # ── De bout en bout, sur le faux site local ───────────────────────────────────────────────────────────────────────────
 
 

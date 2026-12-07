@@ -221,6 +221,13 @@ même recette (`var data` reste dans le HTML rendu).
 **`_source`.** Chaque enregistrement exporté (JSON Lines et CSV) porte `_source` : `json` s'il a été lu dans un bloc JSON,
 `dom` sinon. Ce n'est pas une donnée de l'enregistrement : changer la source ne compte pas comme une modification.
 
+**`_vide_dans_la_source`.** Quand un champ est lu par un chemin JSON (API, bloc embarqué, données structurées) et que la
+**clé existe avec une valeur vide** (`""`, `null`, liste vide) dans l'élément, la ligne porte `_vide_dans_la_source:
+["titre"]` : c'est la source qui ne donne rien, pas Wisp qui n'a rien lu. Le champ reste vide (rien n'est jamais rempli).
+Une **clé absente** n'est pas un vide de la source (le chemin peut être faux) : le champ reste « non lu », sans marque.
+Le rapport de qualité compte ces vides à part (« titre 96,0 % : 4 vides dans la source ») ; l'essai du plan fait de même
+(`titre 96% (4 vides dans la source)`). Une fiche qui remplit le champ efface la marque de la ligne de la liste.
+
 Exemple réel : [`exemples/quotes-toscrape-json.yaml`](../exemples/quotes-toscrape-json.yaml).
 
 ## Réponses JSON d'une API

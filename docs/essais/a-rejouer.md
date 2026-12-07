@@ -122,6 +122,27 @@ l'échantillon) et `{commence_par: "…"}` pour un début de description. **iad*
 (`addressLocality`), plus du bloc « Villes à proximité » ; un champ texte dont l'élément réunit plusieurs liens vers des adresses différentes est
 refusé. **openfoodfacts** : la marque, absente de la liste JSON, se lit dans le HTML des fiches (`itemprop="brand"`), la recette la lit pareil.
 
+### État sur le lot du 07/12 de 16 h (tour 5)
+```bash
+uv run python scripts/accepter_lot.py /chemin/essais-2026-12-07-3 --attendus scripts/essais_attendus/2026-12-07-3.yaml
+```
+Les trois lots du 07/12 sont tenus sept sur sept (réseau coupé). Nouvelles vérifications : `{contient: "titre"}` (la liste d'une ligne contient
+ce nom : `_vide_dans_la_source`) et `rejouer_essais: tenu` (le jugement de `rejouer_essais.py` sur les lignes du rejeu hors ligne).
+- **iad : des fiches variées.** L'échantillon d'iad (trois lots d'un même programme d'appartements) n'a pas appris la maison. Une règle de
+  données structurées vise maintenant la **famille** schema.org du bien (`fiches_structurees.FAMILLES` : `Accommodation`, `Apartment`, `House`,
+  `SingleFamilyResidence`, `Room`, `Suite`… ; `Product` et ses sous-types), écrite en clair dans la recette (`[@type=Accommodation|Apartment|…]`),
+  jamais une agence, une organisation, une personne, un site ou un fil d'Ariane (`NON_BIENS`). Le motif d'adresse des fiches est appris sur
+  **tous les liens de fiche de la liste** (`liste_fiches.motif_de_la_liste`), pas sur les fiches lues. L'essai choisit une fiche de chaque forme
+  d'adresse avant d'en lire deux de la même (`liste_fiches.echantillon_varie`), parmi les pages qu'il peut lire de toute façon
+  (`FENETRE_DE_FORMES` = 6) : aucune requête de plus ; le premier lien reste le premier ; une forme rare (moins d'un dixième des liens) ne passe
+  pas avant les formes courantes. Un champ lu par la donnée structurée n'affiche plus de repérage HTML, et le garde-fou « liste de liens » juge
+  aussi les valeurs trouvées par un **libellé** (« Villes à proximité » + liste de liens n'est plus jamais la ville).
+- **bienici : un vide qui vient de la source.** 5 annonces du lot ont `"title": ""` dans l'API. Un champ lu par un chemin JSON dont la clé existe
+  avec une valeur vide est marqué `_vide_dans_la_source` (voir `docs/recettes.md`) et compté à part, essai comme récolte. **Règle de
+  `rejouer_essais.py`** (décidée par la coordination) : pour `champs_a_100`, un champ vide **avec** cette marque ne fait pas manquer l'essai ;
+  le bilan écrit « titre 100% des lignes où la source le donne ; 5 vides dans la source ». Un champ vide **sans** marque reste un échec
+  (« champ titre à 96% »). Raison : « 100 % » mesurait le site, pas Wisp (Wisp ne remplit jamais une valeur que la source ne donne pas).
+
 ## Codes de sortie de `wisp "<demande>" <adresse>`
 
 | Code | Sens |

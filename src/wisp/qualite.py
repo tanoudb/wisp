@@ -152,6 +152,22 @@ def completude_par_champ(lignes: list[dict[str, Any]], champs: list[SpecChamp]) 
     return {c.nom: sum(_rempli_et_bon(ligne.get(c.nom), c) for ligne in lignes) / len(lignes) for c in champs}
 
 
+def vides_dans_la_source(lignes: list[dict[str, Any]], champs: list[SpecChamp]) -> dict[str, int]:
+    """Par champ, le nombre de lignes où la **source** laisse le champ vide (clé présente, valeur vide : la ligne porte
+    `_vide_dans_la_source`) et où il est resté vide. Un champ vide sans cette marque n'est pas compté ici : c'est un
+    champ non lu. Comptés à part de la complétude, jamais remplis."""
+    comptes: dict[str, int] = {}
+    for champ in champs:
+        n = sum(
+            1
+            for ligne in lignes
+            if champ.nom in (ligne.get("_vide_dans_la_source") or []) and _vide(ligne.get(champ.nom))
+        )
+        if n:
+            comptes[champ.nom] = n
+    return comptes
+
+
 def completude_globale(lignes: list[dict[str, Any]], champs: list[SpecChamp]) -> float:
     """Moyenne des complétudes des champs obligatoires (0 sans ligne ou sans champ obligatoire)."""
     obligatoires = [c for c in champs if c.obligatoire]
@@ -432,6 +448,9 @@ def _controler_collection(
 
     chiffres["completude"] = completude_par_champ(retenues, spec.champs)
     chiffres["completude_globale"] = completude_globale(retenues, spec.champs)
+    vides = vides_dans_la_source(retenues, spec.champs)
+    if vides:
+        chiffres["vides_dans_la_source"] = vides
 
 
 def controler(
@@ -499,6 +518,21 @@ def _cellule(valeur: Any) -> str:
     return neutraliser(texte)
 
 
+def _phrases_des_vides(c: dict[str, Any]) -> list[str]:
+    """« titre 96,0 % : 4 vides dans la source » : la source laisse ces champs vides, ce n'est pas un champ non lu."""
+    vides = c.get("vides_dans_la_source")
+    if not vides:
+        return []
+    return [
+        *[
+            f"- {champ} {c['completude'].get(champ, 0.0):.1%} : {n} vide{'s' if n > 1 else ''} dans la source "
+            "(la clé existe dans la source avec une valeur vide ; rien n'est rempli)"
+            for champ, n in vides.items()
+        ],
+        "",
+    ]
+
+
 def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
     lignes = [f"# Rapport de qualité — {nom}, passe {passe}", "", f"**Verdict : {controle.verdict}**", ""]
     if controle.en_attente:
@@ -533,6 +567,7 @@ def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
             "|---|---|",
             *[f"| {champ} | {part:.1%} |" for champ, part in c["completude"].items()],
             "",
+            *_phrases_des_vides(c),
         ]
     lignes += ["Détail des lignes mises de côté : `qualite.csv`.", f"Seuils : version {controle.seuils_version}.", ""]
     return "\n".join(lignes)
@@ -562,5 +597,6 @@ def ecrire_rapport(controle: Controle, dossier: Path, nom: str, passe: int) -> l
 __all__ = [
     "ACCEPTE", "AVERTISSEMENTS", "BLOQUE", "Controle", "MiseDeCote", "SpecChamp", "SpecCollection",
     "charger_seuils", "completude_globale", "completude_par_champ", "controler", "ecrire_rapport", "specs_de_recette",
+    "vides_dans_la_source",
     "volumes_precedents",
 ]  # fmt: skip

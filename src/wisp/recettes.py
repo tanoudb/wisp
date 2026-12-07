@@ -35,7 +35,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from .analyseur import Analyseur, Element
 from .extraction import SEUIL_RELOCALISATION, Signatures
 from .hotes import controler_motif, correspond
-from .json_embarque import BLOC_REPONSE, analyser_chemin, evaluer, lire_bloc, sous_elements, valider_bloc
+from .json_embarque import (
+    BLOC_REPONSE,
+    analyser_chemin,
+    evaluer,
+    lire_bloc,
+    sous_elements,
+    valider_bloc,
+    vide_dans_la_source,
+)
 from .lien_fiche import rendre, texte_de
 from .reglage_defis import ATTENTE_HUMAIN_DEFAUT_S, controler_attente_humain
 from .robots_lecteur import CACHE_H_DEFAUT, controler_cache_h, controler_proxy, controler_user_agent
@@ -1441,6 +1449,9 @@ class Enregistrement:
     relocalises: tuple[str, ...] = ()  # champs `adaptatif` retrouvés par ressemblance : à signaler
     source: Literal["dom", "json"] = "dom"  # où la page a été lue : le DOM, ou un bloc JSON qu'elle embarque
     fusion: bool = False  # complète l'enregistrement de même clé au lieu de le remplacer (`RegleEnregistrement.fusion`)
+    # Les champs lus par un chemin JSON dont la clé existe avec une valeur vide : la source ne les donne pas (jamais
+    # une clé absente : le chemin peut être faux). Rien ne se remplit ; la ligne porte `_vide_dans_la_source`.
+    vides_source: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1654,6 +1665,7 @@ class _Lecteur:
         self.hors_site = 0
         self.hors_site_hotes: Counter[str] = Counter()
         self._relocalises: list[str] = []
+        self._vides_source: list[str] = []
         self.nb_enregistrements = 0  # lus sur cette page : une page vide n'ouvre pas de suite (`Suite`)
         self.suites_max: dict[str, int] = {}
 
@@ -1678,6 +1690,7 @@ class _Lecteur:
         lus = []
         for portee in self._portees(regle):
             self._relocalises = []
+            self._vides_source = []
             donnees = {nom: self._champ(champ, nom, regle, portee) for nom, champ in regle.champs.items()}
             cle = tuple(donnees[nom] for nom in regle.cle)
             vides = [nom for nom, valeur in zip(regle.cle, cle, strict=True) if valeur is None]
@@ -1685,7 +1698,12 @@ class _Lecteur:
                 self.alerter(f"enregistrement « {regle.collection} » ignoré : clé « {vides[0]} » sans valeur")
                 continue
             source = "dom" if regle.source_json is None else "json"
-            lus.append(Enregistrement(regle.collection, cle, donnees, tuple(self._relocalises), source, regle.fusion))
+            lus.append(
+                Enregistrement(
+                    regle.collection, cle, donnees, tuple(self._relocalises), source, regle.fusion,
+                    tuple(self._vides_source),
+                )
+            )  # fmt: skip
         return lus
 
     def _portees_json(self, source: SourceJson) -> list[_Portee]:
@@ -1822,7 +1840,10 @@ class _Lecteur:
                 self.alerter(f"champ « {nom} » : « {champ.chemin_json} » désigne un objet ou une liste, pas une valeur")
                 continue
             brutes.append(valeur)
-        return self._finir(champ, nom, brutes)
+        lu = self._finir(champ, nom, brutes)
+        if lu in (None, "", []) and vide_dans_la_source(portee.element_json, champ.chemin_json):
+            self._vides_source.append(nom)  # la clé existe et la source la laisse vide : dit, jamais rempli
+        return lu
 
     def _adaptatif(self, champ: Champ, nom: str, regle: RegleEnregistrement) -> list[str]:
         existe = bool(self.analyseur.elements(champ.css))
