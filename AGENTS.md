@@ -329,7 +329,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - L'essai juge comme la récolte : `plan.comme_la_recolte` (lien hors site ou mal typé = vide). `fabrique._cle_de` ne prend un lien comme clé
   que s'il est rempli partout. `qualite._controler_collection` : des lignes lues et aucune gardée = `BLOQUÉ` (`_pourquoi_aucune`) ;
   `parcours._conclure` rend alors le code 1.
-- Défi au départ : `boucle.DEFI` (code 3), `_defi_du_depart` ; aucun contournement ajouté. M7 tente aussi M4 sur la page rendue :
+- Défi au départ : `boucle.DEFI` (code 3), `_defi_du_depart` (seulement si la page a répondu : sans statut, code 1 « aucune réponse du site ») ; aucun contournement ajouté. M7 tente aussi M4 sur la page rendue :
   `plan._json_de_la_page_rendue`, `ResultatMethode.bloc_rendu`, `plan.etape_retenue`, `fabrique.fabriquer` (M7 avec bloc : moteur navigateur).
 - Tests : `test_pages_gardees.py`, `test_plan_motifs.py`, `test_sitemap_borne_essai.py`, `test_pagination_json_encode.py`, `test_lien_fiche.py`,
   `test_bienici_bout_en_bout.py` (faux site `banc_bienici.py`), `test_verdict_sans_ligne_gardee.py`, `test_defi_depart.py`, `test_m7_json_rendu.py`.

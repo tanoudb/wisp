@@ -121,7 +121,9 @@ sous-domaines d'`exemple.fr`. Il est gardé dans l'état de la récolte : une re
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
 interrompue, notation sous le seuil, contrôle de qualité `BLOQUÉ`, page non lue, erreur inattendue) ; `2` erreur d'usage,
 refusée avant toute requête (option, recette invalide, autorisation absente, `robots.txt`, verrou pris, récolte inconnue) ;
-`3` pour `wisp "<demande>"` : la page de départ a répondu par un défi ou un refus (403, DataDome…) que Wisp ne franchit pas.
+`3` pour `wisp "<demande>"` : la page de départ a **répondu** par un défi ou un refus (403, DataDome…) que Wisp ne franchit pas.
+Une page qui n'a pas répondu (réseau coupé, délai, nom introuvable, certificat, adresse absente d'un rejeu hors ligne)
+n'est pas un défi : code `1`, avec la cause (« aucune réponse du site : … »).
 
 **Garder et rejouer les pages lues.** `wisp "<demande>" <adresse> --garder-pages <dossier>` range chaque page lue
 (`NNN-<étape>-<hôte>.<ext>` et `index.jsonl`, secrets masqués, 200 pages au plus) ; `--rejouer-pages <dossier>` refait la commande

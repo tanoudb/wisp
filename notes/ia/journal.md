@@ -1024,3 +1024,8 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 **Décisions.** Une IP ou `*.localhost` est un seul site pour le périmètre des liens (banc). Le code 3 de `wisp "<demande>"` = défi au départ ; aucun contournement ajouté. Le rejeu ne rejoue pas les appels d API observés par le navigateur ; robots.txt absent du dossier répond 404.
 **Pas pu faire.** Aucun vrai site visité ; `~/.local/state/wisp/methodes/` (27 dossiers `127.0.0.1_*`) laissé tel quel.
 **Reste.** La coordination rejoue `rejouer_essais.py` (hors `--a-blanc`) et range les traces ; Ethan valide sur les vrais sites.
+
+## 2026-12-07 — Deux défauts de la vérification (branche `essais-reels`)
+**Fait.** (1) `boucle._defi_du_depart` ne parle de défi que si la page de départ a répondu (statut connu) : une page sans réponse (réseau, délai, nom, certificat, adresse absente du rejeu hors ligne) rend le code 1, « aucune réponse du site : … », jamais le 3. Rejeu hors ligne d'une adresse absente : code 1 (arrêt à l'exécution, pas erreur d'usage). (2) Banc : `plus_lente()` = au-delà de 5 % **et** de 0,15 s (`MARGE_TEMPS_S`) ; la règle du total des 12 cas est inchangée.
+**Fichiers.** `src/wisp/boucle.py`, `scripts/banc_sites_reels.py`, `tests/test_defi_depart.py`, `tests/test_banc_regle_temps.py`, `docs/essais/a-rejouer.md`, `README.md`, `AGENTS.md`.
+**Reste.** La coordination relance le banc (non lancé ici).

@@ -81,7 +81,8 @@ uv run wisp "<demande>" <adresse> --essai --rejouer-pages outputs/essais-2026-12
 ```
 
 Les moteurs répondent depuis les fichiers : **aucun accès au réseau**, pas même robots.txt (absent du dossier : 404). Une adresse
-absente du dossier n'est pas lue : l'essai s'arrête en disant laquelle manque (`PageAbsente`). Le rejeu ne rejoue pas les
+absente du dossier n'est pas lue : l'essai s'arrête en disant laquelle manque (`PageAbsente`), avec le code `1` (un arrêt à
+l'exécution, pas une erreur d'usage ni un défi : aucune réponse n'a eu lieu). Le rejeu ne rejoue pas les
 appels d'API que le navigateur observe (`--navigateur`, relevé de l'API de la page) : seule la page rendue est rejouée.
 Sert à corriger un site réel à partir de ses traces, sans y retourner.
 
@@ -92,6 +93,6 @@ Sert à corriger un site réel à partir de ses traces, sans y retourner.
 | `0` | fait |
 | `1` | arrêt : aucune méthode ne donne les champs, méthode non fabriquée, récolte arrêtée, contrôle de qualité `BLOQUÉ` (dont : des lignes lues, aucune gardée ; la cause est dite en une ligne) |
 | `2` | refus avant toute page (garde, demande vide ou ambiguë, option) |
-| `3` | la page de départ a répondu par un **défi ou un refus** (403, DataDome, Cloudflare…) et aucune méthode n'atteint le seuil : l'arrêt dit lequel. Wisp ne franchit pas ce défi plus loin : reformuler la demande n'y change rien |
+| `3` | la page de départ a **répondu** par un **défi ou un refus** (403, DataDome, Cloudflare…) et aucune méthode n'atteint le seuil : l'arrêt dit lequel. Wisp ne franchit pas ce défi plus loin : reformuler la demande n'y change rien. Une page **sans réponse** (réseau coupé, délai, nom introuvable, certificat, adresse absente d'un rejeu hors ligne) n'est pas un défi : code `1`, « aucune réponse du site : … » |
 
 `recolte lancer` rend `1` quand le contrôle de qualité est `BLOQUÉ` (jamais un succès silencieux).
