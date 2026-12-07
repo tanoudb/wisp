@@ -46,6 +46,8 @@ MASQUE = "***"
 HTTP = "http"
 CHROME = "chrome"
 ROBOTS = "robots"
+APPEL = "appel"  # un appel d'API que le navigateur a vu pendant le rendu (relevé du profil)
+_ETAPES_D_UN_APPEL_OBSERVE = ("essai M1", "essai M2")
 
 # Un nom de paramètre qui dit un secret : la valeur est masquée. Par mots entiers (`key`, `sig`…), pour que `keyword`
 # ou `design` gardent leur valeur : deux valeurs différentes ne doivent jamais donner la même adresse masquée.
@@ -260,19 +262,44 @@ class Rejeu:
                 f"rejeu hors ligne : « {masque} » ({methode}"
                 f"{', ' + moteur if moteur else ''}) n'est pas dans {self.dossier} : aucune requête n'est envoyée"
             )
-        entree = candidates[0]
         self.lues.append(masque)
-        octets = (self.dossier / entree["fichier"]).read_bytes()
+        return self._page(adresse, candidates[0])
+
+    def _page(self, adresse: str, entree: dict[str, Any]) -> PageGardee:
         return PageGardee(
             adresse,
             entree.get("statut"),
             entree.get("type", ""),
-            octets,
+            (self.dossier / entree["fichier"]).read_bytes(),
             entree.get("location"),
             entree["moteur"],
             entree.get("etape", ""),
             bool(entree.get("tronquee")),
         )
+
+    def appels_observes(self) -> list[PageGardee]:
+        """Les appels d'API que le navigateur a vus pendant le rendu de la page (`moteur: appel`, GET seulement ; jamais
+        un en-tête ni un cookie : seulement l'adresse masquée, le type et le corps reçu). Un lot gardé avant que ces
+        appels soient notés n'en a aucun : ils sont alors retrouvés dans les pages des étapes `essai M1` et `essai M2`
+        (le plan n'y lit que l'adresse d'un appel observé, il ne l'invente pas), gardées en JSON par le même lot."""
+        notes = [e for e in self._entrees if e["moteur"] == APPEL and e.get("methode", "GET") == "GET"]
+        if not notes:
+            notes = [
+                e
+                for e in self._entrees
+                if e["moteur"] == HTTP
+                and e.get("methode", "GET") == "GET"
+                and e.get("etape") in _ETAPES_D_UN_APPEL_OBSERVE
+                and "json" in e.get("type", "").lower()
+                and not e.get("tronquee")
+            ]
+        vues: set[str] = set()
+        appels = []
+        for e in notes:
+            if e["adresse"] not in vues:
+                vues.add(e["adresse"])
+                appels.append(self._page(e["adresse"], e))
+        return appels
 
     def a_l_adresse(self, adresse: str) -> bool:
         masque = masquer_adresse(adresse)

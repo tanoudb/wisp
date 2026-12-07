@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import extraction, identite
+from . import extraction, identite, pages_gardees
 from .analyseur import Analyseur
 from .api_json import Releve, ReponseJson, decrire, meme_site
 from .base import (
@@ -920,6 +920,8 @@ class DriverWisp(Driver):
                     envoye = None
                 if isinstance(envoye, str) and envoye.strip() and len(envoye) <= CORPS_REQUETE_MAX:
                     corps_requete = envoye
+            elif corps is not None:  # `--garder-pages` : l'appel observé est gardé (GET seulement, jamais un en-tête)
+                pages_gardees.noter(r.url, moteur=pages_gardees.APPEL, statut=r.status, type_contenu=genre, corps=corps)
             decrites.append(
                 replace(
                     decrire(

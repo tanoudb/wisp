@@ -30,11 +30,14 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import pages_gardees
-from .api_json import Releve
+from .api_json import Releve, decrire, meme_site
 from .chargement import charger_la_suite
+from .hotes import correspond
 from .moteur import DriverWisp
 from .parcours import MoteurDriver, RefusParcours, Reponse, type_de_page
 from .perimetre import verifier_url
@@ -71,8 +74,8 @@ def options_navigateur(recette: Recette, identite: str | None = None, *, resoudr
 class DriverRejeu:
     """Le pilote du rejeu hors ligne (`pages_gardees`) : aucun Chrome. `navigate` rend le HTML **rendu** que Chrome
     avait lu et que `--garder-pages` a gardé ; une adresse absente est refusée (`PageAbsente`). Il ne joue aucun
-    geste (pas de défilement ni de clic : le HTML gardé est déjà celui d'après) et ne relève aucune API
-    (`releve_json` est vide)."""
+    geste (pas de défilement ni de clic : le HTML gardé est déjà celui d'après). Il rend, une seule fois, les appels
+    d'API que Chrome avait observés (`Rejeu.appels_observes`) : le profil recommande alors l'API comme en ligne."""
 
     executes_javascript = False
 
@@ -82,6 +85,7 @@ class DriverRejeu:
         self.hotes_navigation: tuple[str, ...] = ()
         self.location: str | None = None
         self._page: Any = None
+        self._releve_rendu = False
 
     def open(self) -> None: ...
     def close(self) -> None: ...
@@ -113,8 +117,24 @@ class DriverRejeu:
     def compter(self, _selecteur: str) -> int:
         return 0
 
-    def releve_json(self, _hote: str) -> Releve:
-        return Releve()
+    def releve_json(self, hote: str) -> Releve:
+        rejeu = pages_gardees.rejeu()
+        if rejeu is None or self._releve_rendu:
+            return Releve()
+        self._releve_rendu = True
+        decrites = []
+        for appel in rejeu.appels_observes():
+            hote_appel = (urlsplit(appel.adresse).hostname or "").lower()
+            sous_domaine = hote_appel != hote.lower()
+            if sous_domaine and not (meme_site(hote, hote_appel) and correspond(hote_appel, self.hotes_navigation)):
+                continue  # l'appel d'un autre site : compté en ligne, jamais décrit
+            decrites.append(
+                replace(
+                    decrire(appel.adresse, "GET", appel.statut, appel.type_contenu, appel.corps),
+                    sous_domaine=sous_domaine,
+                )
+            )
+        return Releve(tuple(decrites))
 
     def cliquer_une_fois(self, _selecteur: str) -> None:
         raise ValueError("rejeu hors ligne : aucun clic n'est joué")
