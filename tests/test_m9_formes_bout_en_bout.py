@@ -22,14 +22,14 @@ PROCHES = "".join(
 )
 # (chemin, type schema.org, ville, surface, prix) : trois lots d'un programme, deux maisons, trois lots encore
 BIENS = [
-    ("/annonce/appartement-vente-3-pieces-rivage-61m2/r2175588-18", "Apartment", "RIVAGE", 61, 315000),
-    ("/annonce/appartement-vente-3-pieces-rivage-63m2/r2175588-16", "Apartment", "RIVAGE", 63, 312000),
-    ("/annonce/appartement-vente-3-pieces-rivage-60m2/r2175588-17", "Apartment", "RIVAGE", 60, 313000),
-    ("/annonce/maison-vente-4-pieces-colline-110m2/r2175164", "SingleFamilyResidence", "Colline", 110, 200000),
-    ("/annonce/maison-vente-3-pieces-plaine-61m2/r2175430", "SingleFamilyResidence", "Plaine", 61, 155000),
-    ("/annonce/appartement-vente-3-pieces-rivage-59m2/r2175588-15", "Apartment", "RIVAGE", 59, 311000),
-    ("/annonce/appartement-vente-3-pieces-rivage-58m2/r2175588-14", "Apartment", "RIVAGE", 58, 310000),
-    ("/annonce/maison-vente-5-pieces-vallee-95m2/r2175999", "SingleFamilyResidence", "Vallée", 95, 250000),
+    ("/annonce/appartement-vente-3-pieces-rivage-61m2/r9100001-18", "Apartment", "RIVAGE", 61, 315000),
+    ("/annonce/appartement-vente-3-pieces-rivage-63m2/r9100001-16", "Apartment", "RIVAGE", 63, 312000),
+    ("/annonce/appartement-vente-3-pieces-rivage-60m2/r9100001-17", "Apartment", "RIVAGE", 60, 313000),
+    ("/annonce/maison-vente-4-pieces-colline-110m2/r9100002", "SingleFamilyResidence", "Colline", 110, 200000),
+    ("/annonce/maison-vente-3-pieces-plaine-61m2/r9100003", "SingleFamilyResidence", "Plaine", 61, 155000),
+    ("/annonce/appartement-vente-3-pieces-rivage-59m2/r9100001-15", "Apartment", "RIVAGE", 59, 311000),
+    ("/annonce/appartement-vente-3-pieces-rivage-58m2/r9100001-14", "Apartment", "RIVAGE", 58, 310000),
+    ("/annonce/maison-vente-5-pieces-vallee-95m2/r9100005", "SingleFamilyResidence", "Vallée", 95, 250000),
 ]
 
 
