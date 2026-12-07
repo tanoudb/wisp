@@ -131,7 +131,10 @@ def test_le_fichier_d_attendus_du_07_12_est_lisible_et_sans_nom_de_personne():
 
 def test_un_debut_de_valeur_attendu_est_juge():
     voulu = [{"lien": LIEN, "description": {"commence_par": "Je propose des capots"}}]
-    assert accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "description": "Je propose des capots, très"}], voulu) == []
+    assert (
+        accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "description": "Je propose des capots, très"}], voulu)
+        == []
+    )
     (ecart,) = accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "description": "Autre texte"}], voulu)
     assert "description 'Autre texte' ne commence pas par 'Je propose des capots'" in ecart
     (ecart,) = accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "description": None}], voulu)

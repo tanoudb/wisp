@@ -1068,6 +1068,7 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
         if champ.nom == "lien":  # le lien du titre d'abord : les dix liens des photos d'une carte ne l'affament pas
             a_lire.sort(key=lambda c: not _autour_d_un_titre(c[0], premier))
         notes_rangees: list[tuple[int, _Note]] = []
+        refus_liens: list[tuple[_Source, str]] = []
         for el, attribut, hint, origine, contre in a_lire:
             src = source(el, attribut, plusieurs)
             if src is None or not src.remplies:
@@ -1078,6 +1079,9 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                     continue
                 note_tous = _Note(min(1.0, src.support * (0.25 + 0.65 * hint)), origine, src, {"tous": True})
                 notes_rangees.append((ordre, note_tous))
+                continue
+            if attribut is None and _texte_a_lire(champ) and (motif := _liste_de_liens(el, premier, ind)):
+                refus_liens.append((src, motif))
                 continue
             note = _noter(champ, concept, src, hint, contre, origine, premier)
             if note is not None:
@@ -1116,9 +1120,44 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                 "un intertitre ou un libellé, pas un champ de la fiche",
                 pire.score,
             )
+        if isinstance(choix, Vide) and refus_liens:
+            source_refusee, motif = max(refus_liens, key=lambda r: len(r[0].remplies))
+            choix = Vide(champ.nom, f"{source_refusee.css} {motif}", choix.score)
         resultat[champ.nom] = choix
         budget[0] += reserve
     return resultat
+
+
+def _texte_a_lire(champ: SpecChamp) -> bool:
+    """Le champ est un texte (une ville, un titre, une marque…), pas un nombre, une date, une adresse ou une image."""
+    return not (
+        champ.nom in ("lien", "image", "prix", "loyer", "surface", "date")
+        or champ.nom in _TYPES_NUMERIQUES
+        or champ.type in ("entier", "nombre", "lien", "date", "image")
+    )
+
+
+def _liens_differents(el: Any) -> list[Any]:
+    """Les liens de l'élément qui vont à des adresses différentes (un lien par adresse, fragment ignoré)."""
+    vus: dict[str, Any] = {}
+    for a in el.iter("a"):
+        adresse = urldefrag((a.get("href") or "").strip())[0]
+        if adresse and not adresse.lower().startswith(("javascript:", "mailto:", "tel:")):
+            vus.setdefault(adresse, a)
+    return list(vus.values())
+
+
+def _liste_de_liens(el: Any, bloc: Any, ind: _Indices) -> str | None:
+    """Le motif de rejet d'un élément dont le texte réunit **plusieurs liens vers des adresses différentes** (un menu,
+    une liste de « villes à proximité », des rubriques) : ce n'est pas la valeur de l'élément mais une liste de liens.
+    Sauf si chaque lien porte lui-même l'indice du champ (`itemprop="brand"` sur chacun : la page dit que c'est la
+    valeur, et plusieurs marques en sont plusieurs). Rend None quand l'élément n'a pas plusieurs liens différents."""
+    liens = _liens_differents(el)
+    if len(liens) < 2:
+        return None
+    if all(any(j in ind.forts for v in (a.get("itemprop") or "").split() for j in jetons(v)) for a in liens):
+        return None
+    return f"contient {len(liens)} liens vers des adresses différentes : une liste de liens, pas la valeur du champ"
 
 
 def _regle_des_constantes(champ: SpecChamp, fiche: bool, echantillon: list[Any]) -> bool:
