@@ -53,9 +53,9 @@ def test_une_maison_est_lue_par_une_regle_apprise_sur_des_appartements():
     appartements = [_fiche("Apartment", i) for i in range(3)]
     structure = chercher(appartements, CHAMPS)
     assert structure is not None and set(structure.chemins) >= {"surface", "ville"}
-    maison = _fiche("SingleFamilyResidence", 7, ville="Champigny")
+    maison = _fiche("SingleFamilyResidence", 7, ville="Colline")
     lus = lire(maison, structure)
-    assert lus["surface"] == 57 and lus["ville"] == "Champigny"
+    assert lus["surface"] == 57 and lus["ville"] == "Colline"
     assert "singlefamilyresidence" in structure.elements().lower()
 
 
@@ -104,12 +104,12 @@ def test_la_famille_du_produit_couvre_ses_sous_types():
 # ── Le motif d'adresse appris sur tous les liens de la liste ─────────────────────────────────────────────────────────
 
 LIENS = [
-    "https://x.test/annonce/appartement-vente-3-pieces-ville-a-61m2/r2175588-18",
-    "https://x.test/annonce/appartement-vente-3-pieces-ville-a-63m2/r2175588-16",
-    "https://x.test/annonce/appartement-vente-3-pieces-ville-a-60m2/r2175588-17",
-    "https://x.test/annonce/maison-vente-4-pieces-champigny-110m2/r2175164",
-    "https://x.test/annonce/maison-vente-3-pieces-billere-61m2/r2175430",
-    "https://x.test/annonce/appartement-vente-2-pieces-lyon-46m2/r2175531",
+    "https://x.test/annonce/appartement-vente-3-pieces-rive-61m2/r9100001-18",
+    "https://x.test/annonce/appartement-vente-3-pieces-rive-63m2/r9100001-16",
+    "https://x.test/annonce/appartement-vente-3-pieces-rive-60m2/r9100001-17",
+    "https://x.test/annonce/maison-vente-4-pieces-colline-110m2/r9100002",
+    "https://x.test/annonce/maison-vente-3-pieces-plaine-61m2/r9100003",
+    "https://x.test/annonce/appartement-vente-2-pieces-lac-46m2/r9100004",
 ]
 
 
@@ -117,14 +117,14 @@ def test_le_motif_couvre_toutes_les_formes_de_la_liste_et_pas_un_seul_programme(
     motif = re.compile(motif_de_la_liste(LIENS))
     for adresse in LIENS:
         assert motif.match(re.sub(r"^https://x\.test", "", adresse)), adresse
-    assert "ville" not in motif.pattern and "champigny" not in motif.pattern  # aucun nom de ville du lot
+    assert "rive" not in motif.pattern and "colline" not in motif.pattern  # aucun nom de ville du lot
 
 
 def test_le_motif_de_la_liste_garde_une_alternative_par_longueur_de_chemin():
     liens = [*LIENS, "https://x.test/annonce/neuf/programme-2/lot/17"]
     motif = re.compile(motif_de_la_liste(liens))
     assert motif.match("/annonce/neuf/programme-2/lot/17")
-    assert motif.match("/annonce/maison-vente-4-pieces-champigny-110m2/r2175164")
+    assert motif.match("/annonce/maison-vente-4-pieces-colline-110m2/r9100002")
     assert not motif.match("/annonces/vente")
 
 
@@ -148,9 +148,9 @@ def test_l_echantillon_lit_une_fiche_de_chaque_forme_avant_d_en_lire_deux_de_la_
 
 def test_une_forme_rare_ne_passe_pas_avant_les_formes_courantes_d_une_longue_liste():
     def apt(i: int, suffixe: str = "") -> str:
-        return f"https://x.test/annonce/appartement-vente-3-pieces-v{i}-6{i}m2/r21755{i}{suffixe}"
+        return f"https://x.test/annonce/appartement-vente-3-pieces-v{i}-6{i}m2/r91000{i}{suffixe}"
 
-    maisons = [f"https://x.test/annonce/maison-vente-4-pieces-w{i}-11{i}m2/r21751{i}" for i in range(14)]
+    maisons = [f"https://x.test/annonce/maison-vente-4-pieces-w{i}-11{i}m2/r91002{i}" for i in range(14)]
     immeuble = ["https://x.test/annonce/immeuble-vente-aubusson-421m2/r2169623"]
     locaux = [f"https://x.test/annonce/local-commercial-vente-l{i}-7{i}m2/r21720{i}" for i in range(2)]
     liste = [
@@ -172,15 +172,15 @@ def test_une_forme_rare_ne_passe_pas_avant_les_formes_courantes_d_une_longue_lis
 
 def test_le_premier_lien_reste_le_premier_meme_s_il_est_de_forme_rare():
     liste = ["https://x.test/annonce/studio-vente-1-piece-a-20m2/r2100001"] + [
-        f"https://x.test/annonce/maison-vente-4-pieces-w{i}-11{i}m2/r21751{i}" for i in range(10)
+        f"https://x.test/annonce/maison-vente-4-pieces-w{i}-11{i}m2/r91002{i}" for i in range(10)
     ]
     assert echantillon_varie(liste, 3)[0] == liste[0]
 
 
 def test_le_choix_se_fait_parmi_les_pages_que_l_essai_lit_de_toute_facon():
     """Une maison au 8ᵉ lien n'est pas lue pour autant : le choix reste dans la fenêtre de l'essai."""
-    apparts = [f"https://x.test/annonce/appartement-vente-3-pieces-v{i}-6{i}m2/r21755{i}-1{i}" for i in range(8)]
-    maisons = [f"https://x.test/annonce/maison-vente-4-pieces-w{i}-11{i}m2/r21751{i}" for i in range(4)]
+    apparts = [f"https://x.test/annonce/appartement-vente-3-pieces-v{i}-6{i}m2/r91000{i}-1{i}" for i in range(8)]
+    maisons = [f"https://x.test/annonce/maison-vente-4-pieces-w{i}-11{i}m2/r91002{i}" for i in range(4)]
     assert echantillon_varie([*apparts, *maisons], 3) == apparts[:3]
     assert echantillon_varie([*apparts[:2], *maisons, *apparts[2:]], 3)[:2] == [apparts[0], maisons[0]]
 
