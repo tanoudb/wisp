@@ -3,11 +3,9 @@
 # Un attendu est vérifié sur les pages gardées : ce sont les valeurs que la page porte, pas des valeurs devinées.
 
 bienici:
-  code: 1
-  arret_contient:
-    - "lien 0%"
+  code: 0
   methode: M1
-  liste:
+  lignes: &lignes_bienici
     - lien: "https://www.bienici.com/annonce/vente/bordeaux/maison/6pieces/immo-facile-61724175?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
       titre: "Chartrons - Maison de ville rénovée 6 pièces 159 m², patio, terrasse et garage"
       prix: 769500
@@ -16,6 +14,7 @@ bienici:
     - lien: "https://www.bienici.com/annonce/vente/bordeaux/appartement/2pieces/immo-facile-61681865?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
       prix: 194990
       surface: 48.53
+  liste: *lignes_bienici
 
 laforet:
   code: 1

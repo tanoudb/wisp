@@ -381,13 +381,20 @@ def _lien_depuis_l_identifiant(
     lire: Callable[[str], Reponse],
     n: list[int],
     avertissements: list[str],
+    rendu: Callable[[str], Reponse] | None = None,
 ) -> None:
     """L'API ne donne aucun lien de fiche du site : le modèle d'adresse de la page de liste, appris sur l'échantillon et
     vérifié (`plan.apprendre_le_lien`), écrit en `gabarit` sur la clé d'identifiant. Sans modèle sûr, le lien reste
     vide : l'avertissement dit pourquoi, jamais un faux lien."""
     base = etape.adresse or ""
     try:
-        appris = apprendre_le_lien(elements, page_depart or etape.depart, base, lambda adresse: _lire(lire, adresse, n))
+        appris = apprendre_le_lien(
+            elements,
+            page_depart or etape.depart,
+            base,
+            lambda adresse: _lire(lire, adresse, n),
+            None if rendu is None else lambda adresse: _lire(rendu, adresse, n),
+        )
     except Exception as erreur:  # noqa: BLE001 — refus de périmètre ou de robots.txt, réseau : le lien n'est pas prouvé
         avertissements.append(
             f"champ « lien » : aucun lien de fiche dans l'API et la page de liste ne se lit pas ({erreur})"
@@ -402,6 +409,10 @@ def _lien_depuis_l_identifiant(
     if local:  # relatif : suit l'hôte de la recette
         gabarit = urlunsplit(("", "", morceaux.path, morceaux.query, "")).replace("{id}", f"{{{appris.cle}}}")
     ecrits["lien"] = {"gabarit": gabarit, "lien": True}
+    if appris.modele.tables:
+        ecrits["lien"]["tables"] = appris.modele.tables
+    if appris.modele.surveille:
+        ecrits["lien"]["surveille"] = appris.modele.surveille
     avertissements.append(f"champ « lien » : {appris.modele.raison}")
 
 
@@ -414,6 +425,7 @@ def _api(
     *,
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
     page_depart: str | None = None,
+    rendu: Callable[[str], Reponse] | None = None,
 ) -> _Plan:
     assert etape.adresse is not None
     reponse = _lire(lire, etape.adresse, n)
@@ -442,7 +454,7 @@ def _api(
     ecrits = _champs_json(elements, champs, avertissements, etape.adresse or "")
     hote_api = urlsplit(etape.adresse).hostname or ""
     if any(c.nom == "lien" and c.type == "lien" for c in champs) and "lien" not in ecrits:
-        _lien_depuis_l_identifiant(elements, ecrits, etape, page_depart, lire, n, avertissements)
+        _lien_depuis_l_identifiant(elements, ecrits, etape, page_depart, lire, n, avertissements, rendu)
 
     page_base: dict[str, Any] = {
         "url": "^/",
@@ -1554,7 +1566,9 @@ def fabriquer(
     elif m is Methode.M8:
         preparation = _html(etape, champs, collection, rendu_identite, n, navigateur=True)  # type: ignore[arg-type]
     elif m in (Methode.M1, Methode.M2):
-        preparation = _api(etape, champs, collection, lire, n, lire_entetes=lire_entetes, page_depart=adresse)
+        preparation = _api(
+            etape, champs, collection, lire, n, lire_entetes=lire_entetes, page_depart=adresse, rendu=rendu
+        )
     elif m is Methode.M3:
         preparation = _api_post(etape, champs, collection, post, n)
     elif m is Methode.M4:

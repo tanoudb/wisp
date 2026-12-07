@@ -10,7 +10,7 @@ import socket
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
-from banc_bienici import DEMANDE, TOTAL, adresse_api, faux_bienici, faux_bienici_sans_liens
+from banc_bienici import DEMANDE, TOTAL, adresse_api, faux_bienici, faux_bienici_page_unique, faux_bienici_sans_liens
 from banc_methodes import Reseau, Serveur
 from banc_recettes import lignes_du_fichier
 
@@ -101,6 +101,16 @@ def test_sans_lien_de_fiche_nulle_part_l_essai_le_dit_et_le_plan_continue(tmp_pa
         "M6 HTML servi en HTTP" in texte and "non essayée" not in texte.split("M6 HTML servi en HTTP")[1].split("\n")[0]
     )
     assert "aucun lien de fiche du site" in texte
+    assert not list((tmp_path / "commande").glob("passe-*/annonces.jsonl"))
+
+
+def test_un_site_a_page_unique_ne_prouve_pas_le_modele_raccourci_et_le_lien_reste_vide(tmp_path, capsys):
+    """Partie 2 du tour 3 : les fiches répondent 200 avec la même coquille à n'importe quelle adresse. Le modèle
+    raccourci n'est pas prouvé : aucune ligne n'a de faux lien (la recette ne relit pas son lien : 0 %)."""
+    code, _ = commande(tmp_path, site=faux_bienici_page_unique)
+    sortie = capsys.readouterr()
+    assert code != 0
+    assert "lien 0%" in sortie.out + sortie.err
     assert not list((tmp_path / "commande").glob("passe-*/annonces.jsonl"))
 
 

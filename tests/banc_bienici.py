@@ -73,7 +73,13 @@ def faux_bienici_sans_liens(racine: str) -> Cas:
     return faux_bienici(racine, liens=False)
 
 
-def faux_bienici(racine: str, *, liens: bool = True) -> Cas:
+def faux_bienici_page_unique(racine: str) -> Cas:
+    """Le même site, dont les fiches répondent 200 avec la même coquille à n'importe quelle adresse : le modèle
+    raccourci ne se prouve pas."""
+    return faux_bienici(racine, page_unique=True)
+
+
+def faux_bienici(racine: str, *, liens: bool = True, page_unique: bool = False) -> Cas:
     requetes: list[str] = []
 
     def route(methode: str, adresse: str, _corps: str) -> tuple[int, str, str] | None:
@@ -83,7 +89,14 @@ def faux_bienici(racine: str, *, liens: bool = True) -> Cas:
             filtres = json.loads(dict(parse_qsl(morceaux.query))["filters"])
             return 200, "application/json", reponse_api(int(filtres["from"]))
         if morceaux.path.startswith("/annonce/"):
-            return 200, "text/html", "<html><body><h1>Fiche</h1><p>Un bien à vendre.</p></body></html>"
+            if page_unique:  # un site à page unique : la même coquille à n'importe quelle adresse
+                return 200, "text/html", "<html><body><div id='app'></div><p>Un bien à vendre.</p></body></html>"
+            numero = int(morceaux.path.rsplit("/", 1)[-1].removeprefix("ag"))
+            return (
+                200,
+                "text/html",
+                f"<html><body><h1>Bien {numero} à vendre</h1><p>Un bien à vendre.</p></body></html>",
+            )
         return None
 
     premiere = adresse_api(racine)
