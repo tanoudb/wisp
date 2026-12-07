@@ -1,0 +1,103 @@
+"""L'outil d'acceptation d'un lot : il juge les valeurs lues, pas seulement les taux (`scripts/accepter_lot.py`)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+RACINE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RACINE / "scripts"))
+_SPEC = importlib.util.spec_from_file_location("accepter_lot", RACINE / "scripts" / "accepter_lot.py")
+accepter_lot = importlib.util.module_from_spec(_SPEC)
+sys.modules["accepter_lot"] = accepter_lot
+_SPEC.loader.exec_module(accepter_lot)
+
+LIEN = "https://e.test/annonce/1"
+
+
+def _rejeu(code=0, essai=None, lignes=None):
+    return accepter_lot.Rejeu(code, Path("."), "", essai or {}, lignes or [])
+
+
+def test_une_valeur_juste_est_tenue():
+    voulu = [{"lien": LIEN, "prix": 84000, "ville": ["ANTIBES", "ANTIBES (06160)"]}]
+    lue = [{"lien": LIEN, "prix": 84000.0, "ville": "ANTIBES (06160)"}]
+    assert accepter_lot.comparer_lignes("ligne", lue, voulu) == []
+
+
+def test_un_champ_plein_mais_faux_est_dit_avec_l_ecart_exact():
+    ecarts = accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "surface": 2700}], [{"lien": LIEN, "surface": 234}])
+    assert ecarts == ["ligne 1 : surface 2700 au lieu de 234"]
+
+
+def test_un_champ_vide_attendu_vide_est_tenu_et_plein_ne_l_est_pas():
+    assert (
+        accepter_lot.comparer_lignes("ligne", [{"lien": LIEN, "marque": None}], [{"lien": LIEN, "marque": None}]) == []
+    )
+    (ecart,) = accepter_lot.comparer_lignes(
+        "ligne", [{"lien": LIEN, "marque": "sidi ali"}], [{"lien": LIEN, "marque": None}]
+    )
+    assert "marque 'sidi ali' au lieu de vide" in ecart
+
+
+def test_une_ligne_attendue_absente_est_dite():
+    (ecart,) = accepter_lot.comparer_lignes("liste", [{"lien": "https://e.test/autre"}], [{"lien": LIEN}])
+    assert LIEN in ecart and "n'est pas lue" in ecart
+
+
+def test_sans_ligne_lue_rien_n_est_tenu():
+    assert accepter_lot.comparer_lignes("ligne", [], [{"lien": LIEN}]) == ["ligne : aucune ligne lue"]
+
+
+def test_le_code_et_la_methode_sont_juges():
+    attendu = {"code": 0, "methode": "M5"}
+    assert accepter_lot.juger(attendu, _rejeu(0, {"essai": {"retenue": "M5"}}), Path(".")) == []
+    ecarts = accepter_lot.juger(attendu, _rejeu(1, {"essai": {"retenue": "M6"}}), Path("."))
+    assert ecarts == ["code 1 au lieu de 0", "méthode M6 au lieu de M5"]
+
+
+def test_l_arret_sur_une_fiche_absente_se_lit_dans_les_motifs():
+    essai = {"essai": {"methodes": [{"motif": f"échec PageAbsente : rejeu hors ligne « {LIEN} »"}]}}
+    assert accepter_lot.juger({"fiche_demandee": [LIEN]}, _rejeu(1, essai), Path(".")) == []
+    assert accepter_lot.juger({"fiche_demandee": ["https://e.test/ailleurs"]}, _rejeu(1, essai), Path("."))
+
+
+def test_la_liste_lue_avant_l_arret_est_comparee():
+    essai = {"essai": {"methodes": [{"motif": "", "liste_lue": [{"lien": LIEN, "prix": 5}]}]}}
+    assert accepter_lot.juger({"liste": [{"lien": LIEN, "prix": 5}]}, _rejeu(1, essai), Path(".")) == []
+    assert accepter_lot.juger({"liste": [{"lien": LIEN, "prix": 6}]}, _rejeu(1, essai), Path("."))
+
+
+def test_identique_au_lot_ignore_les_durees_et_le_transport(tmp_path):
+    (tmp_path / "essai.json").write_text('{"essai": {"retenue": "M5", "secondes": 1.5}, "reseau": {"total": 24}}')
+    lu = {"essai": {"retenue": "M5", "secondes": 0.2}, "reseau": {"total": 0}}
+    assert accepter_lot.juger({"identique_au_lot": True}, _rejeu(0, lu), tmp_path) == []
+    autre = {"essai": {"retenue": "M6", "secondes": 0.2}}
+    assert accepter_lot.juger({"identique_au_lot": True}, _rejeu(0, autre), tmp_path)
+
+
+def test_le_fichier_d_attendus_du_07_12_est_lisible_et_sans_nom_de_personne():
+    attendus = yaml.safe_load((RACINE / "scripts" / "essais_attendus" / "2026-12-07.yaml").read_text(encoding="utf-8"))
+    noms = {
+        e.nom for e in accepter_lot.rejouer_essais.charger_liste(accepter_lot.rejouer_essais.LISTE_PAR_DEFAUT).essais
+    }
+    assert set(attendus) == noms
+    for attendu in attendus.values():
+        for ligne in [*attendu.get("lignes", []), *attendu.get("liste", [])]:
+            assert "lien" in ligne
+
+
+def test_un_dossier_de_lot_inconnu_est_une_erreur_d_usage(tmp_path, capsys):
+    attendus = RACINE / "scripts" / "essais_attendus" / "2026-12-07.yaml"
+    assert accepter_lot.main([str(tmp_path / "absent"), "--attendus", str(attendus)]) == 2
+    assert "Usage" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("nom", ["inconnu"])
+def test_un_essai_inconnu_est_une_erreur_d_usage(tmp_path, capsys, nom):
+    attendus = RACINE / "scripts" / "essais_attendus" / "2026-12-07.yaml"
+    assert accepter_lot.main([str(tmp_path), "--attendus", str(attendus), nom]) == 2

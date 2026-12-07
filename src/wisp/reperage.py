@@ -31,6 +31,7 @@ from parsel import Selector
 from parsel.csstranslator import HTMLTranslator
 
 from . import recettes
+from .fiches_structurees import CHAMPS_SANS_CONSTANTE, FICHES_MIN
 from .lexique import CONCEPTS, Concept, jeton, jetons
 from .qualite import SpecChamp
 from .sans_recette import EXCLUS, _groupes, _masque, _texte_direct, typer
@@ -71,6 +72,19 @@ _MOTS_NOMBRES = {
     **{m: i for i, m in enumerate(("zero", "un", "deux", "trois", "quatre", "cinq"))},
 }
 _TYPES_NUMERIQUES = ("prix", "loyer", "surface")
+_ATTRIBUTS_D_IMAGE = ("src", "data-src", "data-original", "data-lazy-src")
+# Les attributs que les scripts d'analyse et de suivi lisent (`data-gtm-…`, `data-ga-…`, `data-dd-…`) : jamais un texte
+# que la page montre.
+_ATTRIBUT_DE_SUIVI = re.compile(
+    r"^data-(?:gtm|ga\d?|track|tracking|analytics|tag|tagmanager|layer|datalayer|event|pixel|segment|dd|amp-analytics)\b",
+    re.IGNORECASE,
+)
+
+
+def _de_suivi(attribut: str | None) -> bool:
+    return bool(attribut and _ATTRIBUT_DE_SUIVI.match(attribut))
+
+
 _SANS_AMBIGUITE_DE_TITRE = ("titre", "nom")
 
 
@@ -266,9 +280,29 @@ def blocs_repetes(racine: Any) -> list[Any]:
 
 def _chercher_les_blocs_repetes(racine: Any) -> list[Any]:
     notes = _groupes_notes(racine, CONTENU_MIN)
-    if not notes:
-        return []
-    score, total, meilleur = notes[0]
+    return _affiner(notes, 0, racine) if notes else []
+
+
+def blocs_candidats(racine: Any, maximum: int = 4) -> list[list[Any]]:
+    """Les `maximum` meilleurs groupes de blocs répétés de la page, du meilleur au moins bon (le premier est
+    `blocs_repetes`). Le groupe qui porte le plus de contenu n'est pas toujours la liste : 138 infobulles cachées d'une
+    page de 40 cartes en portent plus (`liste_fiches.blocs_et_lien` cherche le groupe où chaque bloc a son lien)."""
+    notes = _groupes_notes(racine, CONTENU_MIN)
+    groupes: list[list[Any]] = []
+    vus: set[tuple[int, ...]] = set()
+    for rang in range(min(maximum, len(notes))):
+        groupe = _affiner(notes, rang, racine)
+        cle = tuple(map(id, groupe))
+        if cle not in vus:
+            vus.add(cle)
+            groupes.append(groupe)
+    return groupes
+
+
+def _affiner(notes: list[tuple[float, float, list[Any]]], rang: int, racine: Any) -> list[Any]:
+    """Le groupe de rang `rang`, ou, quand ses blocs en contiennent d'autres aussi nombreux qui gardent l'essentiel du
+    contenu, le plus fin ; dans l'ordre du document."""
+    score, total, meilleur = notes[rang]
     changement = True
     while changement:
         changement = False
@@ -344,7 +378,7 @@ def _etape(el: Any, classes: list[str], rang: bool) -> str:
 
 _TRADUCTEUR = HTMLTranslator()
 # Recherches de sélecteurs (XPath) par appel de `reperer`, au plus ; au-delà, les éléments restants sont laissés.
-REQUETES_MAX = 2500
+REQUETES_MAX = 5000
 REQUETES_MIN = 300  # même pour un bloc très lourd : de quoi lire les champs qui portent un indice
 TRAVAIL_MAX = 3_000_000  # éléments × profondeur d'un bloc, par recherche : le coût d'une recherche XPath dans le bloc
 SANS_INDICE_MAX = 150  # candidats sans indice lus par champ (les candidats qui ont un indice sont tous lus)
@@ -386,27 +420,36 @@ def _selecteur_unique(el: Any, bloc: Any, retenues: set[str], budget: list[int] 
     def classes_de(e: Any, mise_en_page: bool) -> list[str]:
         return [c for c in _classes(e) if c in retenues and bool(_MISE_EN_PAGE.match(c)) is mise_en_page]
 
-    for rang in (False, True):
-        for longueur in range(1, len(chemin) + 1):
-            suite = chemin[-longueur:]
-            dernier = suite[-1]
-            propres, mise = classes_de(dernier, False), classes_de(dernier, True)
-            variantes = [[], *[[c] for c in propres], propres, [*propres, *mise]]
-            for prefixe_avec_classes in (False, True):
-                debut = [_etape(e, classes_de(e, False) if prefixe_avec_classes else [], rang) for e in suite[:-1]]
-                for classes in variantes:
-                    sel = " ".join([*debut, _etape(dernier, classes, rang)])
-                    if budget is not None:
-                        if budget[0] <= 0:
+    # D'abord la descendance (`div a`), puis, en dernier recours, l'enfant direct (`div > a`) : un lien enfant de la
+    # carte et des liens plus bas dans les mêmes balises ne se distinguent que par cela.
+    for enfant in (False, True):
+        for rang in (False, True):
+            for longueur in range(2 if enfant else 1, len(chemin) + 1):
+                suite = chemin[-longueur:]
+                dernier = suite[-1]
+                propres, mise = classes_de(dernier, False), classes_de(dernier, True)
+                variantes = [[], *[[c] for c in propres], propres, [*propres, *mise]]
+                for prefixe_avec_classes in (False, True):
+                    debut = [_etape(e, classes_de(e, False) if prefixe_avec_classes else [], rang) for e in suite[:-1]]
+                    for classes in variantes:
+                        morceaux = [*debut, _etape(dernier, classes, rang)]
+                        sel = _avec_l_enfant(morceaux) if enfant else " ".join(morceaux)
+                        if budget is not None:
+                            if budget[0] <= 0:
+                                return None
+                            budget[0] -= 1
+                        try:
+                            trouves = _trouver(bloc, sel)
+                        except Exception:  # noqa: BLE001 — un sélecteur que cssselect refuse : candidat écarté
                             return None
-                        budget[0] -= 1
-                    try:
-                        trouves = _trouver(bloc, sel)
-                    except Exception:  # noqa: BLE001 — un sélecteur que cssselect refuse : candidat écarté
-                        return None
-                    if len(trouves) == 1 and trouves[0] is el:
-                        return sel
+                        if len(trouves) == 1 and trouves[0] is el:
+                            return sel
     return None
+
+
+def _avec_l_enfant(morceaux: list[str]) -> str:
+    """Les deux derniers morceaux liés par `>` (le parent direct), les autres par la descendance."""
+    return " ".join(morceaux[:-2] + [f"{morceaux[-2]} > {morceaux[-1]}"])
 
 
 def _enveloppe(el: Any) -> bool:
@@ -468,7 +511,16 @@ def _indice(el: Any, bloc: Any, attribut: str | None, ind: _Indices) -> tuple[fl
     for rang, e in enumerate(chaine):
         facteur = 1.0 if rang == 0 else 0.4
         sources = [("itemprop", e.get("itemprop"), 1.0), ("classe", e.get("class"), 0.85), ("id", e.get("id"), 0.7)]
-        sources += [(f"{n}", f"{n} {v}", 0.7) for n, v in e.attrib.items() if n.startswith("data-") and len(v) < 40]
+        # Quand c'est la valeur d'un attribut `data-*` qui est lue, les autres `data-*` du même élément disent autre
+        # chose (`data-…-city-param` ne nomme pas `data-…-zipcode-param`) : aucun indice, aucun « contre ».
+        if not (rang == 0 and attribut and attribut.startswith("data-")):
+            sources += [
+                (f"{n}", f"{n} {v}", 0.7)
+                for n, v in e.attrib.items()
+                if n.startswith("data-")
+                and len(v) < 40
+                and not _de_suivi(n)  # le suivi nomme ses étiquettes, pas l'élément
+            ]
         if rang == 0 and attribut and attribut.startswith("data-"):
             sources.append((attribut, attribut, 0.85))
         for nom, valeur, poids in sources:
@@ -680,7 +732,7 @@ def _noter_lien(
 
 
 def _noter_image(champ: SpecChamp, src: _Source, hint: float, contre: bool, origine: str) -> _Note | None:
-    if src.el.tag != "img" or src.attribut not in ("src", "data-src", "data-original", "data-lazy-src"):
+    if src.el.tag != "img" or src.attribut not in _ATTRIBUTS_D_IMAGE:
         return None
     pleines = src.remplies
     if not pleines or any(v.startswith("data:") for v in pleines):
@@ -887,6 +939,40 @@ def _sources_par_libelle(ind: _Indices, css_blocs: list[Selector], elements: lis
     return sources
 
 
+_VALEUR_ET_UNITE = re.compile(r"^\s*\d[\d\s.,  ]*\s*(m²|m2|sqm)\b(.*)$", re.IGNORECASE)
+_MOTS_EXCLUS = re.compile(r"[^\W\d_]{4,}")
+
+
+def _sources_par_unite(css_blocs: list[Selector], premier: Any) -> list[tuple[str, _Source]]:
+    """La surface d'une carte dont les éléments n'ont ni classe ni place fixe (des `li` sans classe, « 2 chambres »,
+    « 58 m² », « 2 700 m² de terrain » dans un ordre qui change) : on la désigne par son **contenu**, l'élément qui
+    commence par un nombre suivi de l'unité. Les éléments qui disent autre chose après l'unité (« de terrain ») sont
+    écartés par leurs mots (`:not(:contains("terrain"))`). Source écartée si elle ne lit pas une valeur seule."""
+    balises: Counter[str] = Counter()
+    unites: Counter[str] = Counter()
+    exclus: set[str] = set()
+    for e in (x for s in css_blocs for x in s.root.iter()):
+        if not isinstance(e.tag, str) or e.tag in EXCLUS or _masque(e) or len(e) and not _texte_direct(e):
+            continue
+        trouve = _VALEUR_ET_UNITE.match(_texte(e))
+        if not trouve:
+            continue
+        reste = trouve.group(2).strip()
+        if reste:
+            exclus.update(m.lower() for m in _MOTS_EXCLUS.findall(reste))
+        else:
+            balises[e.tag] += 1
+            unites[trouve.group(1)] += 1
+    if not balises:
+        return []
+    balise, unite = balises.most_common(1)[0][0], unites.most_common(1)[0][0]
+    sel = f'{balise}:contains("{unite}")' + "".join(f':not(:contains("{mot}"))' for mot in sorted(exclus))
+    valeurs, _ = _lire_source(css_blocs, sel, None, False)
+    if not any(valeurs):
+        return []
+    return [("contenu : un nombre suivi de l'unité", _Source(premier, None, sel, valeurs, 0, False, []))]
+
+
 def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -> dict[str, Repere | Vide]:
     """Pour chaque champ demandé, le repère trouvé ou `Vide` avec la raison. `blocs` : les blocs répétés d'une page
     (`blocs_repetes`), ou, avec `fiche=True`, la racine de quelques fiches de même forme (un « bloc » par fiche)."""
@@ -922,7 +1008,7 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
         if multiple:
             sel = _selecteur_multiple(el, premier)
         else:
-            if id(el) not in selecteurs:
+            if selecteurs.get(id(el)) is None:  # un échec n'est pas gardé : le champ suivant a peut-être du budget
                 selecteurs[id(el)] = _selecteur_unique(el, premier, retenues, budget)
             sel = selecteurs[id(el)]
         if sel is None:
@@ -935,11 +1021,16 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
         sources_par_cle[cle] = src
         return src
 
-    for champ in champs:
+    for rang_du_champ, champ in enumerate(champs):
+        # Le budget se partage : un champ n'use pas ce qui reste aux suivants (le titre d'une carte, premier, lisait ses
+        # centaines de candidats et le lien du titre n'avait plus de recherche). Ce qu'un champ n'emploie pas est rendu.
+        reserve = budget[0] - budget[0] // (len(champs) - rang_du_champ)
+        budget[0] -= reserve
         concept = CONCEPTS.get(champ.nom)
         ind = _indices_du_champ(champ, concept)
         if champ.type == "lien" and champ.nom == "lien" and fiche:
             resultat[champ.nom] = Repere(champ.nom, "", 1.0, "adresse de la page", adresse_page=True)
+            budget[0] += reserve
             continue
         notes: list[_Note] = []
         plusieurs = bool(concept and concept.plusieurs)
@@ -956,6 +1047,11 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                         continue
                     if champ.nom == "image" and el.tag != "img":
                         continue
+                    # Seul l'attribut d'une adresse est un lien ou une image (`_noter_lien`, `_noter_image`) : lire
+                    # les autres attributs d'un lien (`data-*`, `aria-label`) user le budget de lecture des sources
+                    # avant le lien du titre d'une carte (les dix liens des photos passent d'abord).
+                    if attribut not in (("href",) if champ.nom == "lien" else _ATTRIBUTS_D_IMAGE):
+                        continue
                 if (
                     champ.nom not in ("lien", "image", "titre", "nom")
                     and not (
@@ -969,6 +1065,8 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
         # lit d'abord ceux qui ont un indice, puis les SANS_INDICE_MAX premiers des autres (ordre du document). Les
         # notes sont ensuite remises dans l'ordre du document : la même liste qu'en lisant tout, si rien n'est écarté.
         a_lire = [c for c in candidats if c[2] >= 0.45] + [c for c in candidats if c[2] < 0.45][:SANS_INDICE_MAX]
+        if champ.nom == "lien":  # le lien du titre d'abord : les dix liens des photos d'une carte ne l'affament pas
+            a_lire.sort(key=lambda c: not _autour_d_un_titre(c[0], premier))
         notes_rangees: list[tuple[int, _Note]] = []
         for el, attribut, hint, origine, contre in a_lire:
             src = source(el, attribut, plusieurs)
@@ -990,14 +1088,51 @@ def reperer(blocs: list[Any], champs: list[SpecChamp], *, fiche: bool = False) -
                 note = _noter(champ, concept, src, FORCE_LIBELLE, False, origine, premier)
                 if note is not None:
                     notes.append(note)
+        if champ.nom == "surface" and not plusieurs:
+            for origine, src in _sources_par_unite(css_blocs, premier):
+                note = _noter(champ, concept, src, 0.2, False, origine, premier)
+                if note is not None:
+                    notes.append(note)
         if champ.nom == "note" or (concept and concept.nom == "note"):
             notes += _note_en_mots(champ, echantillon, css_blocs, retenues, ind)
         if fiche and champ.nom in _SANS_AMBIGUITE_DE_TITRE:
             titres = [_titre_de_page(b) for b in echantillon]
             for n in notes:
                 n.accord = _accord_avec_le_titre(n.source.valeurs, titres)
-        resultat[champ.nom] = _choisir(champ, notes, fiche)
+        rejetees = (
+            [n for n in notes if _identique_partout(n.source.valeurs)]
+            if _regle_des_constantes(champ, fiche, echantillon)
+            else []
+        )
+        if rejetees:
+            ids = {id(n) for n in rejetees}
+            notes = [n for n in notes if id(n) not in ids]
+        choix = _choisir(champ, notes, fiche)
+        if rejetees and isinstance(choix, Vide):
+            pire = max(rejetees, key=lambda n: n.score)
+            choix = Vide(
+                champ.nom,
+                f"{pire.source.css} lit « {pire.source.valeurs[0][:40]} » sur chacune des {len(echantillon)} fiches : "
+                "un intertitre ou un libellé, pas un champ de la fiche",
+                pire.score,
+            )
+        resultat[champ.nom] = choix
+        budget[0] += reserve
     return resultat
+
+
+def _regle_des_constantes(champ: SpecChamp, fiche: bool, echantillon: list[Any]) -> bool:
+    """Une valeur identique dans toutes les fiches de l'échantillon n'est pas un champ de l'élément (intertitre,
+    libellé, nom du site) : vrai pour les champs d'identité d'une fiche lus sur `FICHES_MIN` fiches **différentes**
+    au moins (la même page donnée trois fois ne prouve rien)."""
+    if not (fiche and champ.nom in CHAMPS_SANS_CONSTANTE) or len(echantillon) < FICHES_MIN:
+        return False
+    return len({" ".join(" ".join(b.itertext()).split()) for b in echantillon}) >= FICHES_MIN
+
+
+def _identique_partout(valeurs: list[str]) -> bool:
+    pleines = [" ".join(v.split()) for v in valeurs if v and v.strip()]
+    return len(pleines) == len(valeurs) and len(set(pleines)) == 1
 
 
 def _titre_de_page(corps: Any) -> str:
@@ -1042,7 +1177,9 @@ def _noter(
     if nom in _SANS_AMBIGUITE_DE_TITRE:
         notes = [
             _noter_titre(champ, src, hint, contre, origine, bloc),
-            _noter_texte(champ, src, hint, contre, origine, concept),
+            # Un attribut de suivi (`data-gtm-…`) n'est jamais le titre qu'on voit : il dit ce que le script d'analyse
+            # note (`ClickPhoneCall`), pas ce que la page montre.
+            None if _de_suivi(src.attribut) else _noter_texte(champ, src, hint, contre, origine, concept),
         ]
         return max((n for n in notes if n is not None), key=lambda n: n.score, default=None)
     if champ.type in ("entier", "nombre"):
@@ -1070,7 +1207,7 @@ def _choisir(champ: SpecChamp, notes: list[_Note], fiche: bool) -> Repere | Vide
         for autre in notes[1:]:
             if autre.score < meilleure.score - ECART_AMBIGU:
                 break
-            if autre.source.valeurs != sel.valeurs and autre.source.css != sel.css:
+            if autre.source.css != sel.css and _nombres(autre, champ) != _nombres(meilleure, champ):
                 return Vide(
                     champ.nom,
                     f"ambigu : {sel.css} et {autre.source.css} sont aussi probables l'un que l'autre "
@@ -1093,6 +1230,31 @@ def _choisir(champ: SpecChamp, notes: list[_Note], fiche: bool) -> Repere | Vide
         lien=bool(bruts.get("lien")),
         exemples=exemples,
     )
+
+
+def _autour_d_un_titre(el: Any, bloc: Any) -> bool:
+    """Le lien enveloppe un titre (h1 à h4), ou est dans un titre : c'est le lien de l'élément (`_noter`, lien)."""
+    if any(h.tag in _BALISES_TITRE for h in el.iter()):
+        return True
+    return any(a.tag in _BALISES_TITRE for a in el.iterancestors() if a is not bloc)
+
+
+def _nombres(note: _Note, champ: SpecChamp) -> list[Any]:
+    """Ce que le candidat lirait dans chaque bloc, converti comme la recette le fera : « 420 000 € » (texte visible) et
+    « 420000 » (attribut de suivi) sont le même prix, pas deux candidats ambigus. Non numérique : les textes."""
+    if champ.nom not in _TYPES_NUMERIQUES and champ.type not in ("entier", "nombre") and champ.nom != "date":
+        return list(note.source.valeurs)
+    repere = Repere(
+        champ.nom,
+        note.source.css,
+        note.score,
+        note.raison,
+        attribut=note.source.attribut,
+        format=note.repere.get("format", "texte"),
+        decimale=note.repere.get("decimale", "virgule"),
+        motif=note.repere.get("motif"),
+    )
+    return [convertir(v, repere, "") if v else None for v in note.source.valeurs]
 
 
 def corps_de(racine: Any) -> Any:

@@ -29,6 +29,9 @@ import yaml
 from parsel import Selector
 
 from .bouton import bouton_de_chargement
+from .fiches_structurees import champs_de_recette as champs_de_la_structure
+from .fiches_structurees import chercher as chercher_structure
+from .fiches_structurees import prefere as prefere_la_structure
 from .hotes import hotes_du_site
 from .json_embarque import evaluer, lire_bloc
 from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches, repartir
@@ -51,6 +54,7 @@ from .plan import (
     charger_seuils,
     chemin_json,
     en_centimes,
+    lignes_structurees,
     lire_les_fiches,
 )
 from .qualite import SpecChamp
@@ -1012,7 +1016,7 @@ def _json_embarque(
         niveaux = {"liste": modeles, "fiche": [(f.adresse, f.corps) for f in fiches.lues]}
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
-        hotes_du_site(etape.adresse),
+        [*hotes_du_site(etape.adresse), *(deux[0].hotes if deux is not None else [])],
         "liste",
         adresses,
         pages,
@@ -1024,10 +1028,34 @@ def _json_embarque(
 
 
 def _page_de_fiche(
-    adresses: list[str], champs: list[SpecChamp], collection: str, racines: list[Any], avertissements: list[str]
+    adresses: list[str],
+    champs: list[SpecChamp],
+    collection: str,
+    racines: list[Any],
+    avertissements: list[str],
+    htmls: list[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Repere | Vide]]:
-    """Le type de page d'une fiche (un enregistrement par page) : champs cherchés sur toutes les pages modèles."""
+    """Le type de page d'une fiche (un enregistrement par page) : champs cherchés sur toutes les pages modèles. Quand
+    les fiches portent des données structurées (schema.org) qui lisent plus de champs que le repérage HTML, la règle
+    lit ce bloc JSON (`fiches_structurees`), comme l'essai (`plan._lire_fiches`)."""
     reperes = reperer([corps_de(r) for r in racines], champs, fiche=True)
+    structure = chercher_structure(htmls or [], champs)
+    if prefere_la_structure(structure, sum(isinstance(r, Repere) for nom, r in reperes.items() if nom != "lien")):
+        assert structure is not None
+        ecrits = champs_de_la_structure(structure, champs)
+        for champ in champs:
+            if champ.nom not in ecrits:
+                avertissements.append(f"champ « {champ.nom} » : non lu, aucun chemin des données structurées n'y mène")
+        avertissements.append(structure.decrire())
+        avertissements.extend(f"champ écarté : {motif}" for motif in structure.rejets)
+        lignes = lignes_structurees(structure, list(zip(htmls or [], adresses, strict=True)), champs)
+        regle = {
+            "collection": collection,
+            "cle": _cle_de(champs, ecrits, lignes),
+            "json": {"bloc": structure.bloc, "elements": structure.elements()},
+            "champs": ecrits,
+        }
+        return {"url": motif_d_adresses(adresses), "enregistrements": [regle]}, {}
     ecrits = _champs_html(reperes, champs, avertissements)
     page = {
         "url": motif_d_adresses(adresses),
@@ -1067,7 +1095,9 @@ def _sitemap(
     if not racines:
         raise Infabricable("aucune fiche du sitemap ne se lit : rien pour trouver les champs")
     avertissements: list[str] = []
-    page, reperes = _page_de_fiche([a for a, _ in modeles], champs, collection, racines, avertissements)
+    page, reperes = _page_de_fiche(
+        [a for a, _ in modeles], champs, collection, racines, avertissements, [h for _, h in modeles]
+    )
     depart: dict[str, Any] = {"sitemap": etape.adresse, "type": "fiche"}
     if r"\d+" in page["url"] or "[^/?#]+" in page["url"]:
         # Un index de sitemap rend aussi ses pages, ses collections : seules les adresses de la forme des fiches lues
@@ -1239,7 +1269,9 @@ def _html(
     blocs, signature = blocs_pour_champs(racines[0], champs)
     adresses = [a for a, _ in modeles]
     if not blocs:  # une page seule : un enregistrement par page
-        page_seule, reperes = _page_de_fiche(adresses, champs, collection, racines, avertissements)
+        page_seule, reperes = _page_de_fiche(
+            adresses, champs, collection, racines, avertissements, [h for _, h in modeles]
+        )
         return _Plan(
             {"url": etape.adresse, "type": "liste"},
             hotes_du_site(etape.adresse),

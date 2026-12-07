@@ -97,11 +97,35 @@ def valider_bloc(bloc: str) -> str:
     return bloc
 
 
-def analyser_chemin(chemin: str) -> tuple[str | int, ...]:
-    """Les étapes d'un chemin : clés (texte), indices (entier) et `*` (tous les éléments). `ErreurChemin` sinon."""
+@dataclass(frozen=True)
+class DeType:
+    """Étape `[@type=Apartment]` : parmi les éléments (ou les objets d'un `@graph`), ceux dont le `@type` est ce nom
+    (la casse et le début d'adresse `https://schema.org/` ne comptent pas). `[@type=Apartment|House]` : l'un ou l'autre
+    (les fiches d'un même site ne portent pas toutes le même type de bien)."""
+
+    nom: str
+
+    def convient(self, objet: Any) -> bool:
+        genre = objet.get("@type") if isinstance(objet, dict) else None
+        genres = genre if isinstance(genre, list) else [genre]
+        voulus = {v.lower() for v in self.nom.split("|")}
+        return any(isinstance(g, str) and g.rsplit("/", 1)[-1].lower() in voulus for g in genres)
+
+    def parmi(self, noeud: Any, profondeur: int = 0) -> list[Any]:
+        if isinstance(noeud, list):
+            return [x for e in noeud for x in self.parmi(e, profondeur + 1)] if profondeur < 2 else []
+        if self.convient(noeud):
+            return [noeud]
+        graphe = noeud.get("@graph") if isinstance(noeud, dict) else None
+        return [e for e in graphe if self.convient(e)] if isinstance(graphe, list) else []
+
+
+def analyser_chemin(chemin: str) -> tuple[str | int | DeType, ...]:
+    """Les étapes d'un chemin : clés (texte), indices (entier), `*` (tous les éléments) et `@type=Nom` (les objets de ce
+    type schema.org). `ErreurChemin` sinon."""
     if not isinstance(chemin, str) or not chemin:
         raise ErreurChemin("chemin vide")
-    etapes: list[str | int] = []
+    etapes: list[str | int | DeType] = []
     i, n = 0, len(chemin)
     while i < n:
         c = chemin[i]
@@ -114,8 +138,10 @@ def analyser_chemin(chemin: str) -> tuple[str | int, ...]:
                 etapes.append(_ETOILE)
             elif contenu.isascii() and contenu.isdigit():
                 etapes.append(int(contenu))
+            elif contenu.startswith("@type=") and re.fullmatch(r"[\w.:/|-]+", contenu[6:]):
+                etapes.append(DeType(contenu[6:]))
             else:
-                raise ErreurChemin(f"chemin « {chemin} » : « [{contenu}] » n'est ni un indice ni [*]")
+                raise ErreurChemin(f"chemin « {chemin} » : « [{contenu}] » n'est ni un indice, ni [*], ni [@type=Nom]")
             i = fin + 1
         else:
             if c == ".":
@@ -134,14 +160,16 @@ def analyser_chemin(chemin: str) -> tuple[str | int, ...]:
     return tuple(etapes)
 
 
-def evaluer(valeur: Any, chemin: str | tuple[str | int, ...]) -> list[Any]:
+def evaluer(valeur: Any, chemin: str | tuple[str | int | DeType, ...]) -> list[Any]:
     """Les valeurs que le chemin désigne dans `valeur` (liste vide si rien ; `null` n'est jamais rendu)."""
     etapes = analyser_chemin(chemin) if isinstance(chemin, str) else chemin
     courants = [valeur]
     for etape in etapes:
         suivants: list[Any] = []
         for noeud in courants:
-            if etape == _ETOILE:
+            if isinstance(etape, DeType):
+                suivants.extend(etape.parmi(noeud))
+            elif etape == _ETOILE:
                 if isinstance(noeud, list):
                     suivants.extend(noeud)
             elif isinstance(etape, int):
