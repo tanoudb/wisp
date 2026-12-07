@@ -491,9 +491,10 @@ def _produire(
             )
         except Infabricable as erreur:
             motif = str(erreur)
-    if sans_seuil and defi is not None:
-        # Aucune méthode n'atteint le seuil et la page de départ a répondu par un défi : la cause est là, pas dans les
-        # mots de la demande.
+    if sans_seuil and defi is not None and not _a_lu_des_annonces(essai):
+        # Aucune méthode n'atteint le seuil, la page de départ a répondu par un défi et aucune méthode n'a lu une page
+        # qui n'en est pas un : la cause est là, pas dans les mots de la demande. Si Chrome l'a passé et a lu des
+        # annonces, la cause est celle du champ manquant (code 1, pas 3).
         detail = essai.avertissement or "aucune méthode n'a donné d'enregistrement"
         motif = f"la page de départ a répondu par {defi} et aucune méthode ne le franchit ({detail})"
         return _Produit(essai, fabrication, motif, defi=True)
@@ -825,6 +826,12 @@ def _reprendre(
 def _ligne_de_profil(profil: Profil) -> str:
     page = f"page {profil.page.statut}" if profil.page is not None and profil.page.statut else "page non lue"
     return f"{page} ; recommandation {profil.recommandation} — {profil.raison}"
+
+
+def _a_lu_des_annonces(essai: Essai) -> bool:
+    """Une méthode a lu une page qui n'est pas un défi et en a tiré des enregistrements (Chrome a passé le défi) :
+    l'arrêt n'est plus « aucune méthode ne le franchit » (code 3) mais la cause du champ manquant (code 1)."""
+    return any(r.enregistrements for r in essai.resultats)
 
 
 def _motif_d_arret(essai: Essai) -> str | None:
