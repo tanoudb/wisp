@@ -1049,3 +1049,9 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 **Fichiers.** `src/wisp/{fiches_structurees,liste_fiches,plan,fabrique,reperage,recettes}.py`, `scripts/{accepter_lot.py,essais_attendus/2026-12-07-2.yaml}`, `tests/{test_champ_par_champ,test_fiches_html_apres_json,test_accepter_lot,test_fiches_structurees}.py`, `AGENTS.md`, `docs/essais/a-rejouer.md`.
 **Décisions.** Les liens portant chacun `itemprop` du champ sont une valeur légitime ; des liens de facette sans `itemprop` ne le sont pas (prudence, rien n'est deviné). Lecture HTML des fiches : au moins 3 fiches qui redisent le lien de la liste, sinon rien. Aucun site réel visité, aucune page gardée commitée.
 **Reste.** La coordination rejoue le lot réel. Une marque à plusieurs liens se lit entière quand un élément la porte (« A, B »), sinon la première.
+
+## 2026-12-07 — Essais réels, tour 4b : un faux plein (marque = nom du site) trouvé par le banc (branche `essais-reels-4`)
+**Fait.** Le nom du site (hôte sans `www.`, domaine sans suffixe, `og:site_name`) n'est la valeur d'aucun champ, structuré ou HTML (`fiches_structurees.noms_du_site`, `chercher(…, adresses)`, `reperer(…, noms_du_site=)`). Une constante structurée (≥ 3 fiches) contre un HTML qui varie fiche par fiche : le HTML lit le champ, motif dit.
+**Fichiers.** `src/wisp/{fiches_structurees,reperage,plan,fabrique,liste_fiches}.py`, `tests/test_nom_du_site_et_constantes.py`, `AGENTS.md`.
+**Décisions.** Structuré qui varie, ou commun et d'accord avec le HTML : gardé (iad inchangé). Banc non lancé (la coordination le relance), aucun site réel visité.
+**Reste.** La coordination relance le banc : web-scraping-dev-produits doit revenir à 100 %.

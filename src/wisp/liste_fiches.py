@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
 
-from .fiches_structurees import Structure, chercher, lire
+from .fiches_structurees import Structure, chercher, lire, noms_du_site
 from .qualite import SpecChamp
 from .recettes import chemin_et_parametres
 from .reperage import Repere, Vide, blocs_candidats, corps_de, lire_bloc, reperer
@@ -85,15 +85,22 @@ def adresses_de_fiches(blocs: list[Any], lien: Repere, base: str) -> list[str]:
 
 
 def repartir(
-    champs: list[SpecChamp], blocs: list[Any], lien: Repere, fiches: list[Any], *, htmls: list[str] | None = None
+    champs: list[SpecChamp],
+    blocs: list[Any],
+    lien: Repere,
+    fiches: list[Any],
+    *,
+    htmls: list[str] | None = None,
+    adresses: list[str] | None = None,
 ) -> DeuxNiveaux:
     """Cherche chaque champ dans les blocs de la liste et dans quelques fiches (`fiches` : leurs racines), puis le prend
     où le repère est le plus sûr. `htmls` : le texte de ces mêmes fiches (données structurées lues d'abord)."""
     voulus = [c for c in champs if c.nom != "lien"] + [LIEN]
     reperes_liste = reperer(blocs, voulus)
     reperes_liste["lien"] = lien
-    reperes_fiche = reperer([corps_de(r) for r in fiches], voulus, fiche=True)
-    structure = chercher(htmls, champs) if htmls else None
+    noms = noms_du_site(adresses, htmls)
+    reperes_fiche = reperer([corps_de(r) for r in fiches], voulus, fiche=True, noms_du_site=noms)
+    structure = chercher(htmls, champs, adresses) if htmls else None
     ou: dict[str, str] = {}
     for champ in voulus:
         liste, fiche = reperes_liste[champ.nom], reperes_fiche[champ.nom]
