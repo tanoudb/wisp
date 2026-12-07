@@ -69,7 +69,7 @@ def test_le_sitemap_n_essaie_que_des_adresses_de_la_forme_des_liens_de_fiche_de_
 
     html = (
         "<html><body><main>"
-        + "".join(carte_li("90 000", 2, 3, 40 + i, None, 300 + i) for i in range(4))
+        + "".join(carte_li("90 000", 2, 3, 40 + i, None, 3000 + i) for i in range(4))
         + "</main></body></html>"
     )
     sitemap = [
@@ -90,3 +90,12 @@ def test_le_sitemap_n_ecarte_rien_quand_la_page_de_depart_ne_donne_pas_de_fiches
         _qui_ressemblent_aux_fiches_de_la_liste(sitemap, BASE, _Mesure("<html><body><p>Bonjour</p></body></html>"))
         == sitemap
     )
+
+
+def test_le_sitemap_n_est_pas_filtre_par_des_liens_de_rubrique_sans_identifiant():
+    from wisp.plan import _qui_ressemblent_aux_fiches_de_la_liste
+
+    rubriques = "".join(f'<a href="/achat/ville-{i}/appartement">Ville {i}</a>' for i in range(4))
+    sitemap = ["https://annonces.exemple.test/achat/ville-1/appartement/00822660.htm"]
+    gardees = _qui_ressemblent_aux_fiches_de_la_liste(sitemap, BASE, _Mesure(f"<html><body>{rubriques}</body></html>"))
+    assert gardees == sitemap

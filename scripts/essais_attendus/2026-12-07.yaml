@@ -3,9 +3,11 @@
 # Un attendu est vérifié sur les pages gardées : ce sont les valeurs que la page porte, pas des valeurs devinées.
 
 bienici:
-  code: 0
+  code: 1
+  arret_contient:
+    - "lien 0%"
   methode: M1
-  lignes:
+  liste:
     - lien: "https://www.bienici.com/annonce/vente/bordeaux/maison/6pieces/immo-facile-61724175?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
       titre: "Chartrons - Maison de ville rénovée 6 pièces 159 m², patio, terrasse et garage"
       prix: 769500
@@ -73,7 +75,7 @@ leboncoin:
   methode: M4
   arret_contient:
     - "description absente de la liste (vide dans 35 annonces sur 35)"
-  lignes:
+  liste:
     - lien: "https://www.leboncoin.fr/ad/accessoires_informatique/3322789275"
       titre: "Capot Lenovo ThinkCentre M720q / M920q"
       prix: 16

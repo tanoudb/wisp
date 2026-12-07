@@ -102,6 +102,21 @@ def _remplace(adresse: str, identifiant: str) -> str | None:
     return adresse[:debut] + motif.sub("{id}", chemin) + adresse[debut + len(chemin) :]
 
 
+def liens_exacts(html: str, page: str, identifiants: list[str]) -> dict[str, str]:
+    """Pour chaque identifiant, l'adresse de la page de liste qui le porte (un mot entier du chemin), telle qu'elle y
+    est écrite : la ville, le type de bien, la requête de recherche y sont ceux de l'annonce. Sert quand aucun modèle ne
+    couvre toutes les annonces ; l'adresse vient du site, elle n'est pas construite."""
+    hrefs = _hrefs(html, page)
+    trouves: dict[str, str] = {}
+    for identifiant in identifiants:
+        motif = re.compile(rf"(?<![0-9A-Za-z]){re.escape(identifiant)}(?![0-9A-Za-z])")
+        for adresse in hrefs:
+            if motif.search(urlsplit(adresse).path):
+                trouves[identifiant] = adresse
+                break
+    return trouves
+
+
 def modele_de_lien(
     html: str, page: str, identifiants: list[str], verifier: Callable[[str], bool]
 ) -> tuple[Modele | None, str]:
