@@ -8,6 +8,7 @@
 bienici:
   code: 0
   methode: M1
+  rejouer_essais: tenu # le jugement de `rejouer_essais.py` : le titre vide de la source ne le fait pas manquer
   lignes:
     - lien: "https://www.bienici.com/annonce/vente/bordeaux/maison/6pieces/immo-facile-61724175?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
       titre: "Chartrons - Maison de ville rénovée 6 pièces 159 m², patio, terrasse et garage"

@@ -402,6 +402,25 @@ Lot de l'après-midi (`outputs/essais-2026-12-07-2`, attendus `scripts/essais_at
   Une espace avant une virgule n'est que de la mise en page (`reperage._texte`, `recettes._nettoyer`). La marque n'est jamais tirée du nom.
 - Tests : `test_champ_par_champ.py`, `test_fiches_html_apres_json.py`, `test_accepter_lot.py`.
 
+## Carte du code : essais réels du 07/12/2026, tour 5 (branche `essais-reels-5`)
+Lot de 16 h (`outputs/essais-2026-12-07-3`, attendus `scripts/essais_attendus/2026-12-07-3.yaml`) : les **trois lots** sont acceptés 7 sur 7.
+- **Famille de types** (`fiches_structurees.FAMILLES`, `NON_BIENS`, `Structure.famille`) : une règle de données structurées vise `Accommodation` et ses
+  sous-types (ou `Product` et les siens), écrite en clair (`[@type=Accommodation|Apartment|…]`), jamais l'agence, l'organisation, la personne, le site,
+  le fil d'Ariane ; `lire` compare les types sans casse.
+- **Formes d'adresse** (`liste_fiches.formes_des_adresses`, `echantillon_varie`, `motif_de_la_liste`, `FENETRE_DE_FORMES`) : une fiche de chaque forme
+  d'abord, parmi les `pages + pages_en_plus` premières adresses (le fichier des seuils : un test les garde d'accord), jamais une requête de plus ni une
+  page hors de celles que l'essai lit ; le motif de l'url des fiches (`fabrique`, M9) est appris sur tous les liens de la liste. Branché dans
+  `plan._liste_puis_fiches` et `fabrique` (M9).
+- **Faux plein** : `reperage` applique `_liste_de_liens` aux valeurs trouvées par un libellé ; `fabrique` M9 n'écrit ni n'affiche le repérage HTML d'un
+  champ que la structure lit.
+- **Vide dans la source** : `json_embarque.vide_dans_la_source` (clé présente, valeur vide ; `evaluer(…, garder_les_null=True)`), `recettes.Enregistrement.vides_source`,
+  colonne `etat.enregistrements.vides` (migration ajoutée), `_vide_dans_la_source` sur la ligne (une fiche qui remplit le champ efface la marque),
+  `qualite.vides_dans_la_source` (chiffres et rapport), `plan.ResultatMethode.vides_dans_la_source` (journal de l'essai, `essai.json` quand il y en a).
+  `rejouer_essais.Obtenu.vides_source` / `obtenu_de_lignes` / `juger` : un vide marqué ne fait pas manquer `champs_a_100`, un vide sans marque si ;
+  `accepter_lot.py` : `rejouer_essais: tenu` et `{contient: …}`.
+- Tests : `test_famille_de_types.py`, `test_faux_plein_libelle.py`, `test_m9_formes_bout_en_bout.py`, `test_vide_dans_la_source.py`, `test_accepter_lot.py`,
+  `test_rejouer_essais.py`.
+
 ## Pièges
 - Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.

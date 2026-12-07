@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS enregistrements (
     id INTEGER PRIMARY KEY,
     collection TEXT NOT NULL, cle TEXT NOT NULL,
     donnees TEXT NOT NULL, empreinte TEXT NOT NULL, page TEXT NOT NULL, relocalises TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'dom', types TEXT,
+    source TEXT NOT NULL DEFAULT 'dom', types TEXT, vides TEXT,
     premiere_passe INTEGER NOT NULL, derniere_passe INTEGER NOT NULL, vu_le TEXT NOT NULL,
     UNIQUE (collection, cle)
 );
@@ -216,6 +216,11 @@ class Etat:
                 colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(enregistrements)")}
                 if "types" not in colonnes:
                     self._cx.execute("ALTER TABLE enregistrements ADD COLUMN types TEXT")
+        if "vides" not in colonnes:  # écrite avant `_vide_dans_la_source` : aucun champ marqué vide dans la source
+            with self.transaction():
+                colonnes = {r["name"] for r in self._cx.execute("PRAGMA table_info(enregistrements)")}
+                if "vides" not in colonnes:
+                    self._cx.execute("ALTER TABLE enregistrements ADD COLUMN vides TEXT")
 
     def fermer(self) -> None:
         self._cx.close()
@@ -647,7 +652,7 @@ class Etat:
     def _ecrire_enregistrement(self, page: Page, e: Enregistrement, quand: str) -> None:
         cle = _json(list(e.cle))
         ancien = self._cx.execute(
-            "SELECT donnees, empreinte, types FROM enregistrements WHERE collection = ? AND cle = ?",
+            "SELECT donnees, empreinte, types, vides FROM enregistrements WHERE collection = ? AND cle = ?",
             (e.collection, cle),
         ).fetchone()
         types = json.loads(ancien["types"] or "[]") if ancien is not None else []
@@ -657,6 +662,12 @@ class Etat:
         if e.fusion and ancien is not None:  # la fiche complète la liste (et inversement) : le vide n'efface rien
             lues = {k: v for k, v in e.donnees.items() if v not in (None, "", [])}
             valeurs = {**json.loads(ancien["donnees"]), **lues}
+        vides = list(e.vides_source)
+        if e.fusion and ancien is not None:  # les marques des deux lectures, moins les champs qu'une lecture a remplis
+            avant = json.loads(ancien["vides"] or "[]")
+            vides = [v for v in dict.fromkeys([*avant, *vides]) if valeurs.get(v) in (None, "", [])]
+        else:
+            vides = [v for v in vides if valeurs.get(v) in (None, "", [])]
         donnees = _json(valeurs)
         empreinte = hashlib.sha256(json.dumps(valeurs, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if ancien is not None and ancien["empreinte"] != empreinte:  # le contenu a changé : on garde l'ancien
@@ -666,11 +677,12 @@ class Etat:
                 (page.passe, e.collection, cle, ancien["donnees"], ancien["empreinte"]),
             )
         self._cx.execute(
-            "INSERT INTO enregistrements (collection, cle, donnees, empreinte, page, relocalises, source, types,"
-            " premiere_passe, derniere_passe, vu_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO enregistrements (collection, cle, donnees, empreinte, page, relocalises, source, types, vides,"
+            " premiere_passe, derniere_passe, vu_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT (collection, cle) DO UPDATE SET donnees = excluded.donnees, empreinte = excluded.empreinte,"
             " page = excluded.page, relocalises = excluded.relocalises, source = excluded.source,"
-            " types = excluded.types, derniere_passe = excluded.derniere_passe, vu_le = excluded.vu_le",
+            " types = excluded.types, vides = excluded.vides, derniere_passe = excluded.derniere_passe,"
+            " vu_le = excluded.vu_le",
             (
                 e.collection,
                 cle,
@@ -680,6 +692,7 @@ class Etat:
                 _json(list(e.relocalises)),
                 e.source,
                 _json(types),
+                _json(vides) if vides else None,
                 page.passe,
                 page.passe,
                 quand,
@@ -847,7 +860,7 @@ class Etat:
 
     def enregistrements(self, collection: str | None = None) -> list[dict[str, Any]]:
         """Les enregistrements connus, dans l'ordre de première lecture, avec les clés `_page`, `_vu_le`, `_passe`,
-        `_source` (`dom` ou `json` : où la page a été lue) et `_relocalises` s'il y en a eu."""
+        `_source` (`dom` ou `json` : où la page a été lue), `_relocalises` et `_vide_dans_la_source` s'il y en a eu."""
         requete = "SELECT * FROM enregistrements" + (" WHERE collection = ?" if collection else "") + " ORDER BY id"
         return [self._forme(ligne) for ligne in self._cx.execute(requete, (collection,) if collection else ())]
 
@@ -892,6 +905,9 @@ class Etat:
         relocalises = json.loads(ligne["relocalises"])
         if relocalises:
             donnees["_relocalises"] = relocalises
+        vides = json.loads(ligne["vides"] or "[]")
+        if vides:  # la source laisse ces champs vides (clé présente, valeur vide) : rien n'a été rempli
+            donnees["_vide_dans_la_source"] = vides
         return donnees
 
     def nouveautes(self, passe: int, sauf: Collection[tuple[str, str]] = ()) -> list[dict[str, Any]]:
