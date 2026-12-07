@@ -9,7 +9,10 @@ Deux garde-fous, écrits ici et jamais ajustés après une mesure :
 - **une valeur identique dans toutes les fiches de l'échantillon n'est pas un champ de l'élément** (un intertitre, un
   libellé, le nom du site : `Product.name = « Foncia »` sur chaque fiche) : candidat rejeté, le motif est dit
   (`CHAMPS_SANS_CONSTANTE`) ;
-- une source ne sert que si elle lit **plus de champs** que le repérage HTML (`prefere`) : à égalité, le HTML reste.
+- **champ par champ** : un champ que la source structurée donne sur la plupart des fiches est lu par elle, jamais par le
+  repérage HTML (qui peut prendre pour la ville un bloc « Villes à proximité ») ; le HTML ne lit que les champs qu'elle
+  ne donne pas. Un texte qui n'est qu'une adresse (`/facets/brands/Sidi%20Ali` : un microdonnée `itemprop="brand"` sur
+  un lien vaut l'adresse du lien) n'est pas la valeur d'un champ texte : il reste vide, rien n'est deviné.
 
 Rien n'est deviné : un champ qu'aucun chemin schema.org ne donne sur la plupart des fiches reste vide.
 """
@@ -76,10 +79,17 @@ def _type_de(objet: dict[str, Any]) -> str | None:
     return genre.rsplit("/", 1)[-1] if isinstance(genre, str) and genre else None
 
 
-def _scalaire(objet: dict[str, Any], chemin: str) -> Any:
+_ADRESSE = re.compile(r"(?:https?://|/)\S*")
+CHAMPS_TEXTE = ("titre", "nom", "description", "marque", "ville", "categorie")
+
+
+def _scalaire(objet: dict[str, Any], chemin: str, nom: str = "") -> Any:
     for valeur in evaluer(objet, chemin):
-        if not isinstance(valeur, dict | list) and valeur != "":
-            return valeur
+        if isinstance(valeur, dict | list) or valeur == "":
+            continue
+        if nom in CHAMPS_TEXTE and isinstance(valeur, str) and _ADRESSE.fullmatch(valeur.strip()):
+            continue  # une adresse n'est pas la valeur d'un champ texte
+        return valeur
     return None
 
 
@@ -113,7 +123,7 @@ def chercher(htmls: list[str], champs: list[SpecChamp]) -> Structure | None:
             rejets: list[str] = []
             for champ in voulus:
                 for chemin in CHEMINS_PRODUIT[champ.nom]:
-                    valeurs = [_scalaire(o, chemin) if o is not None else None for o in objets_du_type]
+                    valeurs = [_scalaire(o, chemin, champ.nom) if o is not None else None for o in objets_du_type]
                     if sum(v is not None for v in valeurs) < PART_MIN * len(htmls):
                         continue
                     motif = _sans_constante(champ.nom, valeurs, len(htmls))
@@ -156,12 +166,15 @@ def lire(html: str, structure: Structure) -> dict[str, Any]:
     """Les champs de la structure lus dans une fiche (`None` : absent de celle-ci, jamais deviné)."""
     types = tuple(structure.type.split("|"))
     objet = next((o for o in _objets(html, structure.bloc) if _type_de(o) in types), None)
-    return {nom: (_scalaire(objet, chemin) if objet is not None else None) for nom, chemin in structure.chemins.items()}
+    return {
+        nom: (_scalaire(objet, chemin, nom) if objet is not None else None) for nom, chemin in structure.chemins.items()
+    }
 
 
-def prefere(structure: Structure | None, lus_en_html: int) -> bool:
-    """La source structurée l'emporte quand elle lit **plus** de champs que le repérage HTML ; à égalité, le HTML."""
-    return structure is not None and len(structure.chemins) > lus_en_html
+def prefere(structure: Structure | None) -> bool:
+    """Il y a une source structurée qui lit au moins un champ (`PART_MIN` des fiches) : elle lit ces champs, le repérage
+    HTML ne lit que les autres. Plus de comparaison du nombre de champs : champ par champ."""
+    return structure is not None and bool(structure.chemins)
 
 
 def champs_de_recette(structure: Structure, champs: list[SpecChamp]) -> dict[str, Any]:

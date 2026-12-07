@@ -75,7 +75,8 @@ from .qualite import (
     completude_par_champ,
 )
 from .recettes import chemin_et_parametres
-from .reperage import Repere, lignes_de_pages
+from .reperage import Repere, corps_de, lignes_de_pages
+from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
 
@@ -1346,9 +1347,11 @@ def _lire_fiches(
         )
     lignes, reperes, _ = lignes_de_pages(pages, champs, fiche=True)
     structure = chercher_structure(htmls, champs)
-    if prefere_la_structure(structure, sum(isinstance(r, Repere) for nom, r in reperes.items() if nom != "lien")):
+    if prefere_la_structure(structure):
         assert structure is not None
-        lignes = lignes_structurees(structure, [(h, b) for h, (_, b) in zip(htmls, pages, strict=True)], champs)
+        lignes = lignes_structurees(
+            structure, [(h, b) for h, (_, b) in zip(htmls, pages, strict=True)], champs, reperes
+        )
         if resultat is not None:
             resultat.fiches = structure.decrire()
         sortie.extend(lignes)
@@ -1359,19 +1362,26 @@ def _lire_fiches(
 
 
 def lignes_structurees(
-    structure: Structure, fiches: list[tuple[str, str]], champs: list[SpecChamp]
+    structure: Structure,
+    fiches: list[tuple[str, str]],
+    champs: list[SpecChamp],
+    reperes: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Une ligne par fiche `(html, adresse)` lue dans ses données structurées ; le lien est l'adresse de la fiche, un
-    champ que la fiche ne donne pas reste vide."""
+    """Une ligne par fiche `(html, adresse)` : chaque champ que la structure donne est lu dans ses données structurées,
+    les autres par le repérage HTML (`reperes`, quand il en a trouvé un) ; le lien est l'adresse de la fiche, un champ
+    que ni l'un ni l'autre ne donne reste vide."""
     lignes = []
     for html, base in fiches:
         lues = lire_structure(html, structure)
+        corps = corps_de(Selector(text=html).root) if reperes else None
         ligne: dict[str, Any] = {}
         for champ in champs:
             if champ.nom == "lien" and champ.type == "lien":
                 ligne["lien"] = urldefrag(base)[0]
-            else:
+            elif champ.nom in structure.chemins or not reperes or not isinstance(reperes.get(champ.nom), Repere):
                 ligne[champ.nom] = _typer(lues.get(champ.nom), champ)
+            else:
+                ligne[champ.nom] = lire_bloc_html(corps, reperes[champ.nom], base)
         lignes.append(ligne)
     return lignes
 
@@ -1615,12 +1625,14 @@ def _liste_puis_fiches(
     if resultat is not None:
         resultat.liste_lue = lignes_de_pages([(racine, base)], champs)[0][:n]
     fiches: list[tuple[Any, str]] = []
+    htmls: list[str] = []
     statuts: list[str] = []
     for adresse in adresses:
         page = mesure.http(adresse)
         racine_fiche = _racine(page)
         if racine_fiche is not None:
             fiches.append((racine_fiche, page.adresse_finale or adresse))
+            htmls.append(page.html)
         else:
             statuts.append(str(page.statut))
     if not fiches:
@@ -1629,8 +1641,8 @@ def _liste_puis_fiches(
                 f"aucune fiche lisible : {len(adresses)} adresses lues, statuts {', '.join(sorted(set(statuts)))}"
             )
         return
-    deux = repartir(champs, blocs, lien, [r for r, _ in fiches])
-    lues = lignes_deux_niveaux(deux, [(racine, base)], fiches)
+    deux = repartir(champs, blocs, lien, [r for r, _ in fiches], htmls=htmls)
+    lues = lignes_deux_niveaux(deux, [(racine, base)], fiches, htmls=htmls, typer=_typer)
     autres = [c for c in champs if c.nom != "lien"]
     if not lues or (autres and not any(deux.ou.get(c.nom) for c in autres)):
         raisons = _raisons_du_reperage({**deux.reperes_liste, **deux.reperes_fiche})

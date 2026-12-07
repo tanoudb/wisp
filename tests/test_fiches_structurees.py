@@ -107,11 +107,11 @@ def test_un_chemin_qui_manque_sur_la_plupart_des_fiches_n_est_pas_ecrit():
     assert chercher(htmls, _champs()) is None
 
 
-def test_la_source_structuree_ne_gagne_que_si_elle_lit_plus_de_champs():
+def test_la_source_structuree_lit_ses_champs_sans_comparer_le_nombre_de_champs_du_html():
     structure = Structure("ld+json", "apartment", {"titre": "name", "ville": "address.addressLocality"})
-    assert prefere(structure, 1)
-    assert not prefere(structure, 2)  # à égalité le repérage HTML reste : rien ne change pour les sites qui marchent
-    assert not prefere(None, 0)
+    assert prefere(structure)  # champ par champ (tour 4) : à égalité, ce n'est plus le HTML qui l'emporte
+    assert not prefere(None)
+    assert not prefere(Structure("ld+json", "apartment", {}))
 
 
 # ── La valeur constante dans le repérage HTML des fiches ──────────────────────────────────────────────────────────────
