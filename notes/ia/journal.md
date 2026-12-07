@@ -1055,3 +1055,16 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 **Fichiers.** `src/wisp/{fiches_structurees,reperage,plan,fabrique,liste_fiches}.py`, `tests/test_nom_du_site_et_constantes.py`, `AGENTS.md`.
 **Décisions.** Structuré qui varie, ou commun et d'accord avec le HTML : gardé (iad inchangé). Banc non lancé (la coordination le relance), aucun site réel visité.
 **Reste.** La coordination relance le banc : web-scraping-dev-produits doit revenir à 100 %.
+
+## 2026-12-07 — Tour 5 des essais réels (iad, bienici)
+- **Fait** : partie 0 (attendus du lot `essais-2026-12-07-3`, 7 rejeux identiques au lot avant tout changement) ; partie 1 (iad :
+  règle de données structurées sur la famille schema.org du bien et jamais sur agence, organisation, site, fil d'Ariane ; motif
+  d'adresse appris sur tous les liens de la liste ; échantillon d'essai varié, une fiche par forme, sans requête de plus ; le faux plein
+  « Villes à proximité » n'est ni affiché ni écrit) ; partie 2 (bienici : clé présente et vide dans un chemin JSON marquée
+  `_vide_dans_la_source` et comptée à part ; clé absente non marquée ; `rejouer_essais.py` ne fait pas échouer `champs_a_100` sur un vide
+  marqué, règle et raison dans `docs/essais/a-rejouer.md`).
+- **Fichiers** : `fiches_structurees.py`, `liste_fiches.py`, `plan.py`, `fabrique.py`, `reperage.py`, `json_embarque.py`, `recettes.py`,
+  `etat.py` (colonne `vides`), `qualite.py`, `scripts/rejouer_essais.py`, `scripts/accepter_lot.py`, attendus `2026-12-07-3.yaml`, tests, docs.
+- **Décisions** : le titre est vide dans 5 annonces de la source du lot (le brief disait 4) ; un test de M9 attendait un avertissement
+  « hors du motif » qui n'a plus lieu d'être (le motif couvre toute la liste) : adapté.
+- **Reste** : rien de connu ; rejeu réel d'Ethan à refaire pour confirmer sur le site.
