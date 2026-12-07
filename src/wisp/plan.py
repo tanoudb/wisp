@@ -52,7 +52,15 @@ from .lien_fiche import (
     page_porte_l_annonce,
     rendre,
 )
-from .liste_fiches import LIEN, adresses_de_fiches, blocs_et_lien, motif_de_fiches, pourquoi_sans_lien, repartir
+from .liste_fiches import (
+    LIEN,
+    adresses_de_fiches,
+    blocs_et_lien,
+    echantillon_varie,
+    motif_de_fiches,
+    pourquoi_sans_lien,
+    repartir,
+)
 from .liste_fiches import lignes as lignes_deux_niveaux
 from .marchands import (
     BLOCS_SCHEMA_ORG,
@@ -1706,7 +1714,7 @@ def _liste_puis_fiches(
         mesure.dire(pourquoi_sans_lien(blocs))
         return
     toutes = adresses_de_fiches(blocs, lien, base)
-    adresses = [a for a in toutes if _meme_hote(a, etape.adresse)][:n]
+    adresses = echantillon_varie([a for a in toutes if _meme_hote(a, etape.adresse)], n)  # une fiche de chaque forme d'abord
     if not adresses:
         mesure.dire(
             f"aucune adresse de fiche du même hôte dans les {len(blocs)} blocs"
