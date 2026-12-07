@@ -404,9 +404,11 @@ _REPONSES_DE_DEFI = {"defi": "un défi", "bloque": "un refus", "limite": "une li
 
 def _defi_du_depart(profil: Profil) -> str | None:
     """Ce que la page de départ a répondu quand c'est un défi ou un refus : « un défi (DataDome, statut 403) », ou None.
-    Le texte vient du détecteur (`blocage`), jamais de la page."""
+    Le texte vient du détecteur (`blocage`), jamais de la page. Une page qui n'a pas répondu (statut inconnu : réseau
+    coupé, délai, nom introuvable, certificat, rejeu hors ligne d'une adresse absente) n'est pas un défi : None, et
+    l'arrêt dit la vraie cause (code 1)."""
     page = profil.page
-    if page is None or page.verdict not in _REPONSES_DE_DEFI:
+    if page is None or page.statut is None or page.verdict not in _REPONSES_DE_DEFI:
         return None
     quel = {"datadome": "DataDome", "cloudflare": "Cloudflare"}.get(page.fournisseur_verdict or "", "")
     quel = quel or (page.fournisseur_verdict or "").capitalize() or page.motif

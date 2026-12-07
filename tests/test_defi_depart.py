@@ -85,3 +85,61 @@ def test_un_defi_au_depart_avec_le_passage_par_chrome_coupe_est_aussi_dit(tmp_pa
     sortie = capsys.readouterr()
     assert code == DEFI
     assert "datadome" in sortie.err.lower() and "reformule la demande" not in sortie.out + sortie.err
+
+
+def commande_sans_reponse(dossier, erreur: Exception):
+    """La page de départ ne répond pas : le transport lève, aucun site n'a rien dit."""
+    with Serveur(faux_site_a_defi) as serveur:
+        reseau = Reseau(serveur)
+
+        def http(_adresse):
+            raise erreur
+
+        @contextlib.contextmanager
+        def ouvrir():
+            yield Services(
+                http=http,
+                acces=reseau.acces(),
+                rendu=reseau.rendu,
+                observateur=reseau.observateur(),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+            )
+
+        try:
+            return lancer(
+                DEMANDE,
+                f"{serveur.racine}/",
+                options=Options(sortie=dossier / "commande", nom="commande", respecter_robots=False),
+                permis=lambda _: True,
+                ouvrir=ouvrir,
+                recolter=lambda *_a, **_k: 0,
+            )
+        finally:
+            reseau.fermer()
+
+
+@pytest.mark.parametrize(
+    "erreur",
+    [
+        ConnectionError("réseau coupé"),
+        TimeoutError("délai dépassé"),
+        OSError("nom de domaine introuvable"),
+    ],
+)
+def test_une_page_sans_reponse_n_est_pas_un_defi(tmp_path, capsys, erreur):
+    code = commande_sans_reponse(tmp_path, erreur)
+    sortie = capsys.readouterr()
+    assert code == 1
+    assert "aucune réponse du site" in sortie.err
+    assert "défi" not in sortie.err and "refus" not in sortie.err
+
+
+def test_une_adresse_absente_du_rejeu_hors_ligne_rend_le_code_1_et_la_nomme(tmp_path, capsys):
+    from wisp.pages_gardees import PageAbsente
+
+    erreur = PageAbsente("rejeu hors ligne : « http://absente.test/ » (GET) n'est pas dans le dossier")
+    code = commande_sans_reponse(tmp_path, erreur)
+    sortie = capsys.readouterr()
+    assert code == 1
+    assert "rejeu hors ligne" in sortie.err and "http://absente.test/" in sortie.err
+    assert "défi" not in sortie.err
