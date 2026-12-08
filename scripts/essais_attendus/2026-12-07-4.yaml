@@ -1,0 +1,114 @@
+# Les valeurs attendues du lot du 2026-12-07 de 18 h (rejeu d'Ethan après le tour 4 ; pages gardées dans le lot, jamais dans git).
+# Lues par `scripts/accepter_lot.py` ; format : voir son en-tête. Données d'annonces seulement, aucun nom de personne.
+# bienici, laforet, foncia, iad, openfoodfacts, ewrc : les premières lignes du lot (`<site>/essai/passe-001/nouveautes.jsonl`),
+#   contrôlées par la coordination. bienici : les titres que la source laisse vides restent marqués « vides dans la source ».
+#   iad : aucune ville n'est le bloc « Villes à proximité ».
+# leboncoin : Chrome passe le défi de la recherche, la liste est lue (20 lignes) mais aucune fiche n'a été lue ce jour-là, donc
+#   aucune fiche n'est gardée : le rejeu s'arrête proprement, code 1, la liste reste lue. Les fiches viennent du lot composé
+#   (`2026-12-07-4-compose.yaml`).
+
+bienici:
+  code: 0
+  methode: M1
+  rejouer_essais: tenu # le jugement de `rejouer_essais.py` : le titre vide de la source ne le fait pas manquer
+  lignes:
+    - lien: "https://www.bienici.com/annonce/vente/bordeaux/maison/6pieces/immo-facile-61724175?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
+      titre: "Chartrons - Maison de ville rénovée 6 pièces 159 m², patio, terrasse et garage"
+      prix: 769500
+      surface: 159
+      ville: "Bordeaux"
+    - lien: "https://www.bienici.com/annonce/vente/bordeaux/appartement/2pieces/immo-facile-61681865?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
+      titre: "T2 rénové 49 m² Chartrons loggia, parking, cave"
+      prix: 194990
+      surface: 48.53
+      ville: "Bordeaux"
+    - lien: "https://www.bienici.com/annonce/vente/bordeaux/maison/5pieces/century-21-202_520_27052?q=%2Frecherche%2Fachat%2Fbordeaux-33000"
+      titre: null
+      _vide_dans_la_source: {contient: titre}
+      prix: 430000
+      surface: 135
+      ville: "Bordeaux"
+
+laforet:
+  code: 0
+  methode: M9
+  lignes:
+    - lien: "https://www.laforet.com/agence-immobiliere/bordeauxcapucins/acheter/bordeaux/maison-4-pieces-53059365"
+      titre: "Maison T4 BORDEAUX à vendre"
+      prix: 280000
+      ville: "BORDEAUX"
+    - lien: "https://www.laforet.com/agence-immobiliere/parishaussmann/acheter/paris-16/appartement-4-pieces-53059359"
+      titre: "Appartement T4 PARIS à vendre"
+      prix: 1245000
+      ville: "PARIS"
+    - lien: "https://www.laforet.com/agence-immobiliere/parishaussmann/acheter/paris-16/appartement-4-pieces-53059354"
+      titre: "Appartement T4 PARIS à vendre"
+      prix: 980000
+      ville: "PARIS"
+
+foncia:
+  code: 0
+  methode: M5
+  lignes:
+    - lien: "https://fr.foncia.com/achat/cannes-06/appartement/00822660.htm"
+      titre: "À vendre Appartement 2 pièces 47 m² - Cannes 06400"
+      surface: 47
+      ville: "Cannes"
+    - lien: "https://fr.foncia.com/achat/dijon-21000/appartement/00798683.htm"
+      titre: "À vendre Appartement 5 pièces 88 m² - Dijon 21000"
+      surface: 88
+      ville: "Dijon"
+    - lien: "https://fr.foncia.com/achat/mandelieu-la-napoule-06210/appartement/00564341.htm"
+      titre: "À vendre Appartement 3 pièces 68 m² - Mandelieu-la-napoule 06210"
+      surface: 68
+      ville: "Mandelieu-la-Napoule"
+
+iad:
+  code: 0
+  methode: M9
+  aucun_champ_contient: {ville: "à vendre"} # le bloc « Villes à proximité » n'est la ville d'aucune annonce
+  lignes:
+    - lien: "https://www.iadfrance.fr/annonce/appartement-vente-2-pieces-rochetaillee-sur-saone-46m2/r2175588-8"
+      prix: 222500
+      surface: 46
+      ville: "ROCHETAILLÉE-SUR-SAÔNE"
+    - lien: "https://www.iadfrance.fr/annonce/appartement-vente-3-pieces-rochetaillee-sur-saone-58m2/r2175588-14"
+      prix: 302000
+      surface: 58
+      ville: "ROCHETAILLÉE-SUR-SAÔNE"
+    - lien: "https://www.iadfrance.fr/annonce/appartement-vente-3-pieces-rochetaillee-sur-saone-61m2/r2175588-13"
+      prix: 289100
+      surface: 61
+      ville: "ROCHETAILLÉE-SUR-SAÔNE"
+
+openfoodfacts:
+  code: 0
+  methode: M4
+  lignes:
+    - lien: "https://world.openfoodfacts.org/product/6111246721261/fromage-blanc-nature-milky-food-professional"
+      nom: "Fromage Blanc Nature – Milky Food Professional – 1 kg" # espace insécable avant « kg » : comparé comme un espace
+      marque: ["Milky Food Professional, SODIPOL", "Milky Food Professional"]
+    - lien: "https://world.openfoodfacts.org/product/6111035000430/sidi-ali"
+      nom: "sidi ali – 33 cl"
+      marque: ["Sidi Ali, سيدي علي", "Sidi Ali"]
+    - lien: "https://world.openfoodfacts.org/product/6111035000058/eau-minerale-naturelle-sidi-ali"
+      marque: "Sidi Ali"
+
+ewrc:
+  code: 0
+  methode: M5
+  identique_au_lot: true # les titres sont des noms de personnes : jamais écrits ici, comparés au lot
+
+# Provisoire : le texte d'arrêt exact est écrit à la partie 2 (après la lecture des fiches par Chrome).
+leboncoin:
+  code: 1
+  methode: M4
+  arret_contient:
+    - "description absente de la liste (vide dans 35 annonces sur 35)"
+  liste:
+    - lien: "https://www.leboncoin.fr/ad/accessoires_informatique/3322789275"
+      titre: "Capot Lenovo ThinkCentre M720q / M920q"
+      prix: 16
+      ville: "Agen"
+      date: "2026-12-03 18:17:11"
+      description: null
