@@ -1093,3 +1093,20 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   plus = 40 s, plus 7 s de profil et de liste : environ 131 s, au-dessus des 120 s de `secondes_max`. Sans défi sur les fiches : environ 70 s.
   **Borne proposée (non posée)** : arrêter la lecture des fiches quand l'essai a passé 100 s, avec le message qui le dit, ou monter `secondes_max` à 150.
 - **Reste** : la décision sur cette borne ; le rejeu réel d'Ethan.
+
+## 2026-12-08 — Lecture humaine branchée dans le lecteur de fiches (branche `lecture-humaine`)
+- **Fait** : `LecteurDeFiches` (`pages_lues.py`) suit un `PlanDeLecture` (`lecture.py`) à la place de la pause plate de 3 à 8 s. Chaque fiche
+  a une durée log-normale (3 à 8 s, médiane 5 s : même échelle qu'avant) ; lue vite (interaction légère) sous 5 s, en entier au-dessus
+  (`MoteurDriver.lire_fiche(adresse, legere=)`) ; l'attente avant la fiche suivante est le reste de la durée une fois l'interaction faite
+  (2,8 s légère, 7,2 s complète), donc l'écart entre deux fiches reste au plus de 8 s (avant : 2,8 s + 3 à 8 s). Au plus une fiche déjà lue
+  est revue par lecture (action `revoir` du plan, vraie requête, jamais rendue à la place de la première réponse) ; si la relecture est refusée,
+  la fiche suivante n'est pas ouverte et rend ce refus (arrêt net inchangé). Le retour à la liste du plan n'est pas joué (ce lecteur ne
+  connaît que des fiches).
+- **Hors ligne inchangé** : `avec_pause` faux (hôte local, rejeu) : aucune attente, aucune relecture, plan jamais consulté, lecture simple
+  d'avant. Graine : l'hôte de la liste (`plan_des_fiches`), deux lectures du même site refont les mêmes attentes.
+- **Source injectable** : `lecture.SourceDeDurees` (`PlanDeLecture(…, source=)`) : de vraies durées pourront venir d'ailleurs ; rien de réel
+  n'est lu ici (hors scope).
+- **Fichiers** : `src/wisp/pages_lues.py`, `src/wisp/lecture.py`, `src/wisp/parcours.py` (`lire_fiche`), `src/wisp/cli.py` (point d'appel),
+  `tests/test_lecteur_fiches_humain.py`, `tests/test_lecture_humaine.py`, `tests/test_pages_lues.py`.
+- **Reste** : l'empreinte et le passage des défis ne sont pas touchés ; seule l'interaction (légère ou complète) d'une fiche change, y compris
+  avant un défi sur cette fiche. Effet réel sur DataDome : à voir au prochain rejeu d'Ethan.
