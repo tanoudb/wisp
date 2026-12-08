@@ -68,6 +68,8 @@ def options_navigateur(recette: Recette, identite: str | None = None, *, resoudr
     }
     if identite is not None:
         options["identite"] = identite
+    if os.environ.get("WISP_LECTURE_HUMAINE") == "1":  # option `--lecture-humaine` : séjour humain dans chaque page
+        options["lecture_humaine"] = True
     return options
 
 

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import extraction, identite, pages_gardees
+from . import extraction, identite, pages_gardees, sejour
 from .analyseur import Analyseur
 from .api_json import Releve, ReponseJson, decrire, meme_site
 from .base import (
@@ -246,6 +246,9 @@ class DriverWisp(Driver):
         "resoudre_defis": bool,
         "bloquer_ressources": bool,
         "nb_essais": int,
+        # Vrai : séjour humain DANS chaque page (`sejour.py`) : durée dispersée, souris courbe, défilements. Faux par
+        # défaut : le comportement et le rythme d'origine ne changent pas.
+        "lecture_humaine": bool,
         # Configuration recommandée par Patchright (« Best Practice - use Chrome without Fingerprint
         # Injection ») : un vrai Chrome, et rien d'imposé à son identité.
         "channel": str,
@@ -400,6 +403,7 @@ class DriverWisp(Driver):
             "simuler_souris": self._config.souris.actif,
             "simuler_frappe": self._config.clavier.actif,
             "simuler_defilement": self._config.defilement.actif,
+            "lecture_humaine": self.options.get("lecture_humaine") is True,
             "furtivite_canvas": reecrite and self._config.furtivite.canvas_noise,
             "furtivite_webgl": reecrite and self._config.furtivite.webgl_spoof,
             "furtivite_audio": reecrite and self._config.furtivite.audio_noise,
@@ -1165,14 +1169,55 @@ class DriverWisp(Driver):
 
     def _interaction_selon_lecture(self) -> None:
         """Page parcourue vite (`lecture_legere`) : l'interaction légère, mesurée à 2,8 s au lieu de 7,2 s ; sinon
-        l'interaction complète."""
+        l'interaction complète. Option `lecture_humaine` : le séjour humain de `sejour.py` à la place."""
         if self.lecture_sans_geste:
             self._attendre_le_calme()  # aucun geste, mais les appels que la page lance après son chargement arrivent
+            return
+        if self.options.get("lecture_humaine") is True:
+            self._sejour_humain()
             return
         if self.lecture_legere:
             self._interaction_post_clic_navigation()
         else:
             self._interaction_post_chargement()
+
+    def _sejour_humain(self) -> None:
+        """Option `lecture_humaine` : reste dans la page le temps du plan de `sejour.py`, avec des mouvements de souris
+        courbes (`SimulateurSouris`, jamais `mouse.move(steps=…)`) et des défilements. Ainsi, quand le bilan de la page
+        part (10 s après le premier événement, ou à la sortie), il porte un comportement réaliste."""
+        try:
+            debut_total = time.monotonic()
+            plan = sejour.plan_du_sejour(random)
+            echeance = debut_total + sum(e.duree_s for e in plan if e.genre == "pause")
+            for etape in plan:
+                if etape.genre == "pause":
+                    reste = min(etape.duree_s, max(0.0, echeance - time.monotonic()))
+                    time.sleep(reste)
+                elif etape.genre == "souris":
+                    souris = self._souris_courbe()
+                    x, y = souris.position
+                    souris.deplacer_vers(
+                        max(20.0, min(self._config.viewport_width - 20.0, x + etape.dx)),
+                        max(20.0, min(self._config.viewport_height - 20.0, y + etape.dy)),
+                        largeur_cible=60.0,
+                    )
+                elif self._defilement is not None and self._config.defilement.actif:
+                    premiere = self._premiere_page_defilable() if etape.dx > 0 else False
+                    if etape.dx > 0:
+                        self._defilement.defiler_bas(int(etape.dx))
+                        self._defile_dans_la_visite |= premiere
+                    else:
+                        self._defilement.defiler_haut(int(-etape.dx))
+        except Exception:  # noqa: BLE001 — un geste raté (page fermée, navigation) n'arrête jamais la récolte
+            pass
+
+    def _souris_courbe(self) -> SimulateurSouris:
+        """Le simulateur de souris courbe : celui du moteur, sinon un repli (souris simulée désactivée)."""
+        if self._souris is not None:
+            return self._souris
+        if getattr(self, "_souris_repli", None) is None:
+            self._souris_repli = SimulateurSouris(self._page, self._config.viewport_width, self._config.viewport_height)
+        return self._souris_repli
 
     def _interaction_post_chargement(self) -> None:
         """Simule un humain qui vient d'arriver sur la page."""
@@ -1512,6 +1557,8 @@ class DriverWisp(Driver):
     def deplacer_souris(self, x: int, y: int) -> None:
         if self._souris:
             self._souris.deplacer_vers(float(x), float(y))
+        elif self.options.get("lecture_humaine") is True:
+            self._souris_courbe().deplacer_vers(float(x), float(y))  # jamais une ligne droite
         else:
             self._page.mouse.move(x, y, steps=8)
 
