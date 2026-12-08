@@ -938,6 +938,8 @@ def _appliquer_generation(args: argparse.Namespace) -> bool:
 
 
 def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | None = None) -> int:
+    if getattr(args, "lecture_humaine", False):
+        os.environ["WISP_LECTURE_HUMAINE"] = "1"  # lu par `navigateur.options_navigateur`
     hasard = _appliquer_generation(args)
     chemin = Path(args.recette)
     recette, texte = _lire_recette(chemin)
@@ -2282,6 +2284,11 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     lancer.add_argument(
         "--identites", metavar="a,b,c", help="plusieurs identités se partagent la récolte (moteur navigateur)"
+    )
+    lancer.add_argument(
+        "--lecture-humaine",
+        action="store_true",
+        help="séjour humain dans chaque page (durée dispersée, souris courbe, défilements) ; plus lent, off par défaut",
     )
     _ajouter_defis(lancer)
     _ajouter_hote(lancer)
