@@ -14,9 +14,19 @@ from wisp.sources import (
     selectionner,
 )
 
-API = SourceCandidate("api-ouverte", "api.exemple.test", Protection.OUVERTE, cout=1.0, champs=frozenset({"prix", "ville"}))
-AGREGATEUR = SourceCandidate("agregateur", "agregateur.exemple.test", Protection.LEGERE, cout=2.0, champs=frozenset({"prix", "ville", "lien"}))
-FORTERESSE = SourceCandidate("forteresse", "forteresse.exemple.test", Protection.FORTERESSE, cout=1.0, champs=frozenset({"prix", "ville", "lien"}))
+API = SourceCandidate(
+    "api-ouverte", "api.exemple.test", Protection.OUVERTE, cout=1.0, champs=frozenset({"prix", "ville"})
+)
+AGREGATEUR = SourceCandidate(
+    "agregateur", "agregateur.exemple.test", Protection.LEGERE, cout=2.0, champs=frozenset({"prix", "ville", "lien"})
+)
+FORTERESSE = SourceCandidate(
+    "forteresse",
+    "forteresse.exemple.test",
+    Protection.FORTERESSE,
+    cout=1.0,
+    champs=frozenset({"prix", "ville", "lien"}),
+)
 
 
 class Horloge:
@@ -187,7 +197,13 @@ def test_une_seule_source_est_dite_unique_pas_confirmee():
 
 
 def test_les_valeurs_vides_ne_comptent_pas_et_un_champ_vide_partout_est_absent():
-    f = recouper("x", {"prix": [Observation("a", None), Observation("b", "")], "ville": [Observation("a", None), Observation("b", "Nice")]})
+    f = recouper(
+        "x",
+        {
+            "prix": [Observation("a", None), Observation("b", "")],
+            "ville": [Observation("a", None), Observation("b", "Nice")],
+        },
+    )
     assert f.champs["prix"].statut == "absent" and f.champs["prix"].valeur is None
     assert f.champs["ville"].statut == "unique" and f.champs["ville"].valeur == "Nice"
 

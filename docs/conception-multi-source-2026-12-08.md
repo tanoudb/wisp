@@ -27,7 +27,7 @@ selectionner(sources, champs=None, exclues=()) -> list[SourceCandidate]
 BudgetVolume(plafonds: Mapping[hote, int], fenetre_s: float, marge: float = 0.8,
              plafond_par_ip: int | None = None, horloge = time.monotonic)
   enregistrer(hote, n=1, ip=None)      # note n requêtes à l'instant courant
-  restant(hote, ip=None) -> int         # plafond - volume dans la fenêtre (le plus petit des deux niveaux)
+  restant(hote, ip=None) -> int | None  # plafond - volume dans la fenêtre (le plus serré des niveaux) ; None = sans plafond
   decision(hote, ip=None, demande=1) -> "continuer" | "basculer"
 ```
 - **Fenêtre glissante** : seuls comptent les enregistrements des `fenetre_s` dernières secondes.
@@ -63,9 +63,9 @@ Règle de résolution, par champ, sur les observations **non vides** (`None` et 
 4. une valeur tenue par **plus de la moitié des sources distinctes** → `majorite` : on la rend, les autres sont dans `dissidents` ;
 5. sinon → `divergence` : `valeur = None`, toutes les origines listées, le champ est reporté dans `Fusion.divergences`.
 Précisions : deux textes sont « les mêmes » à la casse et aux espaces près (la valeur rendue garde la forme de la première
-source) ; les nombres se comparent comme nombres ; une même source qui se contredit ne compte que pour une voix, donc ne
-fait pas majorité à elle seule. `recouper_entites` regroupe les lignes de chaque source par le champ `cle` (l'ordre est celui de
-première apparition), le champ `cle` lui-même n'est pas recoupé.
+source) ; les nombres se comparent comme nombres ; une source qui se contredit elle-même sur un champ ne tranche rien : le champ est
+une `divergence`. Une majorité doit être unique (deux valeurs à égalité = divergence). `recouper_entites` regroupe les lignes de chaque source par le champ `cle` (l'ordre est celui de
+première apparition), le champ `cle` lui-même n'est pas recoupé ; une ligne sans clé est ignorée (jamais appariée par devinette).
 Limite assumée : le recoupement suppose que les sources désignent la même entité par la même clé ; l'appariement d'entités
 sans clé commune (adresse, surface…) est un autre chantier.
 

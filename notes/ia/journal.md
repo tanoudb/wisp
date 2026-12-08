@@ -1093,3 +1093,13 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   plus = 40 s, plus 7 s de profil et de liste : environ 131 s, au-dessus des 120 s de `secondes_max`. Sans défi sur les fiches : environ 70 s.
   **Borne proposée (non posée)** : arrêter la lecture des fiches quand l'essai a passé 100 s, avec le message qui le dit, ou monter `secondes_max` à 150.
 - **Reste** : la décision sur cette borne ; le rejeu réel d'Ethan.
+
+## 2026-12-08 — Brique multi-sources (sélecteur, budget de volume, recoupement)
+- **Fait** : document de conception `docs/conception-multi-source-2026-12-08.md` ; module `src/wisp/sources.py` (hors ligne, rien de branché
+  dans la récolte) : `selectionner` (moins protégée, puis moins chère, puis nom), `BudgetVolume` (fenêtre glissante, marge, plafond par adresse)
+  + `choisir_source` (bascule, ou « attendre » si toutes les sources sont à leur seuil), `recouper` / `recouper_entites` (accord, majorité
+  stricte, unique, divergence sans valeur inventée, absent). 26 tests dans `tests/test_sources.py` (sources et horloge factices).
+- **Fichiers** : `src/wisp/sources.py`, `tests/test_sources.py`, le document, ce journal. Rien touché dans `pages_lues.py`, `lecture.py`.
+- **Décisions** : la protection d'une source est déclarée, jamais devinée ; les plafonds sont des réglages de l'opérateur, aucun chiffre « sûr » ;
+  une source qui se contredit elle-même donne une divergence ; une ligne sans clé n'est jamais appariée.
+- **Reste** : intégration (recette `sources:`, budget persistant, divergences dans le bilan) listée au § 5 du document ; appariement d'entités sans clé commune.
