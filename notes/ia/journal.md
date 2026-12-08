@@ -1119,3 +1119,9 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   `tests/test_lecteur_fiches_humain.py`, `tests/test_lecture_humaine.py`, `tests/test_pages_lues.py`.
 - **Reste** : l'empreinte et le passage des défis ne sont pas touchés ; seule l'interaction (légère ou complète) d'une fiche change, y compris
   avant un défi sur cette fiche. Effet réel sur DataDome : à voir au prochain rejeu d'Ethan.
+
+## 2026-12-08 — Rejeu réel 14h38 : 7/7, leboncoin tenu derrière DataDome (contrôlé)
+- Ethan a rejoué les 7 essais (lot `outputs/essais-2026-12-08-2`) après la fusion de la lecture humaine. **7 sur 7 tenus**, valeurs contrôlées par la coordination.
+- **leboncoin** : défi DataDome (403) passé par Chrome ; liste + **6 fiches en même session** (pauses 3-8 s), aucune alerte, aucun CAPTCHA ; 5 lignes 100 % dont description réelle et complète ; 48,7 s. Première fois tenu derrière un défi (contre arrêt au CAPTCHA à la 5ᵉ fiche le même jour à 12 h).
+- **iad** : 5 vraies annonces, villes et surfaces justes (Marseille, Betton maison, Plaisir, Sainte-Maxime, Le Perray), plus de faux plein. Autres sites stables.
+- **Réserves** : une seule exécution ; DataDome variable, attribution au comportement non prouvée ; essai borné à 6 pages ; une machine, une IP. À répéter sur plusieurs jours.
