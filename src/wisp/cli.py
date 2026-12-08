@@ -535,6 +535,10 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
                         http.en_cadence(lambda url: chromes.donner("defi", None, True).lire_fiche(url)),
                         pages_lues,
                         avec_pause=avec_pause,
+                        lire_selon=http.en_cadence(
+                            lambda url, legere: chromes.donner("defi", None, True).lire_fiche(url, legere=legere)
+                        ),
+                        graine=recette.hotes[0],
                     )
                     en_plus["pause_fiches_s"] = PAUSE_ENTRE_FICHES_S if avec_pause else None
                     if args.identite is not None:
