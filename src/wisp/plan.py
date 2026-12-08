@@ -344,6 +344,14 @@ class Acces:
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None
     # Une lecture avec des en-têtes (ceux que la page envoie avec ses appels de lots) : (adresse, en-têtes) → page
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None
+    # Une fiche lue par le Chrome qui a passé le défi de la liste (mêmes cookies, même contexte), sans jamais passer un
+    # nouveau défi : seulement quand le profil a vu un défi (`cli.acces_de_defi`). Sans lui, rien ne change.
+    rendu_fiche: Callable[[str], Reponse] | None = None
+    # Pourquoi aucune fiche n'est lue par Chrome (`--defis non`) : dit dans le journal quand une fiche aurait servi
+    pourquoi_sans_fiche: str = ""
+    # La pause (minimum, maximum, en secondes) mise entre deux fiches lues par Chrome ; `None` : aucune (hôte local,
+    # rejeu hors ligne : rien à ménager), et le journal le dit
+    pause_fiches_s: tuple[float, float] | None = None
 
 
 def lectures_gardees_en_memoire(lire: Callable[[str], Reponse]) -> Callable[[str], Reponse]:
@@ -386,6 +394,9 @@ def sous_garde(acces: Acces, permis: Callable[[str], bool]) -> Acces:
         gardee(acces.rendu_identite),
         gardee(acces.rendu_charge),
         gardee(acces.lire_entetes),
+        gardee(acces.rendu_fiche),
+        acces.pourquoi_sans_fiche,
+        acces.pause_fiches_s,
     )
 
 
@@ -402,11 +413,13 @@ class _Mesure:
         self._acces, self._bornes, self._horloge = acces, bornes, horloge
         self.pages_total, self.debut_total = 0, horloge()
         self.pages, self.debut = 0, horloge()
+        self._exclu = 0.0  # le temps des fiches lues par Chrome (lecture et pause), hors de l'horloge de la méthode
         self._memoire: dict[tuple[str, str, str], Reponse] = {}
         self.cause = ""  # l'étape où la méthode en cours a échoué (motif de rejet quand elle ne lit aucune ligne)
 
     def commencer(self) -> None:
         self.pages, self.debut = 0, self._horloge()
+        self._exclu = 0.0
         self.cause = ""
 
     def dire(self, cause: str) -> None:
@@ -415,7 +428,7 @@ class _Mesure:
             self.cause = " ".join(cause.split())[:300]
 
     def secondes(self) -> float:
-        return self._horloge() - self.debut
+        return self._horloge() - self.debut - self._exclu
 
     def _appel(self, genre: str, adresse: str, corps: str, appel: Callable[[], Reponse]) -> Reponse:
         cle = (genre, adresse, corps)
@@ -457,6 +470,16 @@ class _Mesure:
         assert self._acces.rendu is not None
         return self._appel("rendu", adresse, "", lambda: self._acces.rendu(adresse))  # type: ignore[misc]
 
+    def fiche(self, adresse: str) -> Reponse:
+        """Une fiche lue par le Chrome de la liste. La pause entre deux fiches fait partie de la lecture : ce temps
+        n'est pas compté dans les secondes de la méthode (30 s), seulement dans celles de l'essai (120 s)."""
+        assert self._acces.rendu_fiche is not None
+        debut = self._horloge()
+        try:
+            return self._appel("fiche", adresse, "", lambda: self._acces.rendu_fiche(adresse))  # type: ignore[misc]
+        finally:
+            self._exclu += self._horloge() - debut
+
     def rendu_identite(self, adresse: str) -> Reponse:
         assert self._acces.rendu_identite is not None
         return self._appel("identite", adresse, "", lambda: self._acces.rendu_identite(adresse))  # type: ignore[misc]
@@ -487,12 +510,16 @@ class ResultatMethode:
     # M4 : les hôtes exacts d'autres sous-domaines du site dont la fiche a été lue, après lecture de leur robots.txt ;
     # la recette les porte (la récolte garde les adresses de ces hôtes, et d'eux seuls)
     hotes_admis: list[str] = field(default_factory=list)
+    # M7 puis M4 sur la page rendue : une fiche lue par Chrome a répondu par un défi ou un refus, la lecture s'est
+    # arrêtée là (« défi sur la fiche 3 (DataDome) : aucune autre fiche ouverte ») ;
+    # les lignes gardent ce que la liste a donné
+    arret_fiche: str = ""
 
 
 # Écrits dans `essai.json` seulement quand ils disent quelque chose (le fichier d'un essai sans eux ne change pas) ;
 # la liste lue ne l'est que pour la méthode retenue ou en échec : celle d'une méthode simplement rejetée n'est pas la
 # valeur que Wisp aurait rendue.
-_CHAMPS_SI_REMPLIS = frozenset({"liste_lue", "hotes_admis", "vides_dans_la_source"})
+_CHAMPS_SI_REMPLIS = frozenset({"liste_lue", "hotes_admis", "vides_dans_la_source", "arret_fiche"})
 
 
 def _ecrit(resultat: ResultatMethode, cle: str, valeur: Any) -> bool:
@@ -1042,6 +1069,10 @@ class Fiches:
     manquees: list[dict[str, Any]] = field(default_factory=list)
     hotes: list[str] = field(default_factory=list)  # les hôtes voisins admis (robots.txt lu), exacts
     html: FichesHtml | None = None  # sans objet JSON : les fiches lues en HTML (champs trouvés dans `html.lus`)
+    essayees: int = 0  # les fiches demandées
+    sans_reponse: int = 0  # celles qui n'ont eu aucune réponse (erreur, aucun statut) : pas un défi
+    arret: str = ""  # une fiche a répondu par un défi ou un refus (`arret_sur_defi`) : aucune autre n'a été ouverte
+    erreur: str = ""  # la première fiche sans réponse : ce qui l'a empêchée (type et début du message)
 
     def dire(self, bloc: str) -> str:
         assert self.objet is not None
@@ -1217,10 +1248,14 @@ def lire_les_fiches(
     base: str,
     manquants: list[SpecChamp],
     n: int,
+    *,
+    arret_sur_defi: bool = False,
 ) -> Fiches:
     """Les `n` premières fiches de la liste (le lien de chaque élément, sur l'hôte de la liste), lues par `lire`, et
     l'objet de leur bloc qui porte les champs manquants (`objet_des_fiches`). Une fiche qui ne se lit pas (statut,
-    robots.txt, réseau) est sautée ; `BorneAtteinte` passe (l'essai juge ce qu'il a déjà)."""
+    robots.txt, réseau) est sautée ; `BorneAtteinte` passe (l'essai juge ce qu'il a déjà). `arret_sur_defi` : une fiche
+    qui répond par un défi, un refus ou une limite (`blocage.juger`) arrête tout : aucune autre fiche n'est lue, `arret`
+    le dit, et `lire` n'a pas à passer ce défi (la fiche est quittée telle qu'elle a répondu)."""
     dicts = [e for e in elements if isinstance(e, dict)]
     chemin = next((t[0] for e in dicts[:3] if (t := chemin_json(LIEN, e)) is not None and not t[1]), None)
     if chemin is None:
@@ -1231,8 +1266,11 @@ def lire_les_fiches(
     essayees: set[str] = set()
     admis: list[str] = []
     refuses: dict[str, str] = {}
+    sans_reponse = 0
+    arret = ""
+    erreur = ""
     for element in dicts:
-        if len(essayees) >= n:
+        if len(essayees) >= n or arret:
             break
         try:
             valeurs = evaluer(element, chemin)
@@ -1263,9 +1301,19 @@ def lire_les_fiches(
             reponse = lire(adresse)
         except BorneAtteinte:
             raise
-        except Exception:  # noqa: BLE001 — robots.txt, périmètre, réseau : cette fiche ne se lit pas, la suivante peut-être
+        except Exception as echec:  # noqa: BLE001 — robots.txt, périmètre, réseau : cette fiche ne se lit pas, la suivante peut-être
             manquees.append(element)
+            sans_reponse += 1
+            erreur = erreur or f"{type(echec).__name__}: {' '.join(str(echec).split())[:200]}"
             continue
+        if reponse.statut is None:
+            sans_reponse += 1
+        if arret_sur_defi:
+            verdict = juger(reponse.statut, reponse.entetes, reponse.html)
+            if verdict.etat in ("defi", "bloque", "limite"):
+                quel = nom_du_fournisseur(verdict.fournisseur) or f"refus, {verdict.motif}"
+                arret = f"défi sur la fiche {len(essayees)} ({quel}) : aucune autre fiche ouverte"
+                break
         lisible = reponse.statut is not None and 200 <= reponse.statut < 300
         lecture = lire_bloc(reponse.html, bloc) if lisible else None
         finale = urldefrag(reponse.adresse_finale or adresse)[0]
@@ -1279,6 +1327,8 @@ def lire_les_fiches(
         return Fiches(
             chemin, [], None, " ; ".join(["aucun lien de fiche sur l'hôte de la liste", *refuses.values()]), hotes=admis
         )
+    if arret:
+        return Fiches(chemin, lues, None, arret, manquees, admis, None, len(essayees), sans_reponse, arret, erreur)
     if not lues:
         return Fiches(
             chemin,
@@ -1288,11 +1338,18 @@ def lire_les_fiches(
             manquees,
             admis,
             _html_des_fiches(en_html, manquants),
+            len(essayees),
+            sans_reponse,
+            "",
+            erreur,
         )
     trouve = objet_des_fiches(lues, manquants)
     if isinstance(trouve, str):
-        return Fiches(chemin, lues, None, trouve, manquees, admis, _html_des_fiches(en_html, manquants))
-    return Fiches(chemin, lues, trouve, "", manquees, admis)
+        return Fiches(
+            chemin, lues, None, trouve, manquees, admis, _html_des_fiches(en_html, manquants), len(essayees),
+            sans_reponse, "", erreur,
+        )  # fmt: skip
+    return Fiches(chemin, lues, trouve, "", manquees, admis, None, len(essayees), sans_reponse, "", erreur)
 
 
 def lignes_des_fiches(fiches: Fiches, elements: list[Any], champs: list[SpecChamp], base: str) -> list[dict[str, Any]]:
@@ -1640,20 +1697,36 @@ def _json_embarque(
     ech = seuils["echantillon"]
     n = ech["pages"] if ech["pages"] >= ech["enregistrements_min"] else ech["pages"] + ech["pages_en_plus"]
     fiches = lire_les_fiches(mesure.http, etape.bloc, elements, reponse.adresse_finale or etape.adresse, manquants, n)
+    resultat.fiches = _completer_par_les_fiches(
+        fiches, elements, champs, etape.adresse, etape.bloc, sortie, debut, resultat
+    )
+
+
+def _completer_par_les_fiches(
+    fiches: Fiches,
+    elements: list[Any],
+    champs: list[SpecChamp],
+    adresse: str,
+    bloc: str,
+    sortie: list[dict[str, Any]],
+    debut: int,
+    resultat: ResultatMethode,
+) -> str:
+    """Ce que les fiches lues apportent aux lignes de la liste (`sortie[debut:]`) : les champs trouvés dans leur objet
+    (ou dans leur HTML) remplacent les lignes, rendues alors une par fiche demandée. Rien n'est pris sans objet ni
+    HTML lisible. Rend ce que le journal en dit (le `fiches` du résultat)."""
     resultat.hotes_admis = list(fiches.hotes)
     if fiches.objet is None:
         html = fiches.html
         if html is not None and html.lus:
-            sortie[debut:] = lignes_des_fiches_html(fiches, elements, champs, etape.adresse)
+            sortie[debut:] = lignes_des_fiches_html(fiches, elements, champs, adresse)
             resultat.de_la_fiche = list(html.lus)
-            resultat.fiches = html.dire()
-            return
+            return html.dire()
         suite = f" ; en HTML : {html.raison}" if html is not None and html.raison else ""
-        resultat.fiches = f"fiches{f' ({len(fiches.lues)} lues)' if fiches.lues else ''} : {fiches.raison}{suite}"
-        return
-    sortie[debut:] = lignes_des_fiches(fiches, elements, champs, etape.adresse)
+        return f"fiches{f' ({len(fiches.lues)} lues)' if fiches.lues else ''} : {fiches.raison}{suite}"
+    sortie[debut:] = lignes_des_fiches(fiches, elements, champs, adresse)
     resultat.de_la_fiche = list(fiches.objet.champs)
-    resultat.fiches = fiches.dire(etape.bloc)
+    return fiches.dire(bloc)
 
 
 def _qui_ressemblent_aux_fiches_de_la_liste(adresses: list[str], depart: str | None, mesure: _Mesure) -> list[str]:
@@ -1805,9 +1878,19 @@ def _jouer(
             rendues.append(mesure.rendu(adresse))
             return rendues[-1]
 
+        if acces.rendu_fiche is not None and resultat is not None:
+            # Derrière un défi, Chrome n'ouvre que la liste : la page 2 n'est lue que si la première n'a aucun bloc JSON
+            # (la page 1 est alors rendue par la mémoire de l'essai, sans être rouverte).
+            premiere: list[dict[str, Any]] = []
+            _lire_pages_liste(lire_rendu, etape.adresse, champs, 1, premiere, mesure)
+            if rendues:
+                _json_de_la_page_rendue(etape, rendues[0], mesure, champs, seuils, premiere, resultat, acces)
+            if resultat.bloc_rendu:
+                sortie.extend(premiere)
+                return
         _lire_pages_liste(lire_rendu, etape.adresse, champs, n, sortie, mesure)
         if rendues:
-            _json_de_la_page_rendue(etape, rendues[0], mesure, champs, seuils, sortie, resultat)
+            _json_de_la_page_rendue(etape, rendues[0], mesure, champs, seuils, sortie, resultat, acces)
     elif m is Methode.M8:
         _lire_pages_liste(mesure.rendu_identite, etape.adresse, champs, n, sortie, mesure)
     elif m is Methode.M9:
@@ -1822,6 +1905,7 @@ def _json_de_la_page_rendue(
     seuils: dict[str, Any],
     sortie: list[dict[str, Any]],
     resultat: ResultatMethode | None,
+    acces: Acces,
 ) -> None:
     """M7 a lu une page rendue : M4 est tentée sur ce même HTML (les blocs JSON qu'il porte, `__NEXT_DATA__`…), sans
     requête de plus. Si le bloc donne de meilleures lignes que le repérage HTML, il les remplace et le résultat garde
@@ -1853,18 +1937,74 @@ def _json_de_la_page_rendue(
                     *_champs_absents_de_la_liste(elements, champs, base),
                 ]
             )
+            _fiches_du_meme_chrome(bloc.bloc, elements, champs, seuils, sortie, resultat, mesure, acces, base)
+
+
+def _noms_absents_de_la_liste(elements: list[Any], champs: list[SpecChamp], base: str) -> list[str]:
+    """Les champs demandés vides dans **tous** les éléments de la liste (pas seulement l'échantillon)."""
+    toutes = _lignes_json(elements, champs, base, len(elements))
+    return [c.nom for c in champs if c.nom != "lien" and toutes and all(_vide(ligne.get(c.nom)) for ligne in toutes)]
 
 
 def _champs_absents_de_la_liste(elements: list[Any], champs: list[SpecChamp], base: str) -> list[str]:
     """Un champ demandé vide dans **tous** les éléments de la liste (pas seulement l'échantillon) : la cause est dite,
     c'est elle qui explique un champ à 0 % (« la description n'est que sur la fiche »)."""
-    toutes = _lignes_json(elements, champs, base, len(elements))
+    total = len(_lignes_json(elements, champs, base, len(elements)))
     return [
-        f"{c.nom} absente de la liste (vide dans {len(toutes)} annonces sur {len(toutes)}) : "
-        "elle n'est que sur la fiche"
-        for c in champs
-        if c.nom != "lien" and toutes and all(_vide(ligne.get(c.nom)) for ligne in toutes)
+        f"{nom} absente de la liste (vide dans {total} annonces sur {total}) : elle n'est que sur la fiche"
+        for nom in _noms_absents_de_la_liste(elements, champs, base)
     ]
+
+
+def nom_du_fournisseur(fournisseur: str | None) -> str:
+    """Le nom d'un fournisseur de défi tel qu'on l'écrit (« DataDome »), vide s'il n'est pas reconnu."""
+    if not fournisseur:
+        return ""
+    return {"datadome": "DataDome", "cloudflare": "Cloudflare", "akamai": "Akamai"}.get(fournisseur, fournisseur)
+
+
+def _fiches_du_meme_chrome(
+    bloc: str,
+    elements: list[Any],
+    champs: list[SpecChamp],
+    seuils: dict[str, Any],
+    sortie: list[dict[str, Any]],
+    resultat: ResultatMethode,
+    mesure: _Mesure,
+    acces: Acces,
+    base: str,
+) -> None:
+    """La liste lue sur la page rendue par Chrome laisse un champ vide partout alors que ses éléments portent un lien de
+    fiche : les fiches (autant que le chemin HTTP) se lisent par **le même Chrome** (`Acces.rendu_fiche`, mêmes cookies,
+    même contexte, une pause entre deux fiches, jamais un nouveau défi passé). La première fiche qui répond par un défi
+    ou un refus arrête tout : les lignes gardent ce que la liste a donné. Sans accès à Chrome pour les fiches
+    (`--defis non`), le journal le dit."""
+    absents = _noms_absents_de_la_liste(elements, champs, base)
+    manquants = [c for c in champs_a_completer(sortie, champs, seuils) if c.nom in absents]
+    if not manquants:
+        return
+    if acces.rendu_fiche is None:
+        if acces.pourquoi_sans_fiche:
+            resultat.fiches = f"{resultat.fiches} ; {acces.pourquoi_sans_fiche}"
+        return
+    ech = seuils["echantillon"]
+    n = ech["pages"] if ech["pages"] >= ech["enregistrements_min"] else ech["pages"] + ech["pages_en_plus"]
+    fiches = lire_les_fiches(mesure.fiche, bloc, elements, base, manquants, n, arret_sur_defi=True)
+    pause = (
+        f"pause de {acces.pause_fiches_s[0]:g} à {acces.pause_fiches_s[1]:g} s entre deux fiches"
+        if acces.pause_fiches_s is not None
+        else "aucune pause : hôte local ou rejeu hors ligne"
+    )
+    dit = [f"fiches lues par le même Chrome ({pause})"]
+    if fiches.arret:
+        resultat.arret_fiche = fiches.arret
+        dit.append(fiches.arret)  # les lignes de la liste restent telles quelles
+    else:
+        if fiches.sans_reponse:
+            cause = f" ({fiches.erreur})" if fiches.erreur else ""
+            dit.append(f"{fiches.sans_reponse} fiches sur {fiches.essayees} sans réponse{cause}")
+        dit.append(_completer_par_les_fiches(fiches, elements, champs, base, bloc, sortie, 0, resultat))
+    resultat.fiches = " ; ".join([resultat.fiches, " : ".join(dit[:1] + [" ; ".join(dit[1:])])])
 
 
 _PAR_PAGES = (Methode.M5, Methode.M6, Methode.M7, Methode.M8, Methode.M9)
@@ -2030,6 +2170,9 @@ def essayer(
             )
         else:
             avertissement = "aucune méthode n'a donné d'enregistrement : rien à récolter avec ce plan"
+    if choisie is not None and choisie.arret_fiche:
+        # Chrome a lu des annonces mais une fiche a répondu par un défi : la cause est dite, le code est 1 (pas 3)
+        avertissement = f"{avertissement} ; {choisie.arret_fiche}" if avertissement else choisie.arret_fiche
     # Les données structurées de la page rendue (M4) l'emportent sur le repérage du HTML rendu : M4 est retenue
     # (l'étape jouée reste celle du navigateur, `etape_retenue`).
     nom_retenu = Methode.M4 if choisie and choisie.bloc_rendu else (choisie.methode if choisie else None)

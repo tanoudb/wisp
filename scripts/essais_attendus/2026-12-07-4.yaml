@@ -99,12 +99,17 @@ ewrc:
   methode: M5
   identique_au_lot: true # les titres sont des noms de personnes : jamais écrits ici, comparés au lot
 
-# Provisoire : le texte d'arrêt exact est écrit à la partie 2 (après la lecture des fiches par Chrome).
+# Le rejeu du lot tel quel : Chrome ouvre les 6 premières fiches et le rejeu n'en a aucune (aucune n'avait été lue le 07/12 à
+# 18 h) ; l'arrêt le dit (PageAbsente, aucune requête envoyée), la liste reste lue.
 leboncoin:
   code: 1
   methode: M4
   arret_contient:
     - "description absente de la liste (vide dans 35 annonces sur 35)"
+    - "fiches lues par le même Chrome"
+    - "6 fiches sur 6 sans réponse"
+    - "PageAbsente"
+    - "(GET, chrome)"
   liste:
     - lien: "https://www.leboncoin.fr/ad/accessoires_informatique/3322789275"
       titre: "Capot Lenovo ThinkCentre M720q / M920q"
