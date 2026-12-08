@@ -484,6 +484,7 @@ def _produire(
                 lire_entetes=acces.lire_entetes,
                 rendu_identite=acces.rendu_identite,
                 resoudre_defis=options.resoudre_defis,
+                rendu_fiche=acces.rendu_fiche,
                 seuils=options.seuils,
                 rythme=rythme_servi(cible, options),
                 concurrence=options.concurrence,
@@ -876,13 +877,21 @@ def _essai(
             **base,
             **requetes,
             "essai": essai.en_dict(),
-            "methode": fabrication.methode.value,
+            "methode": _methode_du_journal(fabrication, essai),
             "avertissements": fabrication.avertissements,
             "mode": "essai",
             "secondes": round(horloge() - debut, 2),
         },
     )
     return OK if code == OK and lignes else ALERTE
+
+
+def _methode_du_journal(fabrication: Fabrication, essai: Essai | None) -> str:
+    """La méthode que le journal dit avoir lue : celle que l'essai a retenue (M4 quand M7 a lu la page rendue par
+    Chrome, et que les annonces sont dans son bloc JSON), sinon celle de la recette."""
+    if essai is not None and essai.retenue is not None:
+        return essai.retenue.value
+    return fabrication.methode.value
 
 
 def _fin(
@@ -921,7 +930,7 @@ def _fin(
             **base,
             **requetes,
             "essai": essai.en_dict() if essai is not None else None,
-            "methode": fabrication.methode.value,
+            "methode": _methode_du_journal(fabrication, essai),
             "avertissements": fabrication.avertissements,
             **({"reparations": reparations} if reparations else {}),
             **({"memoire": options.suivi.en_dict()} if options.suivi is not None else {}),

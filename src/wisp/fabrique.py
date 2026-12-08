@@ -67,6 +67,7 @@ from .plan import (
 )
 from .qualite import SpecChamp
 from .recettes import CORPS_POST_MAX, Recette, RecetteInvalide, corps_avec_valeur, extraire, lire_texte
+from .recettes import _est_local as est_local
 from .recettes import chemin_et_parametres as _chemin_et_parametres
 from .reperage import Repere, Signature, Vide, blocs_comme, blocs_pour_champs, corps_de, reperer
 from .reperage import lire_bloc as lire_bloc_html
@@ -798,16 +799,26 @@ def _suite_du_bloc(
     n: list[int],
     modeles: list[tuple[str, str]],
     avertissements: list[str],
+    *,
+    verifier: bool = True,
 ) -> dict[str, Any] | None:
     """La suite `page=N` d'une page dont le JSON embarqué dit où finit la liste (`max_pages`, `total`) : la règle que
     `pagination.reconnaitre` propose, prouvée en lisant la page suivante (son bloc porte d'autres éléments) avant d'être
     écrite. Rend la règle `suivre`, et ajoute les pages lues (jusqu'à `PAGES_MODELES`) à `modeles` ; `None` sans signe
-    reconnu ou si la preuve manque (l'avertissement le dit : une seule page est lue)."""
+    reconnu ou si la preuve manque (l'avertissement le dit : une seule page est lue). `verifier` faux (la liste est lue
+    par Chrome derrière un défi) : la page suivante n'est pas ouverte, la règle est écrite d'après le signe reconnu dans
+    la liste et l'avertissement dit « pagination non vérifiée »."""
     assert etape.adresse is not None and etape.bloc is not None
     suivi = reconnaitre(etape.adresse, valeur, nb_elements, bloc=etape.bloc)
     if suivi is None:
         return None
     regle = {**suivi.regle, "vers": "liste"}
+    if not verifier:
+        avertissements.append(
+            f"pagination non vérifiée : la page 2 n'est pas ouverte derrière le défi ; la suite est écrite d'après la "
+            f"liste ({suivi.raison})"
+        )
+        return regle
     hote = urlsplit(etape.adresse).hostname or ""
     page_essai = {
         "url": "^/",
@@ -876,6 +887,8 @@ def _fiches_du_bloc(
     n: list[int],
     seuils: dict[str, Any],
     avertissements: list[str],
+    *,
+    arret_sur_defi: bool = False,
 ) -> tuple[Fiches, list[SpecChamp]] | None:
     """M4 dont la liste ne passe pas les seuils : les fiches (au plus `PAGES_MODELES`, celles que l'essai a lues) et
     l'objet de leur bloc qui porte les champs manquants (`plan.lire_les_fiches`, la même recherche que l'essai), avec
@@ -884,7 +897,11 @@ def _fiches_du_bloc(
     manquants = champs_a_completer(_lignes_json(elements, champs, etape.adresse, 500), champs, seuils)
     if not manquants:
         return None
-    fiches = lire_les_fiches(lambda a: _lire(lire, a, n), etape.bloc, elements, base, manquants, PAGES_MODELES)
+    fiches = lire_les_fiches(
+        lambda a: _lire(lire, a, n), etape.bloc, elements, base, manquants, PAGES_MODELES, arret_sur_defi=arret_sur_defi
+    )
+    if fiches.arret:
+        raise Infabricable(fiches.arret)  # une fiche répond par un défi : aucune autre n'est ouverte, rien n'est écrit
     if fiches.objet is None:
         if fiches.html is not None and fiches.html.lus:
             return fiches, manquants  # les fiches se lisent en HTML (`_deux_niveaux_html`)
@@ -1038,7 +1055,12 @@ def _json_embarque(
     lire: Callable[[str], Reponse],
     n: list[int],
     seuils: dict[str, Any],
+    rendu_fiche: Callable[[str], Reponse] | None = None,
 ) -> _Plan:
+    """`rendu_fiche` : la liste est lue par le Chrome qui a passé un défi (M7 puis M4 sur la page rendue). Les fiches se
+    lisent alors par ce même Chrome (`plan.Acces.rendu_fiche`, sans jamais passer un défi), la page 2 de la recherche
+    n'est jamais ouverte (la suite est écrite d'après la liste, « pagination non vérifiée ») et la fiche est déclarée
+    `sans_passer_les_defis` dans la recette."""
     assert etape.adresse is not None and etape.bloc is not None
     reponse = _lire(lire, etape.adresse, n)
     if reponse.statut is None or not 200 <= reponse.statut < 300:
@@ -1065,17 +1087,27 @@ def _json_embarque(
     if not suivre and not produits:
         cle = _cle_de(champs, ecrits, _lignes_json(elements, champs, etape.adresse, 500))
         suite_du_bloc = _suite_du_bloc(
-            etape, lecture.valeur, chemin, cle, ecrits, collection, len(elements), lire, n, modeles, avertissements
-        )
+            etape, lecture.valeur, chemin, cle, ecrits, collection, len(elements), lire, n, modeles, avertissements,
+            verifier=rendu_fiche is None,
+        )  # fmt: skip
         if suite_du_bloc is not None:
             adresses = [a for a, _ in modeles]
     if suivre:
         suivante = lien_page_suivante(racine, base)
         if suivante and _meme_hote(suivante, etape.adresse) and suivante != etape.adresse:
-            suite = _lire(lire, suivante, n)
-            if suite.statut is not None and 200 <= suite.statut < 300 and lire_bloc(suite.html, etape.bloc).trouve:
+            if (
+                rendu_fiche is not None
+            ):  # derrière un défi : la page 2 n'est pas ouverte, le lien lu dans la liste suffit
                 adresses.append(suivante)
-                modeles.append((suivante, suite.html))
+                avertissements.append(
+                    f"pagination non vérifiée : la page 2 ({suivante}) n'est pas ouverte derrière le défi ; "
+                    "la règle est écrite d'après le lien « page suivante » de la liste"
+                )
+            else:
+                suite = _lire(lire, suivante, n)
+                if suite.statut is not None and 200 <= suite.statut < 300 and lire_bloc(suite.html, etape.bloc).trouve:
+                    adresses.append(suivante)
+                    modeles.append((suivante, suite.html))
     # Avec la suite du bloc, les numéros de page changent à chaque page : le motif ne garde que le chemin.
     motif = f"^{re.escape(urlsplit(etape.adresse).path)}(?:\\?.*)?$" if suite_du_bloc else motif_d_adresses(adresses)
     page: dict[str, Any] = {
@@ -1095,10 +1127,19 @@ def _json_embarque(
         page["suivre"] = [{"liens": suivre, "vers": "liste"}]
     pages: dict[str, dict[str, Any]] = {"liste": page}
     niveaux: dict[str, list[tuple[str, str]]] | None = None
-    deux = None if produits else _fiches_du_bloc(etape, base, elements, champs, lire, n, seuils, avertissements)
+    deux = (
+        None
+        if produits
+        else _fiches_du_bloc(
+            etape, base, elements, champs, rendu_fiche or lire, n, seuils, avertissements,
+            arret_sur_defi=rendu_fiche is not None,
+        )
+    )  # fmt: skip
     if deux is not None:
         fiches, manquants = deux
         pages["fiche"] = _deux_niveaux(page, chemin, etape.bloc, fiches, manquants, champs, collection, avertissements)
+        if rendu_fiche is not None:
+            pages["fiche"]["sans_passer_les_defis"] = True
         lues = fiches.lues if fiches.objet is not None else fiches.html.pages  # type: ignore[union-attr]
         niveaux = {"liste": modeles, "fiche": [(f.adresse, f.corps) for f in lues]}
     return _Plan(
@@ -1678,13 +1719,16 @@ def fabriquer(
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
     rendu_identite: Callable[[str], Reponse] | None = None,
     resoudre_defis: bool = True,
+    rendu_fiche: Callable[[str], Reponse] | None = None,
 ) -> Fabrication:
     """La recette de la méthode retenue, relue sur son échantillon. Lève `Infabricable` avec la raison. `rythme` : un
     rythme nommé (`rythme.py`) écrit dans la recette ; sans lui, la recette n'en dit rien (le défaut du parcours).
     `concurrence` : des pages lues à la fois (`concurrence` de la recette) ; elle demande le moteur `http` (sans
     escalade ni Chrome), écrit alors dans la recette ; une méthode qui lit par Chrome reste à une page à la fois.
     `rendu_identite` : la lecture du navigateur à identité (M8 : la recette est celle de M7, l'identité se donne à la
-    récolte par `--identite`). `resoudre_defis` faux : la recette écrit `resoudre_defis: false` (jamais de clic)."""
+    récolte par `--identite`). `resoudre_defis` faux : la recette écrit `resoudre_defis: false` (jamais de clic).
+    `rendu_fiche` : les fiches d'une liste lue par Chrome derrière un défi se lisent par ce même Chrome, sans passer
+    aucun défi (`_json_embarque`) ; la recette écrit alors `rythme: prudent` sur un site qui n'est pas local."""
     if etape.methode not in FABRIQUEES:
         raise Infabricable(_MOTIFS.get(etape.methode, f"la méthode {etape.methode} n'est pas fabriquée"))
     seuils = seuils if seuils is not None else charger_seuils()
@@ -1717,7 +1761,7 @@ def fabriquer(
     elif m is Methode.M7 and etape.bloc is not None:
         # L'essai a trouvé les annonces dans un bloc JSON de la page rendue (`plan._json_de_la_page_rendue`) :
         # la recette lit ce bloc, sur la page que Chrome rend.
-        preparation = _json_embarque(etape, champs, collection, rendu, n, seuils)  # type: ignore[arg-type]
+        preparation = _json_embarque(etape, champs, collection, rendu, n, seuils, rendu_fiche)  # type: ignore[arg-type]
         preparation.moteur = "navigateur"
         preparation.avertissements.append(f"M4 sur la page rendue : les annonces sont lues dans le bloc {etape.bloc}")
     elif m is Methode.M7:
@@ -1727,6 +1771,10 @@ def fabriquer(
     else:
         preparation = _html(etape, champs, collection, lire, n, lire_entetes=lire_entetes)
     hotes = list(dict.fromkeys([*hotes_du_site(adresse), *preparation.hotes]))
+    if rendu_fiche is not None and "fiche" in preparation.pages and not all(est_local(h) for h in hotes):
+        rythme = (
+            "prudent"  # des fiches ouvertes à la suite derrière un défi : le rythme entier, pas celui de la demande
+        )
     auto = concurrence is None
     if (
         concurrence is None

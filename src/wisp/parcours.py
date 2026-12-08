@@ -283,6 +283,26 @@ class MoteurDriver:
         if hasattr(self.driver, "lecture_sans_geste"):
             self.driver.lecture_sans_geste = sans
 
+    def regler_sans_defi(self, sans: bool) -> None:
+        """Dit au pilote de ne passer aucun défi pour la page qu'il lit (une fiche lue derrière le défi d'une liste) :
+        un défi est lu tel quel et quitté aussitôt. Sans effet pour un pilote qui n'a pas ce réglage."""
+        if hasattr(self.driver, "sans_passer_les_defis"):
+            self.driver.sans_passer_les_defis = sans
+
+    def lire_sans_defi(self, adresse: str) -> Reponse:
+        """Lit une page avec le même pilote (mêmes cookies, même contexte), sans passer aucun défi. L'interaction est la
+        légère (celle d'une page parcourue vite, 2,8 s au lieu de 7,2 s) : une pause de 3 à 8 s sépare déjà deux fiches
+        (`pages_lues`), et six fiches doivent tenir dans le temps de l'essai."""
+        ancienne = getattr(self.driver, "lecture_legere", None)
+        self.regler_sans_defi(True)
+        self.regler_lecture(True)
+        try:
+            return self.lire(adresse)
+        finally:
+            self.regler_sans_defi(False)
+            if ancienne is not None:
+                self.regler_lecture(ancienne)
+
     def refus_ressources(self) -> list[tuple]:
         """Les 403 reçus pour des ressources de la page depuis le dernier appel (rien si le pilote ne les relève) :
         (adresse, statut, nature du défi ou None) pour le moteur `wisp`."""
@@ -2285,6 +2305,13 @@ class Parcours:
         if regler is not None:
             regler(self._plan.legere(self._duree_voulue))
 
+    def _regler_sans_defi(self, type_page: str) -> None:
+        """Un type de page déclaré `sans_passer_les_defis` (la fiche lue derrière le défi de sa liste) se lit sans
+        passer aucun défi ; les autres types, comme avant. Sans effet pour un moteur qui n'a pas ce réglage."""
+        regler = getattr(self.moteur, "regler_sans_defi", None)
+        if regler is not None:
+            regler(self.recette.pages[type_page].sans_passer_les_defis)
+
     def _attendre_la_lecture(self, debut: float) -> None:
         """Reste sur la page jusqu'à la durée choisie (le moteur en a déjà passé une partie à lire et à bouger)."""
         reste = self._duree_voulue - (self._horloge() - debut)
@@ -2352,6 +2379,7 @@ class Parcours:
             crawl_delay = robots.crawl_delay
         self._alerte_en_premiere = False
         self._regler_lecture()
+        self._regler_sans_defi(cible.type)
         self._cadence.attendre(crawl_delay, hote=_hote(cible.adresse))
         debut = self._horloge()
         try:
@@ -2498,6 +2526,7 @@ class Parcours:
         # La durée de lecture se tire ici, pour une page vraiment demandée : une fiche évitée (passe incrémentale) ne
         # prend rien au plan, sinon les blocs de trois de la lecture humaine ne valent plus pour les pages lues.
         self._regler_lecture()
+        self._regler_sans_defi(page.type)
         conditionnel, anciens = self._conditionnel_de(page, changement)
         corps_post, adresse_lue = self._corps_post_de(page.type, page.adresse)
         if corps_post is not None:
