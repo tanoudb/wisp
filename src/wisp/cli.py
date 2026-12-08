@@ -49,6 +49,7 @@ from .lecture import LectureHumaine
 from .memoire import commandes as commandes_memoire
 from .memoire.schema import SOURCES as SOURCES_MEMOIRE
 from .navigateur import MoteurNavigateur
+from .pages_lues import PAUSE_ENTRE_FICHES_S, LecteurDeFiches, MoteurDePagesLues, PagesLues
 from .parcours import (
     Bilan,
     Essai,
@@ -456,6 +457,7 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
         _err(f"Refus : {_lignes_nettoyees(str(erreur))}")
         return USAGE
     compteur = Compteur()
+    pages_lues = PagesLues()  # les pages que le Chrome du défi lit pendant la commande (aucune n'est rouverte)
     # Un seul moteur pour toute la commande : une connexion gardée par hôte (robots.txt, profil, essai, récolte) et la
     # mémoire des pages (une page déjà lue n'est pas retéléchargée). Il se ferme à la fin de la commande.
     http = MoteurRapide(
@@ -516,17 +518,34 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
 
             def acces_de_defi() -> Acces:
                 """Le profil a vu un défi : M7 le passe par un Chrome qui clique la case (si `--defis oui`, le défaut),
-                M8 par le Chrome à identité de `--identite`. Chacun s'ouvre à sa première lecture."""
+                M8 par le Chrome à identité de `--identite`. Chacun s'ouvre à sa première lecture. Les pages que ce
+                Chrome lit sont gardées en mémoire (`pages_lues`) : l'essai, la fabrique et la récolte de l'échantillon
+                ne rouvrent rien. Les fiches d'une liste qu'il a lue se lisent par ce même Chrome, sans passer de
+                nouveau défi ; `--defis non` coupe cette lecture, et le journal le dit."""
                 en_plus: dict[str, Any] = {}
                 if defis.resoudre:
-                    en_plus["rendu"] = http.en_cadence(lambda url: chromes.donner("defi", None, True).lire(url))
+                    en_plus["rendu"] = pages_lues.garder(
+                        http.en_cadence(lambda url: chromes.donner("defi", None, True).lire(url))
+                    )
                     en_plus["rendu_charge"] = http.en_cadence(
                         lambda url, chargement: chromes.donner("defi", None, True).lire_charge(url, chargement)
                     )
+                    avec_pause = not _est_local(recette.hotes[0]) and pages_gardees.rejeu() is None
+                    en_plus["rendu_fiche"] = LecteurDeFiches(
+                        http.en_cadence(lambda url: chromes.donner("defi", None, True).lire_fiche(url)),
+                        pages_lues,
+                        avec_pause=avec_pause,
+                    )
+                    en_plus["pause_fiches_s"] = PAUSE_ENTRE_FICHES_S if avec_pause else None
                     if args.identite is not None:
                         en_plus["rendu_identite"] = http.en_cadence(
                             lambda url: chromes.donner("identite", args.identite, True).lire(url)
                         )
+                else:
+                    en_plus["pourquoi_sans_fiche"] = (
+                        "--defis non : Wisp ne passe aucun défi, aucune fiche n'est lue par Chrome "
+                        "(--defis oui pour les lire)"
+                    )
                 return sous_garde(dataclasses.replace(acces, **en_plus), permis)
 
             yield boucle.Services(
@@ -553,7 +572,12 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
             ligne += ["--tout-refaire"]
         if args.robots:
             ligne += ["--robots"]
-        return executer(construire_parser().parse_args(ligne), reglages, moteur_prete=MoteurPrete(http))
+        # L'échantillon d'un `--essai` lu par Chrome derrière un défi : il rend les pages que l'essai a lues et ne
+        # rouvre rien (ni second Chrome, ni second défi), comme en HTTP où seul robots.txt est relu.
+        prete: Any = MoteurPrete(http)
+        if args.essai and len(pages_lues) and _lire_recette(chemin)[0].moteur == "navigateur":
+            prete = MoteurDePagesLues(pages_lues)
+        return executer(construire_parser().parse_args(ligne), reglages, moteur_prete=prete)
 
     options = boucle.Options(
         sortie=Path(args.sortie) if args.sortie else RACINE / "outputs" / "boucle" / nom,
@@ -941,9 +965,12 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         exploration=args.exploration,
         sans_modele=args.sans_modele,
     )
-    moteur = construire_moteur(  # ne touche pas au réseau
-        nom_moteur, recette, reglages, args.identite, defis, rapide_prete=moteur_prete
-    )  # `wisp "<demande>"` prête son moteur rapide : même connexion, mêmes pages lues
+    if isinstance(moteur_prete, MoteurDePagesLues) and nom_moteur == "navigateur":
+        moteur = moteur_prete  # l'échantillon d'un `--essai` : les pages que Chrome a lues, rien d'autre
+    else:
+        moteur = construire_moteur(  # ne touche pas au réseau
+            nom_moteur, recette, reglages, args.identite, defis, rapide_prete=moteur_prete
+        )  # `wisp "<demande>"` prête son moteur rapide : même connexion, mêmes pages lues
     parcours = Parcours(
         recette, texte, str(chemin.resolve()), moteur, _dossier(args, recette.nom), options,
         options_reprise=_options_reprise(args),

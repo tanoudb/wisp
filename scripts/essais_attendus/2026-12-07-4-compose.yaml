@@ -1,0 +1,26 @@
+# LOT COMPOSÉ, pas un lot réel : la liste de 18 h (le jour du défi : Chrome passe la page anti-robot de la recherche et lit la
+# liste, `essais-2026-12-07-4`) et les six fiches de 16 h (le jour sans défi : les mêmes annonces, lues en HTTP,
+# `essais-2026-12-07-3`), montées par `scripts/composer_lot.py` (l'index du lot composé note ces fiches « chrome » : ce sont
+# des réponses servies au navigateur ; la règle du rejeu ne change pas). Il montre ce que Wisp rendrait si Chrome ouvrait
+# les fiches avec la même session : la description lue sur la fiche, comme au rejeu de 16 h.
+# Les valeurs de leboncoin sont celles de `2026-12-07-3.yaml`, mot pour mot.
+
+leboncoin:
+  code: 0
+  methode: M4
+  rejouer_essais: tenu # le jugement de `rejouer_essais.py` : code, méthode M4/M9, les six champs à 100 %
+  lignes:
+    - lien: "https://www.leboncoin.fr/ad/accessoires_informatique/3322789275"
+      titre: "Capot Lenovo ThinkCentre M720q / M920q"
+      prix: 16
+      ville: "Agen"
+      date: "2026-12-03 18:17:11"
+      description:
+        commence_par: "Je propose des capots personnalisés pour Lenovo ThinkCentre Tiny M720q et M920q."
+    - lien: "https://www.leboncoin.fr/ad/accessoires_informatique/3320040267"
+      titre: "Processeur INTEL G9400T"
+      prix: 10
+      ville: "Colombes"
+      date: "2026-11-29 13:31:03"
+      description:
+        commence_par: "Suite à l'upgrade de mon m920q ThinkCentre, je mets en vente ce processeur Intel Celeron G4900T"

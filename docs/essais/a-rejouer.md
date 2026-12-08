@@ -111,7 +111,7 @@ vue (une annonce de 7 pièces, une annonce de Mérignac dans une recherche sur B
 champ et la valeur ; il faut rejouer l'essai pour l'apprendre. Un modèle raccourci n'est plus prouvé par une coquille : la fiche doit porter
 le titre ou le prix de l'annonce. Les attendus comptent aussi les enregistrements (`enregistrements` : laforet 40, iad 30) et refusent les
 liens en double (`liens_distincts`). leboncoin : la description n'est que sur la fiche
-(vide dans 35 annonces sur 35) ; la lecture des fiches par Chrome n'est pas construite : Ethan n'a pas encore décidé.
+(vide dans 35 annonces sur 35) ; les fiches sont lues par le même Chrome que la liste, avec une pause de 3 à 8 s entre deux fiches ; un défi sur une fiche se passe comme sur la liste (le passage existant, `--defis oui`, le défaut) et la lecture continue ; une fiche qui reste un défi ou un refus arrête net (code 1, « défi sur la fiche <n> (<fournisseur>) non passé : aucune autre fiche ouverte »), les fiches lues avant gardent leurs valeurs et les autres lignes ce que la liste a donné ; `--defis non` coupe cette lecture. Le lot du 07/12 de 18 h n'a aucune fiche gardée : le rejeu s'arrête proprement (code 1, fiches sans réponse). Le lot composé (`scripts/composer_lot.py` : la liste de 18 h, six fiches de 16 h indexées comme lues par Chrome ; ce n'est pas un lot réel) donne code 0, méthode M4, description comprise. Le rejeu hors ligne n'applique aucune pause (0 s).
 
 ### État sur le lot du 07/12 de l'après-midi (tour 4)
 ```bash
