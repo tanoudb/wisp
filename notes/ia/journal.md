@@ -1068,3 +1068,16 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Décisions** : le titre est vide dans 5 annonces de la source du lot (le brief disait 4) ; un test de M9 attendait un avertissement
   « hors du motif » qui n'a plus lieu d'être (le motif couvre toute la liste) : adapté.
 - **Reste** : rien de connu ; rejeu réel d'Ethan à refaire pour confirmer sur le site.
+
+## 2026-12-08 — Tour 6 des essais réels (leboncoin : fiches lues par le même Chrome)
+- **Fait** : partie 0 (attendus du lot `-4`, commit `46a1fcd`) ; partie 1 : quand la liste est lue sur la page rendue et qu'un champ est
+  vide partout, 6 fiches sont lues par la même session Chrome, avec une pause tirée entre 3 et 8 s (lue dans `rythme.PRUDENT`, dite dans le
+  journal de l'essai) ; arrêt net au premier défi ou refus sur une fiche (aucune tentative de le passer, code 1) ; `--defis non` coupe ;
+  l'échantillon `--essai` ne rouvre rien ; fiches gardées et rejouables ; recette `rythme: prudent`, clé `sans_passer_les_defis` sur la fiche,
+  « pagination non vérifiée » (page 2 jamais ouverte) ; partie 2 : `scripts/composer_lot.py`, attendus `2026-12-07-4-compose.yaml` (leboncoin tenu).
+- **Fichiers** : `pages_lues.py` (nouveau), `plan.py`, `moteur.py`, `parcours.py`, `recettes.py`, `fabrique.py`, `boucle.py`, `cli.py`, tests, docs.
+- **Décisions** : un drapeau `sans_passer_les_defis` ajouté à `DriverWisp` (il ne fait que sauter le code de passage existant, qui n'est pas modifié) ;
+  la lecture d'une fiche utilise l'interaction légère ; l'arrêt sur une fiche écarte les fiches déjà lues (les lignes gardent la liste) ;
+  le rejeu hors ligne n'applique aucune pause (0 s).
+- **Reste** : le temps réel d'un essai (6 fiches, pauses de 3 à 8 s, défi et Chrome compris) contre les 120 s de `secondes_max` ne peut pas se
+  vérifier hors ligne : à confirmer par le rejeu réel d'Ethan.
