@@ -1555,12 +1555,10 @@ class DriverWisp(Driver):
         self._page.wait_for_load_state("load")
 
     def deplacer_souris(self, x: int, y: int) -> None:
-        if self._souris:
-            self._souris.deplacer_vers(float(x), float(y))
-        elif self.options.get("lecture_humaine") is True:
-            self._souris_courbe().deplacer_vers(float(x), float(y))  # jamais une ligne droite
-        else:
-            self._page.mouse.move(x, y, steps=8)
+        # Tracé courbe par défaut (décision de l’équipe, 08/12) : jamais de ligne droite. La rectitude 1,0 et
+        # l'entropie d'angle nulle du repli `mouse.move(steps=8)` sont exactement ce que mesure DataDome (C1).
+        # `_souris_courbe()` rend le simulateur du moteur s'il existe, sinon un repli courbe (coût négligeable).
+        self._souris_courbe().deplacer_vers(float(x), float(y))
 
     def defiler(self, hauteur: int) -> None:
         if self._config.defilement.actif and self._defilement:
