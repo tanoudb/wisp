@@ -344,8 +344,9 @@ class Acces:
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None
     # Une lecture avec des en-têtes (ceux que la page envoie avec ses appels de lots) : (adresse, en-têtes) → page
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None
-    # Une fiche lue par le Chrome qui a passé le défi de la liste (mêmes cookies, même contexte), sans jamais passer un
-    # nouveau défi : seulement quand le profil a vu un défi (`cli.acces_de_defi`). Sans lui, rien ne change.
+    # Une fiche lue par le Chrome qui a passé le défi de la liste (mêmes cookies, même contexte) ; un défi sur la
+    # fiche se passe comme sur la liste : seulement quand le profil a vu un défi (`cli.acces_de_defi`).
+    # Sans lui, rien ne change.
     rendu_fiche: Callable[[str], Reponse] | None = None
     # Pourquoi aucune fiche n'est lue par Chrome (`--defis non`) : dit dans le journal quand une fiche aurait servi
     pourquoi_sans_fiche: str = ""
@@ -510,9 +511,9 @@ class ResultatMethode:
     # M4 : les hôtes exacts d'autres sous-domaines du site dont la fiche a été lue, après lecture de leur robots.txt ;
     # la recette les porte (la récolte garde les adresses de ces hôtes, et d'eux seuls)
     hotes_admis: list[str] = field(default_factory=list)
-    # M7 puis M4 sur la page rendue : une fiche lue par Chrome a répondu par un défi ou un refus, la lecture s'est
-    # arrêtée là (« défi sur la fiche 3 (DataDome) : aucune autre fiche ouverte ») ;
-    # les lignes gardent ce que la liste a donné
+    # M7 puis M4 sur la page rendue : une fiche lue par Chrome est restée un défi ou un refus après le passage
+    # habituel, la lecture s'est arrêtée là (« défi sur la fiche 3 (DataDome) non passé : aucune autre fiche ouverte »);
+    # les fiches lues avant gardent leurs valeurs, les autres lignes ce que la liste a donné
     arret_fiche: str = ""
 
 
@@ -1254,8 +1255,8 @@ def lire_les_fiches(
     """Les `n` premières fiches de la liste (le lien de chaque élément, sur l'hôte de la liste), lues par `lire`, et
     l'objet de leur bloc qui porte les champs manquants (`objet_des_fiches`). Une fiche qui ne se lit pas (statut,
     robots.txt, réseau) est sautée ; `BorneAtteinte` passe (l'essai juge ce qu'il a déjà). `arret_sur_defi` : une fiche
-    qui répond par un défi, un refus ou une limite (`blocage.juger`) arrête tout : aucune autre fiche n'est lue, `arret`
-    le dit, et `lire` n'a pas à passer ce défi (la fiche est quittée telle qu'elle a répondu)."""
+    qui répond encore par un défi, un refus ou une limite (`blocage.juger`) alors que `lire` a déjà passé ce qu'il sait
+    passer arrête tout : aucune autre fiche n'est lue, `arret` le dit ; les fiches lues avant gardent leurs valeurs."""
     dicts = [e for e in elements if isinstance(e, dict)]
     chemin = next((t[0] for e in dicts[:3] if (t := chemin_json(LIEN, e)) is not None and not t[1]), None)
     if chemin is None:
@@ -1312,7 +1313,8 @@ def lire_les_fiches(
             verdict = juger(reponse.statut, reponse.entetes, reponse.html)
             if verdict.etat in ("defi", "bloque", "limite"):
                 quel = nom_du_fournisseur(verdict.fournisseur) or f"refus, {verdict.motif}"
-                arret = f"défi sur la fiche {len(essayees)} ({quel}) : aucune autre fiche ouverte"
+                arret = f"défi sur la fiche {len(essayees)} ({quel}) non passé : aucune autre fiche ouverte"
+                manquees.append(element)  # cette ligne garde ce que la liste a donné
                 break
         lisible = reponse.statut is not None and 200 <= reponse.statut < 300
         lecture = lire_bloc(reponse.html, bloc) if lisible else None
@@ -1327,8 +1329,6 @@ def lire_les_fiches(
         return Fiches(
             chemin, [], None, " ; ".join(["aucun lien de fiche sur l'hôte de la liste", *refuses.values()]), hotes=admis
         )
-    if arret:
-        return Fiches(chemin, lues, None, arret, manquees, admis, None, len(essayees), sans_reponse, arret, erreur)
     if not lues:
         return Fiches(
             chemin,
@@ -1340,16 +1340,16 @@ def lire_les_fiches(
             _html_des_fiches(en_html, manquants),
             len(essayees),
             sans_reponse,
-            "",
+            arret,
             erreur,
         )
     trouve = objet_des_fiches(lues, manquants)
     if isinstance(trouve, str):
         return Fiches(
             chemin, lues, None, trouve, manquees, admis, _html_des_fiches(en_html, manquants), len(essayees),
-            sans_reponse, "", erreur,
+            sans_reponse, arret, erreur,
         )  # fmt: skip
-    return Fiches(chemin, lues, trouve, "", manquees, admis, None, len(essayees), sans_reponse, "", erreur)
+    return Fiches(chemin, lues, trouve, "", manquees, admis, None, len(essayees), sans_reponse, arret, erreur)
 
 
 def lignes_des_fiches(fiches: Fiches, elements: list[Any], champs: list[SpecChamp], base: str) -> list[dict[str, Any]]:
@@ -1976,8 +1976,9 @@ def _fiches_du_meme_chrome(
 ) -> None:
     """La liste lue sur la page rendue par Chrome laisse un champ vide partout alors que ses éléments portent un lien de
     fiche : les fiches (autant que le chemin HTTP) se lisent par **le même Chrome** (`Acces.rendu_fiche`, mêmes cookies,
-    même contexte, une pause entre deux fiches, jamais un nouveau défi passé). La première fiche qui répond par un défi
-    ou un refus arrête tout : les lignes gardent ce que la liste a donné. Sans accès à Chrome pour les fiches
+    même contexte, une pause entre deux fiches). Un défi sur une fiche se passe comme sur la liste ; la première fiche
+    qui reste un défi ou un refus arrête tout : les fiches lues avant gardent leurs valeurs, les autres lignes ce que
+    la liste a donné. Sans accès à Chrome pour les fiches
     (`--defis non`), le journal le dit."""
     absents = _noms_absents_de_la_liste(elements, champs, base)
     manquants = [c for c in champs_a_completer(sortie, champs, seuils) if c.nom in absents]
@@ -1996,14 +1997,13 @@ def _fiches_du_meme_chrome(
         else "aucune pause : hôte local ou rejeu hors ligne"
     )
     dit = [f"fiches lues par le même Chrome ({pause})"]
+    if fiches.sans_reponse:
+        cause = f" ({fiches.erreur})" if fiches.erreur else ""
+        dit.append(f"{fiches.sans_reponse} fiches sur {fiches.essayees} sans réponse{cause}")
+    dit.append(_completer_par_les_fiches(fiches, elements, champs, base, bloc, sortie, 0, resultat))
     if fiches.arret:
-        resultat.arret_fiche = fiches.arret
-        dit.append(fiches.arret)  # les lignes de la liste restent telles quelles
-    else:
-        if fiches.sans_reponse:
-            cause = f" ({fiches.erreur})" if fiches.erreur else ""
-            dit.append(f"{fiches.sans_reponse} fiches sur {fiches.essayees} sans réponse{cause}")
-        dit.append(_completer_par_les_fiches(fiches, elements, champs, base, bloc, sortie, 0, resultat))
+        resultat.arret_fiche = fiches.arret  # code 1 avec la cause ; les fiches lues avant gardent leurs valeurs
+        dit.append(fiches.arret)
     resultat.fiches = " ; ".join([resultat.fiches, " : ".join(dit[:1] + [" ; ".join(dit[1:])])])
 
 

@@ -262,14 +262,6 @@ class DriverWisp(Driver):
     RESSOURCES_LOURDES = frozenset({"image", "media", "font"})
     # Statuts transitoires qui justifient une nouvelle tentative (jamais 4xx client sauf 429).
     STATUTS_TRANSITOIRES = frozenset({429, 500, 502, 503, 504})
-    # Ne passer aucun défi pour la prochaine page (une fiche lue derrière le défi d'une liste) : ni clic, ni attente du
-    # défi qui se résout seul, ni nouvelle tentative ; une page qui répond par un défi est lue telle quelle puis quittée
-    # aussitôt. Réglé par l'appelant (`MoteurDriver.regler_sans_defi`), faux par défaut : le code qui détecte et passe
-    # un défi n'en est pas modifié, il n'est simplement pas appelé.
-    sans_passer_les_defis = False
-    # La page quittée aussitôt (un défi, `sans_passer_les_defis`) : son DOM et son état, tels qu'ils étaient lus
-    _dom_fige: str | None = None
-    _etat_fige: tuple[int | None, str, dict[str, str]] | None = None
 
     def __init__(self, hotes_autorises: tuple[str, ...], options: dict[str, Any] | None = None) -> None:
         super().__init__(hotes_autorises, options)
@@ -1086,21 +1078,18 @@ class DriverWisp(Driver):
     def _naviguer_avec_essais(self, url: str, attente: str):
         """goto avec nouvelles tentatives sur échec transitoire (exception réseau, 429, 5xx)."""
         derniere_exc: Exception | None = None
-        essais = (
-            1 if self.sans_passer_les_defis else self._nb_essais
-        )  # sans passer de défi : jamais de seconde tentative
-        for essai in range(essais):
+        for essai in range(self._nb_essais):
             try:
                 reponse = self._page.goto(url, wait_until=attente)
             except Exception as exc:  # noqa: BLE001 — erreurs réseau Playwright : on retente
                 derniere_exc = exc
-                if essai + 1 >= essais:
+                if essai + 1 >= self._nb_essais:
                     raise
                 self.mesures.details["navigations_retentees"] += 1
                 time.sleep(self._backoff(essai))
                 continue
             status = reponse.status if reponse is not None else None
-            if status in self.STATUTS_TRANSITOIRES and essai + 1 < essais:
+            if status in self.STATUTS_TRANSITOIRES and essai + 1 < self._nb_essais:
                 en_tetes = getattr(reponse, "headers", None) or {}
                 brut = next((str(v) for k, v in en_tetes.items() if str(k).lower() == "retry-after"), None)
                 retry_after = lire_retry_after(brut)
@@ -1119,7 +1108,6 @@ class DriverWisp(Driver):
         self._n_ressources = self._n_ressources_refusees = 0
         self._reponses_donnees, self._donnees_finies = [], set()  # ceux de la page d'avant, idem
         self._autres_donnees = 0
-        self._dom_fige = self._etat_fige = None
         debut = time.perf_counter()
         # Mode rapide : DOM prêt suffit (on n'attend pas les ressources, déjà coupées).
         attente = "domcontentloaded" if self._bloquer_ressources else "load"
@@ -1129,9 +1117,6 @@ class DriverWisp(Driver):
         status = reponse.status if reponse is not None else None
         if status is not None and status >= 400:
             self.mesures.error_count += 1
-
-        if self.sans_passer_les_defis:
-            return self._lire_sans_passer_de_defi(status, duree)
 
         # Interaction post-chargement (comportement humain)
         if self._config.interaction_post_page:
@@ -1147,36 +1132,6 @@ class DriverWisp(Driver):
 
         status = self._statut_apres_defi(reponse, status)
         return ResultatNavigation(status, self._page.url, duree)
-
-    def _lire_sans_passer_de_defi(self, statut: int | None, duree: float) -> ResultatNavigation:
-        """La page est lue comme un visiteur la lit (les gestes de lecture), sans jamais passer un défi : ni clic, ni
-        attente d'un défi qui se résout seul, ni rechargement. Une page qui répond par un défi, un refus ou une limite
-        (le détecteur de défi, `blocage.juger`) est figée telle qu'elle est lue, puis quittée aussitôt : rien ne la
-        recharge, aucune autre requête n'en part."""
-        if not self._page_est_un_defi():
-            if self._config.interaction_post_page:
-                self._interaction_selon_lecture()
-            if self._reponse is not None:
-                statut = self._reponse.status  # la page telle qu'elle est maintenant, sans rien attendre de plus
-        if self._page_est_un_defi():
-            self._figer_la_page_et_la_quitter()
-        etat = self._etat_fige or (None, self._page.url, {})
-        return ResultatNavigation(statut, etat[1], duree)
-
-    def _page_est_un_defi(self) -> bool:
-        try:
-            statut, _adresse, entetes = self.etat_page()
-            return juger(statut, entetes, self._page.content()).etat in ("defi", "bloque", "limite")
-        except Exception:  # noqa: BLE001 — la page peut changer pendant la lecture : ce n'est pas un défi établi
-            return False
-
-    def _figer_la_page_et_la_quitter(self) -> None:
-        self._etat_fige = self.etat_page()
-        self._dom_fige = self._page.content()
-        try:
-            self._page.goto("about:blank")  # la page (et son rechargement prévu) disparaît : aucune requête de plus
-        except Exception:  # noqa: BLE001 — la page est déjà lue ; si elle ne se ferme pas, le prochain appel la remplace
-            pass
 
     def _statut_apres_defi(self, premiere, statut: int | None) -> int | None:
         """Le statut de la page telle qu'elle est maintenant : un défi qui se franchit seul (le navigateur recharge la
@@ -1508,14 +1463,12 @@ class DriverWisp(Driver):
     def etat_page(self) -> tuple[int | None, str, dict[str, str]]:
         """(statut, adresse, en-têtes) de la dernière page du cadre principal, telle que le navigateur en est là
         maintenant : la page peut avoir changé seule (un défi qui se valide) sans que rien ne soit redemandé."""
-        if self._etat_fige is not None:
-            return self._etat_fige
         reponse = self._reponse
         entetes = {k.lower(): v for k, v in reponse.headers.items()} if reponse is not None else {}
         return (reponse.status if reponse is not None else None), self._page.url, entetes
 
     def dom(self) -> str:
-        return self._dom_fige if self._dom_fige is not None else self._page.content()
+        return self._page.content()
 
     def texts(self, selector: str) -> list[str]:
         return self._page.locator(selector).all_text_contents()

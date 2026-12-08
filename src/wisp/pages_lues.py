@@ -12,8 +12,8 @@ même Chrome (mêmes cookies, même contexte) : jamais un Chrome neuf par fiche.
   lues et ne demande rien au site : une adresse qu'il n'a pas lue n'a pas de réponse (statut `None`), jamais un faux
   contenu.
 
-Aucune page n'est écrite ici (`--garder-pages` garde celles que le moteur du navigateur lit), et aucun défi n'est
-passé : la lecture d'une fiche qui tombe sur un défi s'arrête (voir `moteur.DriverWisp.sans_passer_les_defis`).
+Aucune page n'est écrite ici (`--garder-pages` garde celles que le moteur du navigateur lit). Un défi sur une fiche se
+passe par le passage existant du pilote ; une fiche qui reste un défi arrête la lecture (voir `plan.lire_les_fiches`).
 """
 
 from __future__ import annotations

@@ -781,9 +781,6 @@ class TypePage(_Modele):
     requis: str | None = None
     attendre: str | None = None
     chargement: Chargement | None = None  # défilement infini ou bouton « voir plus » (page rendue)
-    # Une fiche que Chrome lit derrière le défi d'une liste (même Chrome, mêmes cookies) : jamais passer un défi sur
-    # cette page. Un défi ou un refus est lu tel quel et quitté aussitôt, la sentinelle arrête la passe.
-    sans_passer_les_defis: bool = False
     revisiter: str | None = None
     # En-têtes envoyés avec chaque lecture de ce type (moteur http) : une valeur fixe (`referer`) ou un relevé sur la
     # page de départ à chaque passe (`ReleveEntete`). Jamais d'en-tête d'identification d'un compte.

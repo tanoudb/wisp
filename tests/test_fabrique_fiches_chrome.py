@@ -32,13 +32,11 @@ def fabriquer_avec(chrome: Chrome, **en_plus):
     )
 
 
-def test_la_recette_lit_la_liste_et_les_fiches_par_chrome_sans_passer_de_defi():
+def test_la_recette_lit_la_liste_et_les_fiches_par_chrome():
     chrome = Chrome()
     fabrication = fabriquer_avec(chrome, rendu_fiche=chrome.lire_fiche)
     recette = lire_texte(fabrication.texte)
     assert recette.moteur == "navigateur" and recette.rythme == "prudent"
-    assert recette.pages["fiche"].sans_passer_les_defis is True
-    assert recette.pages["liste"].sans_passer_les_defis is False
     assert fabrication.completude == 1.0 and fabrication.par_champ["description"] == 1.0
     assert chrome.fiches == adresses(0, 3)  # PAGES_MODELES fiches, dans l'ordre de la liste
     assert "next_data" in fabrication.texte
@@ -73,6 +71,4 @@ def test_sans_chrome_pour_les_fiches_rien_ne_change():
         etape, CHAMPS, adresse=LISTE, nom="x", collection="annonces", autorisation="essai local",
         lire=lire, rendu=lire, seuils=charger_seuils(),
     )  # fmt: skip
-    recette = lire_texte(fabrication.texte)
-    assert recette.pages["fiche"].sans_passer_les_defis is False
     assert not any("pagination non vérifiée" in a for a in fabrication.avertissements)

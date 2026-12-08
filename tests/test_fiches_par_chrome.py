@@ -147,11 +147,14 @@ def test_un_defi_sur_une_fiche_arrete_net_aucune_autre_fiche_n_est_ouverte():
     essai, _ = jouer(chrome)
     resultat = essai.resultats[0]
     assert chrome.fiches == adresses(0, 3), "aucune fiche après le défi"
-    assert "défi sur la fiche 3 (DataDome) : aucune autre fiche ouverte" in resultat.motif
-    # les lignes gardent ce que la liste a donné : la description reste vide, la méthode n'atteint pas le seuil
-    assert resultat.par_champ["description"] == 0.0 and resultat.enregistrements == 8
-    assert resultat.de_la_fiche == []
-    assert essai.avertissement is not None and "défi sur la fiche 3 (DataDome)" in essai.avertissement
+    assert "défi sur la fiche 3 (DataDome) non passé : aucune autre fiche ouverte" in resultat.motif
+    # les deux fiches lues avant le défi gardent leur description, la ligne du défi ce que la liste a donné (3 lignes)
+    assert 0.0 < resultat.par_champ["description"] < 1.0 and resultat.enregistrements == 3
+    assert [e["description"] for e in essai.enregistrements][:2] == [
+        "Description de l'annonce 0.",
+        "Description de l'annonce 1.",
+    ]
+    assert essai.avertissement is not None and "défi sur la fiche 3 (DataDome) non passé" in essai.avertissement
     assert essai.retenue is Methode.M4  # la liste lue par Chrome reste la meilleure : code 1 avec la cause, pas 3
 
 
