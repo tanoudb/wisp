@@ -27,7 +27,7 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from statistics import NormalDist
-from typing import Literal, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 T = TypeVar("T")
 Action = Literal["liste", "revoir"]
@@ -64,16 +64,29 @@ def duree_a_quantile(bornes: tuple[float, float, float], q: float) -> float:
     return min(max(valeur, minimum), maximum)
 
 
-class PlanDeLecture:
-    """Le plan d'UNE visite : durées de page et actions entre deux pages. Le hasard est injecté (tests, graine)."""
+class SourceDeDurees(Protocol):
+    """D'où viennent les durées de page. Le modèle de ce module en est une (par défaut) ; de vraies durées observées
+    pourront en être une autre sans toucher au plan ni à ses utilisateurs."""
 
-    def __init__(self, lecture: LectureHumaine, alea: random.Random | None = None) -> None:
+    def duree_suivante(self) -> float: ...
+
+
+class PlanDeLecture:
+    """Le plan d'UNE visite : durées de page et actions entre deux pages. Le hasard est injecté (tests, graine).
+    `source` : une autre origine des durées (sinon la loi log-normale de `LectureHumaine`)."""
+
+    def __init__(
+        self, lecture: LectureHumaine, alea: random.Random | None = None, source: SourceDeDurees | None = None
+    ) -> None:
         self.lecture = lecture
         self._alea = alea or random.Random()
+        self._source = source
         self._quantiles: list[float] = []
 
     def duree_suivante(self) -> float:
         """Durée voulue de la page suivante, en secondes (0 si les bornes sont nulles : rien à attendre)."""
+        if self._source is not None:
+            return self._source.duree_suivante()
         if not self._quantiles:
             bloc = [(i + self._alea.random()) / BLOC for i in range(BLOC)]
             self._alea.shuffle(bloc)

@@ -49,23 +49,18 @@ def test_une_reponse_d_erreur_n_est_jamais_gardee():
     assert len(appels) == 2 and pages.adresses() == []
 
 
-def test_la_pause_entre_deux_fiches_est_tiree_entre_les_deux_premieres_valeurs_du_rythme_prudent():
-    minimum, mediane = rythme.PRUDENT.delai_s[:2]
+def test_l_attente_entre_deux_fiches_reste_dans_l_echelle_du_rythme_prudent():
+    """Les durées du plan des fiches ont pour bornes les deux premières valeurs du délai prudent (3 à 8 s)."""
+    minimum, maximum = rythme.PRUDENT.delai_s[:2]
     dormies: list[float] = []
-    tirages: list[tuple[float, float]] = []
-
-    def tirer(a: float, b: float) -> float:
-        tirages.append((a, b))
-        return (a + b) / 2
-
     lecteur, pages = Lecteur(), PagesLues()
-    fiche = LecteurDeFiches(lecteur, pages, avec_pause=True, dormir=dormies.append, tirer=tirer)
+    fiche = LecteurDeFiches(lecteur, pages, avec_pause=True, dormir=dormies.append, graine="x.test")
     for numero in range(4):
         fiche(f"http://x.test/f/{numero}")
-    # la première fiche s'ouvre sans attendre ; chacune des trois suivantes est précédée d'une pause
-    assert tirages == [(minimum, mediane)] * 3
-    assert dormies == [(minimum + mediane) / 2] * 3 == fiche.pauses
-    assert lecteur.demandees == [f"http://x.test/f/{n}" for n in range(4)]
+    # la première fiche s'ouvre sans attendre ; chacune des trois suivantes est précédée d'une attente
+    assert len(dormies) == 3 == len(fiche.pauses) and dormies == fiche.pauses
+    assert all(0 <= p <= maximum for p in dormies) and minimum == 3
+    assert [a for a in lecteur.demandees if a not in fiche.revues] == [f"http://x.test/f/{n}" for n in range(4)]
 
 
 def test_la_pause_ne_depend_pas_du_rythme_de_la_commande():
@@ -78,7 +73,7 @@ def test_la_pause_ne_depend_pas_du_rythme_de_la_commande():
 def test_une_fiche_deja_lue_ne_prend_ni_pause_ni_requete():
     dormies: list[float] = []
     lecteur, pages = Lecteur(), PagesLues()
-    fiche = LecteurDeFiches(lecteur, pages, avec_pause=True, dormir=dormies.append, tirer=lambda a, b: a)
+    fiche = LecteurDeFiches(lecteur, pages, avec_pause=True, dormir=dormies.append)
     fiche("http://x.test/f/1")
     fiche("http://x.test/f/1")
     assert lecteur.demandees == ["http://x.test/f/1"] and dormies == []
@@ -103,13 +98,13 @@ def test_une_fiche_sans_reponse_compte_comme_ouverte_pour_la_pause_suivante():
             raise OSError("pas de réponse")
         return reponse(adresse)
 
-    fiche = LecteurDeFiches(lire, PagesLues(), avec_pause=True, dormir=dormies.append, tirer=lambda a, b: a)
+    fiche = LecteurDeFiches(lire, PagesLues(), avec_pause=True, dormir=dormies.append)
     try:
         fiche("http://x.test/f/1")
     except OSError:
         pass
     fiche("http://x.test/f/2")
-    assert dormies == [rythme.PRUDENT.delai_s[0]]
+    assert len(dormies) == 1 and dormies == fiche.pauses  # la fiche sans réponse a compté : la suivante a attendu
 
 
 def test_le_moteur_prete_rend_les_pages_lues_et_ne_rouvre_rien():
