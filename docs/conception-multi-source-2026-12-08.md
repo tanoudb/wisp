@@ -1,0 +1,80 @@
+# Conception : la brique multi-sources (08/12/2026)
+
+Suite de `docs/strategie-acquisition-multi-source-2026-12-08.md`. Trois objets, un module (`src/wisp/sources.py`), des
+tests hors ligne (`tests/test_sources.py`). Rien n'est encore branché dans la récolte (voir « Points d'intégration »).
+
+## 1. Ce que la brique garantit
+- Aucun réseau, aucune lecture de page : elle ne manipule que des **descriptions** de sources, des **compteurs** et des
+  **valeurs déjà lues**. Elle est donc testable avec des sources factices et une horloge factice.
+- Jamais de valeur inventée : un recoupement qui ne tranche pas rend `valeur = None` et la liste des origines.
+- Jamais de volume poussé de force : quand toutes les sources sont à leur seuil, le choix rend « aucune source » (on attend
+  ou on s'arrête), il ne choisit pas la moins pleine.
+
+## 2. Source candidate et sélecteur
+```
+Protection (IntEnum)  OUVERTE=0 (API ouverte, open-data, sitemap) · LEGERE=1 · MODEREE=2 · FORTERESSE=3
+SourceCandidate       nom: str (non vide, unique) · hote: str · protection: Protection · cout: float >= 0 (relatif)
+                      champs: frozenset[str] (vide = « couvre tout »)
+selectionner(sources, champs=None, exclues=()) -> list[SourceCandidate]
+```
+- Filtre : une source qui ne couvre pas **tous** les champs demandés est écartée ; les noms de `exclues` aussi.
+- Ordre : `(protection, cout, nom)` croissant. La moins protégée d'abord, puis la moins chère, puis le nom (ordre stable,
+  donc reproductible). La protection prime sur le coût : une forteresse gratuite passe après une API qui coûte plus.
+- Pure : ne modifie pas la liste donnée. La protection est **déclarée** (par une recette ou par Ethan), jamais devinée ici.
+
+## 3. Budget de volume
+```
+BudgetVolume(plafonds: Mapping[hote, int], fenetre_s: float, marge: float = 0.8,
+             plafond_par_ip: int | None = None, horloge = time.monotonic)
+  enregistrer(hote, n=1, ip=None)      # note n requêtes à l'instant courant
+  restant(hote, ip=None) -> int | None  # plafond - volume dans la fenêtre (le plus serré des niveaux) ; None = sans plafond
+  decision(hote, ip=None, demande=1) -> "continuer" | "basculer"
+```
+- **Fenêtre glissante** : seuls comptent les enregistrements des `fenetre_s` dernières secondes.
+- **Seuil d'approche** : on bascule dès que `volume + demande > plafond × marge` (marge 0,8 : on quitte la source avant le
+  plafond, pas à lui). Avec `marge = 1` le plafond est exact.
+- **Par adresse** : `plafond_par_ip` est un deuxième compteur, par couple (hôte, ip) ; la décision est « basculer » dès que l'un
+  des deux niveaux l'est. Sans `ip` donnée, seul le niveau de l'hôte joue.
+- Un hôte sans plafond n'est jamais limité. Plafond nul ou négatif, fenêtre nulle, marge hors de ]0 ; 1] : refusés.
+- Le plafond est un **réglage de l'opérateur**, pas une valeur mesurée : aucun chiffre n'est donné ici comme « seuil sûr ».
+
+### Le choix : sélecteur + budget
+```
+choisir_source(ordre, budget, ip=None) -> Choix(source | None, bascule: bool, raison: str)
+```
+Parcourt `ordre` (sortie de `selectionner`) et prend la première source dont `budget.decision(...)` vaut « continuer ».
+`bascule = True` si ce n'est pas la première de l'ordre (la raison nomme les sources laissées). Si aucune ne convient :
+`source = None`, `bascule = True`, la raison dit « toutes les sources sont à leur seuil ». Si `ordre` est vide :
+`source = None`, `bascule = False`, « aucune source ».
+
+## 4. Recoupement
+```
+Observation(source: str, valeur: Any)
+ChampFusionne  valeur · statut: "accord" | "majorite" | "unique" | "divergence" | "absent"
+               origines: tuple[Observation] · dissidents: tuple[Observation]
+Fusion         cle · champs: dict[str, ChampFusionne] · divergences: tuple[str]   (noms des champs en divergence)
+recouper(cle, observations_par_champ) -> Fusion
+recouper_entites(par_source: Mapping[source, list[dict]], cle: str) -> list[Fusion]
+```
+Règle de résolution, par champ, sur les observations **non vides** (`None` et texte vide ignorés ; `0` n'est pas vide) :
+1. aucune → `absent`, valeur `None` ;
+2. une seule source → `unique` (rien ne la confirme ; ce n'est pas un accord) ;
+3. toutes les sources donnent la même valeur → `accord` ;
+4. une valeur tenue par **plus de la moitié des sources distinctes** → `majorite` : on la rend, les autres sont dans `dissidents` ;
+5. sinon → `divergence` : `valeur = None`, toutes les origines listées, le champ est reporté dans `Fusion.divergences`.
+Précisions : deux textes sont « les mêmes » à la casse et aux espaces près (la valeur rendue garde la forme de la première
+source) ; les nombres se comparent comme nombres ; une source qui se contredit elle-même sur un champ ne tranche rien : le champ est
+une `divergence`. Une majorité doit être unique (deux valeurs à égalité = divergence). `recouper_entites` regroupe les lignes de chaque source par le champ `cle` (l'ordre est celui de
+première apparition), le champ `cle` lui-même n'est pas recoupé ; une ligne sans clé est ignorée (jamais appariée par devinette).
+Limite assumée : le recoupement suppose que les sources désignent la même entité par la même clé ; l'appariement d'entités
+sans clé commune (adresse, surface…) est un autre chantier.
+
+## 5. Points d'intégration (non faits)
+- `plan.dresser_plan` / `recettes` : une recette pourrait déclarer `sources:` (nom, hôte, protection, coût, champs) ; le plan
+  appellerait `selectionner` avant d'essayer les méthodes M1 à M9 sur la première source.
+- `parcours` / `rythme` : `BudgetVolume.enregistrer` à chaque page demandée, `choisir_source` avant d'ouvrir la page suivante ;
+  la file d'adresses de la récolte passerait à la source suivante au lieu d'insister.
+- `etat` : le budget devrait être persistant (SQLite) pour survivre à une reprise ; ici il est en mémoire.
+- `qualite` / export : `Fusion.divergences` → colonne ou alerte dans le bilan ; une divergence ne remplit jamais la cellule.
+- `autorisations` / `robots` : le choix de source ne dispense jamais d'une autorisation ni du `robots.txt` de chaque source.
+- Rejeu : la protection d'un hôte pourrait être relevée depuis la mémoire des sites (défis vus) plutôt que déclarée.
