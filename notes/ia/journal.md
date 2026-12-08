@@ -1081,3 +1081,15 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   le rejeu hors ligne n'applique aucune pause (0 s).
 - **Reste** : le temps réel d'un essai (6 fiches, pauses de 3 à 8 s, défi et Chrome compris) contre les 120 s de `secondes_max` ne peut pas se
   vérifier hors ligne : à confirmer par le rejeu réel d'Ethan.
+
+## 2026-12-08 — Tour 6, changement décidé par Ethan : un défi sur une fiche se passe comme sur la liste
+- **Fait** : avec les défis actifs, une fiche lue par la même session Chrome qui répond par un défi est passée par le passage existant du pilote
+  (`MoteurDriver.lire_fiche`) ; passée, la lecture continue au même rythme ; non passée (défi ou refus), arrêt net, message « défi sur la fiche <n>
+  (<fournisseur>) non passé : aucune autre fiche ouverte », code 1 ; les fiches lues avant gardent leurs valeurs (elles ne sont plus écartées).
+  `--defis non` : aucune lecture par Chrome. Le drapeau `sans_passer_les_defis` ne sert plus : retiré (`DriverWisp` revient à l'état de `master`,
+  clé de recette, `Parcours`, `docs/recettes.md`).
+- **Durée du pire cas** (estimée d'après le code, pas mesurée sur le site) : une fiche = chargement (1 s) + interaction légère (2,8 s) + attente
+  d'un défi qui se franchit seul (au plus 10 s, `ATTENTE_DEFI_SEUL_S`) = environ 14 s ; 6 fiches avec un défi chacune = 84 s, plus 5 pauses de 8 s au
+  plus = 40 s, plus 7 s de profil et de liste : environ 131 s, au-dessus des 120 s de `secondes_max`. Sans défi sur les fiches : environ 70 s.
+  **Borne proposée (non posée)** : arrêter la lecture des fiches quand l'essai a passé 100 s, avec le message qui le dit, ou monter `secondes_max` à 150.
+- **Reste** : la décision sur cette borne ; le rejeu réel d'Ethan.

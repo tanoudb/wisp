@@ -1058,9 +1058,8 @@ def _json_embarque(
     rendu_fiche: Callable[[str], Reponse] | None = None,
 ) -> _Plan:
     """`rendu_fiche` : la liste est lue par le Chrome qui a passé un défi (M7 puis M4 sur la page rendue). Les fiches se
-    lisent alors par ce même Chrome (`plan.Acces.rendu_fiche`, sans jamais passer un défi), la page 2 de la recherche
-    n'est jamais ouverte (la suite est écrite d'après la liste, « pagination non vérifiée ») et la fiche est déclarée
-    `sans_passer_les_defis` dans la recette."""
+    lisent alors par ce même Chrome (`plan.Acces.rendu_fiche`, un défi sur une fiche se passe comme sur la liste), la
+    page 2 de la recherche n'est jamais ouverte (la suite est écrite d'après la liste, « pagination non vérifiée »)."""
     assert etape.adresse is not None and etape.bloc is not None
     reponse = _lire(lire, etape.adresse, n)
     if reponse.statut is None or not 200 <= reponse.statut < 300:
@@ -1138,8 +1137,6 @@ def _json_embarque(
     if deux is not None:
         fiches, manquants = deux
         pages["fiche"] = _deux_niveaux(page, chemin, etape.bloc, fiches, manquants, champs, collection, avertissements)
-        if rendu_fiche is not None:
-            pages["fiche"]["sans_passer_les_defis"] = True
         lues = fiches.lues if fiches.objet is not None else fiches.html.pages  # type: ignore[union-attr]
         niveaux = {"liste": modeles, "fiche": [(f.adresse, f.corps) for f in lues]}
     return _Plan(

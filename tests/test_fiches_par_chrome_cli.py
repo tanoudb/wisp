@@ -18,10 +18,11 @@ DEFI = (
     "<html><body><p>Vérification.</p><script>var dd={'host':'geo.captcha-delivery.com'};"
     "document.cookie='passe=ok;path=/';setTimeout(function(){location.reload()},300)</script></body></html>"
 )
-AUTRE_DEFI = (
+AUTRE_DEFI = (  # se résout seul : cookie puis rechargement
     "<html><body><p>Vérification.</p><script>var dd={'host':'geo.captcha-delivery.com'};"
     "setTimeout(function(){document.cookie='solu=1;path=/';location.reload()},1000)</script></body></html>"
 )
+DEFI_FIXE = "<html><body><p>Vérification.</p><script>var dd={'host':'geo.captcha-delivery.com'};</script></body></html>"
 
 
 def annonce(i: int, corps: bool = False) -> dict:
@@ -43,8 +44,11 @@ def page(bloc: dict) -> str:
 
 
 class Site:
-    def __init__(self, defi_a: int | None = None) -> None:
+    """`defi_a` : la fiche demandée en n-ième répond par un défi (autonome si `passable`, sinon jamais levé)"""
+
+    def __init__(self, defi_a: int | None = None, passable: bool = True) -> None:
         self.vues: list[tuple[str, str]] = []
+        self.cible: str | None = None
         site = self
 
         class Gestionnaire(BaseHTTPRequestHandler):
@@ -63,8 +67,12 @@ class Site:
                     nombre = len([v for v in site.vues if v[0].startswith("/ad/")])
                     if "passe=ok" not in cookie:
                         statut, corps = 403, "<html><body>Accès refusé</body></html>"
-                    elif defi_a is not None and nombre == defi_a:
-                        statut, corps = 403, AUTRE_DEFI
+                    elif defi_a is not None and (chemin == site.cible or (site.cible is None and nombre == defi_a)):
+                        site.cible = chemin
+                        if passable and "solu=1" in cookie:
+                            corps = page({"props": {"pageProps": {"ad": annonce(numero, corps=True)}}})
+                        else:
+                            statut, corps = 403, AUTRE_DEFI if passable else DEFI_FIXE
                     else:
                         corps = page({"props": {"pageProps": {"ad": annonce(numero, corps=True)}}})
                 else:
@@ -119,21 +127,40 @@ def test_les_fiches_se_lisent_avec_la_session_de_la_liste_et_l_echantillon_ne_ro
     assert len(fiches) == len(set(fiches)) == 6
     assert len(site.chemins("/recherche")) == 3, site.vues
     recette = (tmp_path / "recette.yaml").read_text(encoding="utf-8")
-    assert "moteur: navigateur" in recette and "sans_passer_les_defis: true" in recette
+    assert "moteur: navigateur" in recette  # le rythme prudent : hôte non local seulement (test de la fabrique)
 
 
 @pytest.mark.integration
-def test_un_defi_sur_une_fiche_arrete_net_code_1_et_le_serveur_ne_voit_rien_de_plus(tmp_path, capsys):
+def test_un_defi_sur_une_fiche_se_passe_comme_sur_la_liste_et_l_essai_continue(tmp_path, capsys):
     site = Site(defi_a=3)
     code = lancer(tmp_path, site)
     sortie = capsys.readouterr().out
-    assert code == 1, sortie
-    assert "défi sur la fiche 3 (DataDome) : aucune autre fiche ouverte" in sortie
-    assert site.chemins("/ad/") == ["/ad/700", "/ad/701", "/ad/702"]
-    import time
+    assert code == 0, sortie
+    assert "non passé" not in sortie
+    lignes = [
+        json.loads(ligne)
+        for ligne in sorted((tmp_path / "essai").glob("passe-*/annonces.jsonl"))[-1]
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert len(lignes) == 5 and all(ligne["description"].startswith("Description de l'annonce") for ligne in lignes)
+    assert set(site.chemins("/ad/")) == {f"/ad/{700 + i}" for i in range(6)}
 
-    time.sleep(2.5)
-    assert site.chemins("/ad/") == ["/ad/700", "/ad/701", "/ad/702"]  # ni rechargement ni fiche suivante
+
+@pytest.mark.integration
+def test_un_defi_non_passe_sur_une_fiche_arrete_net_code_1_et_garde_les_fiches_lues(tmp_path, capsys):
+    site = Site(defi_a=3, passable=False)
+    code = lancer(tmp_path, site)
+    sortie = capsys.readouterr().out
+    assert code == 1, sortie
+    assert "défi sur la fiche 3 (DataDome) non passé : aucune autre fiche ouverte" in sortie
+    assert set(site.chemins("/ad/")) <= {"/ad/700", "/ad/701", "/ad/702"}
+    # les deux fiches lues avant le défi gardent leur description, la ligne du défi ce que la liste a donné
+    journal = json.loads((tmp_path / "essai.json").read_text(encoding="utf-8"))
+    methode = journal["essai"]["methodes"][0]
+    assert methode["enregistrements"] == 3
+    assert methode["par_champ"]["description"] == pytest.approx(2 / 3)
+    assert "non passé" in journal["essai"]["avertissement"]
 
 
 @pytest.mark.integration
@@ -164,7 +191,7 @@ def test_la_recette_ecrite_fait_ce_que_l_essai_a_fait_et_la_recolte_lit_les_desc
 @pytest.mark.integration
 def test_la_sentinelle_arrete_la_recolte_au_premier_defi_sur_une_fiche(tmp_path, capsys):
     """Le défi arrive pendant la récolte (la 9e fiche demandée au site) : la passe s'arrête, aucune fiche de plus."""
-    site = Site(defi_a=9)
+    site = Site(defi_a=9, passable=False)
     code = lancer_la_recolte(tmp_path, site)
     sortie = capsys.readouterr().out
     assert code != 0, sortie
@@ -173,7 +200,7 @@ def test_la_sentinelle_arrete_la_recolte_au_premier_defi_sur_une_fiche(tmp_path,
     import time
 
     time.sleep(2.5)
-    assert len(site.chemins("/ad/")) == 9  # le défi n'a pas été attendu ni rechargé
+    assert set(site.chemins("/ad/")[9:]) <= {site.cible}, "aucune autre fiche après le défi"
 
 
 @pytest.mark.integration

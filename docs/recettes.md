@@ -73,7 +73,6 @@ Chaque entrée de `pages` porte le nom du type (minuscules, chiffres, `_`) et :
 | `chargement` | Défilement infini ou bouton « voir plus » d'une page rendue : le navigateur défile ou clique jusqu'à ce qu'aucun élément nouveau n'arrive. Voir « Défilement infini et bouton « voir plus » ». |
 | `revisiter` | `toujours`, `jamais` ou `7j` : quand relire une page déjà lue pendant une passe suivante. Par défaut `toujours` si le type a des `suivre` (une liste change), `jamais` sinon. |
 | `attendre` | Sélecteur CSS accepté par la recette, **mais pas branché** : rien n'attend encore cet élément. |
-| `sans_passer_les_defis` | `true` ou `false` (défaut) : la page est lue puis quittée aussitôt ; si elle répond par un défi, Wisp ne tente pas de le passer (ni attente, ni rechargement) et la sentinelle arrête la récolte. Écrit sur la fiche d'une liste lue par Chrome derrière un défi (avec `rythme: prudent`). |
 
 ## Enregistrements et champs
 

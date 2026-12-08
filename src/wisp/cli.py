@@ -532,7 +532,7 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
                     )
                     avec_pause = not _est_local(recette.hotes[0]) and pages_gardees.rejeu() is None
                     en_plus["rendu_fiche"] = LecteurDeFiches(
-                        http.en_cadence(lambda url: chromes.donner("defi", None, True).lire_sans_defi(url)),
+                        http.en_cadence(lambda url: chromes.donner("defi", None, True).lire_fiche(url)),
                         pages_lues,
                         avec_pause=avec_pause,
                     )
