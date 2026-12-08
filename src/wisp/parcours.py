@@ -283,13 +283,13 @@ class MoteurDriver:
         if hasattr(self.driver, "lecture_sans_geste"):
             self.driver.lecture_sans_geste = sans
 
-    def lire_fiche(self, adresse: str) -> Reponse:
+    def lire_fiche(self, adresse: str, *, legere: bool = True) -> Reponse:
         """Lit une page avec le même pilote (mêmes cookies, même contexte) : la fiche d'une liste lue derrière un
         défi. Un défi sur la fiche se passe comme sur la liste (le passage existant du pilote). L'interaction est la
-        légère (celle d'une page parcourue vite, 2,8 s au lieu de 7,2 s) : une pause de 3 à 8 s sépare déjà deux fiches
-        (`pages_lues`), et six fiches doivent tenir dans le temps de l'essai."""
+        légère par défaut (celle d'une page parcourue vite, 2,8 s au lieu de 7,2 s) ; `legere=False` : l'interaction
+        complète, quand le plan de lecture des fiches (`pages_lues`) le veut. Six fiches tiennent dans l'essai."""
         ancienne = getattr(self.driver, "lecture_legere", None)
-        self.regler_lecture(True)
+        self.regler_lecture(legere)
         try:
             return self.lire(adresse)
         finally:
