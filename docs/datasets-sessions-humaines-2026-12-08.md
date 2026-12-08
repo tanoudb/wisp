@@ -93,3 +93,14 @@ Commandes de téléchargement de référence (sous-ensemble CC BY / Apache, à l
 # CMU (citer)                : https://www.cs.cmu.edu/~keystroke/DSL-StrongPasswordData.csv
 # CaptchaSolve30k (étiqueté) : huggingface.co/datasets/T40/CaptchaSolve30k
 ```
+
+## État du téléchargement (08/12) — sous-ensemble libre sur le SSD
+
+Fait : **6 jeux sur 7** sur le SSD (`datasets-sessions-humaines/`, ~4,9 Go), chacun avec sa licence et sa source
+(`LICENCE.txt`, `SOURCE.txt`) et un index `README.md`. AdSERP (11 Mo), Freihaut (50 Mo), DUX (256 Mo),
+KeyRecs (25 Mo), CMU (5 Mo), CaptchaSolve30k (4,5 Go, étiqueté humain/bot). **BOUN en attente** : Mendeley
+renvoie 403 à un client anonyme (même avec en-tête navigateur), à récupérer via un navigateur
+(`boun-mouse/PENDING.txt`). Aalto, SapiMouse, Balabit, DELBOT, ReMouse non pris (licence non commerciale ou
+non claire : décision d'Ethan).
+
+Reste : convertir au format trace (source injectable du plan de lecture) ; valider sur les jeux étiquetés.
