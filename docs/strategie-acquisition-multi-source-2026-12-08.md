@@ -1,7 +1,7 @@
 # Stratégie d'acquisition : multi-sources, recoupement, volume (08/12/2026)
 
 Note de cadrage, écrite après le rejeu leboncoin du 08/12 (bloqué par DataDome à la 6ᵉ page, pas sur l'empreinte).
-Décidée avec Ethan. À relire avec la vision NOEZIA (le moteur choisit lui-même la meilleure méthode d'extraction).
+Décidée avec Ethan. À relire avec la vision produit (le moteur choisit lui-même la meilleure méthode d'extraction).
 
 ## Le constat
 - Les sites « forteresses » (DataDome, Kasada, Akamai, HUMAN, Imperva, Cloudflare Enterprise) sont un jeu du chat
@@ -41,7 +41,7 @@ Décidée avec Ethan. À relire avec la vision NOEZIA (le moteur choisit lui-mê
 - Garder le comportement actuel sur forteresse (arrêt propre).
 
 ## Comment on mesure chez nous (pas de vrai WAF reproductible)
-- Volume / comportement : l'Arena de ShadowLab (détecteurs de débit, de corrélation de session) et nos sites factices.
+- Volume / comportement : notre Arena de mesure (détecteurs de débit, de corrélation de session) et nos sites factices.
 - Recoupement : testable hors ligne sur des sources factices à contenu connu.
 - Preuve finale sur un vrai site protégé : rejeu par Ethan (comme les essais réels).
 
