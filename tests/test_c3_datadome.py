@@ -65,7 +65,8 @@ def test_la_recette_parse_et_ne_vise_que_la_cible(c3):
         recette.autorisation and "Bot Bounty" in recette.autorisation
     )  # règle : une recette hors de chez nous porte une ligne `autorisation`
     assert recette.robots.respecter is True
-    assert recette.bornes.pages_max == 30
+    assert recette.bornes.pages_max == 150
+    assert recette.bornes.profondeur == 4  # garde le parcours dans les pages valides (pas de 404 profonds)
     assert set(recette.pages) == {"liste", "fiche"}
     assert c3.verifier_cible(RECETTE) == ["bounty-nodejs.datashield.co"]
 
@@ -112,6 +113,11 @@ def test_les_deux_bras_ne_different_que_par_le_levier(c3):
     assert [x for x in levier if x != "--lecture-humaine"] == [x.replace("base", "levier") for x in base]
     for drapeau in ("--sans-memoire", "--sans-modele", "--robots", "--defis"):
         assert drapeau in base and drapeau in levier
+
+
+def test_l_ordre_par_defaut_est_alterne(c3):
+    assert c3.construire_parser().parse_args(["lancer"]).ordre == "alterne"
+    assert c3.executer_serie.__kwdefaults__["ordre"] == "alterne"
 
 
 def test_le_plan_des_runs(c3):
@@ -206,25 +212,27 @@ def _faux_lanceur(rangs):
 def test_le_releve_a_une_ligne_par_run_au_format_csv_et_jsonl(c3, tmp_path):
     lignes = c3.executer_serie(
         recette=RECETTE, dossier=tmp_path / "serie", n=2, ip="203.0.113.7", pause_s=0, pages_max=30,
-        lanceur=_faux_lanceur([4, 6, 9, None]), ecran=lambda _: None,
+        lanceur=_faux_lanceur([4, 6, 9, None]), ecran=lambda _: None, meme_ip_ok=True,
     )  # fmt: skip
     assert [(x["bras"], x["repetition"], x["rang_page"], x["issue"]) for x in lignes] == [
-        ("base", 1, 4, "defi_affiche"), ("base", 2, 6, "defi_affiche"),
-        ("levier", 1, 9, "defi_affiche"), ("levier", 2, None, "passe_sans_defi"),
+        ("base", 1, 4, "defi_affiche"), ("levier", 1, 6, "defi_affiche"),
+        ("base", 2, 9, "defi_affiche"), ("levier", 2, None, "passe_sans_defi"),
     ]  # fmt: skip
     with (tmp_path / "serie" / "releve.csv").open(encoding="utf-8", newline="") as f:
         lus = list(csv.DictReader(f))
     assert list(lus[0].keys()) == list(c3.COLONNES)
     assert [x["run"] for x in lus] == ["1", "2", "3", "4"]
     assert {x["ip"] for x in lus} == {"203.0.113.7"}
-    assert [x["lecture_humaine"] for x in lus] == ["False", "False", "True", "True"]
+    assert [x["lecture_humaine"] for x in lus] == ["False", "True", "False", "True"]
     jsonl = [json.loads(x) for x in (tmp_path / "serie" / "releve.jsonl").read_text().splitlines()]
-    assert len(jsonl) == 4 and jsonl[2]["bras"] == "levier"
-    assert json.loads((tmp_path / "serie" / "serie.json").read_text())["cible"] == "bounty-nodejs.datashield.co"
+    assert len(jsonl) == 4 and jsonl[1]["bras"] == "levier"
+    serie = json.loads((tmp_path / "serie" / "serie.json").read_text())
+    assert serie["cible"] == "bounty-nodejs.datashield.co"
+    assert serie["ordre"] == "alterne" and serie["ordre_reel"] == ["base-01", "levier-01", "base-02", "levier-02"]
 
 
 def test_relancer_la_meme_serie_reprend_sans_rejouer_les_runs_faits(c3, tmp_path):
-    kw = dict(recette=RECETTE, dossier=tmp_path / "s", n=2, ip="x", pause_s=0, ecran=lambda _: None)
+    kw = dict(recette=RECETTE, dossier=tmp_path / "s", n=2, ip="x", pause_s=0, ecran=lambda _: None, meme_ip_ok=True)
     c3.executer_serie(bras=("base",), lanceur=_faux_lanceur([5, 6]), **kw)
     suite = c3.executer_serie(bras=("base", "levier"), lanceur=_faux_lanceur([7, 8]), **kw)
     assert [(x["bras"], x["repetition"]) for x in suite] == [("levier", 1), ("levier", 2)]
@@ -254,7 +262,7 @@ def test_une_pause_separe_les_runs(c3, tmp_path):
     pauses = []
     c3.executer_serie(
         recette=RECETTE, dossier=tmp_path / "s", n=2, ip="x", pause_s=42, ecran=lambda _: None,
-        lanceur=_faux_lanceur([3, 3, 3, 3]), dormir=pauses.append,
+        lanceur=_faux_lanceur([3, 3, 3, 3]), dormir=pauses.append, meme_ip_ok=True,
     )  # fmt: skip
     assert pauses == [42, 42, 42]  # entre 4 runs : 3 pauses, jamais avant le premier
 
@@ -301,11 +309,20 @@ def test_bilan_distributions_qui_se_recouvrent_pas_de_gain(c3):
     assert "oui" in c3.resumer([_ligne("base", r) for r in (4, 6, 5)] + [_ligne("levier", r) for r in (5, 6, 4)])
 
 
-def test_bilan_un_run_sans_defi_est_compte_censure_a_pages_lues_plus_un(c3):
-    par = c3.rangs_par_bras(
+def test_bilan_un_run_sans_blocage_est_censure_a_ses_pages_lues_et_pas_exclu(c3):
+    par = c3.pages_par_bras(
         [_ligne("base", 4), _ligne("levier", None, "passe_sans_defi", lues=30), _ligne("levier", None, "erreur")]
     )
-    assert par["levier"] == {"rangs": [31], "censures": 1, "erreurs": 1}
+    assert par["base"] == {"pages": [3], "censures": 0, "erreurs": 0}  # pages tenues = rang du défi − 1
+    assert par["levier"] == {"pages": [30], "censures": 1, "erreurs": 1}
+
+
+def test_bilan_dit_combien_de_runs_sont_censures_par_bras(c3):
+    lignes = [_ligne("base", r) for r in (5, 6)] + [_ligne("base", None, "passe_sans_defi", lues=40)]
+    lignes += [_ligne("levier", None, "passe_sans_defi", lues=40)] * 2 + [_ligne("levier", 20)]
+    texte = c3.resumer(lignes)
+    assert "censurés (sans blocage) : 1 sur 3" in texte and "censurés (sans blocage) : 2 sur 3" in texte
+    assert "3 run(s) censuré(s)" in texte and "pages [4, 5, 40]" in texte
 
 
 def test_le_bilan_en_ligne_de_commande(c3, tmp_path, capsys):
@@ -331,7 +348,7 @@ def test_serie_de_bout_en_bout_contre_le_faux_site_local(c3, tmp_path):
             recette.write_text(site.recette(nom="c3-local"), encoding="utf-8")
             lignes += c3.executer_serie(
                 recette=recette, dossier=tmp_path / "serie", bras=(bras,), n=1, moteur="http", ip="203.0.113.7",
-                pause_s=0, pages_max=20, delai_run_s=120, ecran=lambda _: None,
+                pause_s=0, pages_max=20, delai_run_s=120, ecran=lambda _: None, meme_ip_ok=True,
             )  # fmt: skip
     assert [x["bras"] for x in lignes] == ["base", "levier"]
     for x in lignes:
@@ -373,7 +390,7 @@ def test_godmode_est_note_dans_serie_json_et_dans_les_commandes(c3, tmp_path):
 
     c3.executer_serie(
         recette=RECETTE, dossier=tmp_path / "s", n=1, ip="x", pause_s=0, ecran=lambda _: None,
-        lanceur=lanceur, godmode=True,
+        lanceur=lanceur, godmode=True, meme_ip_ok=True,
     )  # fmt: skip
     serie = json.loads((tmp_path / "s" / "serie.json").read_text())
     assert serie["godmode"] is True and "--godmode" in serie["constantes"] and "--robots" not in serie["constantes"]
@@ -383,7 +400,7 @@ def test_godmode_est_note_dans_serie_json_et_dans_les_commandes(c3, tmp_path):
 def test_sans_godmode_serie_json_le_dit_aussi(c3, tmp_path):
     c3.executer_serie(
         recette=RECETTE, dossier=tmp_path / "s", n=1, ip="x", pause_s=0, ecran=lambda _: None,
-        lanceur=_faux_lanceur([4, 5]),
+        lanceur=_faux_lanceur([4, 5]), meme_ip_ok=True,
     )  # fmt: skip
     serie = json.loads((tmp_path / "s" / "serie.json").read_text())
     assert serie["godmode"] is False and "--robots" in serie["constantes"]
@@ -399,3 +416,76 @@ def test_une_serie_ne_se_reprend_pas_avec_l_autre_protocole(c3, tmp_path):
 def test_le_parser_a_godmode_eteint_par_defaut(c3):
     assert c3.construire_parser().parse_args(["lancer"]).godmode is False
     assert c3.construire_parser().parse_args(["lancer", "--godmode"]).godmode is True
+
+
+# ── Indépendance des runs : IP fraîche obligatoire ───────────────────────────────────────────────────────────────
+
+
+def _serie_ip(c3, tmp_path, adresses, **kw):
+    suite = iter(adresses)
+    vu = []
+    lancements = []
+
+    def lanceur(commande, sortie, delai):
+        lancements.append(sortie.name)
+        return _faux_lanceur([4] * 10)(commande, sortie, delai)
+
+    parametres = dict(recette=RECETTE, dossier=tmp_path / "s", n=2, ip="auto", pause_s=0, ecran=vu.append)
+    parametres.update(kw)
+    lignes = c3.executer_serie(lanceur=lanceur, detecteur_ip=lambda: next(suite), **parametres)
+    return lignes, lancements, vu
+
+
+def test_une_meme_ip_que_le_run_precedent_est_refusee_avant_de_lancer(c3, tmp_path):
+    with pytest.raises(c3.Refus, match="Même IP que le run précédent : bascule ton 4G"):
+        _serie_ip(c3, tmp_path, ["10.0.0.1", "10.0.0.1", "10.0.0.2"])
+    # le premier run est fait et relevé ; le second n'a jamais été lancé
+    assert [x["bras"] for x in c3.Releve(tmp_path / "s").lignes()] == ["base"]
+    assert not (tmp_path / "s" / "levier-01").exists()
+
+
+def test_apres_la_bascule_4g_la_meme_commande_reprend_la_serie(c3, tmp_path):
+    with pytest.raises(c3.Refus):
+        _serie_ip(c3, tmp_path, ["10.0.0.1", "10.0.0.1"])
+    # l'IP a changé : la même commande reprend au run suivant ; le précédent est lu dans le relevé
+    lignes, lancements, _ = _serie_ip(c3, tmp_path, ["10.0.0.2"], bras=("base", "levier"), n=1)
+    assert lancements == ["levier-01"] and lignes[0]["ip"] == "10.0.0.2"
+    # une IP revenue à celle d'avant-hier est acceptée : seul le run précédent compte
+    lignes, _, _ = _serie_ip(c3, tmp_path, ["10.0.0.1"], n=2, bras=("base",))
+    assert lignes[0]["bras"] == "base" and lignes[0]["repetition"] == 2
+
+
+def test_le_premier_run_d_une_serie_n_est_jamais_refuse(c3, tmp_path):
+    lignes, lancements, _ = _serie_ip(c3, tmp_path, ["10.0.0.1"], n=1, bras=("base",))
+    assert lancements == ["base-01"] and lignes[0]["ip"] == "10.0.0.1"
+
+
+def test_le_refus_a_lieu_avant_la_pause_et_avant_toute_requete(c3, tmp_path):
+    pauses = []
+    with pytest.raises(c3.Refus):
+        _serie_ip(c3, tmp_path, ["10.0.0.1", "10.0.0.1"], pause_s=300, dormir=pauses.append)
+    assert pauses == []
+
+
+def test_meme_ip_ok_outrepasse_le_refus(c3, tmp_path):
+    lignes, lancements, _ = _serie_ip(c3, tmp_path, ["10.0.0.1"] * 4, meme_ip_ok=True)
+    assert lancements == ["base-01", "levier-01", "base-02", "levier-02"]
+
+
+def test_une_ip_illisible_n_est_pas_verifiable_donc_refusee(c3, tmp_path):
+    with pytest.raises(c3.Refus, match="IP illisible"):
+        _serie_ip(c3, tmp_path, ["inconnue", "inconnue"])
+    lignes, _, _ = _serie_ip(c3, tmp_path / "autre", ["inconnue"] * 4, meme_ip_ok=True)
+    assert len(lignes) == 4
+
+
+def test_le_lanceur_en_ligne_de_commande_refuse_avec_le_code_2(c3, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(c3, "SORTIES", tmp_path)
+    monkeypatch.setattr(c3, "detecter_ip", lambda: "10.0.0.1")
+    monkeypatch.setattr(c3, "lancer_run", _faux_lanceur([4] * 5))
+    monkeypatch.setattr(
+        c3, "time", type("T", (), {"sleep": staticmethod(lambda s: None), "monotonic": c3.time.monotonic})
+    )
+    assert c3.main(["lancer", "--serie", "v2", "-n", "1", "--pause", "0", "--recette", str(RECETTE)]) == 2
+    assert "Même IP que le run précédent" in capsys.readouterr().err
+    assert c3.construire_parser().parse_args(["lancer", "--meme-ip-ok"]).meme_ip_ok is True

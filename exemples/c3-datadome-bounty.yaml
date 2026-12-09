@@ -40,17 +40,22 @@ rythme:
   delai_s: [3, 8, 20]
   pages_par_heure_max: 120
 
-# Faible volume : le lanceur passe aussi `--pages-max`, la plus basse des deux bornes gagne.
-bornes: {pages_max: 30}
+# Plafond de volume (`pages_max`, la plus basse gagne avec le `--pages-max` du lanceur) et borne de PROFONDEUR : le parcours
+# est profondeur d'abord ; sur le bac à sable l'arbre `/scraping/<chiffres>` ajoute un chiffre par saut et seules les pages
+# proches répondent 200. Sans borne, Wisp plongeait dans la branche des zéros et martelait des 404 très profonds (11-12
+# chiffres), ce qui faussait la mesure. `profondeur: 4` garde le parcours dans les pages valides ; les pages de profondeur 4
+# sont lues, leurs liens ne sont pas suivis.
+bornes: {pages_max: 150, profondeur: 4}
 
 pages:
   liste:
     url: '^/.*$'              # permissif : le type d'une page vient du lien qui y mène (`vers`), pas de ce motif
     suivre:
-      # Fiches : les liens du contenu principal (À CONFIRMER : resserrer si le menu ou le pied de page s'y glisse).
-      - {liens: "main a[href], article a[href], .card a[href], .product a[href], .item a[href], ul.products a[href]", vers: fiche}
-      # Page suivante : balises usuelles de pagination (À CONFIRMER).
-      - {liens: "a[rel='next'], li.next a, a.next, .pagination a.next, .pagination .next a, a[aria-label*='ext']", vers: liste}
+      # C3 mesure la PROFONDEUR de marche avant le défi DataDome, pas la qualité des données : on suit TOUS les liens
+      # du même hôte (`hotes` limite déjà à bounty-nodejs.datashield.co), ce qui maximise les pages vues et finit par
+      # déclencher le défi. La dédup évite les boucles ; `bornes.pages_max` borne le volume. (1er run du 09/12 : la racine
+      # n'avait aucun lien dans main/article/.card ; `a[href]` attrape aussi la nav et fait avancer la marche.)
+      - {liens: "a[href]", vers: liste}
 
   fiche:
     url: '^/.*$'

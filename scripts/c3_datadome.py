@@ -1,8 +1,8 @@
 """Kit de mesure C3 : A/B du levier `lecture_humaine` contre le bac à sable DataDome autorisé, rang du défi relevé.
 
     uv run python scripts/c3_datadome.py lancer --a-blanc              # affiche les commandes, ne lance rien
-    uv run python scripts/c3_datadome.py lancer                        # 8 répétitions « base », puis 8 « levier »
-    uv run python scripts/c3_datadome.py lancer --bras base --serie s1  # la base seule, puis --bras levier
+    uv run python scripts/c3_datadome.py lancer --serie s1             # 8 par bras, ALTERNÉES (base, levier…)
+    uv run python scripts/c3_datadome.py lancer --serie s1 --ordre base-puis-levier   # l'ancien ordre (déconseillé)
     uv run python scripts/c3_datadome.py bilan outputs/c3-datadome/<série>
 
 Le protocole est celui de `docs/recherche/c3-c4-mesures-arena-2026-12-08.md` (dépôt du labo) : critère unique = le
@@ -15,7 +15,14 @@ plafonds et abandons mous ; les défis restent `--defis non`, aucun solveur). No
 
 ON MESURE, ON NE FRANCHIT PAS : chaque run passe `--defis non` (jamais un clic sur un défi), aucun solveur, aucun jeton
 fabriqué (règle : aucun solveur de CAPTCHA ni forge de jeton). La passe s'arrête au défi et le rang est noté.
-Une seule IP, aucune rotation (le cap : furtivité, une IP, pas de pool massif). Faible volume.
+Une seule IP à la fois, aucune rotation automatique (le cap : furtivité, pas de pool massif). Faible volume.
+
+Protocole v2 (indépendance des runs) : les runs sont ALTERNÉS (base, levier, base, levier…) et chacun exige une IP
+FRAÎCHE : si l'IP d'un run est celle du run précédent de la série, le lanceur refuse (code 2, rien n'est lancé) ; on
+bascule la 4G (mode avion ON puis OFF), puis on relance la MÊME commande, qui reprend là où elle s'est arrêtée.
+`--meme-ip-ok` outrepasse ce refus (runs très espacés sur une même IP). Une IP qu'on ne peut pas lire (« inconnue »)
+n'est pas vérifiable : refusée de la même façon. Le premier run d'une série n'a pas de précédent : jamais refusé.
+Métrique : pages tenues avant blocage ; un run sans blocage est censuré à ses pages lues (gardé, jamais exclu).
 
 Sortie : `outputs/c3-datadome/<série>/` :
   releve.csv, releve.jsonl   une ligne par run (grille de relevé, voir `COLONNES`)
@@ -58,7 +65,7 @@ SERVICE_IP = "https://api.ipify.org"
 
 BRAS = ("base", "levier")
 N_PAR_DEFAUT = 8
-PAGES_MAX_PAR_DEFAUT = 30
+PAGES_MAX_PAR_DEFAUT = 150  # le plafond de la recette (`bornes.pages_max`) ; la plus basse des deux gagne
 PAUSE_PAR_DEFAUT_S = 300.0  # entre deux runs : ne pas « chauffer » l'IP en enchaînant (le vrai mur, c'est l'IP)
 DELAI_RUN_PAR_DEFAUT_S = 1800.0
 
@@ -300,6 +307,37 @@ def plan_des_runs(bras: Sequence[str], n: int, ordre: str) -> list[tuple[str, in
     return [(b, i) for b in bras for i in range(1, n + 1)]
 
 
+MESSAGE_MEME_IP = (
+    "Même IP que le run précédent : bascule ton 4G (mode avion ON puis OFF) pour une IP fraîche, "
+    "puis relance la même commande."
+)
+
+
+def _exiger_ip_fraiche(ip_run: str, precedente: str | None, meme_ip_ok: bool) -> None:
+    """Refus (avant toute requête) si l'IP du run est celle du run précédent de la série : deux runs sur la même IP ne
+    sont pas indépendants (la réputation DataDome s'accumule). Pas de précédent : jamais refusé. Une IP « inconnue »
+    ne se compare pas : refusée aussi (on ne peut pas dire qu'elle est fraîche), sauf `--meme-ip-ok`."""
+    if precedente is None or meme_ip_ok:
+        return
+    if ip_run == "inconnue" or precedente == "inconnue":
+        raise Refus(
+            "IP illisible (service d'écho injoignable, ou --ip aucune) : impossible de dire si elle est fraîche. "
+            "Rétablis la connexion, ou passe --meme-ip-ok si tu sais l'IP fraîche."
+        )
+    if ip_run == precedente:
+        raise Refus(f"{MESSAGE_MEME_IP} (IP {ip_run}) Pour des runs très espacés sur une même IP : --meme-ip-ok.")
+
+
+def noter_ordre_reel(dossier: Path, bras: str, repetition: int) -> None:
+    """Ajoute le run joué à `ordre_reel` de `serie.json` : l'ordre réel de passage, même d'une reprise."""
+    fichier = dossier / "serie.json"
+    if not fichier.is_file():
+        return
+    contenu = json.loads(fichier.read_text(encoding="utf-8"))
+    contenu.setdefault("ordre_reel", []).append(f"{bras}-{repetition:02d}")
+    fichier.write_text(json.dumps(contenu, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def _controler_godmode_de_la_serie(dossier: Path, godmode: bool) -> None:
     """Une série reprise garde le `godmode` de son `serie.json` : mélanger deux protocoles fausserait la mesure."""
     fichier = dossier / "serie.json"
@@ -319,7 +357,7 @@ def executer_serie(
     dossier: Path,
     bras: Sequence[str] = BRAS,
     n: int = N_PAR_DEFAUT,
-    ordre: str = "base-puis-levier",
+    ordre: str = "alterne",
     pages_max: int = PAGES_MAX_PAR_DEFAUT,
     moteur: str | None = None,
     ip: str = "auto",
@@ -328,6 +366,7 @@ def executer_serie(
     demander_type: bool = False,
     a_blanc: bool = False,
     godmode: bool = False,
+    meme_ip_ok: bool = False,
     lanceur: Callable[[Sequence[str], Path, float], int] = lancer_run,
     detecteur_ip: Callable[[], str] = detecter_ip,
     dormir: Callable[[float], None] = time.sleep,
@@ -355,10 +394,12 @@ def executer_serie(
         if a_blanc:
             ecran(f"[à blanc] {nom_bras} {repetition:02d} : {' '.join(commande)}")
             continue
+        ip_run = detecteur_ip() if ip == "auto" else ip
+        precedent = releve.lignes()[-1]["ip"] if releve.lignes() else None
+        _exiger_ip_fraiche(ip_run, precedent, meme_ip_ok)
         if position > 0 and pause_s > 0:
             ecran(f"Pause de {pause_s:g} s avant le run suivant (ne pas chauffer l'IP).")
             dormir(pause_s)
-        ip_run = detecteur_ip() if ip == "auto" else ip
         debut = horodatage()
         t0 = time.monotonic()
         ecran(f"Run {nom_bras} {repetition:02d} (IP {ip_run}) : {' '.join(commande)}")
@@ -380,6 +421,7 @@ def executer_serie(
             ligne["type_defi_confirme"] = RACCOURCIS_TYPE.get(reponse.strip().lower()[:1], "")
         releve.ajouter(ligne)
         lignes.append(ligne)
+        noter_ordre_reel(dossier, nom_bras, repetition)
         ecran(
             f"  → {ligne['issue']}, rang de page {ligne['rang_page']}, type {ligne['type_defi']}, "
             f"{ligne['pages_lues']} page(s) lue(s), code {code}, {ligne['duree_s']} s"
@@ -413,6 +455,8 @@ def ecrire_serie(
                 "bras": list(bras),
                 "repetitions_par_bras": n,
                 "ordre": ordre,
+                "ordre_reel": [],  # rempli au fil des runs (`noter_ordre_reel`)
+                "ip_fraiche_exigee": True,
                 "pages_max": pages_max,
                 "moteur": moteur,
                 "pause_s": pause_s,
@@ -436,25 +480,24 @@ def ecrire_serie(
 # ── Bilan : comparer les deux bras ───────────────────────────────────────────────────────────────────────────────────
 
 
-def rangs_par_bras(lignes: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Par bras : les rangs de page des défis (ou des blocages), et les runs sans alerte. Un run sans alerte est
-    « censuré » : son rang vaut au moins `pages_lues + 1` ; il est compté à cette valeur (borne
-    basse ; leur nombre est dit à part). Un run en erreur n'est pas compté."""
+def pages_par_bras(lignes: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Par bras : « pages tenues avant blocage » de chaque run = ses pages lues (la page de défi n'est jamais comptée
+    comme lue). Un run sans blocage est « censuré » : il garde ses pages lues (c'est une borne basse : il aurait
+    tenu au moins autant) et n'est PAS exclu ; leur nombre est dit à part. Un run en erreur n'est pas compté."""
     sorties: dict[str, dict[str, Any]] = {}
     for b in BRAS:
-        rangs: list[int] = []
+        pages: list[int] = []
         censures = erreurs = 0
         for x in lignes:
             if x["bras"] != b:
                 continue
             if x["issue"] == "erreur":
                 erreurs += 1
-            elif x["issue"] == "passe_sans_defi":
+                continue
+            if x["issue"] == "passe_sans_defi":
                 censures += 1
-                rangs.append(int(x["pages_lues"] or 0) + 1)
-            elif x.get("rang_page") is not None:
-                rangs.append(int(x["rang_page"]))
-        sorties[b] = {"rangs": rangs, "censures": censures, "erreurs": erreurs}
+            pages.append(int(x.get("pages_lues") or 0))
+        sorties[b] = {"pages": pages, "censures": censures, "erreurs": erreurs}
     return sorties
 
 
@@ -490,21 +533,24 @@ def test_de_permutation(
 
 
 def resumer(lignes: Sequence[dict[str, Any]]) -> str:
-    """Le texte du bilan : rangs par bras, médiane, dispersion, recouvrement, test. Une phrase de prudence à la fin."""
-    par_bras = rangs_par_bras(lignes)
-    sortie = ["Rang de la page où le défi tombe (plus haut = mieux ; un run sans défi compte pages lues + 1)", ""]
+    """Le texte du bilan : pages tenues avant blocage par bras (médiane, dispersion, censurés), recouvrement, test."""
+    par_bras = pages_par_bras(lignes)
+    sortie = [
+        "Pages tenues avant blocage (plus haut = mieux ; un run sans blocage est censuré à ses pages lues)",
+        "",
+    ]
     for b in BRAS:
-        r = par_bras[b]["rangs"]
+        r = par_bras[b]["pages"]
         if not r:
             sortie.append(f"{b:<7}: aucun run")
             continue
         etendue = f"min {min(r)}, max {max(r)}" + (f", écart type {statistics.stdev(r):.1f}" if len(r) > 1 else "")
         sortie.append(
-            f"{b:<7}: {len(r)} run(s), rangs {sorted(r)} | médiane {statistics.median(r):g}, moyenne "
-            f"{statistics.fmean(r):.1f}, {etendue} | sans défi : {par_bras[b]['censures']}, "
+            f"{b:<7}: {len(r)} run(s), pages {sorted(r)} | médiane {statistics.median(r):g}, moyenne "
+            f"{statistics.fmean(r):.1f}, {etendue} | censurés (sans blocage) : {par_bras[b]['censures']} sur {len(r)}, "
             f"en erreur : {par_bras[b]['erreurs']}"
         )
-    a, b = par_bras["base"]["rangs"], par_bras["levier"]["rangs"]
+    a, b = par_bras["base"]["pages"], par_bras["levier"]["pages"]
     if a and b:
         recouvre = not (min(b) > max(a) or min(a) > max(b))
         t = test_de_permutation(a, b)
@@ -514,9 +560,17 @@ def resumer(lignes: Sequence[dict[str, Any]]) -> str:
             f"Différence des moyennes (levier − base) : {t['difference_moyennes']:+.2f} page(s)",
             f"Permutation : p = {t['p_levier_superieur']:.3f} (levier plus haut), "
             f"p = {t['p_bilateral']:.3f} (bilatéral)",
+        ]
+        censures = par_bras["base"]["censures"] + par_bras["levier"]["censures"]
+        if censures:
+            sortie.append(
+                f"Attention : {censures} run(s) censuré(s) (aucun blocage) : leurs pages sont des bornes basses, "
+                "l'écart réel peut être plus grand ; ne pas lire la moyenne comme un rang de blocage."
+            )
+        sortie += [
             "",
             "Un gain n'est retenu que s'il sort du bruit : distributions séparées, ou p bas (6 à 10 points par bras).",
-            "Une seule condition (une IP, une heure, un site) ne prouve rien : garder le relevé, ne pas conclure seul.",
+            "Une seule condition (un site, une période) ne prouve rien : garder le relevé, ne pas conclure seul.",
         ]
     return "\n".join(sortie)
 
@@ -527,7 +581,7 @@ def resumer(lignes: Sequence[dict[str, Any]]) -> str:
 def construire_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     actions = p.add_subparsers(dest="action", required=True)
-    lancer = actions.add_parser("lancer", help="jouer la série A/B (base puis levier)")
+    lancer = actions.add_parser("lancer", help="jouer la série A/B (runs alternés, IP fraîche à chaque run)")
     lancer.add_argument(
         "--recette", type=Path, default=RECETTE_PAR_DEFAUT, help="défaut : exemples/c3-datadome-bounty.yaml"
     )
@@ -545,7 +599,17 @@ def construire_parser() -> argparse.ArgumentParser:
         default=N_PAR_DEFAUT,
         help=f"par bras (défaut {N_PAR_DEFAUT}, de 6 à 10 conseillé)",
     )
-    lancer.add_argument("--ordre", choices=("base-puis-levier", "alterne"), default="base-puis-levier")
+    lancer.add_argument(
+        "--ordre",
+        choices=("base-puis-levier", "alterne"),
+        default="alterne",
+        help="défaut alterne : base, levier, base, levier… (la dérive du site pèse autant sur les deux bras)",
+    )
+    lancer.add_argument(
+        "--meme-ip-ok",
+        action="store_true",
+        help="ne pas refuser deux runs de suite sur la même IP (runs très espacés) ; sinon : bascule la 4G entre runs",
+    )
     lancer.add_argument(
         "--pages-max", type=int, default=PAGES_MAX_PAR_DEFAUT, help="pages lues au plus par run (faible volume)"
     )
@@ -624,6 +688,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             demander_type=args.demander_type,
             a_blanc=args.a_blanc,
             godmode=args.godmode,
+            meme_ip_ok=args.meme_ip_ok,
         )
     except Refus as erreur:
         print(f"Refus : {erreur}", file=sys.stderr)

@@ -28,7 +28,7 @@ recette.
 
 - **On mesure, on ne franchit pas.** Chaque run passe `--defis non` (et la recette `resoudre_defis: false`) : aucun clic sur
   un défi, aucun solveur, aucun jeton fabriqué (règle : aucun solveur de CAPTCHA ni forge de jeton). Ne passe jamais `--defis oui` ni `--humain` dans ce kit.
-- **Une seule IP, aucune rotation, aucun pool** (le cap : furtivité, une IP, pas de pool massif). **Faible volume** : 30 pages au plus par run (`--pages-max`).
+- **Pas de pool d'IP.** Protocole v2 : une IP **fraîche** par run (bascule 4G à la main entre deux runs, voir « Ordre des runs »), jamais de rotation automatique. **Faible volume** : 150 pages au plus par run (`--pages-max`, plafond de la recette), et la recette borne la **profondeur** du parcours (`bornes.profondeur: 4`) pour rester dans les pages valides de l'arbre `/scraping` au lieu de marteler des 404 profonds.
 - **`robots.txt` respecté** (Wisp l'ignore par défaut ; la recette et la commande le demandent).
 - **Option `--godmode` du lanceur (, décision de l’équipe)** : `scripts/c3_datadome.py lancer --godmode` retire `--robots` et
   passe `--godmode` à Wisp (lève robots.txt, rythme de la recette, plafonds, abandons mous ; un robots.txt `Disallow: /` ne
@@ -69,35 +69,43 @@ racine, sans toucher à la recette :
 uv run python scripts/c3_datadome.py lancer --a-blanc --depart "https://bounty-nodejs.datashield.co/<chemin du catalogue>"
 ```
 
-**Base, puis levier** (8 répétitions par bras par défaut, 5 minutes de pause entre deux runs, environ 1 h 30 à 3 h au total) :
+**Runs alternés, une IP fraîche par run** (8 répétitions par bras par défaut) :
 
 ```bash
-# 1. La série complète : 8 runs « base » (lecture_humaine OFF), puis 8 runs « levier » (--lecture-humaine)
-uv run python scripts/c3_datadome.py lancer --serie c3-4g-2026-12-10 -n 8
-
-# ou, en deux fois dans la même série (même nom de série = les runs déjà faits ne sont pas rejoués) :
-uv run python scripts/c3_datadome.py lancer --serie c3-4g-2026-12-10 --bras base   -n 8
-uv run python scripts/c3_datadome.py lancer --serie c3-4g-2026-12-10 --bras levier -n 8
+# La MÊME commande, relancée après chaque bascule 4G (mode avion ON puis OFF). Elle joue le run suivant de la série
+# (base-01, levier-01, base-02, levier-02…), puis REFUSE (code 2) dès que l'IP est celle du run précédent.
+uv run python scripts/c3_datadome.py lancer --serie c3-v2-2026-12-10 -n 8
 ```
 
-Options utiles : `-n 6` à `-n 10` (répétitions par bras), `--pause 600` (plus de temps entre les runs), `--pages-max 20`,
+Séquence : lancer (run 1 joué) → le lanceur enchaîne, voit la même IP, refuse → bascule 4G → relancer la même commande (run 2 joué)
+→ … soit 16 lancements pour `-n 8`. Un run déjà dans le relevé n'est jamais rejoué. `--meme-ip-ok` lève le refus (runs très
+espacés sur une même IP) ; une IP illisible (service d'écho injoignable) est refusée aussi, faute de pouvoir dire qu'elle est fraîche.
+
+Options utiles : `-n 6` à `-n 10` (répétitions par bras), `--pause 600` (entre deux runs d'un même lancement), `--pages-max 20`,
 `--depart <adresse>`, `--ip auto|<adresse>|aucune`, `--demander-type` (le script te demande, après un défi, ce que tu as vu :
-`s` surimpression, `i` interstitiel, `d` device_check, `b` blocage dur ; la fenêtre Chrome est celle de Wisp, visible), `--ordre alterne`.
+`s` surimpression, `i` interstitiel, `d` device_check, `b` blocage dur ; la fenêtre Chrome est celle de Wisp, visible),
+`--ordre base-puis-levier` (ancien ordre, déconseillé).
 
 Si un run est interrompu (Ctrl-C, panne), relance **la même commande** : les runs déjà dans le relevé sont sautés.
 
 ### Ordre des runs
 
-Par défaut : toute la base, puis tout le levier (le protocole du chantier). Défaut connu : si DataDome se « souvient » de
-l'IP, le levier subit une IP plus chaude que la base et est défavorisé. Pour répartir cette dérive sur les deux bras :
-`--ordre alterne` (base, levier, base, levier…). Quel que soit l'ordre, garde le même réseau et garde la pause.
+Par défaut : **alterné** (base, levier, base, levier…), pour que la dérive du site ou de l'IP pèse autant sur les deux bras ;
+l'ordre réellement joué est écrit dans `serie.json` (`ordre_reel`). Chaque run exige une IP différente de celle du run précédent
+(indépendance : la réputation DataDome s'accumule sur une IP). Garde le même réseau (4G) et la pause.
+
+### Bilan
+
+`uv run python scripts/c3_datadome.py bilan outputs/c3-datadome/<série>` : métrique = **pages tenues avant blocage** (pages lues
+avant la page de défi). Un run **sans blocage** est *censuré* à ses pages lues (borne basse : gardé, jamais exclu) ; le bilan dit
+combien de runs sont censurés par bras. Il donne médiane, dispersion, recouvrement des deux bras et test de permutation.
 
 ## Ce que le lanceur écrit
 
 Dans `outputs/c3-datadome/<série>/` (ignoré par git) :
 
 - `releve.csv` et `releve.jsonl` : **une ligne par run** (ouvrable dans Excel / `jq`) ;
-- `serie.json` : les réglages de la série (recette et son empreinte, N, ordre, pages max, constantes) ;
+- `serie.json` : les réglages de la série (recette et son empreinte, N, ordre prévu et `ordre_reel`, pages max, constantes) ;
 - `<bras>-<NN>/` : la sortie de `wisp recolte lancer` du run (`passe-001/resume.json`, `etat.sqlite3`, `journal.txt`).
 
 Colonnes du relevé :
