@@ -4,7 +4,7 @@
 #
 # BUT : marcher les pages (liste, pagination, fiches) en faible volume et relever à QUEL RANG DE PAGE le défi DataDome
 # tombe. Ce n'est PAS une récolte : les champs lus ne servent qu'à ce que le parcours avance. Wisp s'arrête au défi
-# (`resoudre_defis: false` : jamais un clic, aucun solveur, aucun jeton fabriqué, D-139) et le note.
+# (`resoudre_defis: false` : jamais un clic, aucun solveur, aucun jeton fabriqué, règle : aucun solveur de CAPTCHA ni forge de jeton) et le note.
 #
 # À CONFIRMER AU 1er RUN PAR L’ÉQUIPE (rien de ce fichier n'a été essayé sur le site : il a été écrit sans le visiter) :
 #   1. `depart` : l'adresse d'une page de liste du catalogue (ici la racine du site : à remplacer si le catalogue est
@@ -16,11 +16,11 @@
 recette: 1
 nom: c3-datadome-bounty
 
-# D-30 : une ligne d'autorisation est obligatoire pour un hôte qui n'est pas à nous.
+# règle : une recette hors de chez nous porte une ligne `autorisation` : une ligne d'autorisation est obligatoire pour un hôte qui n'est pas à nous.
 autorisation: >-
   bounty-nodejs.datashield.co : environnement de test dédié du programme public DataDome Bot Bounty ; le programme
-  invite à le scraper depuis une seule IP ; mesure contrôlée C3 (D-140), faible volume, robots.txt respecté, aucun
-  contournement ni solveur de défi (D-139)
+  invite à le scraper depuis une seule IP ; mesure contrôlée C3 (le cap : furtivité, une IP, pas de pool massif), faible volume, robots.txt respecté, aucun
+  contournement ni solveur de défi (règle : aucun solveur de CAPTCHA ni forge de jeton)
 
 moteur: navigateur          # DataDome mesure le comportement dans la page : il faut un vrai Chrome (pas de cran HTTP)
 hotes: [bounty-nodejs.datashield.co]   # la seule cible ; tout lien vers un autre hôte est écarté et compté

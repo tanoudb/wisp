@@ -1,7 +1,7 @@
-"""`--godmode` (D-141) : lève les garde-fous CONFIGURABLES (robots.txt, ligne `autorisation`, périmètre, rythme,
+"""`--godmode` : lève les garde-fous CONFIGURABLES (robots.txt, ligne `autorisation`, périmètre, rythme,
 plafonds de débit et de volume, abandons mous de la sentinelle) et ne touche JAMAIS aux lignes dures : aucun solveur de
-CAPTCHA, aucune forge de jeton (D-139), arrêt sur un vrai défi, un refus ou un bannissement. Faux moteur et faux site
-local : aucune requête vers un hôte réel."""
+CAPTCHA, aucune forge de jeton (règle : aucun solveur de CAPTCHA ni forge de jeton), arrêt sur un vrai défi, un
+refus ou un bannissement. Faux moteur et faux site local : aucune requête vers un hôte réel."""
 
 from __future__ import annotations
 

@@ -10,11 +10,12 @@ rang de la page où le défi apparaît ; UN SEUL levier change entre les deux br
 C2) ; même recette, même rythme, même nombre de pages, mémoire et modèle coupés (rien n'est appris d'un run à l'autre).
 Guide : docs/c3-datadome.md.
 
-Option `--godmode` (D-141) : retire `--robots` et passe `--godmode` à `wisp recolte lancer` (lève robots.txt, rythme,
+Option `--godmode`  : retire `--robots` et passe `--godmode` à `wisp recolte lancer` (lève robots.txt, rythme,
 plafonds et abandons mous ; les défis restent `--defis non`, aucun solveur). Noté dans serie.json.
 
 ON MESURE, ON NE FRANCHIT PAS : chaque run passe `--defis non` (jamais un clic sur un défi), aucun solveur, aucun jeton
-fabriqué (D-139). La passe s'arrête au défi et le rang est noté. Une seule IP, aucune rotation (D-140). Faible volume.
+fabriqué (règle : aucun solveur de CAPTCHA ni forge de jeton). La passe s'arrête au défi et le rang est noté.
+Une seule IP, aucune rotation (le cap : furtivité, une IP, pas de pool massif). Faible volume.
 
 Sortie : `outputs/c3-datadome/<série>/` :
   releve.csv, releve.jsonl   une ligne par run (grille de relevé, voir `COLONNES`)
@@ -178,12 +179,13 @@ def commande_run(
     recette: Path, sortie: Path, bras: str, *, pages_max: int, moteur: str | None, godmode: bool = False
 ) -> list[str]:
     """La commande `wisp recolte lancer` d'un run, la même aux deux bras sauf `--lecture-humaine` (le levier).
-    `godmode` (D-141) : retire `--robots` et ajoute `--godmode`, aux deux bras ; `--defis non` reste (D-139)."""
+    `godmode` : retire `--robots` et ajoute `--godmode`, aux deux bras ; `--defis non` reste (règle : aucun solveur
+    de CAPTCHA ni forge de jeton)."""
     commande = [
         *COMMANDE_WISP, "recolte", "lancer", str(recette),
         "--sortie", str(sortie),
         "--pages-max", str(pages_max),
-        "--defis", "non",  # on MESURE : jamais un clic sur un défi (D-139)
+        "--defis", "non",  # on MESURE : jamais un clic sur un défi (règle : aucun solveur de CAPTCHA ni forge de jeton)
         "--sans-memoire",  # rien appris d'un run à l'autre : seul le levier change
         "--sans-modele",
         "--robots",  # robots.txt respecté (la recette le demande aussi ; ceinture et bretelles)
@@ -210,7 +212,10 @@ def verifier_cible(recette: Path) -> list[str]:
     if hors:
         raise Refus(f"hôte hors de la cible C3 ({HOTE_CIBLE}) : {', '.join(hors)}. Rien n'est lancé.")
     if not str(contenu.get("autorisation", "")).strip() and any(h == HOTE_CIBLE for h in hotes):
-        raise Refus(f"{recette} : la cible C3 exige une ligne `autorisation` (D-30)")
+        raise Refus(
+            f"{recette} : la cible C3 exige une ligne `autorisation` "
+            "(règle : une recette hors de chez nous porte une ligne `autorisation`)"
+        )
     return hotes
 
 
@@ -571,7 +576,7 @@ def construire_parser() -> argparse.ArgumentParser:
     lancer.add_argument(
         "--godmode",
         action="store_true",
-        help="DANGER (D-141) : retire --robots et passe --godmode à Wisp (robots.txt, rythme, plafonds, abandons mous "
+        help="DANGER  : retire --robots et passe --godmode à Wisp (robots.txt, rythme, plafonds, abandons mous "
         "levés ; défis toujours --defis non, aucun solveur). Noté dans serie.json ; passe un robots.txt `Disallow: /`",
     )
     lancer.add_argument("--a-blanc", action="store_true", help="afficher les commandes sans rien lancer ni écrire")

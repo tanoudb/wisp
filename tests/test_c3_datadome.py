@@ -61,7 +61,9 @@ def test_la_recette_parse_et_ne_vise_que_la_cible(c3):
     recette = recettes.lire(RECETTE)
     assert list(recette.hotes) == ["bounty-nodejs.datashield.co"]
     assert recette.moteur == "navigateur"
-    assert recette.autorisation and "Bot Bounty" in recette.autorisation  # D-30
+    assert (
+        recette.autorisation and "Bot Bounty" in recette.autorisation
+    )  # règle : une recette hors de chez nous porte une ligne `autorisation`
     assert recette.robots.respecter is True
     assert recette.bornes.pages_max == 30
     assert set(recette.pages) == {"liste", "fiche"}
@@ -69,7 +71,8 @@ def test_la_recette_parse_et_ne_vise_que_la_cible(c3):
 
 
 def test_la_recette_ne_clique_jamais_un_defi(c3):
-    # `resoudre_defis` : faux dans la recette ET `--defis non` dans la commande des deux bras (double garde, D-139).
+    # `resoudre_defis` : faux dans la recette ET `--defis non` dans la commande des deux bras
+    # (double garde ; règle : aucun solveur de CAPTCHA ni forge de jeton).
     from wisp.recettes import lire
 
     assert lire(RECETTE).resoudre_defis is False
@@ -341,7 +344,7 @@ def test_serie_de_bout_en_bout_contre_le_faux_site_local(c3, tmp_path):
     assert "défi non résolu (option désactivée)" in journal
 
 
-# ── --godmode (D-141) : la passerelle du lanceur ─────────────────────────────────────────────────────────────────────
+# ── --godmode  : la passerelle du lanceur ─────────────────────────────────────────────────────────────────────
 
 
 def test_godmode_retire_robots_et_ajoute_godmode_aux_deux_bras(c3):
@@ -350,7 +353,7 @@ def test_godmode_retire_robots_et_ajoute_godmode_aux_deux_bras(c3):
         godmode = c3.commande_run(RECETTE, Path("s"), bras, pages_max=5, moteur=None, godmode=True)
         assert "--robots" in normale and "--godmode" not in normale  # éteint par défaut
         assert "--robots" not in godmode and "--godmode" in godmode
-        # rien d'autre ne change, et les défis restent coupés (D-139)
+        # rien d'autre ne change, et les défis restent coupés (règle : aucun solveur de CAPTCHA ni forge de jeton)
         assert [x for x in godmode if x != "--godmode"] == [x for x in normale if x != "--robots"]
         assert godmode[godmode.index("--defis") + 1] == "non"
         assert "oui" not in godmode and "--humain" not in godmode

@@ -2,7 +2,7 @@
 
 Mode d'emploi pour l’équipe. Le kit mesure **à quelle page DataDome pose son défi**, avec Wisp tel quel (« base ») puis avec
 `--lecture-humaine` (« levier », option C2). Il s'arrête au défi, il ne le franchit pas. Protocole d'origine :
-`docs/recherche/c3-c4-mesures-arena-2026-12-08.md` du dépôt du labo (chantier C3, D-140).
+`docs/recherche/c3-c4-mesures-arena-2026-12-08.md` du dépôt du labo (chantier C3, le cap : furtivité, une IP, pas de pool massif).
 
 **Statut : écrit et testé sans aucun accès au site.** Rien de ce kit n'a été lancé sur `bounty-nodejs.datashield.co`.
 Les essais réels sont à toi ; ce qui est à confirmer au premier run est listé en bas.
@@ -15,7 +15,7 @@ Les essais réels sont à toi ; ce qui est à confirmer au premier run est list�
 | `scripts/c3_datadome.py` | Le lanceur A/B (`lancer`) et le bilan (`bilan`) ; écrit une ligne par run |
 | `tests/test_c3_datadome.py` | 26 tests, dont une série de bout en bout contre un faux site local qui injecte un défi à la 3e fiche |
 
-Cible : `bounty-nodejs.datashield.co` seulement, par la ligne `hotes` de la recette et la ligne `autorisation` (règle D-30 :
+Cible : `bounty-nodejs.datashield.co` seulement, par la ligne `hotes` de la recette et la ligne `autorisation` (règle règle : une recette hors de chez nous porte une ligne `autorisation` :
 programme public DataDome Bot Bounty). Le lanceur **refuse** toute recette dont un hôte n'est ni cette cible ni local.
 
 Choix de périmètre : `experiences/sites-autorises.yaml` reste **vide**. Ce registre autorise l'*exploration* (Wisp essaie un
@@ -27,10 +27,10 @@ recette.
 ## Règles dures
 
 - **On mesure, on ne franchit pas.** Chaque run passe `--defis non` (et la recette `resoudre_defis: false`) : aucun clic sur
-  un défi, aucun solveur, aucun jeton fabriqué (D-139). Ne passe jamais `--defis oui` ni `--humain` dans ce kit.
-- **Une seule IP, aucune rotation, aucun pool** (D-140). **Faible volume** : 30 pages au plus par run (`--pages-max`).
+  un défi, aucun solveur, aucun jeton fabriqué (règle : aucun solveur de CAPTCHA ni forge de jeton). Ne passe jamais `--defis oui` ni `--humain` dans ce kit.
+- **Une seule IP, aucune rotation, aucun pool** (le cap : furtivité, une IP, pas de pool massif). **Faible volume** : 30 pages au plus par run (`--pages-max`).
 - **`robots.txt` respecté** (Wisp l'ignore par défaut ; la recette et la commande le demandent).
-- **Option `--godmode` du lanceur (D-141, décision de l’équipe)** : `scripts/c3_datadome.py lancer --godmode` retire `--robots` et
+- **Option `--godmode` du lanceur (, décision de l’équipe)** : `scripts/c3_datadome.py lancer --godmode` retire `--robots` et
   passe `--godmode` à Wisp (lève robots.txt, rythme de la recette, plafonds, abandons mous ; un robots.txt `Disallow: /` ne
   bloque plus). Les règles dures ne bougent pas : `--defis non` reste, aucun solveur, aucun jeton fabriqué. Le rythme de la
   recette saute aussi : une série godmode n'est pas comparable à une série sans (noté dans `serie.json`, `godmode: true` ;
