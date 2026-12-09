@@ -30,6 +30,12 @@ recette.
   un défi, aucun solveur, aucun jeton fabriqué (D-139). Ne passe jamais `--defis oui` ni `--humain` dans ce kit.
 - **Une seule IP, aucune rotation, aucun pool** (D-140). **Faible volume** : 30 pages au plus par run (`--pages-max`).
 - **`robots.txt` respecté** (Wisp l'ignore par défaut ; la recette et la commande le demandent).
+- **Option `--godmode` du lanceur (D-141, décision de l’équipe)** : `scripts/c3_datadome.py lancer --godmode` retire `--robots` et
+  passe `--godmode` à Wisp (lève robots.txt, rythme de la recette, plafonds, abandons mous ; un robots.txt `Disallow: /` ne
+  bloque plus). Les règles dures ne bougent pas : `--defis non` reste, aucun solveur, aucun jeton fabriqué. Le rythme de la
+  recette saute aussi : une série godmode n'est pas comparable à une série sans (noté dans `serie.json`, `godmode: true` ;
+  une série ne se reprend pas avec l'autre protocole). Le texte d'autorisation de la recette dit « robots.txt respecté » :
+  godmode le contredit, à toi de le vouloir.
 - **Cible autorisée seulement.** Pas de site de production, pas eWRC. Ne change pas l'hôte de la recette.
 - **Un seul levier change** entre les deux bras. Ne modifie pas la recette, le rythme, `--pages-max` ni le moteur entre la
   base et le levier. Le lanceur coupe aussi la mémoire des sites et le modèle appris (`--sans-memoire --sans-modele`) : rien

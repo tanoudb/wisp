@@ -339,3 +339,60 @@ def test_serie_de_bout_en_bout_contre_le_faux_site_local(c3, tmp_path):
     assert [x["run"] for x in c3.Releve(tmp_path / "serie").lignes()] == [1, 2]
     journal = (tmp_path / "serie" / "levier-01" / "journal.txt").read_text(encoding="utf-8")
     assert "défi non résolu (option désactivée)" in journal
+
+
+# ── --godmode (D-141) : la passerelle du lanceur ─────────────────────────────────────────────────────────────────────
+
+
+def test_godmode_retire_robots_et_ajoute_godmode_aux_deux_bras(c3):
+    for bras in c3.BRAS:
+        normale = c3.commande_run(RECETTE, Path("s"), bras, pages_max=5, moteur=None)
+        godmode = c3.commande_run(RECETTE, Path("s"), bras, pages_max=5, moteur=None, godmode=True)
+        assert "--robots" in normale and "--godmode" not in normale  # éteint par défaut
+        assert "--robots" not in godmode and "--godmode" in godmode
+        # rien d'autre ne change, et les défis restent coupés (D-139)
+        assert [x for x in godmode if x != "--godmode"] == [x for x in normale if x != "--robots"]
+        assert godmode[godmode.index("--defis") + 1] == "non"
+        assert "oui" not in godmode and "--humain" not in godmode
+
+
+def test_godmode_garde_le_levier_en_dernier(c3):
+    levier = c3.commande_run(RECETTE, Path("s"), "levier", pages_max=5, moteur="navigateur", godmode=True)
+    assert levier[-1] == "--lecture-humaine" and "--godmode" in levier
+
+
+def test_godmode_est_note_dans_serie_json_et_dans_les_commandes(c3, tmp_path):
+    lancees: list[list[str]] = []
+
+    def lanceur(commande, sortie, delai):
+        lancees.append(list(commande))
+        return _faux_lanceur([4])(commande, sortie, delai)
+
+    c3.executer_serie(
+        recette=RECETTE, dossier=tmp_path / "s", n=1, ip="x", pause_s=0, ecran=lambda _: None,
+        lanceur=lanceur, godmode=True,
+    )  # fmt: skip
+    serie = json.loads((tmp_path / "s" / "serie.json").read_text())
+    assert serie["godmode"] is True and "--godmode" in serie["constantes"] and "--robots" not in serie["constantes"]
+    assert len(lancees) == 2 and all("--godmode" in c and "--robots" not in c for c in lancees)
+
+
+def test_sans_godmode_serie_json_le_dit_aussi(c3, tmp_path):
+    c3.executer_serie(
+        recette=RECETTE, dossier=tmp_path / "s", n=1, ip="x", pause_s=0, ecran=lambda _: None,
+        lanceur=_faux_lanceur([4, 5]),
+    )  # fmt: skip
+    serie = json.loads((tmp_path / "s" / "serie.json").read_text())
+    assert serie["godmode"] is False and "--robots" in serie["constantes"]
+
+
+def test_une_serie_ne_se_reprend_pas_avec_l_autre_protocole(c3, tmp_path):
+    kw = dict(recette=RECETTE, dossier=tmp_path / "s", n=1, ip="x", pause_s=0, ecran=lambda _: None)
+    c3.executer_serie(bras=("base",), lanceur=_faux_lanceur([5]), **kw)
+    with pytest.raises(c3.Refus, match="mélangerait deux protocoles"):
+        c3.executer_serie(bras=("levier",), lanceur=lambda *a: pytest.fail("lancé"), godmode=True, **kw)
+
+
+def test_le_parser_a_godmode_eteint_par_defaut(c3):
+    assert c3.construire_parser().parse_args(["lancer"]).godmode is False
+    assert c3.construire_parser().parse_args(["lancer", "--godmode"]).godmode is True

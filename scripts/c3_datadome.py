@@ -10,6 +10,9 @@ rang de la page où le défi apparaît ; UN SEUL levier change entre les deux br
 C2) ; même recette, même rythme, même nombre de pages, mémoire et modèle coupés (rien n'est appris d'un run à l'autre).
 Guide : docs/c3-datadome.md.
 
+Option `--godmode` (D-141) : retire `--robots` et passe `--godmode` à `wisp recolte lancer` (lève robots.txt, rythme,
+plafonds et abandons mous ; les défis restent `--defis non`, aucun solveur). Noté dans serie.json.
+
 ON MESURE, ON NE FRANCHIT PAS : chaque run passe `--defis non` (jamais un clic sur un défi), aucun solveur, aucun jeton
 fabriqué (D-139). La passe s'arrête au défi et le rang est noté. Une seule IP, aucune rotation (D-140). Faible volume.
 
@@ -171,8 +174,11 @@ def lire_run(sortie: Path) -> dict[str, Any]:
 # ── Lancement d'un run ───────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def commande_run(recette: Path, sortie: Path, bras: str, *, pages_max: int, moteur: str | None) -> list[str]:
-    """La commande `wisp recolte lancer` d'un run, la même aux deux bras sauf `--lecture-humaine` (le levier)."""
+def commande_run(
+    recette: Path, sortie: Path, bras: str, *, pages_max: int, moteur: str | None, godmode: bool = False
+) -> list[str]:
+    """La commande `wisp recolte lancer` d'un run, la même aux deux bras sauf `--lecture-humaine` (le levier).
+    `godmode` (D-141) : retire `--robots` et ajoute `--godmode`, aux deux bras ; `--defis non` reste (D-139)."""
     commande = [
         *COMMANDE_WISP, "recolte", "lancer", str(recette),
         "--sortie", str(sortie),
@@ -182,6 +188,9 @@ def commande_run(recette: Path, sortie: Path, bras: str, *, pages_max: int, mote
         "--sans-modele",
         "--robots",  # robots.txt respecté (la recette le demande aussi ; ceinture et bretelles)
     ]  # fmt: skip
+    if godmode:
+        commande.remove("--robots")
+        commande.append("--godmode")
     if moteur:
         commande += ["--moteur", moteur]
     if bras == "levier":
@@ -286,6 +295,19 @@ def plan_des_runs(bras: Sequence[str], n: int, ordre: str) -> list[tuple[str, in
     return [(b, i) for b in bras for i in range(1, n + 1)]
 
 
+def _controler_godmode_de_la_serie(dossier: Path, godmode: bool) -> None:
+    """Une série reprise garde le `godmode` de son `serie.json` : mélanger deux protocoles fausserait la mesure."""
+    fichier = dossier / "serie.json"
+    if not fichier.is_file():
+        return
+    ancien = bool(json.loads(fichier.read_text(encoding="utf-8")).get("godmode", False))
+    if ancien != godmode:
+        raise Refus(
+            f"la série {dossier.name} a été lancée {'avec' if ancien else 'sans'} --godmode : la reprendre "
+            f"{'avec' if godmode else 'sans'} mélangerait deux protocoles (autre nom de série, ou même réglage)"
+        )
+
+
 def executer_serie(
     *,
     recette: Path,
@@ -300,6 +322,7 @@ def executer_serie(
     delai_run_s: float = DELAI_RUN_PAR_DEFAUT_S,
     demander_type: bool = False,
     a_blanc: bool = False,
+    godmode: bool = False,
     lanceur: Callable[[Sequence[str], Path, float], int] = lancer_run,
     detecteur_ip: Callable[[], str] = detecter_ip,
     dormir: Callable[[float], None] = time.sleep,
@@ -309,6 +332,7 @@ def executer_serie(
     """Joue la série et rend les lignes du relevé. Un run déjà dans le relevé (même bras, même répétition) n'est pas
     rejoué : relancer la même commande reprend là où elle s'est arrêtée."""
     hotes = verifier_cible(recette)
+    _controler_godmode_de_la_serie(dossier, godmode)
     releve = Releve(dossier)
     deja = {(x["bras"], x["repetition"]) for x in releve.lignes()}
     runs = [r for r in plan_des_runs(bras, n, ordre) if r not in deja]
@@ -318,11 +342,11 @@ def executer_serie(
     )
     if not a_blanc:
         dossier.mkdir(parents=True, exist_ok=True)
-        ecrire_serie(dossier, recette, bras, n, ordre, pages_max, moteur, pause_s)
+        ecrire_serie(dossier, recette, bras, n, ordre, pages_max, moteur, pause_s, godmode)
     lignes: list[dict[str, Any]] = []
     for position, (nom_bras, repetition) in enumerate(runs):
         sortie = dossier / f"{nom_bras}-{repetition:02d}"
-        commande = commande_run(recette, sortie, nom_bras, pages_max=pages_max, moteur=moteur)
+        commande = commande_run(recette, sortie, nom_bras, pages_max=pages_max, moteur=moteur, godmode=godmode)
         if a_blanc:
             ecran(f"[à blanc] {nom_bras} {repetition:02d} : {' '.join(commande)}")
             continue
@@ -367,6 +391,7 @@ def ecrire_serie(
     pages_max: int,
     moteur: str | None,
     pause_s: float,
+    godmode: bool = False,
 ) -> None:
     """Les réglages de la série, pour la refaire à l'identique (jamais écrasés : une série reprise garde les siens)."""
     fichier = dossier / "serie.json"
@@ -387,7 +412,13 @@ def ecrire_serie(
                 "moteur": moteur,
                 "pause_s": pause_s,
                 "levier": "--lecture-humaine (option C2) ; rien d'autre ne change entre les deux bras",
-                "constantes": ["--defis non", "--sans-memoire", "--sans-modele", "--robots"],
+                "godmode": godmode,
+                "constantes": [
+                    "--defis non",
+                    "--sans-memoire",
+                    "--sans-modele",
+                    "--godmode" if godmode else "--robots",
+                ],
             },
             ensure_ascii=False,
             indent=2,
@@ -537,6 +568,12 @@ def construire_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="demander à l'écran le type de défi vu (surimpression, interstitiel…)",
     )
+    lancer.add_argument(
+        "--godmode",
+        action="store_true",
+        help="DANGER (D-141) : retire --robots et passe --godmode à Wisp (robots.txt, rythme, plafonds, abandons mous "
+        "levés ; défis toujours --defis non, aucun solveur). Noté dans serie.json ; passe un robots.txt `Disallow: /`",
+    )
     lancer.add_argument("--a-blanc", action="store_true", help="afficher les commandes sans rien lancer ni écrire")
     bilan = actions.add_parser("bilan", help="comparer les deux bras d'une série")
     bilan.add_argument("serie", type=Path, help="le dossier de la série, ou son releve.jsonl")
@@ -581,6 +618,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             delai_run_s=args.delai_run,
             demander_type=args.demander_type,
             a_blanc=args.a_blanc,
+            godmode=args.godmode,
         )
     except Refus as erreur:
         print(f"Refus : {erreur}", file=sys.stderr)
