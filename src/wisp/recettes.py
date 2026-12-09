@@ -963,6 +963,16 @@ class PorteEntree(_Modele):
 class Bornes(_Modele):
     pages_max: int | None = None
     par_type: dict[str, int] = {}
+    # Sauts maximum depuis une page de `depart` (0) : une page de cette profondeur est lue, ses liens ne sont pas mis en
+    # file. `None` : aucune borne.
+    profondeur: int | None = None
+
+    @field_validator("profondeur")
+    @classmethod
+    def profondeur_positive(cls, valeur: int | None) -> int | None:
+        if valeur is not None and valeur < 0:
+            raise ValueError("profondeur : au moins 0")
+        return valeur
 
     @field_validator("pages_max")
     @classmethod

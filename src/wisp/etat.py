@@ -60,6 +60,7 @@ class Page:
     lastmod: str | None = None  # la date de modification que le sitemap donnait pour cette adresse
     depuis_lastmod: bool = False  # vrai : inchangée depuis la dernière lecture, cette adresse n'est pas relue
     donnee: bool = False  # donnée par le lien propre d'un élément de la liste : lue même hors du motif de son type
+    profondeur: int = 0  # sauts depuis une page de `depart` (0) : borne `bornes.profondeur`
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS pages (
     liens_hors_site INTEGER NOT NULL DEFAULT 0, liens_exclus INTEGER NOT NULL DEFAULT 0,
     relocalisations INTEGER NOT NULL DEFAULT 0,
     lastmod TEXT, depuis_lastmod INTEGER NOT NULL DEFAULT 0, donnee INTEGER NOT NULL DEFAULT 0,
+    profondeur INTEGER NOT NULL DEFAULT 0,
     etag TEXT, last_modified TEXT, octets INTEGER,
     UNIQUE (passe, canon)
 );
@@ -195,6 +197,7 @@ class Etat:
             ("lastmod", "TEXT"),
             ("depuis_lastmod", "INTEGER NOT NULL DEFAULT 0"),
             ("donnee", "INTEGER NOT NULL DEFAULT 0"),
+            ("profondeur", "INTEGER NOT NULL DEFAULT 0"),  # écrite avant la borne de profondeur : toutes à 0
             ("etag", "TEXT"),
             ("last_modified", "TEXT"),
             ("octets", "INTEGER"),
@@ -328,13 +331,15 @@ class Etat:
         plafonds: Mapping[str, int] | None = None,
         lastmods: Mapping[str, str | None] | None = None,
         depuis_lastmod: bool = False,
+        profondeur: int = 0,
     ) -> Empilement:
         """Met en file les liens neufs (adresse, type), dans l'ordre : le premier sortira en premier.
 
         Un lien dont l'adresse canonique existe déjà dans la passe garde sa place. `plafonds` : nombre maximal
         de pages d'un type dans la passe ; au-delà, le lien est exclu. `lastmods` : adresse -> date de modification
         donnée par un sitemap, gardée avec la page ; `depuis_lastmod` : ces pages ne sont pas relues si leur date n'a
-        pas changé (`lastmod_de_la_derniere_lecture`).
+        pas changé (`lastmod_de_la_derniere_lecture`). `profondeur` : celle des pages mises en file (0 pour les départs,
+        celle de la page lue + 1 pour ses liens).
         """
         ignores = list(ignores)
         neufs: list[tuple[str, str, str]] = []
@@ -364,9 +369,18 @@ class Etat:
                 seq += 1
                 lastmod = lastmods.get(adresse) if lastmods else None
                 self._cx.execute(
-                    "INSERT INTO pages (passe, adresse, canon, type, etat, seq, lastmod, depuis_lastmod)"
-                    " VALUES (?, ?, ?, ?, 'a_faire', ?, ?, ?)",
-                    (passe, adresse, canon, type_page, seq, lastmod, int(bool(depuis_lastmod and lastmods))),
+                    "INSERT INTO pages (passe, adresse, canon, type, etat, seq, lastmod, depuis_lastmod, profondeur)"
+                    " VALUES (?, ?, ?, ?, 'a_faire', ?, ?, ?, ?)",
+                    (
+                        passe,
+                        adresse,
+                        canon,
+                        type_page,
+                        seq,
+                        lastmod,
+                        int(bool(depuis_lastmod and lastmods)),
+                        profondeur,
+                    ),
                 )
         return Empilement(len(neufs), deja_vus, exclus)
 
@@ -390,6 +404,7 @@ class Etat:
             ligne["lastmod"],
             bool(ligne["depuis_lastmod"]),
             bool(ligne["donnee"]),
+            int(ligne["profondeur"]),
         )
 
     def prochaine(self, passe: int, identite: str | None = None) -> Page | None:
@@ -611,13 +626,19 @@ class Etat:
         etag: str | None = None,
         last_modified: str | None = None,
         octets: int | None = None,
+        profondeur_max: int | None = None,
     ) -> Empilement:
         """Écrit en une transaction : l'état de la page, ses enregistrements et ses liens neufs. `etag`,
-        `last_modified`, `octets` : les validateurs reçus et la taille de la lecture (cache, `validateurs`)."""
+        `last_modified`, `octets` : les validateurs reçus et la taille de la lecture (cache, `validateurs`).
+        `profondeur_max` (`bornes.profondeur`) : une page de cette profondeur ou plus est lue, mais ses liens ne
+        sont pas mis en file."""
         with self.transaction():
             for e in enregistrements:
                 self._ecrire_enregistrement(page, e, quand)
-            empilement = self.empiler(page.passe, liens, ignores, plafonds)
+            if profondeur_max is not None and page.profondeur >= profondeur_max:
+                empilement = Empilement(0, 0, 0)
+            else:
+                empilement = self.empiler(page.passe, liens, ignores, plafonds, profondeur=page.profondeur + 1)
             lue = etat in ("faite", "echec")
             rang = None
             if lue:

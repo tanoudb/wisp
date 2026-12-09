@@ -334,3 +334,74 @@ def test_fichier_qui_n_est_pas_un_etat_est_refuse(tmp_path):
     cx.close()
     with pytest.raises(ValueError, match="état de récolte"):
         Etat(chemin)
+
+
+# --- Borne de profondeur (`bornes.profondeur`) --------------------------------------------------
+
+
+def _arbre(adresse: str, largeur: int = 3) -> list[tuple[str, str]]:
+    """Faux site arborescent : chaque page a `largeur` enfants (on ajoute un chiffre), sans réseau."""
+    return [(f"{adresse}{i}", "liste") for i in range(largeur)]
+
+
+def _marcher(etat, passe, profondeur_max=None, pages_max=500):
+    """Lit le faux arbre profondeur d'abord ; rend (adresse, profondeur) dans l'ordre de lecture."""
+    lues = []
+    while len(lues) < pages_max and (page := etat.prochaine(passe)) is not None:
+        lues.append((page.adresse, page.profondeur))
+        etat.terminer_page(
+            page,
+            etat="faite",
+            statut=200,
+            decision="ok",
+            quand=QUAND,
+            liens=_arbre(page.adresse),
+            profondeur_max=profondeur_max,
+        )
+    return lues
+
+
+def test_profondeur_bornee_aucune_page_au_dela_des_sauts_permis(etat, passe):
+    etat.empiler(passe, [("http://h/", "liste")])
+    lues = _marcher(etat, passe, profondeur_max=2)
+    assert max(p for _, p in lues) == 2  # lues jusqu'à 2 sauts, jamais plus bas
+    assert all(len(a) - len("http://h/") == p for a, p in lues)  # la profondeur est bien le nombre de sauts
+    assert len(lues) == 1 + 3 + 9  # racine + 3 enfants + 9 petits-enfants, rien en dessous
+    assert etat.prochaine(passe) is None
+
+
+def test_profondeur_zero_lit_seulement_les_departs(etat, passe):
+    etat.empiler(passe, [("http://h/a", "liste"), ("http://h/b", "liste")])
+    assert [a for a, _ in _marcher(etat, passe, profondeur_max=0)] == ["http://h/a", "http://h/b"]
+
+
+def test_sans_borne_le_parcours_est_inchange(etat, passe):
+    etat.empiler(passe, [("http://h/", "liste")])
+    lues = _marcher(etat, passe, profondeur_max=None, pages_max=40)
+    assert len(lues) == 40 and max(p for _, p in lues) >= 3  # il plonge, profondeur d'abord
+    assert lues[1][0] == "http://h/0" and lues[2][0] == "http://h/00"
+
+
+def test_la_reprise_respecte_la_borne(etat, passe):
+    etat.empiler(passe, [("http://h/", "liste")])
+    debut = _marcher(etat, passe, profondeur_max=2, pages_max=5)
+    etat.prochaine(passe)  # page « en cours » au moment de la coupure
+    etat.terminer_passe(passe, "interrompue", None, QUAND)
+    etat.reprendre_passe(passe)
+    suite = _marcher(etat, passe, profondeur_max=2)
+    assert len(debut) + len(suite) == 13 and max(p for _, p in debut + suite) == 2
+
+
+def test_une_base_ancienne_recoit_la_colonne_profondeur(tmp_path):
+    chemin = tmp_path / "ancienne.sqlite3"
+    e = Etat(chemin)
+    e.fermer()
+    cx = sqlite3.connect(chemin)
+    cx.execute("ALTER TABLE pages DROP COLUMN profondeur")
+    cx.commit()
+    cx.close()
+    e = Etat(chemin)  # rouverte : la colonne revient, les pages anciennes sont à 0
+    numero = e.ouvrir_passe("essai", "sha256:abc", "t", "c", {"nom": "http"}, {}, QUAND)
+    e.empiler(numero, [("http://h/a", "x")])
+    assert e.prochaine(numero).profondeur == 0
+    e.fermer()

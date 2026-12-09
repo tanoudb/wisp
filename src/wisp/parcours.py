@@ -2330,7 +2330,10 @@ class Parcours:
         type_liste = self.recette.depart[0].type
         for ligne in reversed(etat.lignes_pages(passe)):
             if ligne["type"] == type_liste and ligne["etat"] == "faite" and ligne["decision"] == "ok":
-                return Page(ligne["id"], ligne["passe"], ligne["adresse"], ligne["type"], ligne["canon"])
+                return Page(
+                    ligne["id"], ligne["passe"], ligne["adresse"], ligne["type"], ligne["canon"],
+                    profondeur=ligne["profondeur"],
+                )  # fmt: skip
         return None
 
     def _apres_la_page(self, page: Page, debut: float, lues: int, limite: int | None) -> tuple[Alerte | None, int]:
@@ -3102,6 +3105,7 @@ class Parcours:
                 etag=etag,
                 last_modified=modifiee,
                 octets=len(reponse.html.encode("utf-8")),
+                profondeur_max=self.recette.bornes.profondeur,
             )
             etat.noter_hors_site_hotes(self._passe, par_hote)
             etat.marquer_donnees(self._passe, donnees, self._ignores)
@@ -3177,6 +3181,7 @@ class Parcours:
             etag=_valider(reponse.entetes, "etag") or etag,  # un 304 peut renouveler le validateur
             last_modified=_valider(reponse.entetes, "last-modified") or modifiee,
             octets=octets,
+            profondeur_max=self.recette.bornes.profondeur,
         )
         self._etat.noter_hors_site_hotes(self._passe, par_hote)
         return self._sentinelle.noter(page.type, "ok", page.adresse)

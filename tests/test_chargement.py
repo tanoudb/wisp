@@ -150,3 +150,12 @@ def test_les_bornes_hors_plage_sont_refusees(borne):
 def test_un_chargement_sur_une_reponse_json_est_refuse():
     with pytest.raises(RecetteInvalide):
         lire("    reponse: json\n    chargement: {defiler: true, element: '.q'}\n")
+
+
+def test_la_borne_de_profondeur_est_optionnelle_et_non_negative():
+    from wisp.recettes import Bornes
+
+    assert Bornes().profondeur is None
+    assert Bornes(profondeur=0).profondeur == 0
+    with pytest.raises(ValueError):
+        Bornes(profondeur=-1)
