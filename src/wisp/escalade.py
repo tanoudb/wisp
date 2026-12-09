@@ -1,4 +1,5 @@
-"""Escalade automatique : le moteur `auto` enchaîne les crans `rapide` (HTTP) → `navigateur` → `navigateur-identite`.
+"""Escalade automatique : le moteur `auto` enchaîne les crans `rapide` (HTTP) → `stealthplex` (HTTP de repli, s'il est
+installé) → `navigateur` → `navigateur-identite`.
 
 Chaque page est lue au cran atteint, jugée par `blocage.juger`, et le cran monte d'un cran quand le verdict est
 `bloque`, `defi` ou `vide` (jamais sur `limite` : un moteur plus lourd ne change pas le débit que le site tolère,
@@ -37,6 +38,7 @@ from .ia.contexte import champs_faits
 from .ia.decision import Decideur, Decision, decision_deterministe
 from .identite import IdentiteRefusee
 from .memoire.producteur import Producteur
+from .moteur_stealthplex import MoteurStealthplex
 from .navigateur import MoteurNavigateur
 from .parcours import Moteur, RefusParcours, Reponse, type_de_page
 from .perimetre import DestinationRefusee
@@ -47,6 +49,7 @@ from .reglages import Reglages
 from .rythme import DebitHote, Penalite
 
 CRAN_RAPIDE = "rapide"
+CRAN_STEALTHPLEX = "stealthplex"
 CRAN_NAVIGATEUR = "navigateur"
 CRAN_IDENTITE = "navigateur-identite"
 
@@ -523,8 +526,11 @@ class MoteurAuto:
         AVANT la fermeture. Le cran à identité garde son propre profil : on n'y verse rien. `garder_le_leger` : le cran
         HTTP reste ouvert (un type de page y reste lu : niveau par type)."""
         lire_cookies = getattr(self._ouverts.get(quitte), "cookies", None)
+        if lire_cookies is None:  # `stealthplex` ne rend pas ses cookies : ceux du cran `rapide`, resté ouvert
+            lire_cookies = getattr(self._ouverts.get(CRAN_RAPIDE), "cookies", None)
         cookies = list(lire_cookies()) if lire_cookies is not None else []
-        if not garder_le_leger:
+        # Vers `stealthplex`, le cran `rapide` reste ouvert : ses cookies passeront au navigateur de la montée suivante.
+        if not garder_le_leger and voulu != CRAN_STEALTHPLEX:
             self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
         nouveau = self._ouvert(voulu)
         recevoir = getattr(nouveau, "recevoir_cookies", None)
@@ -592,7 +598,16 @@ class MoteurAuto:
         # La porte d'entrée attend sans action un défi qui se valide seul, et une personne prend celui qu'on ne clique
         # pas : sur un cran navigateur, les laisser faire.
         laisse = self._porte_declaree or self._attend_l_humain
-        return not (laisse and verdict.etat == "defi" and self._niveau >= 1)
+        return not (laisse and verdict.etat == "defi" and self._sur_un_navigateur)
+
+    @property
+    def _sur_un_navigateur(self) -> bool:
+        """Vrai si le cran atteint est un cran navigateur (`navigateur`, `navigateur-identite`)."""
+        return self._noms[self._niveau].startswith(CRAN_NAVIGATEUR)
+
+    def _premier_navigateur(self) -> int:
+        """Le rang du premier cran navigateur (le dernier cran s'il n'y en a pas)."""
+        return next((i for i, nom in enumerate(self._noms) if nom.startswith(CRAN_NAVIGATEUR)), len(self._noms) - 1)
 
     def _niveau_pour(self, type_page: str | None) -> int:
         """Le cran où commence la lecture d'une page de ce type : le plancher de la passe, ou plus haut si ce type a
@@ -608,7 +623,7 @@ class MoteurAuto:
             and par_type
             and self._type_courant is not None
             and not self._protection_vue
-            and (depuis, vers) == (0, 1)
+            and 0 <= depuis < vers <= self._premier_navigateur()
         )
 
     def _fixer_niveau(self, vers: int, *, depuis: int, par_type: bool) -> None:
@@ -697,7 +712,8 @@ def moteur_auto_de(
     defis: ReglageDefis | None = None,
     rapide_prete: Any | None = None,
 ) -> MoteurAuto:
-    """Le moteur `auto` d'une recette : `rapide`, `navigateur`, puis `navigateur-identite` si une identité est donnée.
+    """Le moteur `auto` d'une recette : `rapide`, `stealthplex` s'il est installé, `navigateur`, puis
+    `navigateur-identite` si une identité est donnée.
     Les crans navigateur suivent l'option des défis (`defis`, sinon celle de la recette : vraie par défaut).
     `rapide_prete` : le moteur rapide de la commande (connexion et pages lues partagées), pris pour le cran rapide."""
     defis = defis or defis_effectifs(recette)
@@ -746,8 +762,18 @@ def moteur_auto_de(
             transport=recette.transport,
         )
 
-    crans: list[Usine] = [
-        (CRAN_RAPIDE, rapide),
+    def stealthplex() -> MoteurStealthplex:
+        return MoteurStealthplex(
+            reglages.hotes_autorises,
+            tuple(recette.hotes),
+            verifier_tls=not local,
+            entetes=entetes_du_chrome_local(),
+        )
+
+    crans: list[Usine] = [(CRAN_RAPIDE, rapide)]
+    if MoteurStealthplex.manque() is None:  # sans le paquet `stealthplex`, la chaîne reste celle d'avant
+        crans.append((CRAN_STEALTHPLEX, stealthplex))
+    crans += [
         (CRAN_NAVIGATEUR, lambda: MoteurNavigateur.depuis(recette, reglages, resoudre_defis=defis.resoudre)),
     ]
     if identite is not None:
