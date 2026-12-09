@@ -180,8 +180,11 @@ def verdict_identite(alerte: Alerte, premiere_page: bool) -> str:
 
 
 class Sentinelle:
-    def __init__(self, hotes: Iterable[str]) -> None:
+    def __init__(self, hotes: Iterable[str], *, abandons_mous: bool = True) -> None:
+        """`abandons_mous` : faux en godmode : les signes 4 et 5 (pages sans leur sélecteur requis, trop
+        d'échecs) ne coupent plus la passe. Les signes 1, 2, 3 et 6 (statut de refus, défi, sortie du site) restent."""
         self._hotes = tuple(hotes)
+        self._abandons_mous = abandons_mous
         self._recentes: deque[str] = deque(maxlen=FENETRE)  # décisions des dernières pages lues
         self._non_conformes: dict[str, int] = defaultdict(int)  # par type : pages de suite sans `requis`
 
@@ -257,7 +260,7 @@ class Sentinelle:
         self._recentes.append(decision)
         if decision == "anormale":
             self._non_conformes[type_page] += 1
-            if self._non_conformes[type_page] >= NON_CONFORMES_MAX:
+            if self._abandons_mous and self._non_conformes[type_page] >= NON_CONFORMES_MAX:
                 return Alerte(
                     "page_non_conforme",
                     f"{NON_CONFORMES_MAX} pages « {type_page} » de suite sans leur sélecteur requis",
@@ -265,7 +268,7 @@ class Sentinelle:
                 )
         elif decision == "ok":
             self._non_conformes[type_page] = 0
-        if sum(1 for d in self._recentes if d == "echec") > ECHECS_MAX:
+        if self._abandons_mous and sum(1 for d in self._recentes if d == "echec") > ECHECS_MAX:
             return Alerte("echecs", f"plus de {ECHECS_MAX} échecs sur les {FENETRE} dernières pages", adresse)
         return None
 

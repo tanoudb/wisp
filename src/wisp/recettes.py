@@ -1231,10 +1231,11 @@ def _controles_reponse(nom: str, page: TypePage) -> list[_Faute]:
     return fautes
 
 
-def _controles_croises(recette: Recette) -> list[_Faute]:
-    """Ce que la validation clé par clé ne voit pas : renvois d'un type à l'autre, hôtes, variables."""
+def _controles_croises(recette: Recette, *, sans_autorisation: bool = False) -> list[_Faute]:
+    """Ce que la validation clé par clé ne voit pas : renvois d'un type à l'autre, hôtes, variables.
+    `sans_autorisation` : godmode n'exige pas la ligne `autorisation` ; tout le reste est contrôlé."""
     fautes: list[_Faute] = []
-    if not recette.autorisation:
+    if not recette.autorisation and not sans_autorisation:
         for i, hote in enumerate(recette.hotes):
             if not _est_local(hote):
                 fautes.append(_Faute(("hotes", i), f"autorisation obligatoire : l'hôte « {hote} » n'est pas local"))
@@ -1397,8 +1398,9 @@ def charger_yaml(source):
     return yaml.load(source, Loader=_ChargeurSansAlias)
 
 
-def lire_texte(texte: str, source: str = "recette") -> Recette:
-    """Lit et contrôle le texte d'une recette. `RecetteInvalide` dit la clé, le chemin et la ligne fautifs."""
+def lire_texte(texte: str, source: str = "recette", *, sans_autorisation: bool = False) -> Recette:
+    """Lit et contrôle le texte d'une recette. `RecetteInvalide` dit la clé, le chemin et la ligne fautifs.
+    `sans_autorisation` : seul godmode le passe ; il ne crée aucune autorisation, il n'en exige pas."""
     try:
         brut = charger_yaml(texte)
         racine = yaml.compose(texte, Loader=yaml.SafeLoader)
@@ -1412,7 +1414,7 @@ def lire_texte(texte: str, source: str = "recette") -> Recette:
         recette = Recette.model_validate(brut)
     except ValidationError as erreur:
         raise _refus(source, [_faute_pydantic(e) for e in erreur.errors()], racine) from erreur
-    fautes = _controles_croises(recette)
+    fautes = _controles_croises(recette, sans_autorisation=sans_autorisation)
     if fautes:
         raise _refus(source, fautes, racine)
     return recette

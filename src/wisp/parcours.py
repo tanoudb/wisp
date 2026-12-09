@@ -40,6 +40,7 @@ from .etat import Etat, Page, canonique
 from .export import FORMAT_CSV, ecrire_exports
 from .extraction import Signatures
 from .gardes import multiplicateur_permis, refus_explicite
+from .godmode import AVERTISSEMENT, neutraliser_recette
 from .hotes import correspond, lignes_hors_site
 from .identite import IdentiteRefusee
 from .lecture import LECTURE_REDUITE, LectureHumaine, PlanDeLecture
@@ -371,6 +372,10 @@ class Options:
     # `--sans-modele` (aucun modèle appris, même actif). Lus par `wisp.ia`, jamais par les gardes.
     exploration: float | None = None
     sans_modele: bool = False
+    # `--godmode` (`godmode.py`) : lève les garde-fous configurables (robots.txt, autorisation exigée, rythme,
+    # plafonds, abandons mous de la sentinelle) ; jamais les lignes dures (aucun solveur). Éteint par défaut,
+    # gardé dans l'état de la passe : une reprise reste en godmode.
+    godmode: bool = False
 
     @property
     def ignorer_robots(self) -> bool:
@@ -566,6 +571,10 @@ class Parcours:
         self.moteur = moteur
         self.dossier = dossier
         self.options = options or Options()
+        if self.options.godmode:  # appliqué après la recette et les options : godmode l'emporte
+            recette = neutraliser_recette(recette)
+            self.options = replace(self.options, respecter_robots=False)
+        self.recette = recette
         if recette.robots.respecter and not self.options.respecter_robots:  # la recette peut le demander aussi
             self.options = replace(self.options, respecter_robots=True)
         self._ecran = lambda message: ecran(nettoyer(message))
@@ -714,7 +723,11 @@ class Parcours:
                 if self.options.exploration is not None
                 else gardees.get("exploration"),
                 sans_modele=bool(gardees.get("sans_modele", False)) or self.options.sans_modele,
+                godmode=bool(gardees.get("godmode", False)) or self.options.godmode,
             )
+            if self.options.godmode:  # une passe lancée en godmode reprend en godmode (idempotent)
+                self.recette = neutraliser_recette(self.recette)
+                self.options = replace(self.options, respecter_robots=False)
             self._verifier_perimetre_exploration()
             if self.options.sensible is not None:
                 self._ecran(
@@ -1152,7 +1165,7 @@ class Parcours:
     # ── Contrôles de départ ─────────────────────────────────────────────
     def _controles(self, reprise: bool = False) -> None:
         recette = self.recette
-        if not recette.autorisation and not all(_est_local(h) for h in recette.hotes):
+        if not self.options.godmode and not recette.autorisation and not all(_est_local(h) for h in recette.hotes):
             raise RefusParcours("autorisation obligatoire : la recette vise un site qui n'est pas local")
         for nom in self.options.tranche:
             if nom not in recette.variables:
@@ -1226,6 +1239,7 @@ class Parcours:
             "cerveau": o.cerveau,
             "exploration": o.exploration,
             "sans_modele": o.sans_modele,
+            "godmode": o.godmode,
         }
 
     def _pages_max(self) -> int | None:
@@ -1779,7 +1793,7 @@ class Parcours:
         self._debut = self._horloge()
         self._etat = etat
         self._passe = passe
-        self._sentinelle = Sentinelle(recette.hotes)
+        self._sentinelle = Sentinelle(recette.hotes, abandons_mous=not self.options.godmode)
         # Récolte partagée : la sentinelle d'une identité ne rejoue que ses propres pages (pas les échecs des autres).
         self._sentinelle.rejouer(etat.dernieres_lues(passe, FENETRE, identite=partage))
         self._cadence = Cadence(rythme_de(recette), self._alea, self._horloge, self._dormir, self._murale)
@@ -1842,8 +1856,14 @@ class Parcours:
     def _annoncer(self, etat: Etat, passe: int, reprise: bool) -> None:
         recette = self.recette
         moteur = self.moteur.description()["nom"]
-        autorisation = recette.autorisation or "aucune (hôtes locaux)"
+        autorisation = recette.autorisation or (
+            "aucune (godmode : limites techniques levées, pas le droit)"
+            if self.options.godmode
+            else "aucune (hôtes locaux)"
+        )
         self._ecran(f"Recette {recette.nom} · moteur {moteur} · autorisation : {autorisation}")
+        if self.options.godmode:
+            self._ecran(AVERTISSEMENT)
         if self.options.ignorer_robots:
             agent = recette.robots.agent
             for depart in recette.depart:
@@ -3481,6 +3501,7 @@ class Parcours:
             "fin": ligne["fin"],
             "moteur": ligne["moteur"],
             "autorisation": self.recette.autorisation or "aucune (hôtes locaux)",
+            "godmode": self.options.godmode,
             "robots": premiere,
             "tranche": self.options.tranche,
             "bornes": {"pages_max": self._pages_max(), "par_type": self.recette.bornes.par_type},

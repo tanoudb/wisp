@@ -41,6 +41,7 @@ from .entetes_locaux import entetes_du_chrome_local
 from .escalade import moteur_auto_de
 from .etat import Etat
 from .fabrique import CONCURRENCE_AUTO
+from .godmode import AVERTISSEMENT, reglages_ouverts
 from .hotes import controler_motif, correspond, hotes_du_site, lignes_hors_site, normaliser
 from .ia import commandes as commandes_modele
 from .identite import IdentiteRefusee, lire_etat
@@ -171,12 +172,12 @@ def identite_de_la_passe(passe: dict[str, Any]) -> str | None:
     )
 
 
-def _lire_recette(chemin: Path) -> tuple[Recette, str]:
+def _lire_recette(chemin: Path, *, sans_autorisation: bool = False) -> tuple[Recette, str]:
     try:
         texte = chemin.read_text(encoding="utf-8")
     except OSError as erreur:
         raise RecetteInvalide(f"recette introuvable ou illisible : {chemin} ({erreur})") from erreur
-    return lire_texte(texte, source=str(chemin)), texte
+    return lire_texte(texte, source=str(chemin), sans_autorisation=sans_autorisation), texte
 
 
 def _hotes_de_la_ligne(args: argparse.Namespace) -> tuple[str, ...]:
@@ -942,7 +943,10 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         os.environ["WISP_LECTURE_HUMAINE"] = "1"  # lu par `navigateur.options_navigateur`
     hasard = _appliquer_generation(args)
     chemin = Path(args.recette)
-    recette, texte = _lire_recette(chemin)
+    godmode = getattr(args, "godmode", False)
+    if godmode:  # périmètre ouvert, aucune autorisation exigée ; appliqué après la recette et les options
+        reglages = reglages_ouverts(reglages)
+    recette, texte = _lire_recette(chemin, sans_autorisation=godmode)
     hotes_en_plus = _hotes_de_la_ligne(args)
     recette = recette_elargie(recette, hotes_en_plus)
     if args.pages_max is not None and args.pages_max < 1:
@@ -970,6 +974,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         cerveau=args.cerveau,
         exploration=args.exploration,
         sans_modele=args.sans_modele,
+        godmode=godmode,
     )
     if isinstance(moteur_prete, MoteurDePagesLues) and nom_moteur == "navigateur":
         moteur = moteur_prete  # l'échantillon d'un `--essai` : les pages que Chrome a lues, rien d'autre
@@ -1110,7 +1115,10 @@ def _lancer_partage(
         sensible=_identifiant_sensible(args),
         cerveau=args.cerveau,
         sans_modele=args.sans_modele,  # `--exploration` reste refusée avec `--identites` (`_verifier_exploration`)
+        godmode=getattr(args, "godmode", False),
     )
+    if getattr(args, "godmode", False):
+        print(AVERTISSEMENT, flush=True)
     _dire_sensible(options.sensible, ecrit=options.memoire)
     modele = Parcours(
         recette,
@@ -1129,6 +1137,8 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
     """`wisp recolte reprendre <nom>` d'une passe partagée : avec les identités de la passe (ou `--identites`), sans les
     bannies, qui ne resservent jamais."""
     _refus_partage(args, "navigateur")
+    if _passe_en_godmode(passe):
+        reglages = reglages_ouverts(reglages)
     rythme = _rythme(args)
     nouveaux = _hotes_de_la_ligne(args)
     recette, texte = _recette_de_la_passe(passe, en_plus=nouveaux, dire=True)
@@ -1166,7 +1176,10 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         sensible=mode_sensible_de_la_reprise(gardees, args.sensible),
         cerveau=args.cerveau if args.cerveau is not None else gardees.get("cerveau"),
         sans_modele=bool(gardees.get("sans_modele", False)),
+        godmode=_passe_en_godmode(passe),
     )
+    if options.godmode:
+        print(AVERTISSEMENT, flush=True)
     if options.sensible is not None:
         print(f"Mission sensible « {options.sensible} » (mode gardé dans l'état de la passe) : la mémoire partagée "
               "n'est que lue, les épisodes vont dans la mémoire à part.", flush=True)  # fmt: skip
@@ -1317,7 +1330,7 @@ def _travailleur_identite(
 ) -> str:
     """La vie d'une identité (dans son processus) : chaque visite construit SON moteur (son profil Chrome, son proxy) et
     lit la file commune ; ses hasards viennent de SA graine. Usée (`seuil_usure`), elle est retirée avant le site."""
-    recette = lire_texte(texte, source=chemin_recette)
+    recette = lire_texte(texte, source=chemin_recette, sans_autorisation=options.godmode)
 
     def ecran(message: str) -> None:
         print(f"[{nom}] {message}", flush=True)
@@ -1416,18 +1429,24 @@ def _passe_de(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
     return dossier, passe
 
 
+def _passe_en_godmode(passe: dict[str, Any]) -> bool:
+    """La passe a-t-elle été lancée avec `--godmode` ? Gardé dans son état : la reprise reste en godmode."""
+    return bool((passe["options"] or {}).get("godmode", False))
+
+
 def _recette_de_la_passe(
     passe: dict[str, Any], *, en_plus: Iterable[str] = (), dire: bool = False
 ) -> tuple[Recette, str]:
     """La recette de la passe, avec son périmètre : les hôtes de `--hote` gardés dans l'état de la passe (et ceux de
     `en_plus`, demandés à cette reprise). Une reprise garde donc le même périmètre."""
     chemin = Path(passe["chemin_recette"])
+    godmode = _passe_en_godmode(passe)  # une passe lancée en godmode se relit comme elle a été lancée
     if chemin.is_file():
-        recette, texte = _lire_recette(chemin)
+        recette, texte = _lire_recette(chemin, sans_autorisation=godmode)
     else:
         print(f"Recette d'origine absente ({chemin}) : copie gardée au début de la passe.", flush=True)
         texte = passe["texte_recette"]
-        recette = lire_texte(texte, source="copie de la passe")
+        recette = lire_texte(texte, source="copie de la passe", sans_autorisation=godmode)
     gardes = tuple((passe["options"] or {}).get("hotes_en_plus", ()))
     if dire and (gardes or tuple(en_plus)):
         print(
@@ -1458,6 +1477,8 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
             f"--identites : la passe {passe['numero']} n'est pas partagée entre identités (lancée sans `--identites`)"
         )
     _sans_identites(args)
+    if _passe_en_godmode(passe):
+        reglages = reglages_ouverts(reglages)
     nouveaux = _hotes_de_la_ligne(args)
     recette, texte = _recette_de_la_passe(passe, en_plus=nouveaux, dire=True)
     nom_moteur = {"rapide": "http"}.get(passe["moteur"]["nom"], passe["moteur"]["nom"])
@@ -1467,7 +1488,7 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
         recette, texte, passe["chemin_recette"], moteur, dossier,
         Options(
             defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux), memoire=not args.sans_memoire,
-            sensible=args.sensible, cerveau=args.cerveau,
+            sensible=args.sensible, cerveau=args.cerveau, godmode=_passe_en_godmode(passe),
         ),
         options_reprise=_options_reprise(args),
     )  # fmt: skip
@@ -2302,6 +2323,14 @@ def construire_parser() -> argparse.ArgumentParser:
         "--tout-refaire", action="store_true", help="repartir de zéro : efface les enregistrements connus"
     )
     _ajouter_robots(lancer)
+    lancer.add_argument(
+        "--godmode",
+        action="store_true",
+        help="DANGER, off par défaut : lève les garde-fous configurables (robots.txt même demandé par la "
+        "recette, ligne `autorisation` exigée, périmètre, rythme, plafonds de débit et de volume, abandons mous de la "
+        "sentinelle). Garde les lignes dures : aucun solveur de CAPTCHA ni forge de jeton, arrêt sur un vrai "
+        "défi, un refus ou un bannissement. Ne donne aucun droit : cible à vous ou autorisée. Gardé dans la passe",
+    )
     lancer.add_argument(
         "--sans-cache",
         action="store_true",
