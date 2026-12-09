@@ -1126,6 +1126,12 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **iad** : 5 vraies annonces, villes et surfaces justes (Marseille, Betton maison, Plaisir, Sainte-Maxime, Le Perray), plus de faux plein. Autres sites stables.
 - **Réserves** : une seule exécution ; DataDome variable, attribution au comportement non prouvée ; essai borné à 6 pages ; une machine, une IP. À répéter sur plusieurs jours.
 
+## 2026-12-08 — Recherche perso leboncoin ThinkCentre + point DataDome
+- L’équipe a lancé `wisp "titre, prix, description, ville, date, lien" leboncoin/recherche?text=thinkcentre --navigateur --rythme prudent --pages-max 20` (sortie `outputs/minipc-2026-12-08/`).
+- DataDome a posé un CAPTCHA dès la **fiche 4** en phase d'essai → recette non écrite, récolte non faite (même arrêt qu'à 12 h le 08/12). Le passage de 14 h 38 (6 fiches) n'est pas reproductible aujourd'hui : la **variabilité DataDome domine**, le passage n'est pas attribuable à la lecture humaine. Pas de régression.
+- Récupéré hors ligne **34 annonces** de la page rendue (bloc next_data : titre/prix/ville/date/lien) → `liste-courses.{md,csv}`. Usage perso (achat mini-PC), hors suivi produit.
+- Reste inchangé : prouver la tenue DataDome sur plusieurs jours et via IP résidentielles (téléphones 4G) ; achat SIM = décision de l’équipe.
+
 ## 2026-12-09 — Kit de mesure C3 : recette DataDome autorisée + lanceur A/B (branche `c3-datadome-recette`)
 - **Fait** (aucune requête vers un hôte réel, tout validé en local) : recette `exemples/c3-datadome-bounty.yaml` (cible `bounty-nodejs.datashield.co`, ligne `autorisation` règle : une recette hors de chez nous porte une ligne `autorisation`, moteur navigateur, `resoudre_defis: false`, `robots.txt` respecté, 30 pages au plus, sélecteurs génériques « à confirmer au 1er run ») ; lanceur `scripts/c3_datadome.py` (`lancer` : N runs en base puis N en levier `--lecture-humaine`, un seul levier qui change, `--defis non --sans-memoire --sans-modele --robots`, une ligne par run en CSV + JSONL avec rang de la page du défi, type, issue, IP ; `bilan` : médiane, recouvrement, test de permutation) ; mode d'emploi `docs/c3-datadome.md` ; tests `tests/test_c3_datadome.py` (26, dont une série de bout en bout contre le faux site local et un run Chrome + `--lecture-humaine` joué à la main sur ce même faux site).
 - **Rang du défi** : `rang_page` = pages lues avant l'alerte + 1 (lu dans `resume.json`, `pages.faites + pages.echecs` ; la page d'alerte est remise en file, jamais comptée lue) ; `rang_fiche` via l'état SQLite (type de la page d'alerte). Issue : `defi_affiche` (signe `defi`), `bloque` (autre signe), `passe_sans_defi`, `erreur`.
@@ -1140,3 +1146,38 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Fichiers** : `src/wisp/godmode.py` (nouveau), `cli.py`, `parcours.py`, `recettes.py`, `sentinelle.py`, `scripts/c3_datadome.py`, `docs/DECISIONS.md` (nouveau,), `tests/test_godmode.py` (16), `tests/test_c3_datadome.py` (+6). Validation locale seulement (faux moteur, faux site local) : aucune requête vers un hôte réel.
 - **Limites / à savoir** : avec `--identites`, l'ordonnanceur de visites (8 h à 23 h, 120 pages/h, 200/jour) n'est pas levé. En godmode le rythme de la recette C3 (3 à 20 s entre pages) saute : une série godmode n'est pas comparable à une série sans. L'`autorisation` de la recette C3 dit « robots.txt respecté » : godmode contredit ce texte, à l’équipe de trancher s'il le veut tel quel.
 - **Reste** : l’équipe décide de lancer la série godmode (4G) ; rien n'est fusionné ni poussé.
+
+## 2026-12-09 — Veille et alertes de disponibilité (`wisp recolte veiller`)
+- **Fait** : nouveau module `src/wisp/veille.py` (filtres `=`, `!=`, `~=`, `<=`, `>=`, `<`, `>` avec virgule décimale et casse ignorée ; fenêtre de pic `--debut-pic` / `--duree-pic` / `--intervalle-pic` avec recalage exact sur l'ouverture et jitter ; alertes terminal, notification macOS `osascript`, webhook HTTP(S)/Discord, ouverture du lien `--ouvrir` ; boucle `veiller` avec référence au cycle 1, arrêt optionnel `--arreter-au-trouve`, backoff sur erreur et journal JSONL). Branché dans `src/wisp/cli.py` via `wisp recolte veiller <recette.yaml>...` avec relecture automatique des types de pages de départ (`_recette_de_veille` passe `revisiter: jamais` à `toujours` sur copie).
+- **Fichiers** : `src/wisp/veille.py`, `src/wisp/cli.py`, `tests/test_veille.py` (15 tests dont bout-en-bout sur serveur HTTP local), `README.md`, `notes/ia/journal.md`.
+- **Décisions** : premier cycle utilisé comme référence sans alerter par défaut (`--alerter-au-depart` pour forcer) ; intervalle minimal de 5 s hors hôtes locaux ; aucune automatisation de file d'attente, de solveur ni d'achat.
+- **Reste** : valider sur une vraie page cible autorisée (avec une recette dédiée et notification Discord/macOS).
+
+## 2026-12-09 — Banc anti-bot sur 43 cibles (sandboxes, diagnostic et grands sites réels, dont `--godmode`)
+- **Fait.** Campagne d'essais sur la liste de 43 cibles autorisées (DataDome Bot Bounty, ScrapingCourse, diagnostics d'empreinte, grands sites DataDome, Cloudflare, Akamai, HUMAN/PerimeterX, Kasada, AWS WAF) :
+  1. `wisp profiler` (HTTP seul) sur toutes les cibles : détection propre des défis `datadome` (`403` `captcha-delivery.com`), `cloudflare` (`403` `cf-mitigated: challenge`, `200` `__CF$cv$params`), `kasada` (`429` `x-kpsdk-ct`), `awswaf` (`202` `x-amzn-waf-action: challenge`) et `akamai` (`403` `Reference #…` sur `uniqlo.com`, `403` sur `ebay.co.uk`).
+  2. `wisp profiler --navigateur` (Chrome furtif, sans clic de contournement) sur `bot.sannysoft.com` et les sites bloqués en HTTP : `leboncoin.fr`, `seloger.com`, `leroymerlin.fr`, `etsy.com`, `cultura.com`, `upwork.com`, `idealista.com`, `crunchyroll.com`, `realestate.com.au`, `amazon.fr`, `zara.com` passent tous en `200 OK` ; `uniqlo.com` et `ebay.co.uk` restent en `ARRET` avant lancement Chrome ; `bounty-nodejs.datashield.co` rend une page vide (8 car.) sans résolution du défi.
+  3. `wisp recolte lancer --godmode --pages-max 1 --defis non` (`moteur: auto`, recette générique `a[href]`) sur les 43 cibles (dans `outputs/godmode-banc/`, non versionné) : **39/43 en `code=0`** (y compris `uniqlo.com` via escalade Chrome, `amazon.fr/com`, `realestate.com.au`, 4/5 sandboxes DataDome, `scrapingcourse/cloudflare-challenge` et `antibot-challenge`) ; **2 vrais blocages** (`bounty-nginx.datashield.co` en `arret: hors_site`, `ebay.co.uk` en `arret: statut`) ; **2 `code=1` de qualité** (`bot-sannysoft`, `ticketmaster`) sur des liens sans texte.
+  4. Premiers essais complets multi-pages (`wisp "<demande>" <url> --essai --oui --sans-defis`) et `--godmode --pages-max 10` :
+     - `vinted.fr/catalog?search_text=veste` : **100 %** en M9 (`ld+json` + transport empreinte, 6 pages, 96 produits, 0 alerte, 8,6 s).
+     - `scrapingcourse.com/ecommerce/` : **100 %** en M6 (64 produits en `--essai`, **133 produits sur 10 pages** en `--godmode`, 0 alerte).
+     - `scrapingcourse.com/pagination` : **99 %** en M7 (60 produits sur 5 pages, 2 alertes format sur `$56.99`).
+     - `scrapingcourse.com/ecommerce` *(sans `/` final)* : **échec** à l'essai du plan (`statut 301`), alors que `wisp profiler` suivait la redirection.
+     - `ikea.com/fr/fr/search/?q=chaise` : échec M6 à 67 % (prix rendus en JS → nécessite `--navigateur`).
+     - `leboncoin.fr/recherche?text=thinkcentre%20m920q` : arrêt `code=3` avec `--sans-defis` (HTTP `403` DataDome coupe l'escalade Chrome quand `--sans-defis` est actif).
+- **Fichiers.** Aucun fichier du code modifié ; entrée ajoutée dans `notes/ia/journal.md`.
+- **Constat / bugs à suivre.**
+  1. L'essai du plan (`plan.py`) ne suit pas les redirections `301` contrairement à `profil` (`scrapingcourse.com/ecommerce` sans `/` → `301`).
+  2. Le format `$56.99` sur `scrapingcourse.com/pagination/2` a levé 2 alertes « n'est pas lisible en nombre » à vérifier.
+- **Reste.** Tester les vraies URLs de recherche paginées sur 5 à 10 pages pour les autres gros sites (`nike`, `walmart`, `zillow`, `ikea --navigateur`, `amazon.fr`, `vinted --godmode`), et corriger le suivi `301` dans l'essai du plan.
+
+## 2026-12-09 — Correctif redirections internes (`profil.adresse`) et Lot 2 banc réel
+- **Fait.**
+  1. `src/wisp/profil.py` (`profiler`) : après `_suivre_les_sauts_internes`, si des sauts ont eu lieu sans arrêt robots et avec `reponse.adresse_finale`, `adresse` est mise à jour vers `reponse.adresse_finale` (utilisée ensuite par `reconnaitre_plateforme`, `lire_navigateur`, `_observer` et stockée dans `Profil.adresse`).
+  2. `src/wisp/boucle.py` (`_fabriquer_depuis_profil`) : `fabriquer` reçoit `adresse=profil.adresse` au lieu de l'adresse initiale avant redirection.
+  3. Test ajouté : `tests/test_profil_etude_reelle.py::test_un_saut_interne_met_a_jour_l_adresse_du_profil` (vu en échec avant correctif, vert après).
+- **Vérifié.** `test_profil_etude_reelle.py` (`10 passed`), `test_boucle_banc.py` (`13/13 = 100%`), `ruff check` et `ruff format --check` verts sur les 3 fichiers.
+- **Validation en réel.**
+  - `scrapingcourse.com/ecommerce` (sans `/`) : passe désormais à **100 %** en M6 (`64 produits`, `code=0`).
+  - `ssense.com/fr-fr/hommes/recherche?q=veste` (redirigé `307`) : passe désormais à **100 %** en M4 (`120 Product schema.org` dans `ld+json`, **480 produits** sur 5 pages, 0 alerte, `code=0`).
+  - Lot 2 (`airbnb`, `leroymerlin`, `cultura`, `etsy`, `crunchyroll`, `ebay-uk`) : `crunchyroll` trouve bien l'API `/discover/browse` (36 éléments) mais échoue sur `lien` ; `airbnb` voit 2542 car. en HTTP et ne monte pas en M7 ; `leroymerlin`/`cultura`/`etsy` s'arrêtent sur `--sans-defis` ; `ebay-uk` bloqué `403`.
