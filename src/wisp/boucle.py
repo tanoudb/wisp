@@ -473,7 +473,7 @@ def _produire(
             fabrication = fabriquer(
                 etape,
                 demande.champs,
-                adresse=adresse,
+                adresse=profil.adresse,
                 nom=nom,
                 collection=demande.collection,
                 autorisation=cible.autorisation,

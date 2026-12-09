@@ -131,3 +131,17 @@ def test_apres_un_403_de_defi_le_sitemap_n_est_pas_demande(site, monkeypatch):
     assert profil.recommandation == "navigateur" and profil.page.verdict == "defi"  # Chrome par défaut
     assert profil.sitemap is None
     assert "/sitemap.xml" not in site.requetes
+
+
+def test_un_saut_interne_met_a_jour_l_adresse_du_profil(site, monkeypatch):
+    original = SiteFactice.page_profil
+
+    def page(nom):
+        if nom == "deplace":
+            return 301, "", {"Location": "/profil/texte"}
+        return original(nom)
+
+    monkeypatch.setattr(SiteFactice, "page_profil", staticmethod(page))
+    profil = profil_de(site, "/profil/deplace")
+    assert profil.page is not None and profil.page.statut == 200
+    assert profil.adresse == f"{site.racine}/profil/texte"

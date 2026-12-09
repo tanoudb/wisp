@@ -691,6 +691,8 @@ def profiler(
         requetes += requetes_sauts
         if requetes_sauts:
             page = _profil_page(reponse)
+            if arret_robots is None and reponse.adresse_finale:
+                adresse = reponse.adresse_finale
         if arret_robots is not None:
             robots = replace(robots, permis=False, regles=(arret_robots,))
             recommandation, raison, _ = recommander(robots, None, ProfilJson(), None)
