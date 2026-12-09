@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit
@@ -32,6 +32,7 @@ from .api_json import Releve, ReponseJson, decrire
 from .blocage import Verdict, _texte_visible, juger
 from .bouton import bouton_de_chargement
 from .hotes import meme_site
+from .infrastructure import fournisseurs_des_entetes
 from .json_embarque import BlocTrouve, inventaire
 from .marchands import Plateforme, compter_produits_microdonnees
 from .marchands import reconnaitre as reconnaitre_plateforme
@@ -67,31 +68,6 @@ ELEMENTS_LISTES_MAX = 20  # blocs listés dans la sortie
 
 RECOMMANDATIONS = ("api", "http", "json", "navigateur", "arret")
 
-# (fournisseur, en-tête, motif cherché dans sa valeur ou None s'il suffit qu'il existe) : signes de réseau ou de
-# protection que les en-têtes de réponse laissent voir. Un fournisseur reconnu n'est pas un blocage : c'est le verdict
-# de `blocage.juger` qui dit si la page est refusée.
-SIGNATURES_ENTETES: tuple[tuple[str, str, re.Pattern[str] | None], ...] = (
-    ("cloudflare", "cf-ray", None),
-    ("cloudflare", "cf-mitigated", None),
-    ("cloudflare", "server", re.compile(r"cloudflare", re.IGNORECASE)),
-    ("akamai", "server", re.compile(r"akamai", re.IGNORECASE)),
-    ("akamai", "x-akamai-transformed", None),
-    ("akamai", "akamai-grn", None),
-    ("datadome", "x-datadome", None),
-    ("datadome", "x-datadome-cid", None),
-    ("datadome", "set-cookie", re.compile(r"\bdatadome=", re.IGNORECASE)),
-    ("perimeterx", "x-px-blocked", None),
-    ("perimeterx", "set-cookie", re.compile(r"\b_px\w*=", re.IGNORECASE)),
-    ("imperva", "x-iinfo", None),
-    ("imperva", "x-cdn", re.compile(r"imperva|incapsula", re.IGNORECASE)),
-    ("imperva", "set-cookie", re.compile(r"\b(?:incap_ses|visid_incap)\w*=", re.IGNORECASE)),
-    ("awswaf", "x-amzn-waf-action", None),
-    ("cloudfront", "x-amz-cf-id", None),
-    ("cloudfront", "via", re.compile(r"cloudfront", re.IGNORECASE)),
-    ("kasada", "x-kpsdk-ct", None),
-    ("sucuri", "x-sucuri-id", None),
-    ("sucuri", "server", re.compile(r"sucuri", re.IGNORECASE)),
-)
 
 _RACINE_VIDE = re.compile(
     r"<div\b[^>]{0,500}\bid\s*=\s*[\"'](?P<id>root|app|__next|__nuxt)[\"'][^>]{0,500}>\s*</div>", re.IGNORECASE
@@ -241,19 +217,6 @@ def origine(adresse: str) -> str:
 def chemin_et_requete(adresse: str) -> str:
     morceaux = urlsplit(adresse)
     return (morceaux.path or "/") + (f"?{morceaux.query}" if morceaux.query else "")
-
-
-def fournisseurs_des_entetes(entetes: Mapping[str, str]) -> tuple[str, ...]:
-    """Les fournisseurs que les en-têtes laissent reconnaître, chacun avec l'en-tête qui le dit."""
-    en = {str(k).lower(): str(v) for k, v in entetes.items()}
-    trouves: dict[str, str] = {}
-    for fournisseur, nom, motif in SIGNATURES_ENTETES:
-        valeur = en.get(nom)
-        if valeur is None or fournisseur in trouves:
-            continue
-        if motif is None or motif.search(valeur):
-            trouves[fournisseur] = nom
-    return tuple(f"{f} (en-tête {nom})" for f, nom in trouves.items())
 
 
 def signes_js(html: str) -> SignesJs:

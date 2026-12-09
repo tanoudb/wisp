@@ -33,6 +33,7 @@ from typing import NamedTuple
 
 from parsel import Selector
 
+from .infrastructure import waf_probable
 from .sentinelle import _MOTIFS_DEFI_ARENA, ENTETE_REFUS, NATURES_WIDGET, defi_retenu, detecter_defi, motif_de_refus
 
 ETATS = ("ok", "bloque", "defi", "limite", "vide")
@@ -616,6 +617,14 @@ def _juger(
         return mot
     if statut in STATUTS_REFUS or statut == 503:
         genre = "avec du HTML" if _ressemble_a_du_html(corps, en) and corps.strip() else "sans page"
+        if statut == 403:
+            # Le corps n'a rien dit : les en-têtes disent au mieux qui est devant. Un CDN devant l'origine n'est pas
+            # forcément la cause du refus, d'où « probable » (docs/analyse-403.md) ; `etat` et `escalade` ne changent
+            # pas, seul le diagnostic s'en trouve précisé (journal de l'escalade, mémoire, `resume.json`).
+            waf = waf_probable(en)
+            if waf is not None:
+                return Verdict("bloque", f"statut 403 : WAF probable, {waf[0]} (en-tête {waf[1]}) {genre}", waf[0])
+            return Verdict("bloque", f"statut 403 : refus sans signe de WAF, {genre}")
         return Verdict("bloque", f"statut {statut} {genre}")
 
     # Type de page `reponse: json` : une réponse de succès est du JSON avec au moins un élément, ou elle est vide

@@ -1181,3 +1181,25 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   - `scrapingcourse.com/ecommerce` (sans `/`) : passe désormais à **100 %** en M6 (`64 produits`, `code=0`).
   - `ssense.com/fr-fr/hommes/recherche?q=veste` (redirigé `307`) : passe désormais à **100 %** en M4 (`120 Product schema.org` dans `ld+json`, **480 produits** sur 5 pages, 0 alerte, `code=0`).
   - Lot 2 (`airbnb`, `leroymerlin`, `cultura`, `etsy`, `crunchyroll`, `ebay-uk`) : `crunchyroll` trouve bien l'API `/discover/browse` (36 éléments) mais échoue sur `lien` ; `airbnb` voit 2542 car. en HTTP et ne monte pas en M7 ; `leroymerlin`/`cultura`/`etsy` s'arrêtent sur `--sans-defis` ; `ebay-uk` bloqué `403`.
+
+## 2026-12-09 — Audit anti-blocage, diagnostic des 403 muets (branche `master`, non commité)
+- **Fait** : audit de la chaîne anti-blocage (jugement → transport → escalade → sentinelle → débit → identité → reprise), écrit dans
+  `docs/audit-anti-blocage-2026-12-09.md` ; mise en œuvre du point 1 de `docs/analyse-403.md` : un 403 dont le corps ne signe rien est
+  classé « WAF probable, <fournisseur> (en-tête …) » si les en-têtes d'infrastructure le disent, sinon « refus sans signe de WAF » ;
+  le fournisseur remonte dans l'alerte (`sentinelle.examiner`), dans `bilan_escalade()["dernier_verdict"]` et dans `wisp profiler`.
+  Aucune conduite changée : `etat` reste `bloque`, `ESCALADE` inchangé.
+- **Fichiers** : `src/wisp/infrastructure.py` (nouveau : table des en-têtes déplacée de `profil.py`, `waf_probable`, `dire_waf`),
+  `src/wisp/blocage.py`, `src/wisp/sentinelle.py`, `src/wisp/escalade.py`, `src/wisp/profil.py`, `docs/analyse-403.md`,
+  `docs/audit-anti-blocage-2026-12-09.md`, `tests/test_infrastructure.py` (nouveau), `tests/test_alertes_403.py` (nouveau),
+  `tests/test_blocage.py` (+5), mémoire.
+- **Décisions** : pas de solveur de CAPTCHA, pas de forge de jeton, pas de rotation de mandataires pour échapper à un bannissement
+  (règle du produit, vérifiée par `test_godmode.py`) ; le 403 « WAF probable » est un diagnostic, jamais une affirmation ; la montée
+  sur un refus applicatif (F4) n'est pas changée sans décision de l’équipe ; le 403 de défi à la première page reste « banni » (F5).
+- **Reste** : trancher F4 (monter ou non sur un refus sans signe de WAF) après mesure sur le banc des 43 cibles ; F5 si les
+  identités multi-comptes deviennent un usage réel ; rien n'est commité ni fusionné.
+- **Vérifié** : `tests/test_blocage.py`, `test_alertes_403.py`, `test_infrastructure.py`, `test_gardes.py`, `test_escalade.py`,
+  `test_defis.py`, `test_godmode.py`, `test_profil_etude_reelle.py` : 210 passés ; `ruff check` et `ruff format --check` verts.
+  Suite `-m "not integration"` : 3258 passés, 57 désélectionnés, **1 échec d'ordre** dans `test_proxy_identite.py`
+  (« Playwright Sync API inside the asyncio loop »), qui passe seul et avec son fichier entier : boucle asyncio laissée par un test
+  précédent, sans rapport avec ces fichiers (aucun n'utilise asyncio). À traiter à part.
+

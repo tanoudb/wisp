@@ -226,3 +226,36 @@ def test_ces_memes_textes_hors_balise_ne_sont_pas_des_signatures():
         + 'Sucuri WebSite Firewall, Pardon Our Interruption, __cf_chl_f_tk= et id="px-captcha".</p>'
     )
     assert juger(200, {}, "<html><body>" + texte + "</body></html>").etat == "ok"
+
+
+# --- 403 muet : qui est devant ? (docs/analyse-403.md) -------------------------------------------
+
+
+def test_un_403_muet_nomme_le_waf_que_les_entetes_laissent_voir():
+    v = juger(403, {"server": "cloudflare", "cf-ray": "8f2a"}, "<html><body>Forbidden</body></html>")
+    assert v.etat == "bloque" and v.fournisseur == "cloudflare"
+    assert "WAF probable" in v.motif and "cf-ray" in v.motif
+    assert v.escalade is True  # la conduite de l'escalade ne change pas
+
+
+def test_un_403_muet_sans_en_tete_de_waf_est_un_refus_sans_signe_de_waf():
+    v = juger(403, {"server": "nginx"}, "<html><body>Forbidden</body></html>")
+    assert v.etat == "bloque" and v.fournisseur is None
+    assert "sans signe de WAF" in v.motif and v.escalade is True
+
+
+def test_un_403_deja_signe_par_le_corps_garde_sa_signature():
+    page = '<html><body><script src="https://ct.captcha-delivery.com/c.js"></script></body></html>'
+    v = juger(403, {"server": "unknown"}, page)
+    assert v.etat == "defi" and v.fournisseur == "datadome"
+
+
+def test_un_401_ne_devient_jamais_un_waf_probable():
+    v = juger(401, {"cf-ray": "8f2a"}, "")
+    assert v.etat == "bloque" and v.fournisseur is None
+    assert "WAF probable" not in v.motif
+
+
+def test_un_bannissement_annonce_garde_la_priorite_sur_le_waf():
+    v = juger(403, {"x-wisp-refus": "bannissement", "cf-ray": "8f2a"}, "")
+    assert v.etat == "bloque" and "bannissement" in v.motif

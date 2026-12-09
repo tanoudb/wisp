@@ -679,7 +679,9 @@ class MoteurAuto:
             "lectures_par_niveau": dict(self._lectures),
             # Règles de mémoire actives : les pages lues d'emblée à un cran plus haut (pas des montées).
             "departs_conseilles": list(self._departs),
-            "dernier_verdict": None if verdict is None else {"etat": verdict.etat, "motif": verdict.motif},
+            "dernier_verdict": None
+            if verdict is None
+            else {"etat": verdict.etat, "motif": verdict.motif, "fournisseur": verdict.fournisseur},
         }
 
 

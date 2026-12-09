@@ -29,6 +29,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from .hotes import correspond
+from .infrastructure import dire_waf
 
 STATUTS_ALERTE = frozenset({401, 403, 407, 429, 503})
 FENETRE = 20
@@ -207,6 +208,12 @@ class Sentinelle:
         if statut in STATUTS_ALERTE:
             motif = _motif_de_page(statut, entetes)
             detail = f"statut {statut}" + (" (motif bannissement)" if motif else "")
+            if statut == 403 and motif is None:
+                # Le corps d'un 403 muet ne dit rien : les en-têtes disent au mieux qui est devant (« probable »,
+                # jamais « certain »). C'est un diagnostic, pas un changement de conduite : l'alerte et l'identité
+                # restent jugées comme avant.
+                waf = dire_waf(entetes)
+                detail += f" : WAF probable, {waf}" if waf else " : refus sans signe de WAF"
             return Alerte("statut", detail, adresse, statut, motif=motif)
         hote = (urlsplit(adresse_finale).hostname or "").lower()
         if not correspond(hote, self._hotes):

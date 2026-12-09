@@ -57,3 +57,12 @@ Existants qui couvrent les 403 :
 1. Dans `blocage.py` seulement, au point l. 617 : si un en-tête d'infrastructure WAF/CDN est présent, rendre `Verdict("bloque", "statut 403 : WAF probable (<en-tête>)", fournisseur)` ; sinon garder le verdict actuel, motif « sans signe de WAF ». `etat` reste `bloque`, `ESCALADE` et `Verdict.escalade` inchangés : `auto` se comporte exactement comme avant.
 2. Effet immédiat sans nouvelle logique : `escalade` appelle déjà `_voir_une_protection()` quand `verdict.fournisseur` est rempli, et la mémoire/journaux voient la cause.
 3. Étape suivante (hors périmètre, à trancher par l’équipe) : dans `escalade.py`, un 403 « sans signe de WAF » répété au cran supérieur → arrêter l'hôte plutôt que monter encore. C'est là que se gagne l'économie, mais c'est un changement de comportement, donc une décision séparée.
+
+## Mise en œuvre (2026-12-09)
+
+Le point 1 de la recommandation minimale est fait, dans `blocage.py` seulement : `infrastructure.waf_probable(entetes)`
+lit les en-têtes d'infrastructure, `Verdict("bloque", "statut 403 : WAF probable, <fournisseur> (en-tête …)", fournisseur)`
+si l'un est reconnu, sinon « statut 403 : refus sans signe de WAF ». `etat`, `ESCALADE` et `Verdict.escalade` ne changent
+pas : `auto` se comporte exactement comme avant. La même lecture est portée au message d'alerte (`sentinelle.examiner`) et
+au `dernier_verdict` de l'escalade ; `profil.py` lit la table depuis `infrastructure.py`. Le point 3 (ne plus monter sur
+un refus applicatif répété) reste une décision séparée, consignée dans `docs/audit-anti-blocage-2026-12-09.md` (F4).

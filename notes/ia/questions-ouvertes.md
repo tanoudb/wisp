@@ -37,3 +37,15 @@ Ce qui attend l’équipe.
    (`wisp modele activer`) pour des essais sur les sites autorisés, avec `--sans-modele` pour revenir aux règles fixes.
 4. **Version 3 des objectifs** : mesurer les coûts réels par cran (secondes sur Chrome : 0,02 s contre 1,2 s dans le simulateur) et
    réécrire les constantes du simulateur. Recommandation : oui, avant d'élargir le banc ; la version 2 n'est pas retouchée.
+
+## Anti-blocage et contournements (2026-12-09)
+1. **Un 403 « sans signe de WAF » doit-il encore ouvrir un navigateur ?** Aujourd'hui oui : `escalade` monte
+   `rapide → stealthplex → navigateur` même quand le corps et les en-têtes ne montrent aucune protection (refus applicatif
+   probable : ACL, API `forbidden`, nginx nu). La montée coûte ~5 s et une ouverture de Chrome, et insiste pour un refus
+   qui ne changera pas. L'arrêter après la première lecture HTTP est un changement de conduite (il pourrait couper un WAF
+   muet). Recommandation : garder la montée tant qu'une mesure réelle ne montre pas de refus applicatifs fréquents ; à
+   trancher après le prochain passage du banc des 43 cibles. Détail : `docs/audit-anti-blocage-2026-12-09.md` (F4).
+2. **Un 403 de défi à la première page est classé « banni » pour l'identité**, pas « alerte » (`verdict_identite`).
+   C'est conservateur (on retire l'identité plutôt que d'insister) mais ça la retire pour un CAPTCHA, pas pour un
+   bannissement. Faut-il distinguer les deux ? Recommandation : oui, seulement si les identités multi-comptes deviennent
+   un usage réel ; le changement touche `verdict_identite`, donc mérite sa propre mesure.
