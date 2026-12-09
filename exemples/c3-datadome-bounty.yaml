@@ -1,0 +1,64 @@
+# Recette de MESURE C3 : le bac à sable DataDome autorisé (programme public « DataDome Bot Bounty »).
+#   Mode d'emploi : docs/c3-datadome.md.   Lanceur A/B : scripts/c3_datadome.py (ne pas lancer cette recette à la main
+#   pour la mesure : le lanceur fixe tout ce qui doit rester identique entre les deux bras).
+#
+# BUT : marcher les pages (liste, pagination, fiches) en faible volume et relever à QUEL RANG DE PAGE le défi DataDome
+# tombe. Ce n'est PAS une récolte : les champs lus ne servent qu'à ce que le parcours avance. Wisp s'arrête au défi
+# (`resoudre_defis: false` : jamais un clic, aucun solveur, aucun jeton fabriqué, D-139) et le note.
+#
+# À CONFIRMER AU 1er RUN PAR L’ÉQUIPE (rien de ce fichier n'a été essayé sur le site : il a été écrit sans le visiter) :
+#   1. `depart` : l'adresse d'une page de liste du catalogue (ici la racine du site : à remplacer si le catalogue est
+#      ailleurs ; le lanceur accepte `--depart <adresse>` sans toucher ce fichier) ;
+#   2. les sélecteurs `liens` de `liste` (fiches, page suivante) : génériques ici (`a[href]` de contenu, `rel=next`,
+#      « suivant »). Si la marche ne sort pas de la 1re page ou saute dans le menu, resserrer ces sélecteurs ;
+#   3. `rythme` : fixé et identique pour les deux bras ; ne pas le changer entre la base et le levier.
+
+recette: 1
+nom: c3-datadome-bounty
+
+# D-30 : une ligne d'autorisation est obligatoire pour un hôte qui n'est pas à nous.
+autorisation: >-
+  bounty-nodejs.datashield.co : environnement de test dédié du programme public DataDome Bot Bounty ; le programme
+  invite à le scraper depuis une seule IP ; mesure contrôlée C3 (D-140), faible volume, robots.txt respecté, aucun
+  contournement ni solveur de défi (D-139)
+
+moteur: navigateur          # DataDome mesure le comportement dans la page : il faut un vrai Chrome (pas de cran HTTP)
+hotes: [bounty-nodejs.datashield.co]   # la seule cible ; tout lien vers un autre hôte est écarté et compté
+
+depart:
+  - {url: 'https://bounty-nodejs.datashield.co/', type: liste}   # À CONFIRMER (voir en-tête)
+
+# Défis : on MESURE, on ne franchit pas. Aucun clic sur un défi, aucune pause pour un humain : la passe s'arrête et
+# `resume.json` porte l'alerte (signe `defi`, adresse, heure).
+resoudre_defis: false
+
+# robots.txt est IGNORÉ par défaut dans Wisp : ici il est respecté (pages interdites et Crawl-delay).
+robots: {respecter: true, agent: wisp, cache_h: 24}
+
+# Un rythme tout à fait humain, identique entre la base et le levier : seul `lecture_humaine` change (--lecture-humaine).
+rythme:
+  delai_s: [3, 8, 20]
+  pages_par_heure_max: 120
+
+# Faible volume : le lanceur passe aussi `--pages-max`, la plus basse des deux bornes gagne.
+bornes: {pages_max: 30}
+
+pages:
+  liste:
+    url: '^/.*$'              # permissif : le type d'une page vient du lien qui y mène (`vers`), pas de ce motif
+    suivre:
+      # Fiches : les liens du contenu principal (À CONFIRMER : resserrer si le menu ou le pied de page s'y glisse).
+      - {liens: "main a[href], article a[href], .card a[href], .product a[href], .item a[href], ul.products a[href]", vers: fiche}
+      # Page suivante : balises usuelles de pagination (À CONFIRMER).
+      - {liens: "a[rel='next'], li.next a, a.next, .pagination a.next, .pagination .next a, a[aria-label*='ext']", vers: liste}
+
+  fiche:
+    url: '^/.*$'
+    enregistrements:
+      # Minimal : seul le titre est lu, de quoi avancer. Pas de `requis` : une page sans lui serait « anormale », et trois
+      # de suite arrêteraient la passe pour une autre raison qu'un défi (le rang mesuré serait faussé).
+      - collection: pages
+        cle: lien
+        champs:
+          titre: "h1, h2, title"
+          lien: {adresse_page: true}
