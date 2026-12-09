@@ -91,6 +91,7 @@ wisp recolte reprendre <nom>           continuer la dernière passe (coupée, ar
 wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
 wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
+wisp recolte veiller <recette.yaml> [...] surveiller une ou plusieurs recettes, filtrer et alerter sur nouveauté
 wisp profiler <url> [--json] [--navigateur [--cliquer SÉLECTEUR] [--champs a,b]] le profil d'un site avant de le récolter
 wisp recette proposer <url> [--fiche <url>] [--sortie f.yaml]   un modèle LOCAL écrit un brouillon de recette (un appel par site)
 wisp memoire voir|qualite|geler|oublier|exporter|juger            la mémoire des sites (docs/memoire.md), sans réseau
