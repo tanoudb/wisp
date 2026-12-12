@@ -22,7 +22,6 @@ TIMEOUT_S = 10.0
 
 SELECTEUR_SDK = "#onetrust-consent-sdk"
 SELECTEUR_REFUSER_ID = "#onetrust-reject-all-handler"
-SELECTEUR_FERMER = "#onetrust-close-btn-handler"
 
 _LIBELLES_REFUSER = (
     "Tout refuser",
@@ -45,24 +44,21 @@ def est_banniere(page) -> bool:
 
 
 def refuser(page, souris=None, timeout: float = TIMEOUT_S) -> bool:
-    """Refuse le consentement OneTrust (cookies nécessaires seulement). Rend True si un bouton a été cliqué.
+    """Refuse le consentement OneTrust (cookies nécessaires seulement). Rend True si un bouton de refus a été cliqué.
 
-    L'ordre est figé : d'abord le bouton standard « Tout refuser » de OneTrust (par id), puis un bouton de
-    refus par libellé, puis la fermeture de la bannière. Aucun de ces chemins n'accepte le suivi.
+    L'ordre est figé : d'abord le bouton standard « Tout refuser » (par id), puis un bouton de refus par libellé.
+    La recherche est bornée au conteneur `#onetrust-consent-sdk` (jamais un bouton du site). La fermeture de la
+    bannière n'est PAS tentée : dans certaines configurations OneTrust, fermer vaut accepter.
     """
-    for selecteur in (SELECTEUR_REFUSER_ID,):
-        if _cliquer_si_visible(page.locator(selecteur).first, souris):
-            _patienter(page, timeout)
-            return True
-
-    for libelle in _LIBELLES_REFUSER:
-        if _cliquer_si_visible(page.get_by_role("button", name=libelle), souris):
-            _patienter(page, timeout)
-            return True
-
-    if _cliquer_si_visible(page.locator(SELECTEUR_FERMER).first, souris):
+    sdk = page.locator(SELECTEUR_SDK)
+    if _cliquer_si_visible(sdk.locator(SELECTEUR_REFUSER_ID).first, souris):
         _patienter(page, timeout)
         return True
+
+    for libelle in _LIBELLES_REFUSER:
+        if _cliquer_si_visible(sdk.get_by_role("button", name=libelle).first, souris):
+            _patienter(page, timeout)
+            return True
 
     log.debug("Aucun bouton de refus OneTrust trouvé")
     return False
@@ -71,7 +67,7 @@ def refuser(page, souris=None, timeout: float = TIMEOUT_S) -> bool:
 def _cliquer_si_visible(bouton, souris) -> bool:
     """Clique le bouton s'il est visible (geste de souris si possible). Rend True si le clic est parti."""
     try:
-        if not bouton.is_visible(timeout=1500):
+        if not bouton.is_visible():
             return False
         if souris:
             try:

@@ -584,7 +584,7 @@ class Essai:
 
 # ── Lecture des champs ──────────────────────────────────────────────────────────────────────────────
 
-_SYNONYMES_LIEN = {"lien", "url", "href", "link", "permalien", "permalink", "adresse"}
+_SYNONYMES_LIEN = {"lien", "url", "href", "link", "permalien", "permalink"}
 _RE_NOMBRE = re.compile(r"-?\d[\d\s  .,]*")
 
 
@@ -716,7 +716,14 @@ def _cle_json_brute(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] 
     return trouvees[0] if len(trouvees) == 1 else None
 
 
-_SOUS_CLES = ("name", "nom", "title", "titre", "label", "value")  # l'objet qui porte le texte (`author.name`)
+_SOUS_CLES = (
+    "value",
+    "name",
+    "nom",
+    "title",
+    "titre",
+    "label",
+)  # la valeur d'abord (`amount.value`), le texte ensuite (`author.name`)
 _JETONS_CENTIMES = {"cents", "cent", "centimes", "centime", "minor"}  # `price_cents`, `priceInCents`, `amount_minor`
 
 

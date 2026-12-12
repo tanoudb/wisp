@@ -55,6 +55,16 @@ CRAN_IDENTITE = "navigateur-identite"
 
 Usine = tuple[str, Callable[[], Moteur]]
 
+# Les cookies de clearance d'un WAF (posés quand un défi ou un refus a été servi) : jamais repris par un autre cran.
+# Les transmettre au navigateur le ferait démarrer déjà marqué « challengé » (ligne dure : pas de reprise d'un jeton).
+_NOMS_CLEARANCE = frozenset({"cf_clearance", "datadome", "_abck", "bm_sz", "ak_bmsc", "aws-waf-token"})
+
+
+def _est_cookie_de_clearance(nom: str) -> bool:
+    """Vrai pour un cookie de clearance/anti-bot (Cloudflare, DataDome, Akamai, PerimeterX, Imperva, AWS WAF)."""
+    n = nom.lower()
+    return n in _NOMS_CLEARANCE or n.startswith(("_px", "incap_ses_", "visid_incap_", "__cf"))
+
 
 class MoteurAuto:
     """Un `Moteur` du parcours fait de plusieurs crans, du plus léger au plus lourd (voir le module)."""
@@ -529,6 +539,8 @@ class MoteurAuto:
         if lire_cookies is None:  # `stealthplex` ne rend pas ses cookies : ceux du cran `rapide`, resté ouvert
             lire_cookies = getattr(self._ouverts.get(CRAN_RAPIDE), "cookies", None)
         cookies = list(lire_cookies()) if lire_cookies is not None else []
+        # Les cookies de clearance (posés sur un refus) ne passent jamais au navigateur : il démarrerait marqué.
+        cookies = [c for c in cookies if not _est_cookie_de_clearance(str(c.get("name", "")))]
         # Vers `stealthplex`, le cran `rapide` reste ouvert : ses cookies passeront au navigateur de la montée suivante.
         if not garder_le_leger and voulu != CRAN_STEALTHPLEX:
             self._fermer_le_cran(quitte)  # avant d'ouvrir l'autre (voir `_fermer_le_cran`)
