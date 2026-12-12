@@ -1526,3 +1526,13 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Reste** : titre Nike (écarter `label` des indices de titre, ou départager badgeLabel/copy.title), sélection de liste.
   Rien n'est commité.
 
+
+## 2026-12-13 — Purge de l'historique git
+- Réécriture complète de l'historique (git filter-repo) : suppression de toute information personnelle (auteur et
+  e-mail de chaque commit) et de tout projet client (chemins `projects/`, `launcher/`, mentions) du dépôt et de tout
+  son historique. Force-push sur GitHub (`master` réécrit), suppression d'un tag distant obsolète et de deux branches
+  locales obsolètes. Auteur local neutralisé en `Wisp <wisp@example.com>`.
+- Vérifié : 509 commits, un seul auteur neutre, aucun nom ni e-mail personnel dans aucun fichier de l'historique.
+- Reste : le pseudo du compte reste dans l'adresse du dépôt GitHub (renommage/transfert de compte, hors git) et GitHub
+  garde des copies en cache (demander la purge au support). Trois sauvegardes `.bundle` de l'ancien historique restent
+  à supprimer une fois la purge confirmée.
