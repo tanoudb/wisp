@@ -1525,3 +1525,4 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Tests** : `tests/test_cle_json_forme.py` (6) + JSON existants (61) verts ; non-régression large en cours.
 - **Reste** : titre Nike (écarter `label` des indices de titre, ou départager badgeLabel/copy.title), sélection de liste.
   Rien n'est commité.
+
