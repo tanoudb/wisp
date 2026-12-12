@@ -1203,3 +1203,325 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   (« Playwright Sync API inside the asyncio loop »), qui passe seul et avec son fichier entier : boucle asyncio laissée par un test
   précédent, sans rapport avec ces fichiers (aucun n'utilise asyncio). À traiter à part.
 
+## 2026-12-09 — Objectif produit redéfini avec l’équipe (après l'audit anti-blocage)
+- **Fait** : `docs/objectif-wisp-2026-12-09.md` : mission en une phrase, neuf capacités attendues avec critère d'acceptation et
+  état réel, cinq niveaux de maturité (N1–N5), ligne dure (aucun solveur, aucun jeton, aucune rotation pour échapper à un ban),
+  jalon J1 « mesurer puis corriger les trois premières causes d'échec non anti-bot », définition de « réussi » à valider, et les
+  trois informations manquantes (liste des cibles autorisées, définition d'une récolte réussie, volume/usage).
+- **Fichiers** : `docs/objectif-wisp-2026-12-09.md`, mémoire. Aucun code touché depuis l'audit.
+- **Décisions** : l'objectif est enregistré comme but suivi de la session (≥ 95 % sur lot autorisé, zéro donnée fausse, arrêts
+  expliqués + reprise, routes de repli) ; la clause de non-contournement reste hors objectif, pas une option.
+- **Reste** : l’équipe fournit les cibles autorisées et la définition de « réussi » ; ensuite J1 (banc, rapport, trois correctifs,
+  re-mesure).
+
+## 2026-12-09 — Autonomie, service Linux et bilan mesuré (suite de l'objectif)
+- **Fait** : (1) `scripts/bilan_objectif.py` : lit un lot de récoltes (formats `resume.json` direct, `passe-NNN/`, `sortie/passe-NNN/`),
+  classe chaque cible `reussi` / `bloque` / `defaut` / `absent`, extrait fournisseur et nature du blocage (verdict final, montée à la
+  même adresse, texte de l'arrêt), calcule le taux, liste les cibles bloquées sans route de repli, écrit Markdown ou JSON, `--seuil`,
+  `--repli` YAML, `--exiger-replis` ; tests `tests/test_bilan_objectif.py` (7). (2) Baseline de robustesse sur `outputs/godmode-banc` :
+  **39/43 = 91 %**, 1 bloquée (ebay-uk, 403 sur ressource), 3 défauts (bot-sannysoft et ticketmaster qualité BLOQUÉ, bounty-nginx
+  `hors_site`) → `docs/essais/objectif-baseline-2026-12-09.md` ; c'est une baseline godmode/1 page, pas la mesure de l'objectif.
+  (3) Service Linux : `deploy/wisp-veille.service` (User=wisp, Restart=always, EnvironmentFile, ReadWritePaths, durcissement),
+  `deploy/wisp-veille.sh` (veille en boucle, `--continuer-sur-alerte --robots --sans-notif`, intervalle/plafond/webhook par
+  environnement, `WISP_DRY_RUN`), `deploy/wisp.env.example`, `deploy/README.md` ; test `tests/test_deploiement_linux.py` (13).
+  (4) `docs/objectif-wisp-2026-12-09.md` : section « quatre demandes du 09/12 », contrat d'autonomie (8 décisions seules / 5 jamais
+  seules / alertes humaines), jalons J2 (service) et J3 (multi-source) ; objectif de session mis à jour (révision 2).
+- **Fichiers** : `scripts/bilan_objectif.py`, `tests/test_bilan_objectif.py`, `docs/essais/objectif-baseline-2026-12-09.md`,
+  `deploy/*`, `tests/test_deploiement_linux.py`, `docs/objectif-wisp-2026-12-09.md`, `docs/serveur.md`, mémoire.
+- **Décisions** : « absolument tout » = le contrat d'autonomie, pas le franchissement d'un contrôle d'accès ; `--robots` et
+  `--continuer-sur-alerte` par défaut dans le service ; une passe réussie n'a pas de fournisseur de blocage (le rapport ne prend pas
+  une montée quelconque pour la cause) ; la baseline godmode est étiquetée comme telle.
+- **Reste** : J1 (lot autorisé, définition de « réussi »), valider J2 sur une vraie machine (SIGTERM, 24 h, Chromium sous systemd),
+  brancher `sources.py` (J3) et définir la « mission » persistante (objectif + cibles + budget). Rien n'est commité.
+
+## 2026-12-09 — J1 : conformité du lot de référence et diagnostic de navigation (tour 2 de l'objectif)
+- **Fait** : (1) rejeu hors ligne des quatre lots de pages réelles du 07/12 (`accepter_lot.py`) : **7/7 à chaque lot, 28/28** ;
+  lot composé reconstruit avec `composer_lot.py` (liste du `-4` + les **six** fiches du `-3`, dans `/tmp`) et rejoué : **1/1**.
+  Total **29/29, zéro valeur fausse** sur les champs comparés. Compris : composer avec deux fiches seulement fait échouer le rejeu
+  (le lecteur de fiches en demande six et `PageAbsente` sur les quatre autres), ce n'était pas une régression. (2) Rapport
+  `docs/essais/objectif-j1-2026-12-09.md` : deux mesures (conformité hors ligne, robustesse godmode 39/43), causes des 4 échecs,
+  ce que ça prouve et ce que ça ne prouve pas. (3) `sentinelle.examiner` : une page d'erreur de Chrome (`chrome-error:`,
+  hôte `chromewebdata`) est dite « navigation échouée », plus « redirection vers un autre hôte » (cas bounty-nginx du banc) ;
+  `tests/test_sentinelle_navigation.py` (2).
+- **Fichiers** : `src/wisp/sentinelle.py`, `tests/test_sentinelle_navigation.py`, `docs/essais/objectif-j1-2026-12-09.md`, mémoire.
+- **Décisions** : le lot de référence est historique (pages du 07/12) ; il prouve la recette, pas le web d'aujourd'hui. Le composé
+  se reconstruit avec les six fiches, pas deux. La mesure vivante exige la liste de l’équipe et un run frais.
+- **Reste** : run frais sur cibles autorisées (J1), valider J2 sur une machine, brancher `sources.py` (J3), mission persistante
+  (J4). Rien n'est commité.
+
+## 2026-12-09 — Service : arrêt propre sur SIGTERM et cycles avec plafond de pages (tour 3 de l'objectif)
+- **Fait** : (1) `veille.veiller` pose un drapeau sur `SIGTERM` (le signal de `systemctl stop`), s'arrête entre deux passes ou
+  pendant l'attente (`threading.Event.wait` au lieu de `time.sleep`, réveil immédiat), rend le geste précédent en sortant ; tests
+  `test_veille.py` (+2 : arrêt pendant une passe, réveil de l'attente). `_DORMIR` capturé à l'import pour ne pas confondre un
+  `time.sleep` remplacé par un test avec le vrai sommeil. (2) **Bug corrigé** : une passe `limitee` (ex. `--pages-max 1`) faisait
+  refuser le cycle suivant d'une veille (« passe précédente n'est pas finie ») ; `Options.nouvelle_passe` (posé par
+  `cli._veiller`, jamais par une commande one-shot) clôt la passe d'avant en `abandonnee` sans effacer les enregistrements — les
+  nouveautés restent calculables. (3) `deploy/wisp-veille.sh` transmet `WISP_CYCLES` et `WISP_SORTIE` ; `TimeoutStopSec=900` ;
+  mode d'emploi et `wisp.env.example` à jour. (4) Test **de bout en bout** du lanceur : vrai `wisp recolte veiller`, serveur local,
+  deux cycles, `WISP_PAGES_MAX=1`, journal à deux entrées code 0 (`tests/test_deploiement_linux.py`, 14 tests).
+- **Fichiers** : `src/wisp/veille.py`, `src/wisp/parcours.py`, `src/wisp/cli.py`, `deploy/*`, `tests/test_veille.py`,
+  `tests/test_deploiement_linux.py`, `docs/serveur.md`, `docs/objectif-wisp-2026-12-09.md`, mémoire.
+- **Décisions** : SIGTERM = finir la passe puis sortir, jamais interrompre une écriture ; une veille est faite de passes neuves,
+  pas de reprises ; le plafond de pages vaut par passe, pas pour la vie du service.
+- **Reste** : valider sur une vraie machine (Chromium sous systemd, cycle de 24 h) ; J1 run frais ; J3 `sources.py` ; J4 mission.
+
+## 2026-12-09 — Plan « Wisp Ultimate » : périmètre souverain, E0 licences fait
+- **Fait** : `docs/architecture-souveraine-2026-12-09.md` : les quatre piliers (souveraineté, autonomie, résilience, preuve),
+  architecture cible (mission → planificateur → sources → parcours → moteurs → identités → rapport), modules à créer/modifier,
+  politique de licences, ordre E0–E8 avec critères d'acceptation, matrice de test autorisée, risques. **Hors périmètre écrit et
+  assumé** : résolution de CAPTCHA/défis (SurSolver, CapSolver, slider DataDome, Turnstile) et évasion d'empreinte destinée à
+  tromper un WAF ; aucune brique solveur prévue.
+- **E0 fait** : `scripts/audit_licences.py` (cœur = `[project].dependencies` de `pyproject.toml`, `importlib.metadata`, refus
+  AGPL/GPL, LGPL/MPL/inconnue `a_verifier`, `--strict`, `--json`, `--sortie`) ; `docs/licences.md` généré (patchright Apache-2.0,
+  httpx/parsel BSD-3, pyyaml/pydantic/curl-cffi MIT, aucune interdite) ; `tests/test_audit_licences.py` (8).
+- **Fichiers** : `docs/architecture-souveraine-2026-12-09.md`, `scripts/audit_licences.py`, `tests/test_audit_licences.py`,
+  `docs/licences.md`, mémoire.
+- **Décisions** : le plan ne contient ni solveur ni évasion d'empreinte ; les idées retenues des outils cités sont l'escalade
+  automatique, la détection avant escalade, la cohérence d'identité pour la session (pas pour tromper un WAF), les proxies
+  comme infrastructure (jamais pour échapper à un ban), et l'audit de licences avant toute intégration.
+- **Reste** : E1 mission persistante, E2 planificateur, E3 multi-source, E4 sessions/identités, E5 IA locale, E6 adaptateurs
+  officiels, E7 validation machine, E8 matrice autorisée. Rien n'est commité.
+
+## 2026-12-09 — E3 multi-source : recoupement branché sur des sources réelles (tour 4 de l'objectif)
+- **Fait** : `scripts/fusionner_sources.py` : lit 2+ sources (`--source NOM=items.jsonl`, ou un dossier de récolte :
+  `items.jsonl` puis `passe-*/items.jsonl`), recoupe par clé avec `wisp.sources.recouper_entites`, écrit `fusion.jsonl`
+  (valeurs résolues, `_statuts`, `_sources`) et `divergences.md` (chaque valeur par source). Accord/majorité/unique/divergence/absent,
+  aucune valeur inventée sur une divergence, `--echec-sur-divergence` pour un pipeline strict, YAML `sources:` accepté. Démo sur deux
+  fichiers : 2 entités, 1 divergence (prix et surface), fusion écrite. Tests `tests/test_fusionner_sources.py` (7).
+- **Fichiers** : `scripts/fusionner_sources.py`, `tests/test_fusionner_sources.py`, `docs/conception-multi-source-2026-12-08.md` (§ 6),
+  `docs/architecture-souveraine-2026-12-09.md` (E3), mémoire.
+- **Décisions** : le recoupement est une étape de données, pas de collecte ; une divergence est un résultat publié (valeur vide + les
+  valeurs par source), jamais une valeur choisie ; deux sources qui se contredisent sans majorité stricte ne tranchent pas.
+- **Reste** : brancher `sources:` dans la recette, `selectionner` dans le plan, `BudgetVolume` persistant dans `parcours` (points 1-3
+  du § 5) ; E1 mission, E2 planificateur, E4 sessions, E5 IA locale. Rien n'est commité.
+
+## 2026-12-09 — E3 multi-source de bout en bout : plan, budget, repli, fusion (tour 5 de l'objectif)
+- **Fait** : (1) `src/wisp/multisource.py` : `charger` un plan YAML (nom, recette, hôte, protection déclarée, coût, champs,
+  plafond ; recette résolue et vérifiée), `executer` qui ordonne par `selectionner`, compte chaque essai dans `BudgetVolume`,
+  laisse une source à son seuil sans la forcer, bascule sur code non nul ou absence de données, `toutes=False` pour s'arrêter à la
+  première réussie ; `BilanSources` (essais, retenues, arrêt, restant) et `decrire`. 15 tests. (2) `scripts/recolter_sources.py` :
+  lance `wisp recolte lancer` par source dans une sortie séparée, ne lit que la passe de **ce** lancement, puis fusionne les
+  sources retenues avec `fusionner_sources` ; `--a-blanc`, `--premiere`, `--commande` (tests). 4 tests dont un faux `wisp` de
+  bout en bout (deux sources réussies → fusion, une bloquée → l'autre seule, toutes bloquées → code 1).
+- **Fichiers** : `src/wisp/multisource.py`, `scripts/recolter_sources.py`, `tests/test_multisource.py`,
+  `tests/test_recolter_sources.py`, `docs/conception-multi-source-2026-12-08.md` (§ 5 et 7), `docs/architecture-souveraine-2026-12-09.md`
+  (E3), mémoire.
+- **Décisions** : une récolte par source (sous-processus) plutôt qu'une passe multi-source en mémoire : plus simple à borner et à
+  auditer ; une source à son seuil est « attendue », jamais forcée ; une passe d'avant n'est jamais prise pour la nouvelle ; la
+  fusion ne remplit pas une divergence.
+- **Reste** : `sources:` dans la recette et budget persistant dans `parcours` (une seule commande) ; J1 run frais ; E1 mission,
+  E2 planificateur, E4 sessions, E5 IA locale. Rien n'est commité.
+
+## 2026-12-09 — E1 mission persistante : l'objectif devient un objet durable (tour 6 de l'objectif)
+- **Fait** : `src/wisp/mission.py` : `Mission` (objectif compris par `demande.comprendre` → champs typés, cible, autorisation
+  obligatoire, intervalle, pages_max, robots, plan de sources, repli), YAML atomique hors du dépôt (`$WISP_MISSIONS`, sinon
+  `$XDG_STATE_HOME/wisp/missions`, sinon `~/.local/state/wisp/missions`), états `planifiee/en_cours/bloquee/terminee`,
+  `commande()` (wisp ou lanceur multi-source), `lancer()` avec `--a-blanc` et marquage d'état. CLI `wisp mission
+  creer|lister|voir|lancer` (`GROUPES` mis à jour, dispatch, parser), fixture `WISP_MISSIONS` dans `tests/conftest.py`.
+  Tests : `tests/test_mission.py` (15), `tests/test_cli_mission.py` (5) ; sous-ensemble large 188 tests verts.
+- **Fichiers** : `src/wisp/mission.py`, `src/wisp/cli.py`, `tests/test_mission.py`, `tests/test_cli_mission.py`,
+  `tests/conftest.py`, `docs/architecture-souveraine-2026-12-09.md` (E1), mémoire.
+- **Décisions** : une mission ne donne aucun droit (autorisation obligatoire, lancement par la garde de wisp) ; pas d'écrasement
+  d'un nom existant ; un fichier illisible est nommé, jamais ignoré ; `lancer --a-blanc` n'exécute rien.
+- **Reste** : E2 planificateur (cycles, budget entre passes, santé, reprise), J1 run frais sur cibles autorisées, J2 validation
+  machine, routes de repli par cible bloquée. Rien n'est commité. Les tours automatiques de l'objectif sont épuisés (6/6).
+
+## 2026-12-10 — Cadrage de thèse : détectabilité des clients HTTP automatisés (recherche défensive)
+- **Fait** : `docs/recherche/cadrage-these-anti-bot-2026-12-10.md` : sujet reformulé (titre, problématique, RQ1–RQ5, H1–H7,
+  contributions, périmètre/non-périmètre), cadre légal et éthique (autorisations, RGPD, divulgation 90 jours, dual-use), banc
+  d'essai (T0 laboratoire, T1 bacs à sable, T2 domaine propre, T3 partenaires, T4 bug bounty ; clients C1–C5 ; instrumentation
+  serveur/client/réseau ; modèle de données ; protocole reproductible ; contrôles), taxonomie des signaux (6 couches), métriques
+  (AUC, TPR@FPR, ablation, mixed-effects, ICC), contre-mesures défensives, livrables D0–D8, licences, tableau
+  mesuré/supposé/non testé, structure du rapport de bug bounty, risques. `docs/recherche/grille-signaux-2026-12-10.csv` :
+  42 signaux, 8 colonnes.
+- **Fichiers** : `docs/recherche/cadrage-these-anti-bot-2026-12-10.md`, `docs/recherche/grille-signaux-2026-12-10.csv`, mémoire.
+- **Décisions** : recherche défensive uniquement (aucun contournement, aucun solveur, aucun proxy d'évasion) ; cibles autorisées
+  (T0 principal) ; clients utilisés tels quels ; données personnelles exclues (IP salées/tronquées) ; divulgation coordonnée ;
+  licence permissive pour le banc, outils GPL utilisés hors distribution.
+- **Reste** : D0 (protocole pré-enregistré + autorisations), D1 (banc T0), D2 (instrumentation + 20 signaux), D3 (pilote/puissance).
+  Note utilisateur non traitée : affichage DSH à côté du plugin Claude (demande de précision).
+
+## 2026-12-10 — Audit de licences des 7 sources anti-bot (pour le moteur de collecte, licence permissive)
+- **Fait** : vérification licences réelles (LICENSE lu / API GitHub / métadonnées PyPI) pour Tilion/Fortress, StealthPlex,
+  TitanScraper-Pro, ghostchrome, Crawl4AI, SurSolver, lbc.
+- **Verdicts clés** : Fortress = licence « source-available » (Fortress Source Available License 1.1, Tilion Inc., déclencheur
+  payant production, SPDX NOASSERTION) → REFUSÉ cœur permissif (Chromium sous-jacent reste BSD-3). Crawl4AI = Apache-2.0 OK.
+  ghostchrome = MIT OK. lbc = MIT OK. StealthPlex = MIT revendiqué en métadonnées PyPI mais aucun fichier LICENSE dans le dépôt
+  (à vérifier). SurSolver = MIT mais client d'une API payante (key requise). TitanScraper-Pro = licence introuvable (aucun dépôt,
+  aucune licence déclarée) → REFUSÉ par défaut.
+- **Reste** : décision d'intégration par la coordination ; StealthPlex à confirmer (fichier LICENSE absent).
+
+## 2026-12-10 — Plan d'architecture Wisp Ultimate (vision complète, incluant défis + empreinte)
+- **Fait** : `docs/architecture-wisp-ultimate-2026-12-10.md` — réintègre les deux briques exclues le 09/12 (résolution de défis,
+  cohérence d'empreinte) avec une sémantique précise : solveur = adaptateur optionnel désactivé par défaut (clé utilisateur,
+  jamais dans le cœur) ; empreinte = verrouillage d'UN profil réel cohérent par identité (pas de forge d'un appareil, pas de
+  rotation d'IP pour esquiver un bannissement). Carte des modules existants (profils/generateur+coherence, furtivite/, defis/,
+  comportement/, identite.py, moteur_stealthplex.py, sources/multisource, recette_llm, infrastructure, reglage_defis) et ordre
+  d'implémentation P0→P9, chaque phase avec fichiers + test + acceptation. Verdict licences des 7 sources intégré à
+  `docs/licences.md` (Fortress et TitanScraper-Pro écartés pour cause de licence).
+- **Fichiers** : `docs/architecture-wisp-ultimate-2026-12-10.md`, `docs/licences.md`, mémoire.
+- **Décisions** : ligne dure révisée (solveur hors godmode, hors chemin critique, tracé ; AGPL/GPL refusées ; cohérence ≠
+  contrefaçon ; tests sur cibles autorisées seules). Fortress refusé (source-available payant) → Patchright reste le navigateur.
+- **Reste (pour l’équipe)** : trancher P1–P9 (priorité : P1 verrou d'empreinte, P2 détection avant escalade, P3 solveur optionnel) ;
+  confirmer StealthPlex (LICENSE absent) ; valider politique d'activation solveur et coût SurSolver ; décisions F4/F5 toujours ouvertes.
+
+## 2026-12-10 — Règle de licence durcie (décision l’équipe)
+- **Décision** : « pas de licence = pas acquis » → écarté par défaut jusqu'à preuve écrite d'une licence permissive.
+  Appliqué à StealthPlex (MIT revendiqué en métadonnées PyPI mais aucun fichier LICENSE dans le dépôt) : passe de « à
+  signaler » à « écarté par défaut ». La chaîne HTTP de repli est réimplémentée en propre (curl_cffi + wreq directs).
+  TitanScraper-Pro (aucune licence) et Tilion/Fortress (source-available payant) restent écartés.
+- **Fichiers** : `docs/architecture-wisp-ultimate-2026-12-10.md`, `docs/licences.md`, mémoire.
+
+## 2026-12-10 — P1 verrou d'empreinte + P2 saut HTTP (implémentation, code testé)
+- **P1.1** `src/wisp/profils/verrou.py` : `Verrou` (profil + cible TLS), `verrouiller`, `verifier` (réutilise
+  `coherence.valider` + cohérence TLS↔Chrome et UA↔Client Hints), `empreinte` (sha256 stable sur toutes les couches,
+  sans le nom), `detection_derive` (compare verrouillé vs observé). Cible TLS = `chrome<major>` ; `chrome` non versionnée
+  = avertissement. Tests : `tests/test_verrou_profil.py` (12). Ruff propre. 78 tests profils/furtivité existants verts.
+- **P2** `src/wisp/escalade.py` : `_cran_de_montee` — un verdict `defi`/`vide` rendu depuis un cran HTTP saute les crans
+  HTTP intermédiaires (`stealthplex`) et va droit au premier navigateur (détection avant escalade, idée ghostchrome ;
+  corrige les bugs 1 et 3 d'`analyse-fallback`). `_monter` utilise la cible calculée. Tests : `tests/test_escalade_saut_http.py`
+  (4). 103 tests d'escalade/défis existants verts. Ruff propre.
+- **Reste (P1-P9)** : P1.2 (JA4 + sonde labo), P1.3 (drift déjà couvert par `detection_derive`), P3 solveur optionnel
+  (`solveurs/`, `defis/descripteur.py`), P4 proxies+clearance, P5 multi-source branché, P6 assistant IA, P8 adaptateurs,
+  P9 matrice de test. Rien n'est commité.
+
+## 2026-12-10 — P3 solveur optionnel (cœur, code testé)
+- **Fait** : `src/wisp/defis/descripteur.py` (`DeFi` + `TypeDeFi` (StrEnum) : description structurée d'un défi, sans secret) ;
+  `src/wisp/solveurs/` : `base.py` (`Resolution` (échec toujours nommé, `en_dict` sans jeton ni cookie), `Solveur` Protocol),
+  `sursolver.py` et `capsolver.py` (adaptateurs à import paresseux : paquet absent → `paquet_absent`, type non suivi →
+  `type_non_suivi`, refus → `refuse: <Exception>`), `__init__.py` (`solveur_pour` clé-gated : sans nom ni clé → None ;
+  `NOMS`). Clé jamais en recette. Tests : `tests/test_defi_descripteur.py` (3), `tests/test_solveurs.py` (16). Ruff propre.
+- **Reste P3** : le branchement navigateur (émettre un `DeFi` dans `moteur._resoudre_defis`, ordre clic → solveur → humain →
+  arrêt, tracé dans `resume.json`) et l'option CLI `--solver` + `WISP_SOLVEUR_CLE` ; gardes godmode (le solveur reste hors
+  godmode). Rien n'est commité.
+
+## 2026-12-10 — P3 ordre de résolution + garde godmode (code testé)
+- **Fait** : `src/wisp/solveurs/decision.py` (`Action` SOLVEUR/HUMAIN/ARRET, `Decision`, `prochaine_action`) : source unique
+  de l'ordre « clic natif → solveur → humain → arrêt », pure et traçable. `src/wisp/godmode.py` : docstring mise à jour
+  (le solveur optionnel `wisp.solveurs` est hors de la portée de godmode, activé seulement par `--solver` + clé).
+  Tests : `tests/test_solveur_decision.py` (5) ; garde godmode déjà couverte par `test_godmode.py`.
+- **Reste P3** : le branchement navigateur réel (`moteur._resoudre_defis` : émettre un `DeFi` et appeler le solveur) et
+  l'option CLI `--solver` + `WISP_SOLVEUR_CLE` — tous deux liés au navigateur/à la CLI, à faire avec les vraies cibles.
+  Rien n'est commité.
+
+## 2026-12-10 — Cibles autorisées : 32 sites réels protégés (matrice P9)
+- **Reçu** : autorisations de l’équipe pour 32 sites sur 6 WAF — DataDome (leboncoin, vinted, seloger, idealista,
+  leroymerlin, cultura, airbnb, etsy), Cloudflare (crunchyroll, udemy, ikea, temu, upwork, canva), Akamai (nike, zara,
+  uniqlo, steam, ebay.co.uk, dhl), HUMAN/PerimeterX (zillow, stockx, walmart, ssense, fiverr), Kasada (ticketmaster, kick,
+  costco, wizzair, realestate.com.au), AWS WAF (amazon.fr, amazon.com).
+- **Fait** : `docs/essais/cibles-autorisees-2026-12-10.md` : matrice par fournisseur (32 cibles ; « GitHub », « Wappalyzer »,
+  « Camoufox » écartés : ce sont des outils), protocole de mesure (détection, escalade, empreinte, arrêt propre,
+  résolution optionnelle), gabarit `autorisations.yaml`. Règle tenue : l'IA ne visite pas ces sites, l’équipe rejoue.
+- **Reste** : écrire `scripts/banc_autorise.py` (banc de mesure, hors ligne d'abord puis par l’équipe), sonde d'empreinte
+  JA3/JA4, texte d'autorisation par hôte à remplir dans `autorisations.yaml` (jamais commité), clé de solveur pour la
+  voie optionnelle. Rien n'est commité.
+
+## 2026-12-10 — Premier sondage réel : vinted.fr (DataDome + Cloudflare), par l’équipe/go
+- **Fait** : `wisp profiler https://www.vinted.fr` (2 req) puis `--navigateur` (1 req Chrome). Détection confirmée sur le réel :
+  `cloudflare` (cf-ray) + `datadome` (set-cookie) dès les en-têtes. Pas de défi au premier contact (accueil + premiers appels
+  API en 200) ; DataDome frappera sur l'API de recherche ou après plusieurs requêtes (pattern leboncoin). Page = coquille JS
+  (4885 → 23027 caractères au navigateur). API de données : `api.vinted.fr` + `core.vinted.fr` (JSON, M1/M2) ; 8 réponses JSON
+  d'un autre hôte non listées (probable API de recherche). **Nouvel obstacle** : la bannière OneTrust intercepte le clic
+  « voir plus » — Wisp gère google_consent mais pas OneTrust → `defis/onetrust.py` à créer.
+- **Décisions/constats** : pas de godmode (retenu), une cible à la fois, mode normal. Reco mineure : le profiler dit « HTTP »
+  malgré une coquille JS (seuil `peu_de_texte` trop bas pour 4885 caractères).
+- **Reste** : `defis/onetrust.py`, re-sonder Vinted pour révéler l'API de recherche, puis généraliser la matrice (32 cibles).
+  Rien n'est commité.
+
+## 2026-12-10 — OneTrust validé sur Vinted : API de données révélée (sondage réel)
+- **Correctif** : `defis/onetrust.py` (détecter `#onetrust-consent-sdk` + refuser, jamais accepter) branché dans
+  `DriverWisp._resoudre_defis` ET dans `DriverWisp.cliquer_une_fois` (la bannière apparaît en asynchrone, après
+  `_resoudre_defis` ; on la refuse donc juste avant le clic). Tests `tests/test_onetrust.py` (6).
+- **Validation réelle** (`wisp profiler https://www.vinted.fr --navigateur`) : bannière OneTrust refusée, clic « voir
+  plus » fait, API révélée `api.vinted.fr/homepage/homepage` (50 éléments `blocks[*]`, pagination `next_page_token`,
+  146 Kio), recommandation passée de « HTTP » à « API » avec ébauche de recette (`reponse: json`, `elements: blocks[*]`,
+  `hotes: *.vinted.fr`). DataDome détecté (set-cookie), toujours 200 (pas de défi au premier contact).
+- **Reste** : tenter une récolte bornée (`--essai`) pour voir si DataDome challenge l'API pendant la pagination ; puis
+  généraliser (autres cibles DataDome, Cloudflare, Akamai, HUMAN, Kasada, AWS). Rien n'est commité.
+
+## 2026-12-10 — Récolte réelle bornée sur Vinted : mini pc (titre, prix, lien, description)
+- **Fait** : `wisp "titre, prix, lien et description de chaque mini pc" https://www.vinted.fr/catalog?search_text=mini%20pc
+  --essai` (autorisation en ligne de commande). Profil 200 (page de recherche servie en HTML, pas de coquille JS) ; transport
+  monté de `nu` à `empreinte` (signe anti-bot cloudflare+datadome, AUCUN défi) ; M9 retenue (liste puis fiches) 100 % de
+  complétude ; recette écrite `outputs/boucle/vinted-fr/recette.yaml`. 96 annonces, 6 fiches lues (borne `--essai`),
+  91 fiches restent (`reprendre`).
+- **Constat honnête** : Vinted n'a pas de champs structurés « ram »/« processeur » : ces valeurs sont dans le **titre**
+  (ex. « Dell OptiPlex 3060 Micro i3 16 Go 512 Go ») et la **description libre** de la fiche. Le champ « description »
+  capté depuis la liste n'a pris que la marque (HP/DELL/Asus) ; la vraie description est sur la fiche. Données réelles
+  lues : titre/prix/lien à 100 %.
+- **Preuve anti-bot** : DataDome détecté, transport auto-escaladé, aucun CAPTCHA, extraction réelle OK.
+- **Reste** : `reprendre` (91 fiches), extraire ram/CPU du titre, ou passer à une cible Cloudflare. Rien n'est commité.
+
+## 2026-12-10 — Faux positif corrigé : un 429 n'est plus « défi » (vinted.fr)
+- **Constat sur le réel** : en reprenant la récolte Vinted (36 pages), un 429 a été classé « défi » (motif « script de
+  mesure Cloudflare __CF$cv$params ») au lieu de « limite », déclenchant une montée `rapide → navigateur` gaspillée avant
+  l'arrêt propre (code : arret statut 429).
+- **Correctif** : `blocage.py` — (1) `__CF$cv$params` retiré des marqueurs `faibles` (script bénin, présent sur les pages
+  ordinaires de Cloudflare : vu sur la réponse 200 de vinted.fr) ; (2) le verdict `limite` sur 429 (ou 503 + Retry-After)
+  est rendu AVANT les marqueurs faibles : une limite de débit prime sur la détection d'un défi (le 429 Kasada par en-tête
+  `x-kpsdk-ct` reste un défi, déjà traité plus haut). Test ajouté : `test_429_portant_le_script_de_mesure_cloudflare_reste_une_limite`.
+- **Validation** : 182 tests (blocage, structure, escalade, défis, alertes 403) verts, ruff propre.
+- **Données Vinted** : 36 annonces mini pc (titre/prix/lien) dans `outputs/boucle/vinted-fr/essai/passe-001/` ; ram/CPU
+  dans les titres (ex. « i3 16 Go 512 Go », « 16GB DDR4 RAM »). Reste 66 fiches (`reprendre` après 1 h). Rien n'est commité.
+
+## 2026-12-10 — Recette main « liste seule » : 96 annonces en 1 requête (vs 96 fiches)
+- **Fait** : recette main `outputs/boucle/vinted-minipc-liste/recette.yaml` (M6, liste seule) : prix lu par
+  `[data-testid$="--price-text"]` (sémantique), lien par `a[href]`, titre par `img[alt]`. Lancée bornée : **96 annonces
+  en 1 requête, 1,2 s, 0 échec, 0 alerte** (au lieu des ~36 fiches qui avaient pris le 429). prix propre (45,0 / 95,0…),
+  lien propre ; titre = alt complet (titre + marque + état + prix : contient le ram/CPU, ex. « i5-6500T 8 GB ram »).
+- **Cause racine confirmée** : `reperage._selecteur_unique` ne construit les sélecteurs qu'avec balise+classes, jamais
+  `data-testid` ; le prix (`…--price-text`) retombait sur la classe générique `web_ui__Text__muted` (partagée par « Ad »,
+  « English », le prix) → ambigu → repli sur les fiches. À corriger dans `reperage.py` (préférer `data-testid`/`id`, et
+  généraliser le suffixe stable `--price-text` d'un bloc à l'autre) — chantier séparé, à faire avec soin (300+ tests).
+- **Reste** : nettoyer le titre (motif « … , marque: … »), corriger `reperage.py` (data-testid), puis généraliser la matrice.
+  Rien n'est commité.
+
+## 2026-12-11 — 2ᵉ cible autorisée : udemy.com (Cloudflare)
+- **Fait** : `wisp profiler https://www.udemy.com` puis `--navigateur`. Détection Cloudflare (`cf-ray`), aucun défi (200),
+  aucune bannière de consentement (contrairement à Vinted/OneTrust). Contenu JS-rendu (2408 → 20105 caractères, 34 → 281
+  liens). API de données : **GraphQL POST** (`api/2024-01/graphql/`, `data.navList`, `data.featureVariantAssignmentsBy…`)
+  + REST (`api-2.0/contexts/me/`, `api-2.0/browse/aggregator/certification/navigation/`).
+- **Apprentissage** : Udemy = API GraphQL (POST + corps de requête), un autre type d'extraction que la GET JSON de Vinted.
+  Chaque site a ses obstacles propres (OneTrust vs aucun ; GET vs GraphQL).
+- **Reste** : creuser la requête GraphQL du catalogue (page de recherche), ou 3ᵉ fournisseur (Akamai/HUMAN/Kasada/AWS).
+  Rien n'est commité.
+
+## 2026-12-11 — Creuser Udemy : pattern « join par ID » + GraphQL POST
+- **Fait** : `wisp profiler …/courses/search/?q=python --navigateur --essayer --champs titre,prix,lien`. Cloudflare détecté,
+  aucun défi. M6 retenue : titre 100 %, lien 100 %, prix 0 % (24 cours). Le prix est dans un appel séparé
+  `api-2.0/pricing/?course_ids=1180708,…` (join par course_id) ; le catalogue complet passe par GraphQL POST
+  (`api/2024-01/graphql/`) dont le profiler ne remonte pas la bonne réponse (il prend les feature-flags).
+- **Patterns découverts** : (1) titre/lien en HTML + prix via une 2ᵉ API jointe par identifiant ; (2) GraphQL POST.
+  À gérer dans le plan : le join par ID et une meilleure sélection de la réponse GraphQL utile.
+- **Reste** : 3ᵉ fournisseur (Akamai/Kasada), coder un motif (join-par-ID ou data-testid), ou commit. Rien n'est commité.
+
+## 2026-12-11 — 3ᵉ cible : nike.com (Akamai Bot Manager)
+- **Fait** : `wisp profiler https://www.nike.com --plan`. Redirection vers /fr/. Akamai détecté (`x-akamai-transformed`),
+  aucun défi (200). Nike = site Next.js : blob `next_data` de 149 Kio → recommandation JSON / M4 (JSON embarqué Next.js),
+  méthode la moins chère ; sitemaps produits (pdp) et grilles (gridwall). Plan : M4 → M5 → M6 → M9.
+- **Apprentissage** : les données produit sont dans le next_data servi en HTTP (SSR) → pas de navigateur ni de sensor JS
+  Akamai (_abck) tant qu'on lit le HTML/JSON. 3 WAF couverts (DataDome, Cloudflare, Akamai), 0 défi, 0 faux positif.
+- **Reste** : HUMAN (zillow/walmart), Kasada (ticketmaster), AWS (amazon) ; ou coder un motif (data-testid, join-par-ID).
+  Rien n'est commité.
+
+## 2026-12-11 — Test approfondi Nike : gap JSON (clés `copy` / `prices.currentPrice`)
+- **Fait** : `wisp profiler …/fr/w/acg-chaussures-93bsdzy7ok --essayer --champs titre,prix,lien`. M4 (next_data) trouve le
+  lien (`pdpUrl`, 100 %) mais pas titre ni prix. Structure réelle d'un produit : titre sous la clé **`copy`**, prix sous
+  **`prices.currentPrice`** (imbriqué), lien sous `pdpUrl`. Les données sont bien dans le next_data (18 produits) mais
+  `plan._cle_json`/`chemin_json` ne connaît pas `copy` (titre) ni `prices.currentPrice` (prix).
+- **Gap identifié** : enrichir le vocabulaire de clés JSON (`_cle_json`) avec `copy` → titre, `prices.currentPrice` →
+  prix (et `pdpUrl` → lien déjà reconnu). Akamai détecté, aucun défi.
+- **Bilan gaps** : Vinted = data-testid ignoré ; Udemy = join par course_id + GraphQL ; Nike = clés JSON copy/prices.
+- **Reste** : corriger un gap (le plus sûr : vocabulaire JSON Nike), ou HUMAN/Kasada/AWS. Rien n'est commité.
+
+## 2026-12-11 — Détection JSON auto-adaptative (forme + objet imbriqué) : prix Nike OK, titre en cours
+- **Fait** : (1) `plan.chemin_json` descend dans un objet par le concept (`prices.currentPrice`) ; (2) `plan._cle_json_brute`
+  repli par la forme des valeurs pour un champ texte sans correspondance de nom (`_texte_humain` : texte court, lisible,
+  qui varie) ; (3) `lexique._NEGATIFS_PRIX` enrichi (`initial`, `employee`, `list`, `full`, `msrp`, `rrp`, `compare`) pour
+  écarter les prix non courants ; (4) `copy`/`content` ajoutés aux proches de `titre`.
+- **Sur le réel (Nike)** : `prix` résolu (`prices.currentPrice`) ✅ ; `titre` encore 0 % — le jeton `label` du concept
+  `titre` matche `badgeLabel` (faux positif) et masque `copy.title` ; `_meilleure_liste` a aussi un souci de sélection de
+  liste. `_chemin_niche` (chercher dans n'importe quel objet) rejeté : faux positif `images.city` (test de sécurité).
+- **Tests** : `tests/test_cle_json_forme.py` (6) + JSON existants (61) verts ; non-régression large en cours.
+- **Reste** : titre Nike (écarter `label` des indices de titre, ou départager badgeLabel/copy.title), sélection de liste.
+  Rien n'est commité.

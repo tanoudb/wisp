@@ -336,6 +336,10 @@ class Options:
     pages_max: int | None = None
     sans: tuple[str, ...] = ()
     tout_refaire: bool = False
+    # Veille (`wisp recolte veiller`) : chaque cycle est une passe neuve. Une passe d'avant non finie (`limitee`,
+    # `interrompue`, `arretee`) est close en `abandonnee` au lieu de faire refuser le cycle ; ses enregistrements
+    # restent (ils servent à dire les nouveautés). Jamais posé par une commande one-shot.
+    nouvelle_passe: bool = False
     # `--robots` : respecter robots.txt (pages interdites, `Crawl-delay` strict). Par défaut il est ignoré, comme dans
     # Scrapling et Crawl4AI ; la recette peut le demander aussi (`robots: {respecter: true}`).
     respecter_robots: bool = False
@@ -661,6 +665,9 @@ class Parcours:
                 if derniere["statut"] in PASSES_NON_FINIES:
                     etat.terminer_passe(derniere["numero"], "abandonnee", derniere["arret"], self._horodatage())
                 etat.effacer_enregistrements()
+            elif self.options.nouvelle_passe and derniere and derniere["statut"] in PASSES_NON_FINIES:
+                # Cycle suivant d'une veille : la passe d'avant est close, ses enregistrements restent (nouveautés).
+                etat.terminer_passe(derniere["numero"], "abandonnee", derniere["arret"], self._horodatage())
             passe = etat.ouvrir_passe(
                 self.recette.nom,
                 self.empreinte,
@@ -1090,7 +1097,11 @@ class Parcours:
     # ── Refus qui ne demandent aucune requête ───────────────────────────
     def _refus_lancer(self, etat: Etat) -> dict[str, Any] | None:
         derniere = etat.derniere_passe()
-        if derniere and derniere["statut"] in PASSES_NON_FINIES and not self.options.tout_refaire:
+        if (
+            derniere
+            and derniere["statut"] in PASSES_NON_FINIES
+            and not (self.options.tout_refaire or self.options.nouvelle_passe)
+        ):
             raise RefusParcours(
                 f"la passe {derniere['numero']} n'est pas finie ({derniere['statut']}) : "
                 f"`{self._commande_reprendre()}`, ou `lancer … --tout-refaire` pour tout recommencer"

@@ -129,6 +129,13 @@ def test_429_sans_signature_est_une_limite_et_avec_signature_garde_la_signature(
     assert juger(429, {}, "KPSDK.scriptStart = KPSDK.now();").etat == "defi"
 
 
+def test_429_portant_le_script_de_mesure_cloudflare_reste_une_limite():
+    # Le script `__CF$cv$params` est servi sur les pages ordinaires de Cloudflare, pas seulement les défis : un 429
+    # qui le porte est une limite de débit, pas un défi (découvert sur vinted.fr, 2026-12-10).
+    html = '<html><body><script>window.__CF$cv$params={r:"x",t:"MTcw"};</script></body></html>'
+    assert juger(429, {}, html).etat == "limite"
+
+
 def test_503_avec_html_sans_retry_after_est_un_blocage_et_avec_retry_after_une_limite():
     html = "<html><body><h1>Service Unavailable</h1></body></html>"
     assert juger(503, {}, html).etat == "bloque"

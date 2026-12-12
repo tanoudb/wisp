@@ -45,7 +45,26 @@ def jetons(valeur: str) -> list[str]:
     return [jeton(m) for m in re.split(r"[^A-Za-z0-9À-ÿ]+", decoupe) if m]
 
 
-_NEGATIFS_PRIX = ("old", "ancien", "barre", "strike", "was", "before", "original", "avant", "regular", "sale", "promo")
+_NEGATIFS_PRIX = (
+    "old",
+    "ancien",
+    "barre",
+    "strike",
+    "was",
+    "before",
+    "original",
+    "avant",
+    "regular",
+    "sale",
+    "promo",
+    "initial",
+    "employee",
+    "list",
+    "full",
+    "msrp",
+    "rrp",
+    "compare",
+)
 
 CONCEPTS: dict[str, Concept] = {
     c.nom: c
@@ -112,7 +131,7 @@ CONCEPTS: dict[str, Concept] = {
             "texte",
             ("titre", "intitule", "libelle", "title", "headline", "heading", "titel", "titulo"),
             ("title", "titre", "headline", "heading", "titel", "titulo", "libelle", "intitule", "label", "subject"),
-            ("name", "nom", "product", "produit", "item", "article", "head"),
+            ("name", "nom", "product", "produit", "item", "article", "head", "copy", "content"),
         ),
         Concept(
             "nom",

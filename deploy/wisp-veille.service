@@ -1,0 +1,28 @@
+[Unit]
+Description=Wisp — veille périodique de recettes autorisées
+Documentation=file:///opt/wisp/docs/serveur.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wisp
+Group=wisp
+WorkingDirectory=/opt/wisp
+EnvironmentFile=-/etc/wisp/wisp.env
+ExecStart=/opt/wisp/deploy/wisp-veille.sh /opt/wisp/recettes/veille.yaml
+Restart=always
+RestartSec=30
+KillSignal=SIGTERM
+# Une passe en cours finit avant l'arrêt (Wisp pose un drapeau sur SIGTERM) ; 15 min couvrent une passe lente.
+TimeoutStopSec=900
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/wisp/outputs /var/lib/wisp
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

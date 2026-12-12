@@ -172,7 +172,6 @@ MARQUEURS_DEFI = TableMarqueurs(
         # Un jeton ou un script `cf-chl` passif se pose aussi sur des pages pleines (une page de contenu :
         # 200, 827,9 Ko) : il ne compte que sur une page courte, en erreur ou sans son contenu attendu (05/12/2026).
         ("cloudflare", "défi Cloudflare (jeton cf-chl)", _re(r"\bcf[-_]chl[-_][a-z]")),
-        ("cloudflare", "script de mesure Cloudflare (__CF$cv$params)", _re(r"__CF\$cv\$params", 0)),
         (
             "cloudflare",
             "script de défi Cloudflare (/cdn-cgi/challenge-platform/)",
@@ -595,6 +594,13 @@ def _juger(
             return Verdict("defi", f"widget {nature} dans la page", nature)
         return Verdict("defi", f"page de défi ({nature})", None if nature == "arena" else nature)
 
+    # Un 429 (ou un 503 qui porte Retry-After) est une limite de débit, quelle que soit la signature que son corps
+    # porte : le respect du rythme prime sur la détection d'un défi. Le script de mesure Cloudflare d'une page
+    # ordinaire (__CF$cv$params) est servi aussi sur les pages d'erreur ; un 429 Kasada (en-tête x-kpsdk-ct) est déjà
+    # parti en défi plus haut.
+    if statut == 429 or (statut == 503 and "retry-after" in en):
+        return Verdict("limite", f"statut {statut}" + (" avec Retry-After" if statut == 503 else ""))
+
     # Texte visible, utile aux signatures faibles et aux mots génériques.
     visible = _texte_visible(borne)
     courte = taille < TAILLE_MOTS_MAX and len(visible) < TEXTE_COURT
@@ -611,8 +617,6 @@ def _juger(
     mot = _mot_generique(texte, borne, len(visible), taille, en_erreur)
     if mot is not None and mot.etat == "defi":
         return mot
-    if statut == 429 or (statut == 503 and "retry-after" in en):
-        return Verdict("limite", f"statut {statut}" + (" avec Retry-After" if statut == 503 else ""))
     if mot is not None and (en_erreur or not (succes and contenu)):
         return mot
     if statut in STATUTS_REFUS or statut == 503:

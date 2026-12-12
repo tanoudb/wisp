@@ -49,3 +49,12 @@ Ce qui attend l’équipe.
    C'est conservateur (on retire l'identité plutôt que d'insister) mais ça la retire pour un CAPTCHA, pas pour un
    bannissement. Faut-il distinguer les deux ? Recommandation : oui, seulement si les identités multi-comptes deviennent
    un usage réel ; le changement touche `verdict_identite`, donc mérite sa propre mesure.
+
+## Matrice anti-bot autorisée (2026-12-10)
+1. **Texte d'autorisation par hôte** : la liste des 32 sites est reçue ; pour peupler `autorisations.yaml` (jamais
+   commité), il faut le texte exact de chaque accord (une ligne `hote` + `autorisation`). Recommandation : l’équipe le
+   remplit lui-même ; l'IA fournit le gabarit (`docs/essais/cibles-autorisees-2026-12-10.md`).
+2. **Clé de solveur** : pour tester la voie optionnelle (DataDome slider via SurSolver, Turnstile), une clé est requise.
+   Décision de l’équipe (coût à la résolution) ; le solveur reste désactivé par défaut.
+3. **Ordre de priorité** : commencer la mesure par DataDome/leboncoin (cas d'usage pivot) puis Cloudflare, ou couvrir les
+   6 fournisseurs d'abord en détection seule (profiler) ? À trancher.

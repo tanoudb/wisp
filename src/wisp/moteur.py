@@ -46,6 +46,7 @@ from .comportement.souris import SimulateurSouris
 from .config import ConfigWisp
 from .defis import cloudflare as defi_cloudflare
 from .defis import google_consent as defi_google_consent
+from .defis import onetrust as defi_onetrust
 from .defis import pow as defi_pow
 from .defis import recaptcha as defi_recaptcha
 from .defis import turnstile as defi_turnstile
@@ -964,6 +965,11 @@ class DriverWisp(Driver):
             raise ValueError("l'élément est un cadre : on ne clique que sur la page elle-même")
         if not cible.is_visible():
             raise ValueError("l'élément est invisible : on ne clique pas sur un piège")
+        # Une bannière de consentement OneTrust intercepte les clics de la page ; elle apparaît en asynchrone, après
+        # `_resoudre_defis`. La refuser ici (jamais accepter), puis laisser la bannière se retirer avant le clic.
+        if defi_onetrust.est_banniere(self._page):
+            defi_onetrust.refuser(self._page, self._souris)
+            self._page.wait_for_timeout(800)
         if self._config.souris.actif and self._souris:
             try:
                 self._souris.deplacer_vers_element(selecteur)
@@ -1347,6 +1353,14 @@ class DriverWisp(Driver):
             log.debug("Consentement Google détecté (url=%s)", url[:80])
             if defi_google_consent.refuser(self._page, self._souris):
                 self.mesures.details["defis_resolus"].append("google_consent")
+                self._resoudre_defis()
+            return
+
+        # Bandeau de consentement OneTrust (pas un défi, mais il intercepte les clics de la page)
+        if defi_onetrust.est_banniere(self._page):
+            log.debug("Bandeau OneTrust détecté (url=%s)", url[:80])
+            if defi_onetrust.refuser(self._page, self._souris):
+                self.mesures.details["defis_resolus"].append("onetrust")
                 self._resoudre_defis()
             return
 

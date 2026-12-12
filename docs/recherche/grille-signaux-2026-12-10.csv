@@ -1,0 +1,43 @@
+id;couche;signal;observation;mesure;hypothese;contre_mesure_defensive;statut
+TLS-01;reseau;version TLS et suites de chiffrement;terminaison TLS du banc + pcap;categoriel (version, suite);H1;politique TLS stricte mais pas de blocage sur la suite seule;a mesurer
+TLS-02;reseau;empreinte JA3;terminaison TLS + recalcul pcap;hash categoriel;H1;score multi-signal, jamais un hash seul;a mesurer
+TLS-03;reseau;empreinte JA4;terminaison TLS + recalcul pcap;hash categoriel;H1;score multi-signal, versionner les changements;a mesurer
+TLS-04;reseau;ALPN et reglages HTTP/2;journaux serveur;categoriel (h2, ordre, SETTINGS);H1;analyse comportementale, quotas;a mesurer
+TLS-05;reseau;TTL/MTU/TCP;capture pcap;numerique;H1;ignorer (NAT et middleboxes confondent);suppose bruité
+HTTP-01;HTTP;ordre et casse des en-tetes;journal serveur;sequence categorielle;H1/H2;ne pas bloquer sur l'ordre seul;a mesurer
+HTTP-02;HTTP;User-Agent;journal serveur;chaine;H2;validation croisee avec Client Hints;a mesurer
+HTTP-03;HTTP;Client Hints (Sec-CH-UA*);journal serveur;ensemble de valeurs;H2;coherence, pas de blocage seul;a mesurer
+HTTP-04;HTTP;Accept-Language vs navigator.language;journal + sonde JS;booleen de coherence;H2;score, pas de blocage sec;a mesurer
+HTTP-05;HTTP;cookies (noms, age, clearance);journal serveur (noms seulement);categoriel;H5;liaison de session, expiration;a mesurer
+HTTP-06;HTTP;reutilisation de connexion et version HTTP;journal serveur;booleen/numerique;H1;quotas par session;a mesurer
+HTTP-07;HTTP;cadence et sequence de chemins;journal serveur;series temporelles;H4/H5;ralentissement progressif, defi cible;a mesurer
+JS-01;navigateur;navigator.webdriver;sonde JS lecture seule;booleen;H3;un signal parmi d'autres;a mesurer
+JS-02;navigateur;plugins et mimeTypes;sonde JS;liste/hash;H3;prudence (navigateurs modernes les vident);a mesurer
+JS-03;navigateur;langues du navigateur;sonde JS;liste;H2/H3;coherence avec Accept-Language;a mesurer
+JS-04;navigateur;platform, hardwareConcurrency, deviceMemory;sonde JS;categoriel/numerique;H3;ne pas bloquer sur un seul;a mesurer
+JS-05;navigateur;ecran, viewport, devicePixelRatio;sonde JS;numerique;H3;signal faible, prudence accessibilite;a mesurer
+JS-06;navigateur;fuseau horaire;sonde JS (Intl);chaine;H3;coherence geographique, pas de blocage seul;a mesurer
+JS-07;navigateur;locale Intl;sonde JS;chaine;H2/H3;coherence, score;a mesurer
+JS-08;navigateur;WebGL vendor/renderer;sonde JS;categoriel;H3;eviter comme preuve unique (materiel, VM);a mesurer
+JS-09;navigateur;Canvas (hash);sonde JS, hash local;hash;H3;eviter comme preuve unique (bruit, vie privee);a mesurer
+JS-10;navigateur;AudioContext (hash);sonde JS, hash local;hash;H3;signal faible, prudence;a mesurer
+JS-11;navigateur;polices detectees;sonde JS;ensemble;H3;peu fiable, ne pas bloquer;a mesurer
+JS-12;navigateur;WebRTC (presence, IP locale);sonde JS;booleen;H3;privacy-by-design, pas de blocage seul;a mesurer
+JS-13;navigateur;permissions et mediaDevices;sonde JS;ensemble;H3;accessibilite, prudence;a mesurer
+JS-14;navigateur;Battery API;sonde JS;booleen/valeurs;H3;supprime par les navigateurs modernes;suppose faible
+BEH-01;comportement;souris (trajectoire, vitesse);evenements consentis;series temporelles;H4;defi adaptatif, pas de blocage sec;a mesurer
+BEH-02;comportement;clavier (rythme, corrections);evenements consentis;series temporelles;H4;respect de la vie privee, pas de stockage brut;a mesurer
+BEH-03;comportement;defilement;evenements consentis;series temporelles;H4;score comportemental;a mesurer
+BEH-04;comportement;focus/visibilite;evenements consentis;categoriel;H4;signal faible;a mesurer
+BEH-05;comportement;Navigation Timing;CDP/Performance;numerique;H4;correler avec la cadence;a mesurer
+SES-01;session;ASN et geographie;journal serveur;categoriel;H5;quotas par ASN, supervision;a mesurer
+SES-02;session;reputation d'IP;journal serveur (IP salee);categoriel;H5;listes de reputation, appel;a mesurer
+SES-03;session;historique de cookies;journal serveur;booleen/age;H5;liaison de session;a mesurer
+SES-04;session;jeton de clearance;journal serveur (presence);booleen;H5;liaison appareil/session, expiration;a mesurer
+SES-05;session;sequence de chemins et referer;journal serveur;sequence;H5;analyse de parcours, pas de blocage seul;a mesurer
+CHA-01;defi;type de defi (JS, Turnstile, slider);reponse du site;categoriel;H6;defi cible, repli accessible;a mesurer
+CHA-02;defi;execution et duree du defi;CDP/JS;numerique;H6;seuils tolerants, accessibilite;a mesurer
+CHA-03;defi;issue du defi;reponse du site;categoriel;H6;supervision des faux positifs;a mesurer
+VEN-01;verdict;statut et verdict du fournisseur;reponse HTTP + marqueurs;categoriel;H7;repetition, IC, pas de conclusion sur un run;a mesurer
+VEN-02;verdict;page de blocage et ses marqueurs;corps nettoye;categoriel;H7;documenter la version du fournisseur;suppose
+VEN-03;verdict;delai de reponse;mesure serveur;numerique;H7;ignorer comme signal de detection;suppose

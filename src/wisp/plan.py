@@ -646,6 +646,19 @@ def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None
     return None
 
 
+def _texte_humain(valeur: Any) -> bool:
+    """Une valeur qui ressemble à un titre lisible par un humain : un texte court, ni adresse, ni code (tout en
+    majuscules ou chiffres), ni nombre. Sert au repli par la forme quand le nom de la clé ne dit rien (`copy`)."""
+    if not isinstance(valeur, str):
+        return False
+    s = valeur.strip()
+    if len(s) < 2 or len(s) > 120:
+        return False
+    if s.startswith(("http://", "https://", "www.", "/", "//")):
+        return False
+    return any(c.islower() for c in s) or any(c in "éèêàâçùûîïôö" for c in s)
+
+
 def _cle_json_brute(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None = None) -> str | None:
     """La clé JSON d'un champ, jamais devinée entre deux candidates. Dans l'ordre : l'égalité exacte avec le nom du
     champ, avec un synonyme de lien, puis avec un mot direct du concept (`price` pour `prix`) ; ensuite le repli
@@ -685,6 +698,21 @@ def _cle_json_brute(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] 
         sans_booleen = [c for c in trouvees if not any(isinstance(v, bool) for v in valeurs(c))]
         du_type = [c for c in sans_booleen if any(_du_type(v, champ.type) for v in valeurs(c))]
         trouvees = du_type or sans_booleen  # un nombre écrit en texte reste une candidate si rien n'est mieux typé
+        if not trouvees and champ.type == "texte":
+            # Aucune clé par le nom : on cherche par la forme des valeurs — un texte lisible par un humain qui varie
+            # d'un élément à l'autre (un titre), jamais un code, un nombre ni une adresse. Les clés que le concept
+            # exclut (`name` pour `titre`) restent écartées. Une seule clé, sinon rien.
+            ecartes = {jeton(c) for c in concept.contre}
+            candidates = [
+                c
+                for c in cles
+                if not (ecartes & set(jetons(str(c))))
+                and len(valeurs(c)) >= 2
+                and all(_texte_humain(v) for v in valeurs(c))
+                and len(set(valeurs(c))) >= 2
+            ]
+            if len(candidates) == 1:
+                return candidates[0]
     return trouvees[0] if len(trouvees) == 1 else None
 
 
@@ -751,7 +779,18 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any], base: str = "") -> tu
         sous = [
             s for s in _SOUS_CLES if isinstance(valeur.get(s), (str, int, float)) and not isinstance(valeur[s], bool)
         ]
-        return (f"{cle}.{sous[0]}", False) if sous and re.fullmatch(r"[^.\[\]\s]+", cle) else None
+        if sous and re.fullmatch(r"[^.\[\]\s]+", cle):
+            return f"{cle}.{sous[0]}", False
+        # La valeur est un objet dont une sous-clé porte le champ, par son concept (`prices.currentPrice` pour le
+        # prix, `meta.title` pour le titre) : on cherche la sous-clé par le nom du champ, pas seulement par les clés
+        # de texte connues. Une seule sous-clé, sinon rien n'est deviné.
+        if concept is not None:
+            sous_cle = _cle_json(champ, valeur.keys(), [valeur])
+            if sous_cle is not None and re.fullmatch(r"[^.\[\]\s]+", sous_cle):
+                sous_valeur = valeur[sous_cle]
+                if isinstance(sous_valeur, (str, int, float)) and not isinstance(sous_valeur, bool):
+                    return f"{cle}.{sous_cle}", False
+        return None
     if isinstance(valeur, list):
         if concept is not None and concept.plusieurs and all(isinstance(v, (str, int, float)) for v in valeur):
             return f"{cle}[*]", True

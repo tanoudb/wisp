@@ -11,7 +11,8 @@ NON touché (famille 2, lignes dures) :
   la passe comme avant ;
 - le ralentissement sur 429, 503 et `Retry-After` reste actif ;
 - godmode ne crée aucune autorisation : il enlève les limites techniques, pas le droit (affaire du propriétaire) ;
-- le point d'extension « moteur externe / solveur » n'est PAS inclus (décision séparée, non prise).
+- le solveur optionnel (`wisp.solveurs`) reste hors de sa portée : il ne s'active que par l'option explicite
+  `--solver` et une clé de l'utilisateur, jamais par godmode.
 
 Éteint par défaut. Allumé, il le dit sur l'écran (`AVERTISSEMENT`) et dans `resume.json` (`godmode: true`) ; la passe le
 garde dans son état, une reprise reste en godmode. Ce module ne fait aucune requête.

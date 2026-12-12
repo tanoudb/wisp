@@ -99,3 +99,14 @@ Deux passes, code 0 seulement si les deux le sont :
    Chromium, et c'est lui qui prouve que le navigateur démarre dans l'image.
 
 Les sorties sont sous `outputs/banc-conteneur/` (le rapport du banc et `profil-temoignages.json`).
+
+## Service systemd (veille continue)
+
+Pour relire une ou plusieurs recettes en boucle, redémarrer seul et journaliser sous systemd (sans Docker), l'unité est
+dans `deploy/` : `deploy/wisp-veille.service`, `deploy/wisp-veille.sh`, `deploy/wisp.env.example`. Installation,
+surveillance (`journalctl -u wisp-veille`), mise à jour et sauvegarde : `deploy/README.md`. C'est le mode « même cible
+indéfiniment » ; il respecte `robots.txt` et le `Crawl-delay`, et un blocage met la veille en repli, sans franchissement.
+
+L'arrêt est propre : `systemctl stop` envoie `SIGTERM`, Wisp finit la passe en cours, écrit son journal, puis sort
+(`interrompue`) ; `TimeoutStopSec=900` laisse le temps à une passe lente. Un cycle suivant d'une veille ne bloque plus sur
+une passe d'avant `limitee` (plafond de pages atteint).

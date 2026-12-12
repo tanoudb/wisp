@@ -11,8 +11,10 @@ import json
 import math
 import os
 import random
+import signal
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 from collections.abc import Callable, Mapping, Sequence
@@ -26,6 +28,9 @@ import httpx
 INTERVALLE_DEFAUT_S = 60.0
 INTERVALLE_MIN_S = 5.0
 BACKOFF_ERREUR_S = 120.0
+# Capturé à l'import : un test qui remplace `veille.time.sleep` (pour avancer une horloge) ne doit pas être pris pour le
+# vrai sommeil, que `SIGTERM` doit pouvoir réveiller.
+_DORMIR = time.sleep
 
 Operateur = Literal["=", "!=", "~=", "<=", ">=", "<", ">"]
 _OPERATEURS: tuple[Operateur, ...] = ("<=", ">=", "!=", "~=", "=", "<", ">")
@@ -408,6 +413,32 @@ def _ecrire_journal(chemin: Path | None, entree: Mapping[str, Any]) -> None:
         os.fsync(flux.fileno())
 
 
+def _poser_les_signaux(arret: threading.Event) -> dict[int, Any]:
+    """`SIGTERM` demande un arrêt propre (c'est le signal d'un service systemd). Rend les gestes d'avant, à remettre.
+
+    Seulement dans le fil principal : `signal.signal` y est réservé. Le signal ne lève rien et n'interrompt pas une
+    passe en cours ; il pose un drapeau, la boucle s'arrête entre deux passes ou pendant l'attente."""
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    sig = getattr(signal, "SIGTERM", None)
+    if sig is None:  # plateforme sans SIGTERM
+        return {}
+    try:
+        ancien = signal.getsignal(sig)
+        signal.signal(sig, lambda *_: arret.set())
+    except (ValueError, OSError):  # hors du fil principal, ou geste refusé : la veille reste utilisable
+        return {}
+    return {sig: ancien}
+
+
+def _remettre_les_signaux(anciens: Mapping[int, Any]) -> None:
+    for sig, ancien in anciens.items():
+        try:
+            signal.signal(sig, ancien)
+        except (ValueError, OSError):
+            pass
+
+
 def veiller(
     recettes: Sequence[Path],
     executer_passe: Callable[[Path], ResultatPasse],
@@ -431,14 +462,20 @@ def veiller(
     cycles = 0
     passes = 0
     total_alertes = 0
+    arret = threading.Event()
+    anciens_signaux = _poser_les_signaux(arret)
 
     try:
         while config.cycles_max is None or cycles < config.cycles_max:
+            if arret.is_set():
+                return BilanVeille(cycles=cycles, passes=passes, alertes=total_alertes, arret="interrompue")
             cycles += 1
             alertes_du_cycle = 0
             erreur_dans_cycle = False
 
             for chemin in recettes:
+                if arret.is_set():  # SIGTERM reçu pendant la passe d'avant : on ne commence pas la suivante
+                    return BilanVeille(cycles=cycles, passes=passes, alertes=total_alertes, arret="interrompue")
                 res = executer_passe(chemin)
                 passes += 1
                 maintenant = lire_heure()
@@ -485,6 +522,8 @@ def veiller(
             if config.arreter_au_trouve and alertes_du_cycle > 0:
                 return BilanVeille(cycles=cycles, passes=passes, alertes=total_alertes, arret="trouve")
 
+            if arret.is_set():  # SIGTERM pendant le cycle : la passe est finie, on s'arrête proprement
+                return BilanVeille(cycles=cycles, passes=passes, alertes=total_alertes, arret="interrompue")
             if config.cycles_max is not None and cycles >= config.cycles_max:
                 break
 
@@ -498,8 +537,13 @@ def veiller(
             if erreur_dans_cycle:
                 delai = max(delai, config.backoff_erreur_s)
             if delai > 0:
-                attendre(delai)
+                if attendre is _DORMIR:  # réveillé tout de suite par SIGTERM, sans attendre la fin de l'intervalle
+                    arret.wait(delai)
+                else:
+                    attendre(delai)
     except KeyboardInterrupt:
         return BilanVeille(cycles=cycles, passes=passes, alertes=total_alertes, arret="interrompue")
+    finally:
+        _remettre_les_signaux(anciens_signaux)
 
     return BilanVeille(cycles=cycles, passes=passes, alertes=total_alertes, arret="cycles")

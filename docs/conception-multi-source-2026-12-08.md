@@ -69,7 +69,7 @@ première apparition), le champ `cle` lui-même n'est pas recoupé ; une ligne s
 Limite assumée : le recoupement suppose que les sources désignent la même entité par la même clé ; l'appariement d'entités
 sans clé commune (adresse, surface…) est un autre chantier.
 
-## 5. Points d'intégration (non faits)
+## 5. Points d'intégration (partiellement faits le 09/12)
 - `plan.dresser_plan` / `recettes` : une recette pourrait déclarer `sources:` (nom, hôte, protection, coût, champs) ; le plan
   appellerait `selectionner` avant d'essayer les méthodes M1 à M9 sur la première source.
 - `parcours` / `rythme` : `BudgetVolume.enregistrer` à chaque page demandée, `choisir_source` avant d'ouvrir la page suivante ;
@@ -78,3 +78,29 @@ sans clé commune (adresse, surface…) est un autre chantier.
 - `qualite` / export : `Fusion.divergences` → colonne ou alerte dans le bilan ; une divergence ne remplit jamais la cellule.
 - `autorisations` / `robots` : le choix de source ne dispense jamais d'une autorisation ni du `robots.txt` de chaque source.
 - Rejeu : la protection d'un hôte pourrait être relevée depuis la mémoire des sites (défis vus) plutôt que déclarée.
+
+## 6. Outil de fusion (09/12)
+
+`scripts/fusionner_sources.py` branche `recouper_entites` sur des fichiers réels : `--source nom=items.jsonl` (ou un
+dossier de récolte, il cherche `items.jsonl` puis `passe-*/items.jsonl`), `--cle lien`, `--sortie dossier`. Il écrit
+`fusion.jsonl` (valeurs résolues ; `_statuts`, `_sources` en métadonnées) et `divergences.md` (chaque valeur, par
+source, pour les champs en divergence). Aucune valeur n'est inventée sur une divergence. `--echec-sur-divergence`
+donne le code 1 pour un pipeline qui refuse de publier une fusion douteuse. Tests : `tests/test_fusionner_sources.py`
+(7).
+
+## 7. Orchestration : ordre, budget, repli (09/12)
+
+`src/wisp/multisource.py` décide **quelle source essayer** : `charger` lit un plan YAML (nom, recette, hôte,
+protection déclarée, coût, champs, plafond), `executer` prend les sources dans l'ordre de `selectionner`, compte chaque
+essai dans `BudgetVolume`, laisse une source à son seuil (« attendre », jamais forcée) et bascule sur la suivante quand
+un essai rend un code non nul ou aucune donnée. `toutes=True` essaie toutes les sources utilisables (pour recouper),
+`toutes=False` s'arrête à la première réussie. Aucune requête ici : le lanceur est injecté (`lancer(source)`).
+
+`scripts/recolter_sources.py` est le lanceur réel : il exécute `wisp recolte lancer <recette>` par source (sous-processus,
+sortie séparée), lit la passe **de ce lancement** (jamais une passe restée d'avant), puis recoupe les sources retenues
+avec `fusionner_sources`. `--a-blanc` affiche l'ordre et les commandes sans rien lancer, `--premiere` s'arrête à la
+première réussie. Tests : `tests/test_multisource.py` (15), `tests/test_recolter_sources.py` (4).
+
+Reste du § 5 : la déclaration `sources:` **dans la recette** et le budget persistant dans `parcours` (même commande,
+une seule passe multi-source). L'orchestration actuelle lance une récolte par source, ce qui est plus simple à borner
+et à auditer.

@@ -216,6 +216,15 @@ class Sentinelle:
                 detail += f" : WAF probable, {waf}" if waf else " : refus sans signe de WAF"
             return Alerte("statut", detail, adresse, statut, motif=motif)
         hote = (urlsplit(adresse_finale).hostname or "").lower()
+        if adresse_finale.startswith("chrome-error:") or hote == "chromewebdata":
+            # Chrome n'a pas chargé la page (TLS, DNS, connexion coupée) : il affiche sa propre page d'erreur, dont
+            # l'adresse n'est pas un hôte du site. Ce n'est pas une sortie du site : le dire, et s'arrêter.
+            return Alerte(
+                "hors_site",
+                f"navigation échouée : page d'erreur du navigateur ({adresse_finale}), pas une sortie du site",
+                adresse,
+                statut,
+            )
         if not correspond(hote, self._hotes):
             return Alerte("hors_site", f"redirection vers un autre hôte : {hote or adresse_finale}", adresse, statut)
         defi = detecter_defi(html, entetes) if html is not None else None

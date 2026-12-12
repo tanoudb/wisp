@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
 from datetime import UTC, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -373,3 +375,43 @@ pages:
     assert cli.main(["recolte", "veiller", str(recette), "--cycles", "0"]) == 2
     assert cli.main(["recolte", "veiller", str(recette), "--webhook", "ftp://exemple.test/hook"]) == 2
     capsys.readouterr()
+
+
+# ═══ Arrêt propre (SIGTERM, le signal d'un service systemd) ═══════════════════════════════════════
+
+
+def test_sigterm_pendant_une_passe_arrete_apres_elle_sans_en_commencer_une_autre():
+    import signal
+
+    appels: list[int] = []
+    geste_avant = signal.getsignal(signal.SIGTERM)
+
+    def passe(_chemin: Path) -> veille.ResultatPasse:
+        appels.append(1)
+        os.kill(os.getpid(), signal.SIGTERM)  # le service demande l'arrêt pendant la passe
+        return _passe_vide()
+
+    bilan = veille.veiller([Path("r.yaml")], passe, veille.ConfigurationVeille(intervalle_s=1.0))
+
+    assert bilan.arret == "interrompue"
+    assert len(appels) == 1
+    assert signal.getsignal(signal.SIGTERM) is geste_avant  # le geste d'avant est rendu
+
+
+def test_sigterm_reveille_l_attente_au_lieu_d_attendre_l_intervalle():
+    import signal
+
+    def passe(_chemin: Path) -> veille.ResultatPasse:
+        return _passe_vide()
+
+    def envoyer() -> None:
+        time.sleep(0.2)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=envoyer, daemon=True).start()
+    debut = time.monotonic()
+    bilan = veille.veiller([Path("r.yaml")], passe, veille.ConfigurationVeille(intervalle_s=30.0))
+    ecoule = time.monotonic() - debut
+
+    assert bilan.arret == "interrompue"
+    assert ecoule < 10, f"l'attente de 30 s n'a pas été réveillée ({ecoule:.1f} s)"

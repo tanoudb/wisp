@@ -641,17 +641,32 @@ class MoteurAuto:
         self._protection_vue = True
         self._plancher = max([self._plancher, *self._niveaux.values()])
 
+    def _cran_de_montee(self, verdict: Verdict) -> str:
+        """Le cran vers lequel monter : le cran d'après, sauf pour un verdict qui exige d'exécuter JavaScript
+        (`defi` : un défi interactif ; `vide` : des blocs que seul JavaScript écrit) rendu depuis un cran HTTP —
+        on saute alors les crans HTTP intermédiaires (`stealthplex`) et on va droit au premier navigateur. Un client
+        HTTP ne résout pas un défi et ne rend pas de blocs JavaScript : le relayer y gaspillerait 1 à 2 requêtes sur
+        un hôte déjà méfiant (détection avant l'escalade, idée ghostchrome ; audit anti-blocage du 09/12, F4)."""
+        depuis = self._niveau
+        if verdict.etat in ("defi", "vide") and not self._sur_un_navigateur:
+            premier = self._premier_navigateur()
+            if premier > depuis:
+                return self._noms[premier]
+        return self._noms[depuis + 1]
+
     def _monter(self, adresse: str, reponse: Reponse, verdict: Verdict, *, par_type: bool = False) -> None:
         quitte = self._noms[self._niveau]
         depuis = self._niveau
-        garder = self._par_type_permis(depuis, depuis + 1, par_type)
+        voulu = self._cran_de_montee(verdict)
+        vers = self._noms.index(voulu)
+        garder = self._par_type_permis(depuis, vers, par_type)
         # Un refus (identité, navigateur absent) laisse le niveau en place.
-        self._ouvrir_a_la_place(quitte, self._noms[self._niveau + 1], garder_le_leger=garder)
-        self._fixer_niveau(depuis + 1, depuis=depuis, par_type=par_type)
+        self._ouvrir_a_la_place(quitte, voulu, garder_le_leger=garder)
+        self._fixer_niveau(vers, depuis=depuis, par_type=par_type)
         montee = {
             "adresse": adresse,
             "de": quitte,
-            "vers": self._noms[self._niveau],
+            "vers": voulu,
             "statut": reponse.statut,
             "verdict": verdict.etat,
             "motif": verdict.motif,
