@@ -22,7 +22,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-from ..profils.generateur import ProfilNavigateur
+from ..profils.generateur import JETONS_PLATEFORME, ProfilNavigateur, ua_plateforme
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +41,56 @@ def sans_headless(valeur: str) -> str:
 def argument_user_agent(profil: ProfilNavigateur) -> str:
     """Argument de lancement qui fixe l'UA du navigateur entier au UA du profil."""
     return f"--user-agent={profil.user_agent}"
+
+
+def version_reduite(version_complete: str) -> str | None:
+    """`156.0.8078.4` → `156.0.0.0` (réduction d'UA) ; texte inattendu : None."""
+    majeure = (version_complete or "").split(".")[0]
+    return f"{majeure}.0.0.0" if majeure.isdigit() else None
+
+
+def ua_sans_marque_headless(version_complete: str, hote_os: str) -> str | None:
+    """UA qu'un Chrome de cet OS annonce pour cette version, sans « Headless » : celui d'un Chrome à fenêtre.
+
+    Sert à l'identité native sans interface, où aucun profil ne donne d'UA : Chromium annonce alors
+    `HeadlessChrome/<version>` partout (`navigator.userAgent`, `sec-ch-ua*` et les en-têtes), mesuré sur
+    Chromium 156. Le lancement reçoit cet UA, la marque tombe donc. Version ou OS inconnu : None.
+    """
+    jeton = JETONS_PLATEFORME.get(hote_os)  # les jetons de `profils.generateur`, un seul endroit
+    version = version_reduite(version_complete)
+    if jeton is None or version is None:
+        return None
+    return ua_plateforme(jeton, version)
+
+
+# ── Langues (Accept-Language et `navigator.languages`) ──────────────────
+
+
+def langues(accept_language: str) -> list[str]:
+    """`fr-FR,fr;q=0.9,en-US;q=0.8` → `['fr-FR', 'fr', 'en-US']` : les étiquettes de `navigator.languages`.
+
+    `Accept-Language` porte les qualités (`;q=0.9`) ; `navigator.languages` porte les étiquettes seules, dans le
+    même ordre. Mesuré : donner l'en-tête sans les étiquettes à Chromium (`--accept-lang`) lui fait lire
+    `navigator.languages` d'après l'en-tête, qualités comprises (`['en-US', 'en;q=0.9']`) — un profil qui ne
+    ressemble à aucun vrai Chrome.
+    """
+    sortie = []
+    for morceau in (accept_language or "").split(","):
+        etiquete = morceau.split(";")[0].strip()
+        if etiquete:
+            sortie.append(etiquete)
+    return sortie
+
+
+def argument_accept_lang(profil: ProfilNavigateur) -> str:
+    """Argument de lancement des langues : `--accept-lang=fr-FR,fr,en-US,en` (étiquettes seules, sans qualité).
+
+    Chromium lit cet argument pour sa préférence de langues : `navigator.languages` rend alors les étiquettes
+    seules (mesuré), et l'en-tête `Accept-Language` reste celui que `completer_en_tetes` pose, qualités
+    comprises. Donner le même en-tête que la préférence évite la qualité doublée que produit un en-tête
+    différent de la préférence (`en-US,en;q=0.9;q=0.9`, mesuré).
+    """
+    return f"--accept-lang={','.join(langues(profil.accept_language))}"
 
 
 # ── Marques (client hints) ─────────────────────────────────────────────
@@ -67,7 +117,9 @@ def parametres_ua_cdp(profil: ProfilNavigateur) -> dict:
     """Paramètres de `Emulation.setUserAgentOverride` : UA, langue, plateforme et métadonnées cohérentes."""
     return {
         "userAgent": profil.user_agent,
-        "acceptLanguage": profil.accept_language,
+        # Étiquettes seules : `acceptLanguage` remplit `navigator.languages` en séparant sur « , » ; des
+        # qualités y laisseraient `['en-US', 'en;q=0.9']` (mesuré).
+        "acceptLanguage": ",".join(langues(profil.accept_language)),
         "platform": profil.platform,
         "userAgentMetadata": {
             "brands": marques(profil.sec_ch_ua),

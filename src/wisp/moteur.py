@@ -57,7 +57,7 @@ from .furtivite.patches import injecter as injecter_furtivite
 from .hotes import correspond
 from .json_embarque import REPONSE_MAX
 from .perimetre import est_autorisee
-from .profils.generateur import ProfilNavigateur, generer_profil
+from .profils.generateur import HAUTEUR_FENETRE_HORS_PAGE, ProfilNavigateur, generer_profil
 from .profils.stockage import charger_ou_creer
 from .proxy_identite import ProxyInvalide, RelaisProxy
 from .reglages import argument_position_fenetre, outputs
@@ -295,6 +295,8 @@ class DriverWisp(Driver):
         # Relais local vers le proxy de l'identité (None sans proxy déclaré) : voir `proxy_identite.py`.
         self._relais: RelaisProxy | None = None
         self._version_chrome: str | None = None
+        # Version du Chromium embarqué, lue une fois par `_version_navigateur` (None : pas encore lue).
+        self._version_chrome_lue: tuple[str, str] | None = None
         self._pages_visite = 0
         # Hôtes que le cadre principal a le droit de demander (récolte : `hotes` de la recette).
         # None : pas de garde.
@@ -378,29 +380,65 @@ class DriverWisp(Driver):
     # ── Configuration et versions ──────────────────────────────────────
 
     def _canal_de_lancement(self) -> str | None:
-        """Le navigateur à lancer : le `channel` demandé, sinon (réécrite, sans interface) le Chromium complet."""
+        """Le navigateur à lancer : le `channel` demandé, sinon (sans interface) le Chromium complet.
+
+        Sans interface, le « headless shell » que Patchright prend par défaut annonce `HeadlessChrome` dans
+        `sec-ch-ua` et `navigator.userAgentData` de TOUTES ses requêtes (mesuré sur Chromium 156), marque qu'un
+        lancement, un en-tête ou un script ne réécrivent pas ; le Chromium complet du même paquet, en nouveau mode
+        sans interface, annonce « Chromium » seul. Le moteur lance donc le complet, réécrite comme native.
+        """
         cfg = self._config
-        if cfg.channel is None and cfg.headless and not cfg.identite_native and self._nom_identite is None:
+        if cfg.channel is None and cfg.headless and self._nom_identite is None:
             return CANAL_SANS_INTERFACE
         return cfg.channel
+
+    def _version_navigateur(self) -> tuple[str, str] | None:
+        """Version (majeure, build complet) du Chromium embarqué, lue une fois (`--version`), ou None.
+
+        Sert à deux réglages qui doivent suivre le navigateur réellement lancé : l'UA du profil, et l'UA de
+        l'identité native sans interface (voir `_ua_natif_sans_interface`).
+        """
+        if self._version_chrome_lue:
+            return self._version_chrome_lue
+        if self._pw is None:  # avant `open()` : aucun navigateur à interroger
+            return None
+        try:
+            exe = self._pw.chromium.executable_path
+            sortie = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15).stdout
+        except Exception as exc:  # noqa: BLE001 — étape best-effort : ne doit jamais empêcher le lancement
+            log.warning("Version du Chromium embarqué non lue (%s)", exc)
+            return None
+        version = version_chromium_depuis_sortie(sortie)
+        if version is None:
+            log.warning("Version du Chromium embarqué illisible (%r)", sortie.strip()[:80])
+            return None
+        self._version_chrome_lue = version
+        return version
 
     def _aligner_profil_sur_chromium(self) -> None:
         """Lit la version du Chromium embarqué (`--version`) et aligne l'UA / les client hints du profil dessus.
         Si la lecture échoue, l'UA du profil est gardée (journalisée) : on ne fabrique jamais une fausse version."""
         if self._profil is None:
             return
-        try:
-            exe = self._pw.chromium.executable_path
-            sortie = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15).stdout
-        except Exception as exc:  # noqa: BLE001 — étape best-effort : ne doit jamais empêcher le lancement
-            log.warning("Version du Chromium embarqué non lue (%s) : UA du profil gardée", exc)
-            return
-        version = version_chromium_depuis_sortie(sortie)
+        version = self._version_navigateur()
         if version is None:
-            log.warning("Version du Chromium embarqué illisible (%r) : UA du profil gardée", sortie.strip()[:80])
+            log.warning("UA du profil gardée : version du Chromium embarqué inconnue")
             return
         self._profil.reconcilier_chrome(*version)
         log.info("Profil aligné sur le Chromium lancé : Chrome/%s", version[0])
+
+    def _ua_natif_sans_interface(self) -> str | None:
+        """UA d'un Chrome de cet OS, sans « Headless », pour l'identité native sans interface, ou None.
+
+        Chromium lancé sans interface annonce `HeadlessChrome/<version>` dans son UA, dans `sec-ch-ua*` et dans
+        chaque en-tête (mesuré sur Chromium 156) : ce n'est pas la marque d'un vrai Chrome. Le lancement reçoit
+        donc l'UA du même navigateur sans cette marque (`--user-agent`), d'où la version lue avant le lancement.
+        Version inconnue : None, l'appelant le dit au journal (l'UA du navigateur reste alors le sien).
+        """
+        version = self._version_navigateur()
+        if version is None:
+            return None
+        return entetes_profil.ua_sans_marque_headless(version[1], _HOTE_OS)
 
     def configuration(self) -> dict[str, Any]:
         reecrite = not self._config.identite_native  # en identité native, aucun réglage d'empreinte ne s'applique
@@ -486,18 +524,23 @@ class DriverWisp(Driver):
             log.warning(self._canal_repli)
 
     def _avertir_identite_native_sans_interface(self) -> None:
-        """Journalise le piège de l'identité native sans interface (testable sans navigateur)."""
-        if self._config.identite_native and self._config.headless:
-            log.warning(
-                "Identité native sans interface : le navigateur annoncera « HeadlessChrome » sur toutes ses "
-                "requêtes. Configuration recommandée : headless: false avec channel: chrome."
-            )
+        """Journalise ce qui reste de l'identité native sans interface (testable sans navigateur).
+
+        L'UA est corrigé au lancement (`--user-agent`, sans « Headless ») : l'avertissement ne reste que pour le
+        cas où la version du navigateur est inconnue avant le lancement, où la marque revient.
+        """
+        if not (self._config.identite_native and self._config.headless):
+            return
+        if self._ua_natif_sans_interface() is not None:
+            return
+        log.warning(
+            "Identité native sans interface : version du navigateur inconnue avant le lancement, son UA porte "
+            "donc « HeadlessChrome » sur toutes ses requêtes. Configuration recommandée : headless: false avec "
+            "channel: chrome."
+        )
 
     def open(self) -> None:
         from patchright.sync_api import sync_playwright
-
-        self._avertir_identite_native_sans_interface()
-        self._avertir_canal_de_repli()
 
         if self._nom_identite is not None:
             # Le proxy se lit avant de prendre le verrou : un fichier refusé ne laisse pas l'identité prise.
@@ -537,6 +580,10 @@ class DriverWisp(Driver):
 
         # Démarrer Patchright avec verrou réseau
         self._pw = sync_playwright().start()
+        # Ce qui reste à dire (identité native sans interface, canal de repli) : la version du navigateur se lit
+        # maintenant, et c'est elle qui décide si l'UA natif peut être corrigé au lancement.
+        self._avertir_identite_native_sans_interface()
+        self._avertir_canal_de_repli()
         # Aligner la version Chrome annoncée sur le Chromium réellement lancé (UA figé/réduit comme un vrai Chrome).
         if self._profil is not None and self._canal_de_lancement() in (None, CANAL_SANS_INTERFACE):
             self._aligner_profil_sur_chromium()
@@ -548,9 +595,13 @@ class DriverWisp(Driver):
         ]
         # ── GPU / backend graphique : cohérence avec le profil déclaré ──
         if natif:
-            # Aucun réglage de lancement ajouté, hors le partitionnement du stockage tiers et, sur Linux sans
-            # carte graphique avec interface, les arguments WebGL.
+            # Aucun réglage de lancement ajouté, hors le partitionnement du stockage tiers, les arguments WebGL
+            # (Linux sans carte graphique avec interface) et, sans interface, l'UA du navigateur sans la marque
+            # « Headless » (`_ua_natif_sans_interface`).
             args = arguments_natifs(headless=self._config.headless, hote_os=_HOTE_OS, sans_gpu=sans_carte_graphique())
+            ua_natif = self._ua_natif_sans_interface() if self._config.headless else None
+            if ua_natif is not None:
+                args.append(f"--user-agent={ua_natif}")
         elif self._profil.os == "macos" and _HOTE_OS == "macos":
             # macOS + profil macOS : Metal réel, cohérent avec renderer Apple.
             args += ["--use-gl=angle", "--use-angle=metal", "--ignore-gpu-blocklist"]
@@ -572,6 +623,10 @@ class DriverWisp(Driver):
             # Le navigateur entier (workers, envois à la fermeture d'une page, redirections) ne connaît que l'UA du
             # profil : plus de « HeadlessChrome » d'origine (PLAN § 2). Identité native : rien n'est imposé.
             args.append(entetes_profil.argument_user_agent(self._profil))
+            # Langues du profil : `navigator.languages` rend les étiquettes seules, dans l'ordre de
+            # `Accept-Language` (voir `entetes.argument_accept_lang`), et le formatage des dates suit `--lang`.
+            args.append(entetes_profil.argument_accept_lang(self._profil))
+            args.append(f"--lang={self._profil.locale}")
 
         if not self._config.headless:
             args += argument_position_fenetre()  # toujours en dernier : rien ne l'écrase
@@ -647,6 +702,41 @@ class DriverWisp(Driver):
         self._identite.debut_visite({"chrome": self._version_chrome})
         return contexte
 
+    def _ajuster_fenetre_a_l_ecran(self, profil: ProfilNavigateur) -> None:
+        """Ramène la zone d'affichage à la fenêtre que l'OS a réellement ouverte.
+
+        Une fenêtre avec interface ne dépasse pas l'écran de la machine : un profil dont l'écran est plus grand
+        que celui de l'hôte (1728x1117 sur un écran de 1680x1050) donne une fenêtre bornée par l'OS, plus
+        courte que la zone d'affichage demandée (mesuré : `outerHeight` 1020 pour `innerHeight` 1080) — une
+        fenêtre plus petite que sa page. L'écran annoncé reste celui du profil ; seule la zone d'affichage
+        suit la fenêtre réelle. Sans interface, aucune fenêtre ne borne (rien à ajuster).
+        """
+        try:
+            cdp = self._contexte.new_cdp_session(self._page)
+            fenetre = cdp.send("Browser.getWindowForTarget")["windowId"]
+            bornes = cdp.send("Browser.getWindowBounds", {"windowId": fenetre})["bounds"]
+            vp = profil.viewport()
+            marge = HAUTEUR_FENETRE_HORS_PAGE[profil.os]
+            largeur = min(vp["width"], bornes["width"])
+            hauteur = min(vp["height"], bornes["height"] - marge)
+        except Exception as exc:  # noqa: BLE001 — étape best-effort : ne doit jamais empêcher la session
+            log.warning("Fenêtre non lue (%s) : zone d'affichage du profil gardée", exc)
+            return
+        if largeur >= vp["width"] and hauteur >= vp["height"]:
+            return
+        cdp.send(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": largeur,
+                "height": hauteur,
+                "deviceScaleFactor": profil.device_pixel_ratio,
+                "mobile": False,
+                "screenWidth": profil.screen_width,
+                "screenHeight": profil.screen_height,
+            },
+        )
+        log.info("Fenêtre bornée par l'écran : zone d'affichage %dx%d", largeur, hauteur)
+
     def _nouvelle_visite(self) -> None:
         """Une session est une visite (un Chrome relancé pour une identité) : rien n'y a encore été défilé, aucune page
         n'y a encore été vue."""
@@ -672,11 +762,16 @@ class DriverWisp(Driver):
         else:
             vp = profil.viewport()
 
-            # Contexte navigateur avec paramètres du profil
+            # Contexte navigateur avec paramètres du profil. Pas de `locale` : Playwright le poserait en
+            # `Emulation.setUserAgentOverride(acceptLanguage=<une langue>)`, ce qui ramènerait
+            # `navigator.languages` au seul `profil.locale` ; les langues viennent de `--accept-lang` et de la
+            # préférence du navigateur (mêmes étiquettes, voir `entetes.argument_accept_lang`), le formatage
+            # des dates de `--lang`. `screen` : Playwright posait l'écran égal au viewport (mesuré), il vaut
+            # l'écran du profil, et la fenêtre reste dimensionnée sur le viewport.
             self._contexte = self._navigateur.new_context(
                 ignore_https_errors=not self._verifier_tls,
-                locale=profil.locale,
                 viewport=vp,
+                screen={"width": profil.screen_width, "height": profil.screen_height},
                 user_agent=profil.user_agent,
                 device_scale_factor=profil.device_pixel_ratio,
                 timezone_id=profil.timezone,
@@ -715,6 +810,8 @@ class DriverWisp(Driver):
         if profil is not None and self._identite is None:
             # UA et marques `sec-ch-ua` au niveau du navigateur (CDP) : couvrent redirections et envois tardifs
             entetes_profil.surveiller_pages(self._contexte, profil)
+        if profil is not None and not self._config.headless:
+            self._ajuster_fenetre_a_l_ecran(profil)
         self._page.on("request", lambda _: self._compter("request_count"))
         self._page.on("request", self._compter_ressource)
         self._page.on("requestfailed", lambda _: self._compter("error_count"))

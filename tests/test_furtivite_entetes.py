@@ -194,6 +194,70 @@ def test_webgpu_injecte_seulement_sans_carte(profil):
     assert "GPU.prototype.requestAdapter" in avec.scripts[0]
 
 
+# ── UA sans interface : la marque « Headless » ─────────────────────────
+
+
+def test_ua_natif_sans_marque_headless_couvre_les_trois_systemes():
+    for os_ in ("macos", "windows", "linux"):
+        ua = entetes.ua_sans_marque_headless("156.0.8078.4", os_)
+        assert ua is not None
+        assert "Headless" not in ua
+        assert "Chrome/156.0.0.0 Safari/537.36" in ua  # version réduite, comme un vrai Chrome
+    assert "Macintosh; Intel Mac OS X 10_15_7" in entetes.ua_sans_marque_headless("156.0.8078.4", "macos")
+    assert "X11; Linux x86_64" in entetes.ua_sans_marque_headless("156.0.8078.4", "linux")
+    assert "Windows NT 10.0; Win64; x64" in entetes.ua_sans_marque_headless("156.0.8078.4", "windows")
+
+
+def test_ua_natif_sans_version_ni_systeme_ne_devine_rien():
+    assert entetes.ua_sans_marque_headless("", "macos") is None
+    assert entetes.ua_sans_marque_headless("illisible", "macos") is None
+    assert entetes.ua_sans_marque_headless("156.0.8078.4", "plan9") is None  # OS inconnu
+
+
+def test_version_reduite_comme_un_vrai_chrome():
+    assert entetes.version_reduite("156.0.8078.4") == "156.0.0.0"
+    assert entetes.version_reduite("illisible") is None
+
+
+# ── Langues : `navigator.languages` et `Accept-Language` ───────────────
+
+
+def test_langues_sont_les_etiquettes_de_l_en_tete_sans_qualite():
+    assert entetes.langues("fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7") == ["fr-FR", "fr", "en-US", "en"]
+    assert entetes.langues("en-US") == ["en-US"]
+    assert entetes.langues("") == []
+
+
+def test_l_argument_de_langues_porte_les_memes_etiquettes_que_l_en_tete(profil):
+    argument = entetes.argument_accept_lang(profil)
+    assert argument.startswith("--accept-lang=")
+    assert "q=" not in argument  # Chromium en déduit `navigator.languages`
+    assert argument.split("=", 1)[1].split(",") == entetes.langues(profil.accept_language)
+
+
+def test_cdp_donne_a_chromium_les_etiquettes_seules(profil):
+    accept_language = entetes.parametres_ua_cdp(profil)["acceptLanguage"]
+    assert "q=" not in accept_language
+    assert accept_language.split(",") == entetes.langues(profil.accept_language)
+
+
+# ── Viewport : la zone d'affichage tient sous l'écran du profil ─────────
+
+
+@pytest.mark.parametrize("os_", ["macos", "windows", "linux"])
+def test_la_zone_d_affichage_laisse_la_place_de_la_fenetre(os_):
+    from wisp.profils.generateur import HAUTEUR_FENETRE_HORS_PAGE
+
+    for _ in range(6):
+        profil = generer_profil(os=os_)
+        vp = profil.viewport()
+        assert vp["width"] <= min(profil.screen_width, 1920)
+        assert vp["height"] <= min(profil.screen_height, 1080)
+        # La fenêtre (zone d'affichage + barres) tient dans l'écran du profil : `outerHeight` jamais plus grand
+        # que `screen.height`, comme chez un Chrome à fenêtre.
+        assert vp["height"] + HAUTEUR_FENETRE_HORS_PAGE[os_] <= profil.screen_height
+
+
 # ── Canal de lancement (cause du HeadlessChrome de `sec-ch-ua`) ────────
 
 
@@ -203,7 +267,10 @@ def test_webgpu_injecte_seulement_sans_carte(profil):
         ({"headless": True}, "chromium"),  # identité réécrite sans interface : Chromium complet
         ({"headless": True, "channel": "chrome"}, "chrome"),  # un choix explicite n'est jamais changé
         ({"headless": False}, None),
-        ({"headless": True, "identite_native": True}, None),  # identité native : rien n'est imposé
+        # Identité native sans interface : le Chromium complet aussi, parce que le « headless shell » annonce
+        # « HeadlessChrome » dans `sec-ch-ua` et `navigator.userAgentData` de toutes ses requêtes (mesuré).
+        ({"headless": True, "identite_native": True}, "chromium"),
+        ({"headless": False, "identite_native": True, "channel": "chrome"}, "chrome"),
     ],
 )
 def test_canal_de_lancement(options, attendu):
