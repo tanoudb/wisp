@@ -39,7 +39,7 @@ from . import pages_gardees
 from .hotes import correspond, meme_site
 from .perimetre import DestinationRefusee, verifier_url
 from .proxy_identite import ProxyInvalide, analyser
-from .reglages import RACINE
+from .reglages import outputs
 from .robots import TAILLE_MAX_OCTETS, Robots
 
 CACHE_H_DEFAUT = 24
@@ -49,7 +49,7 @@ REDIRECTIONS_MAX = 5  # RFC 9309 : au moins 5 sauts suivis
 DELAI_S = 15.0
 IMPERSONATE = "chrome"  # le même que le cran HTTP de la récolte (`rapide.IMPERSONATE_DEFAUT`)
 _ERREURS_RESEAU = (httpx.HTTPError, _ErreurCurl)
-DOSSIER_CACHE = RACINE / "outputs" / "robots"  # ignoré par git (`outputs/`) ; les tests le déplacent
+DOSSIER_CACHE: Path | None = None  # `None` : `<racine de travail>/outputs/robots` (voir `dossier`)
 
 SORTIE_DIRECTE = "direct"
 SORTIE_PROXY = "proxy robots"
@@ -186,12 +186,14 @@ class LecteurRobots:
 
     @property
     def dossier(self) -> Path:
-        """Le dossier du cache : celui donné, sinon `WISP_CACHE_ROBOTS` (hérité par les processus des identités), sinon
-        `outputs/robots/` à la racine du dépôt."""
+        """Le dossier du cache : celui donné, sinon `DOSSIER_CACHE` (fixé par un test), sinon `WISP_CACHE_ROBOTS`
+        (hérité par les processus des identités), sinon `outputs/robots/` sous la racine de travail du moteur."""
         if self._dossier is not None:
             return self._dossier
         reglé = os.environ.get("WISP_CACHE_ROBOTS")
-        return Path(reglé) if reglé else DOSSIER_CACHE
+        if reglé:
+            return Path(reglé)
+        return DOSSIER_CACHE or outputs() / "robots"
 
     def lire(self, adresse: str) -> LectureRobots:
         """Le `robots.txt` de l'origine de `adresse`. Lève `DestinationRefusee` si l'origine sort du périmètre ; toute

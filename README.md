@@ -53,6 +53,15 @@ lui-même : `uv sync --extra dev` (pytest, ruff), puis `uv run pytest -q`.
 
 Les fichiers écrits (récoltes, identités, mémoire des sites) vont sous `outputs/` à la racine du dépôt, dossier ignoré par git.
 
+Une application qui **embarque** Wisp (sous-module git, subtree, paquet installé) ne le laisse pas écrire dans son propre
+paquet : elle pose `WISP_RACINE` (son dossier de travail : `outputs/`, `experiences/`, `autorisations.yaml`, et ses seuils),
+ou `WISP_OUTPUTS` et `WISP_SEUILS` pour les séparer. Les trois se lisent à chaque commande, jamais à l'import : Wisp seul
+n'en a besoin d'aucune, et sans elles rien ne change (racine du dépôt). Un Wisp **installé** (paquet dans site-packages)
+sans variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans
+l'environnement Python. Les autres dossiers ont leur variable
+(`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`) ;
+`docs/essais/` reste la source des seuils livrés.
+
 ## Démarrage en 5 minutes
 
 Le dépôt fournit un faux site d'annonces (12 annonces, 3 pages de liste) et une recette qui le lit.

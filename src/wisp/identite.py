@@ -36,7 +36,7 @@ from typing import Any
 
 from . import usure
 from .proxy_identite import ProxyIdentite, ProxyInvalide, analyser
-from .reglages import RACINE
+from .reglages import outputs
 
 NOM_VALIDE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 ETATS = ("ok", "alerte", "banni", "retiree")
@@ -61,7 +61,7 @@ def verifier_nom(nom: str) -> str:
 
 def racine_identites() -> Path:
     valeur = os.environ.get("WISP_IDENTITES")
-    return Path(valeur) if valeur else RACINE / "outputs" / "identites"
+    return Path(valeur) if valeur else outputs() / "identites"
 
 
 def _maintenant() -> str:

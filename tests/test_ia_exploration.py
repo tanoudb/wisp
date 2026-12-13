@@ -7,11 +7,11 @@ from outils_memoire import episode
 
 from wisp.ia.decision import decision_deterministe
 from wisp.ia.exploration import (
-    CHEMIN_PAR_DEFAUT,
     EPSILON_MAX,
     ExperienceRefusee,
     Exploration,
     charger_sites_autorises,
+    chemin_par_defaut,
     hote_d_experience,
 )
 from wisp.memoire.schema import valider
@@ -80,7 +80,7 @@ def test_ligne_sans_autorisation_refusee(tmp_path) -> None:
 
 
 def test_la_liste_du_depot_est_vide() -> None:
-    assert charger_sites_autorises(CHEMIN_PAR_DEFAUT) == {}
+    assert charger_sites_autorises(chemin_par_defaut()) == {}
 
 
 def test_epsilon_hors_borne_refuse() -> None:

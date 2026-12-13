@@ -24,6 +24,7 @@ from wisp.profil import (
     SignesJs,
 )
 from wisp.qualite import SpecChamp
+from wisp.reglages import seuils as dossier_des_seuils
 
 ROBOTS = ProfilRobots("lu", 200, True)
 CHAMPS = [SpecChamp("titre"), SpecChamp("prix", "nombre")]
@@ -171,7 +172,7 @@ def etape(methode=Methode.M1, **reste) -> Etape:
 def test_les_seuils_sont_lus_dans_le_fichier_date_et_ne_sont_pas_dans_le_code():
     seuils = plan_mod.charger_seuils()
     assert seuils["completude"] == {"globale_min": 0.9, "obligatoire_min": 0.7, "obligatoire_rejet": 0.5}
-    assert Path(plan_mod.DOSSIER_SEUILS / "seuils-plan-2026-12-04.json").exists()
+    assert Path(dossier_des_seuils() / "seuils-plan-2026-12-04.json").exists()
     source = Path(plan_mod.__file__).read_text(encoding="utf-8")
     assert "0.9" not in source and "0.7" not in source and "0.50" not in source
 

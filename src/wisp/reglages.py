@@ -2,6 +2,12 @@
 
 Lus dans l'environnement (préfixe `WISP_`). Aucun fichier `.env` n'est chargé ici : c'est à l'application qui
 embarque le moteur de le faire.
+
+Le moteur vit à la racine de son dépôt (`RACINE`, le code : recettes livrées, scripts, seuils écrits) et écrit ses
+fichiers dans un **dossier de travail** (`racine()`), qui n'est pas forcément celui du code : une application qui
+embarque le moteur (sous-module, subtree, paquet installé) donne `WISP_RACINE`, sinon un paquet installé écrit dans
+l'état de l'utilisateur (`racine_d_etat()`), jamais dans `site-packages`. Les dossiers se lisent à chaque appel,
+jamais à l'import : un projet peut les changer entre deux commandes.
 """
 
 from __future__ import annotations
@@ -11,8 +17,57 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-# Racine de l'arbre du dépôt ; les fichiers du moteur (identités, signatures, récoltes) sont écrits sous `outputs/`.
+# Racine du dépôt : le code (recettes livrées, scripts, seuils écrits à la main). Les fichiers du moteur (identités,
+# signatures, récoltes) vont sous `racine()`, pas ici.
 RACINE = Path(__file__).resolve().parents[2]
+PAQUET = Path(__file__).resolve().parent  # le dossier du code : `<dépôt>/src/wisp` ou `<env>/lib/…/site-packages/wisp`
+
+
+def _dossier(variable: str) -> Path | None:
+    """Le dossier donné par une variable d'environnement (`~` développé, chemin absolu), ou `None` si elle est vide."""
+    valeur = os.environ.get(variable, "").strip()
+    return Path(valeur).expanduser().resolve() if valeur else None
+
+
+def racine_d_etat() -> Path:
+    """Le dossier d'état de l'utilisateur : `XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`.
+
+    C'est là qu'écrit un Wisp **installé** (paquet dans `site-packages`) quand le projet ne donne pas `WISP_RACINE` :
+    jamais dans `site-packages` ni dans l'environnement Python.
+    """
+    valeur = os.environ.get("XDG_STATE_HOME", "").strip()
+    base = Path(valeur).expanduser().resolve() if valeur else Path.home() / ".local" / "state"
+    return base / "wisp"
+
+
+def est_installe() -> bool:
+    """Le code est-il installé dans un environnement (`site-packages`), donc hors de son dépôt ?"""
+    return "site-packages" in PAQUET.parts
+
+
+def racine() -> Path:
+    """Le dossier de travail du moteur : `WISP_RACINE`, sinon la racine du dépôt, sinon l'état de l'utilisateur.
+
+    Une application qui embarque le moteur (sous-module, subtree, paquet installé) le donne, avec ses `outputs/` et ses
+    seuils, pour que le moteur n'écrive jamais dans son propre paquet. Un paquet installé (`site-packages`) sans
+    variable écrit dans `racine_d_etat()` : jamais dans l'environnement Python. Un chemin relatif part du dossier
+    courant.
+    """
+    if (donne := _dossier("WISP_RACINE")) is not None:
+        return donne
+    return racine_d_etat() if est_installe() else RACINE
+
+
+def outputs() -> Path:
+    """Le dossier où le moteur écrit (identités, signatures, récoltes, journaux) : `WISP_OUTPUTS`, sinon
+    `<racine()>/outputs` (ignoré par git). Rien n'est créé ici : chaque écriture crée son dossier."""
+    return _dossier("WISP_OUTPUTS") or racine() / "outputs"
+
+
+def seuils() -> Path:
+    """Le dossier des seuils écrits (`seuils-qualite-<date>.json`, `seuils-plan-<date>.json`) : `WISP_SEUILS`, sinon
+    `<racine()>/docs/essais` (livrés dans le dépôt). Un dossier absent : le moteur le dit, il ne devine aucun seuil."""
+    return _dossier("WISP_SEUILS") or racine() / "docs" / "essais"
 
 
 @dataclass(frozen=True)

@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 from .export import FORMAT_CSV, neutraliser
 from .hotes import correspond, normaliser
 from .perimetre import ILLIMITE
+from .reglages import seuils
 
 if TYPE_CHECKING:
     from .recettes import Recette
@@ -38,7 +39,6 @@ TypeChamp = Literal["texte", "entier", "nombre", "lien", "duree_ms"]
 ACCEPTE = "ACCEPTÉ"
 AVERTISSEMENTS = "ACCEPTÉ avec avertissements"
 BLOQUE = "BLOQUÉ"
-DOSSIER_SEUILS = Path(__file__).resolve().parents[2] / "docs" / "essais"
 
 
 @dataclass(frozen=True)
@@ -98,11 +98,13 @@ class Controle:
 
 
 def charger_seuils(chemin: Path | str | None = None) -> dict[str, Any]:
-    """Les seuils : le fichier donné, sinon le plus récent `seuils-qualite-<date>.json` du dossier `docs/essais`."""
+    """Les seuils : le fichier donné, sinon le plus récent `seuils-qualite-<date>.json` du dossier des seuils
+    (`WISP_SEUILS`, sinon `<racine de travail>/docs/essais`)."""
     if chemin is None:
-        fichiers = sorted(DOSSIER_SEUILS.glob("seuils-qualite-*.json"))
+        dossier = seuils()
+        fichiers = sorted(dossier.glob("seuils-qualite-*.json"))
         if not fichiers:
-            raise FileNotFoundError(f"aucun fichier seuils-qualite-<date>.json dans {DOSSIER_SEUILS}")
+            raise FileNotFoundError(f"aucun fichier seuils-qualite-<date>.json dans {dossier}")
         chemin = fichiers[-1]
     return json.loads(Path(chemin).read_text(encoding="utf-8"))
 

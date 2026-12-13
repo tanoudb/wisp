@@ -80,7 +80,7 @@ from .rapide import MoteurPrete, MoteurRapide
 from .recette_llm import MODELE_DEFAUT, POINT_DEFAUT, ClientOpenAI, ErreurLLM, PointRefuse, RecetteLLMEchec, proposer
 from .recettes import CONCURRENCE_MAX, NOMS_DE_RYTHME, Recette, RecetteInvalide, _est_local, lire_texte
 from .reglage_defis import ReglageDefis, controler_attente_humain, defis_effectifs
-from .reglages import RACINE, Reglages, charger
+from .reglages import Reglages, charger, outputs
 from .requetes import CachePages, Compteur
 from .robots_lecteur import LecteurRobots, refuser_proxy_d_identite
 from .rythme import RYTHME_PAR_DEFAUT
@@ -218,7 +218,7 @@ def recette_elargie(recette: Recette, en_plus: Iterable[str]) -> Recette:
 
 
 def _dossier(args: argparse.Namespace, nom: str) -> Path:
-    return Path(args.sortie) if args.sortie else RACINE / "outputs" / "recoltes" / nom
+    return Path(args.sortie) if args.sortie else outputs() / "recoltes" / nom
 
 
 def _options_reprise(args: argparse.Namespace) -> str:
@@ -368,7 +368,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
 
 def _ecrire_journal_essai(essai: Any, hote: str) -> Path:
     """Le journal de l'essai (méthodes, complétude, pages, secondes) : `outputs/plan/<hôte>/essai.json`."""
-    dossier = RACINE / "outputs" / "plan" / re.sub(r"[^\w.-]", "_", hote)
+    dossier = outputs() / "plan" / re.sub(r"[^\w.-]", "_", hote)
     dossier.mkdir(parents=True, exist_ok=True)
     chemin = dossier / "essai.json"
     chemin.write_text(json.dumps(essai.en_dict(), ensure_ascii=True, indent=2), encoding="utf-8")
@@ -603,7 +603,7 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
         return executer(construire_parser().parse_args(ligne), reglages, moteur_prete=prete)
 
     options = boucle.Options(
-        sortie=Path(args.sortie) if args.sortie else RACINE / "outputs" / "boucle" / nom,
+        sortie=Path(args.sortie) if args.sortie else outputs() / "boucle" / nom,
         essai=args.essai,
         autorisation=args.autorisation,
         oui=args.oui,
@@ -1859,7 +1859,7 @@ def _proposer(args: argparse.Namespace, reglages: Reglages) -> int:
         _err(f"Modèle local : {_lignes_nettoyees(str(erreur))}")
         return ALERTE
     if sortie is None:
-        sortie = RACINE / "outputs" / "recettes-proposees" / f"{brouillon.recette.nom}.yaml"
+        sortie = outputs() / "recettes-proposees" / f"{brouillon.recette.nom}.yaml"
     sortie.parent.mkdir(parents=True, exist_ok=True)
     sortie.write_text(brouillon.texte, encoding="utf-8")
     print(f"Brouillon écrit : {sortie}")
@@ -2055,7 +2055,7 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
     elif args.sortie:
         journal = Path(args.sortie) / "veille.jsonl"
     else:
-        journal = RACINE / "outputs" / "recoltes" / "veille" / "veille.jsonl"
+        journal = outputs() / "recoltes" / "veille" / "veille.jsonl"
 
     # Vérifie chaque recette (autorisation, verrou, état) avant toute requête réseau.
     for chemin, recette, texte in charges:

@@ -19,17 +19,22 @@ import yaml
 
 from .hotes import normaliser
 from .ia.exploration import ExperienceRefusee
-from .reglages import RACINE
+from .reglages import racine
 
-CHEMIN_PAR_DEFAUT = RACINE / "autorisations.yaml"
 VARIABLE = "WISP_AUTORISATIONS"
+
+
+def chemin_par_defaut() -> Path:
+    """Le registre des autorisations du projet qui embarque le moteur : `<racine de travail>/autorisations.yaml`
+    (`WISP_RACINE`), sinon celui du dépôt. Absent : aucun hôte autorisé (`WISP_AUTORISATIONS` le déplace)."""
+    return racine() / "autorisations.yaml"
 
 
 def charger(chemin: Path | None = None) -> dict[str, str]:
     """Hôte normalisé → texte de l'autorisation. Un fichier absent ou une liste vide : aucun hôte."""
     if chemin is None:
         voulu = os.environ.get(VARIABLE)
-        chemin = Path(voulu) if voulu else CHEMIN_PAR_DEFAUT
+        chemin = Path(voulu) if voulu else chemin_par_defaut()
     if not Path(chemin).is_file():
         return {}
     contenu = yaml.safe_load(Path(chemin).read_text(encoding="utf-8")) or {}

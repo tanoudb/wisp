@@ -18,7 +18,7 @@ from typing import Any
 
 from ..encodeurs import registre
 from ..memoire.faits import Faits
-from ..reglages import RACINE
+from ..reglages import outputs
 from .bandit import BanditReference
 from .decision import Decision
 
@@ -30,7 +30,7 @@ COUPURE = 3
 def racine_modeles() -> Path:
     """Le registre des modèles : `WISP_MODELES` s'il est posé (tests, autre disque), sinon `outputs/modeles/`."""
     valeur = os.environ.get("WISP_MODELES")
-    return Path(valeur) if valeur else RACINE / "outputs" / "modeles"
+    return Path(valeur) if valeur else outputs() / "modeles"
 
 
 class DecideurProtege:

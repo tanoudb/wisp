@@ -60,7 +60,7 @@ from .perimetre import est_autorisee
 from .profils.generateur import ProfilNavigateur, generer_profil
 from .profils.stockage import charger_ou_creer
 from .proxy_identite import ProxyInvalide, RelaisProxy
-from .reglages import RACINE, argument_position_fenetre
+from .reglages import argument_position_fenetre, outputs
 from .rythme import lire_retry_after
 from .sentinelle import MOTIF_NON_LU, RefusRessource, detecter_defi_ressource, motif_de_refus
 
@@ -316,7 +316,7 @@ class DriverWisp(Driver):
         self._reponses_donnees: list[Any] = []
         self._donnees_finies: set[int] = set()
         self._autres_donnees = 0  # réponses JSON d'appels de données d'un autre hôte, comptées sans être gardées
-        self._signatures = extraction.Signatures(RACINE / "outputs" / "signatures_adaptatives.json")
+        self._signatures = extraction.Signatures(outputs() / "signatures_adaptatives.json")
         self._profil: ProfilNavigateur | None = None
         self._pw = None
         self._navigateur = None

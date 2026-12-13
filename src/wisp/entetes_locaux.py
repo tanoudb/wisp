@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from .moteur import version_chromium_depuis_sortie
-from .reglages import RACINE
+from .reglages import outputs
 
 DUREE_CACHE_S = 24 * 3600  # la version de Chrome et la langue de la machine changent rarement
 
@@ -72,7 +72,7 @@ def _lecture_de_la_machine(systeme: str) -> tuple[str | None, str | None]:
             cle = f"{systeme}|{exe}|{etat.st_mtime_ns}|{etat.st_size}"
         except OSError:
             cle = None
-    dossier = Path(os.environ.get("WISP_CACHE_MACHINE") or RACINE / "outputs" / "cache")
+    dossier = Path(os.environ.get("WISP_CACHE_MACHINE") or outputs() / "cache")
     fichier = dossier / "entetes-locaux.json"
     if cle is not None:
         try:

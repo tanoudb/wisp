@@ -17,13 +17,12 @@ from pathlib import Path
 import yaml
 
 from ..hotes import normaliser
-from ..reglages import RACINE
+from ..reglages import racine
 from .decision import Decision
 
 EPSILON_MAX = 0.3
 EPSILON_HASARD = 1.0  # tirage uniforme : seulement par `--generation hasard`, jamais par `--exploration`
 HOTES_LOCAUX = frozenset({"127.0.0.1", "localhost", "::1"})
-CHEMIN_PAR_DEFAUT = RACINE / "experiences" / "sites-autorises.yaml"
 VARIABLE = "WISP_EXPERIENCES"
 VERSION_COLLECTE = "collecte-eps@1"
 
@@ -32,11 +31,17 @@ class ExperienceRefusee(ValueError):
     """La liste des sites d'expérience est mal formée, ou une exploration est demandée hors des hôtes autorisés."""
 
 
+def chemin_par_defaut() -> Path:
+    """La liste d'expérience du projet qui embarque le moteur : `<racine de travail>/experiences/sites-autorises.yaml`
+    (`WISP_RACINE`), sinon celle du dépôt. Absent : aucune exploration (`WISP_EXPERIENCES` le déplace)."""
+    return racine() / "experiences" / "sites-autorises.yaml"
+
+
 def charger_sites_autorises(chemin: Path | None = None) -> dict[str, str]:
     """Hôte normalisé → texte de l'autorisation. Un fichier absent ou une liste vide : aucun site."""
     if chemin is None:
         voulu = os.environ.get(VARIABLE)
-        chemin = Path(voulu) if voulu else CHEMIN_PAR_DEFAUT
+        chemin = Path(voulu) if voulu else chemin_par_defaut()
     if not Path(chemin).is_file():
         return {}
     contenu = yaml.safe_load(Path(chemin).read_text(encoding="utf-8")) or {}

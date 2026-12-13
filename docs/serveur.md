@@ -45,6 +45,13 @@ coupée (`wisp recolte reprendre <nom>`). Les résultats d'une commande sont sou
 `--user "$(id -u):$(id -g)"` (sinon, le numéro 1000 de l'image). `-e HOME=/tmp` donne un dossier personnel à ce numéro
 quand il n'existe pas dans l'image.
 
+**Embarquer Wisp ailleurs.** L'image l'installe dans `/opt/wisp` (dossier de travail = dossier du code). Une application qui
+embarque le moteur ailleurs (sous-module, subtree, paquet installé) pose `WISP_RACINE` (dossier de travail : ses `outputs/`,
+ses listes d'expérience et ses seuils), ou `WISP_OUTPUTS` et `WISP_SEUILS` pour les séparer (`WISP_RACINE=/srv/projet
+WISP_OUTPUTS=/srv/projet/outputs`). Wisp n'écrit jamais dans son propre paquet (`site-packages`) : un paquet installé sans
+variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`) ; sans variable et depuis le
+dépôt, il écrit à la racine du dépôt, comme ci-dessus.
+
 **`--shm-size=1g`.** Chromium partage sa mémoire par `/dev/shm` ; les 64 Mo de Docker par défaut le font planter sur une
 page lourde. `--ipc=host` convient aussi.
 

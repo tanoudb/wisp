@@ -15,7 +15,7 @@ CHAMPS = "titre,prix:nombre,ville,lien:lien"
 
 @pytest.fixture
 def journal(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "RACINE", tmp_path)
+    monkeypatch.setenv("WISP_OUTPUTS", str(tmp_path / "outputs"))
     return tmp_path / "outputs" / "plan"
 
 

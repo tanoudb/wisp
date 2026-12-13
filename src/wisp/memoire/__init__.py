@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from ..reglages import RACINE
+from ..reglages import outputs
 
 NOM_PARTAGEE = "sites.sqlite3"
 
@@ -27,7 +27,7 @@ NOM_PARTAGEE = "sites.sqlite3"
 def racine() -> Path:
     """Le dossier de la mémoire : `WISP_MEMOIRE` s'il est posé (tests, autre disque), sinon `outputs/memoire/`."""
     valeur = os.environ.get("WISP_MEMOIRE")
-    return Path(valeur) if valeur else RACINE / "outputs" / "memoire"
+    return Path(valeur) if valeur else outputs() / "memoire"
 
 
 @dataclass(frozen=True)
