@@ -1872,3 +1872,43 @@ commit suivant.
 **Reste** : rien pour cette carte ; les tests de durée restent la carte `t_2bf4d8cb`. Le pointeur du sous-module
 `vendor/wisp` des trois projets n'a pas besoin d'avancer : ils embarquent le dépôt (seuils de `docs/essais`), pas la
 roue.
+
+## 2026-12-13 — Registre privé `pypi.internal` : la roue 0.1.0 publiée (core, carte `t_d210aeca`)
+
+**Provenance** : le homelab est en place (LXC 108 `pypi.internal`, registre pypiserver derrière NPM ; LXC 109
+`wisp-runner`), vérifié par Ethan. La carte `t_8f7f5046` a livré la roue avec ses seuils ; restait à la publier et à
+prouver l'installation depuis le registre, hors du dépôt.
+
+**Fait**
+- Version `0.0.1` → **`0.1.0`** (`pyproject.toml`, `wisp.__version__`, `uv.lock`, README) : première version publiée,
+  celle que la carte des projets demande (`wisp>=0.1.0`) ; le paquet homonyme `wisp` de PyPI est en `0.0.8b0`.
+- `scripts/publier_pypi_internal.sh` : 7 étapes (prérequis, version, construction, publication, page d'index,
+  installation **hors du dépôt**, `wisp --version`), `--verifier` (relit et installe seulement), `--garder`, dossier
+  temporaire, `WISP_PYPI_INDEX` / `WISP_PYPI_PUBLICATION` / `WISP_PYPI_UTILISATEUR` / `WISP_PYPI_MOT_DE_PASSE` ;
+  chaque étape ratée le dit et le script rend 1. Un `//` dans l'adresse de la page (404 d'un pypiserver) a été retiré.
+- `docs/serveur.md` : section « Le registre privé `pypi.internal` » (commandes, identifiant et mot de passe du homelab,
+  mesure) et « Ce qui est vérifié » ; `tests/test_pypi_internal.py` : 7 tests, dont la section et le script gardés
+  d'accord (`#DOCS:` ↔ bloc `bash`), la version simple `X.Y.Z` d'accord avec le README, et la page du registre lue
+  (marquée `lent`, passée sans rien dire hors du homelab).
+
+**Mesure** (13/12, Mac ; cache d'`uv` sur le SSD ; `dist/` vidé de l'ancienne archive `0.0.1`)
+- `uv build` → `wisp-0.1.0.tar.gz` (788 974 o) et `wisp-0.1.0-py3-none-any.whl` (764 363 o) ; la roue emporte
+  `wisp/api.py` et les 6 `wisp/seuils/*.json` ; l'archive n'a aucun `.venv`.
+- `uv publish --publish-url http://pypi.internal/ --username ethan --password local dist/wisp-0.1.0-py3-none-any.whl`
+  → publiée ; `curl -fsS http://pypi.internal/simple/wisp/` → `wisp-0.1.0-py3-none-any.whl` **seule** (avant : 303
+  vers le `wisp 0.0.8b0` de PyPI ; après, le registre ne relaie plus PyPI pour `wisp`).
+- `uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; …"`
+  (dossier temporaire **hors du dépôt**) → `0.1.0`, `wisp.api`, **6** seuils sous `<site-packages>/wisp/seuils`,
+  `reglages.est_installe()` vrai, racine `~/.local/state/wisp` ; `wisp --version` → `wisp 0.1.0`.
+- `bash scripts/publier_pypi_internal.sh --verifier` → **code 0**, 5 étapes, **1 s** (cache d'`uv` chaud ; ~40 s au
+  premier lancement, les 25 paquets à télécharger). Chemin entier (construction et publication) rejoué contre un
+  pypiserver local (`--backend simple-dir`, `-a update`, htpasswd, relais PyPI) : **code 0**, 7 étapes, page,
+  installation hors du dépôt et `wisp --version` compris.
+- `pytest tests/test_pypi_internal.py tests/test_installation.py` → **20 verts** ;
+  `pytest tests/test_embarquement_paquet.py -m lent` → **3 verts** (5,3 s) ; ruff check et format : 423 fichiers
+  propres ; suite complète sans Chrome (`uv run pytest -q -m "not integration"`) → **3 524 passés, 0 échec**, 61
+  désélectionnés, **11 min 52 s** (les 8 tests neufs compris ; l'échec de durée du 13/12 matin n'est pas revenu).
+
+**Reste** : la carte des trois projets (`produit`, `t_875f5a8d`) attend cette roue. Reprendre la roue publiée pour la
+prochaine version : changer `version` (`pyproject.toml`, `wisp.__version__`, `uv lock`, README) **puis**
+`bash scripts/publier_pypi_internal.sh` — une même version publiée ne se remplace pas (pypiserver refuse l'écrasement).
