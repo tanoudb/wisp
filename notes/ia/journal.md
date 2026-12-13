@@ -2104,3 +2104,54 @@ CDP : l'identifiant revient, `window.__WISP_PROFIL__` reste absent). Toute la co
 (marques de `navigator.userAgentData` sans « Google Chrome » en identité native sans interface, mesuré :
 `Not:A-Brand/8` et `Chromium/156`, là où un Chrome de bureau annonce aussi `Google Chrome` ; le WebGL en
 SwiftShader sur un hôte Linux sans carte graphique, non mesuré ici). Carte à ouvrir, hors de cette carte.
+
+## 2026-12-13 — Injection des scripts de furtivité : la mesure lisait le mauvais monde JavaScript
+
+La carte `t_f889351e` partait d'un fait mesuré par `t_3d6622fd` : `contexte.add_init_script("window.__TESTE__ = 1")`
+puis `page.evaluate` → `undefined`, donc « les scripts de furtivité ne posent rien ». **Ce fait est faux** : deux
+pièges distincts l'ont fabriqué. Mesure neuve : `scripts/mesure_injection_furtivite.py` (six lancements du moteur ×
+deux pages × trois lectures, `docs/essais/injection-furtivite-2026-12-13.{json,md}`).
+
+1. **`page.evaluate` de Patchright 1.64.4 lit le monde isolé.** Le paquet ajoute `isolated_context` (`True` par
+   défaut) à `evaluate` et `evaluate_handle` : le défaut passe par `frame.utilityContext()` (le monde `utility`), où
+   aucune propriété de `window` posée par un script d'init n'existe — seule la DOM est partagée. Mesuré en profil
+   sans interface, même page : monde isolé `navigator.languages` = `['es-ES','es','en-US','en']`, 5 plugins,
+   empreinte canvas 360232092 (le navigateur nu) ; monde principal (`isolated_context=False`)
+   `['es-ES','es']`, 4 plugins, canvas 813796262 (le profil) ; la session CDP et `Runtime.evaluate` redit le monde
+   principal au chiffre près. En identité native les deux mondes sont identiques : l'écart est bien la couche JS de
+   furtivité, pas un défaut de lecture.
+2. **`automation.js` supprime les deux marqueurs**, en dernier, exprès (« Suppression totale : `'__WISP_PROFIL__' in
+   window` → false », `furtivite/automation.js` lignes 143–156) : le profil est retiré du monde principal pour
+   qu'aucun script du site ne lise l'empreinte. Le témoin posé après les scripts du moteur par `page.add_init_script`
+   est présent partout dans le monde principal : le chemin d'injection de Patchright fonctionne, et les douze scripts
+   tournent.
+
+Découpe qui a servi : `script_profil` seul (1 825 o) → présent ; `navigateur.js` seul → rien (il lit le profil) ;
+les 11 premiers scripts (79 523 o) → présents ; les 12 (85 951 o) → rien. Ce n'est ni une taille (79,5 Ko passe)
+ni une limite de `add_init_script` : c'est le dernier script qui efface.
+
+**Réparation (un changement isolé).** Option `marqueur` (fausse par défaut ; `options_permises`, `furtivite/patches.py`,
+déclarée dans `configuration()`) : quand elle est vraie, `scripts_furtivite` repose `script_profil` **en dernier**,
+après `automation.js` — `window.__WISP_PROFIL__` présent dans le monde principal veut donc dire que tous les scripts
+ont tourné, dans l'ordre. Une récolte la laisse fausse : aucun nom du moteur ne reste dans une page.
+
+**Mesure après.** `marqueur-headless` et `marqueur-headful` : profil `object` dans le monde principal (et par CDP),
+`undefined` dans le monde isolé ; `profil-*` et `natif-*` inchangés (`undefined` partout). Ce que les scripts
+changent, monde principal contre identité native (faux site local) : langues du profil (`en-US×en`) contre celles du
+navigateur (`fr-FR×fr×en-US×en`), 4 plugins contre 5, empreintes `canvas` (860409661 contre 360232092), `audio`
+(161859401 contre 670564137) et polices (`Segoe UI` absent du jeu macOS contre présent) — la couche JS tourne bel et
+bien. Sannysoft (`scripts/mesure_sannysoft.py`, fichiers `sannysoft-2026-12-13-apres.{json,md}`) : **0 ligne rouge**
+dans les quatre lancements, aucun « HeadlessChrome » dans l'UA, `sec-ch-ua` ni un en-tête — rien ne régresse de
+`t_3d6622fd`. Défaut trouvé au passage : ces JSON de mesure (`sannysoft-2026-12-13.json` de `t_3d6622fd`, les deux
+du tour) n'étaient pas déclarés dans `pyproject.toml` ; `tests/test_embarquement_paquet.py` les réclamait (trois
+échecs de la suite complète) : les trois sont maintenant dans `force-include`, et la suite repasse.
+
+**Tests.** `tests/test_furtivite_injection_locale.py` (neuf, 7 verts en 32 s) : marqueur présent dans le monde
+principal sans interface et avec (absent du monde isolé), scripts qui changent le monde principal (langues du profil,
+plugins 4, écran, `navigator.webdriver` faux ; monde isolé : langues de l'en-tête, plugins 5), aucun marqueur sans
+l'option, et le script du marqueur est le dernier, juste après `automation.js`. `ruff check src tests` et
+`format --check` propres (427 fichiers).
+
+**Ce qui reste.** Toute lecture de furtivité d'un test ou d'un script de mesure doit passer
+`isolated_context=False` ; le défaut de `page.evaluate` ne prouve rien sur le monde principal. Les scripts n'ont donc
+pas été touchés (leur contenu était bon) : c'était la lecture et le ménage des marqueurs.

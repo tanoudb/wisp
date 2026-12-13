@@ -40,6 +40,11 @@ packages = ["src/wisp"]
 "docs/essais/lots-lus.json" = "wisp/seuils/lots-lus.json"
 "docs/essais/seuils-plan-2026-12-04.json" = "wisp/seuils/seuils-plan-2026-12-04.json"
 "docs/essais/seuils-qualite-2026-12-04.json" = "wisp/seuils/seuils-qualite-2026-12-04.json"
+# Relevés de mesure (13/12, `scripts/mesure_sannysoft.py` et `scripts/mesure_injection_furtivite.py`) : ce ne sont
+# pas des seuils, mais ce sont les JSON de `docs/essais/`, et la liste ci-dessus les couvre tous.
+"docs/essais/sannysoft-2026-12-13.json" = "wisp/seuils/sannysoft-2026-12-13.json"
+"docs/essais/sannysoft-2026-12-13-apres.json" = "wisp/seuils/sannysoft-2026-12-13-apres.json"
+"docs/essais/injection-furtivite-2026-12-13.json" = "wisp/seuils/injection-furtivite-2026-12-13.json"
 
 # L'archive source ne liste que le code, le README, `pyproject.toml` et les seuils livrés : sans cette section,
 # elle emportait `.venv/` (lien symbolique absolu vers l'interpréteur), ce qui fait échouer `uv build` en « unsafe

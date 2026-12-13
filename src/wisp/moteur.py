@@ -263,6 +263,10 @@ class DriverWisp(Driver):
         # Vrai : séjour humain DANS chaque page (`sejour.py`) : durée dispersée, souris courbe, défilements. Faux par
         # défaut : le comportement et le rythme d'origine ne changent pas.
         "lecture_humaine": bool,
+        # Diagnostic seulement : `window.__WISP_PROFIL__` reste dans le monde principal de la page après les
+        # scripts de furtivité (`automation.js` le supprime pour qu'aucun script du site ne lise l'empreinte).
+        # Faux par défaut : jamais pendant une récolte (un site lirait le nom du moteur).
+        "marqueur": bool,
         # Configuration recommandée par Patchright (« Best Practice - use Chrome without Fingerprint
         # Injection ») : un vrai Chrome, et rien d'imposé à son identité.
         "channel": str,
@@ -456,6 +460,9 @@ class DriverWisp(Driver):
             "simuler_frappe": self._config.clavier.actif,
             "simuler_defilement": self._config.defilement.actif,
             "lecture_humaine": self.options.get("lecture_humaine") is True,
+            # Diagnostic déclaré : un essai qui le demande laisse `window.__WISP_PROFIL__` dans le monde
+            # principal (`scripts/mesure_injection_furtivite.py`, test d'intégration) ; une récolte le laisse faux.
+            "marqueur": reecrite and self.options.get("marqueur") is True,
             "furtivite_canvas": reecrite and self._config.furtivite.canvas_noise,
             "furtivite_webgl": reecrite and self._config.furtivite.webgl_spoof,
             "furtivite_audio": reecrite and self._config.furtivite.audio_noise,
@@ -799,6 +806,7 @@ class DriverWisp(Driver):
                 audio=self._config.furtivite.audio_noise,
                 navigateur=self._config.furtivite.navigator_patches,
                 webgpu_sans_adaptateur=sans_carte_graphique(),
+                marqueur=bool(self.options.get("marqueur", False)),
             )
 
         # Filtre réseau : périmètre + widgets de challenge
