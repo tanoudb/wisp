@@ -1673,3 +1673,51 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   sans attente (carte `produit` `t_4a788f58`) ; les 57 tests `integration` (Chrome) ne tournent pas : le
   Chromium de Patchright n'est pas installé (carte `core` déjà ouverte) — les 34 échecs de la passe avec eux
   sont tous là, hors Wisp.
+
+## 2026-12-13 — Le lot : une page ne coûte plus un Chrome lancé (core, carte `t_373aea4f`)
+- **Mesure** (serveur local des sondes, Chrome headful, 13/12) : une page seule = **2,4–2,6 s**, dont ~0,4 s de
+  lancement de Chrome et 1,5 s de pose aveugle ; 153 annonces = **370 s** séquentielles. Deux appels en deux
+  fils coûtaient le prix de deux pages (2,60 s) : le parallélisme était laissé à l'appelant.
+- **Fait** (1) **le lot** : `wisp.api.lire_pages(urls, *, workers=4, …) -> list[Reponse | Exception]` — une
+  seule fenêtre, un onglet par adresse, `workers` lectures de front (au moins 1, refusé sinon), un résultat par
+  adresse **dans l'ordre** (la `Reponse`, ou l'exception qui l'a empêchée : un 404 et un défi restent chacun à
+  leur place, une adresse en échec n'emportant pas les autres), onglets/contexte/fenêtre refermés même quand une
+  lecture lève, liste vide → aucun Chrome, options de `lire_page_detail` (dont `rendu`, `texte_attendu`,
+  `selecteur_attendu`, `reseau_au_repos`), `session` non pris (une session lit un login à la fois). Le moteur du
+  lot est **asynchrone** (Patchright) : l'API synchrone ne rend pas la main pendant une lecture, elle ne peut pas
+  tenir deux onglets. La chaîne asynchrone est le **miroir** de la synchrone (mêmes fonctions pures de décision :
+  défi, nature, libellé, budget) — un test compare les signatures, un autre l'exige.
+- **Fait** (2) **la pose** : `delai_pose_s` (défaut 1,5 s, `0` = pas de pose) remplace l'attente aveugle de
+  1,5 s par deux temps bornés, sans jamais couper une requête en cours : réseau au repos (`networkidle`, ce que
+  Playwright exige : 500 ms sans requête — un `fetch` en cours fait donc attendre), puis DOM immobile depuis
+  150 ms (`MutationObserver` posé une fois par page, regardé toutes les 100 ms). Une page qui ne se surveille pas
+  (page simulée, moteur sans `evaluate`) reçoit le budget entier : l'ancien geste.
+- **Résultats** (passe finale, 10:30) : une page seule **1,57–1,62 s** (contre 2,4–2,6 s) ; **3 pages en lot
+  1,69 s** (un seul Chrome, `workers=3` — le critère « sous 2 s » est tenu) ; 8 pages à `workers=8` 1,77 s
+  (**222 ms la page**) ; 153 annonces ≈ **34 s** au lieu de 244 s un Chrome par page (et 370 s avant la pose).
+  La pose seule : 677 ms sur une page statique, 1503 ms sur une page dont la requête dure 2,5 s (jamais coupée),
+  678 ms sur une page qui se remplit par un `setTimeout` de 4 s (hors de portée, comme avant — d'où
+  `texte_attendu`).
+- **Tests** : `tests/test_api_lot.py` **16** (faux moteur : une seule fenêtre pour 3 adresses — un lancement, un
+  contexte, un onglet par adresse tous refermés ; parallélisme borné (5 adresses, `workers=2` → 2 onglets au
+  plus) ; défi et panne à leur place ; `AttenteDepassee` à sa place ; liste vide sans Chrome ; `workers` refusé
+  avant le lancement ; proxy `WISP_PROXY` transmis ; pose : réseau d'abord, DOM immobile, page muette = budget
+  entier, `delai_pose_s` invalide, `0` = pas de pose ; miroir des signatures), `tests/test_api_lot_reel.py`
+  **4** (vrai Chrome : lot de 4 fiches en un seul Chrome, ordre et durées ; 404 visible et défi en exception
+  sans perdre les autres ; `texte_attendu` dans le lot ; page statique sous 1,9 s), `test_api_attente.py` 13 et
+  `test_api_detail.py` 20 au budget de pose (`pytest.approx([1500], abs=50)`, la page simulée n'ayant pas
+  `evaluate`). Suites des trois projets, chacune avec **son** venv (elles lisent leur `vendor/wisp`, pas le dépôt
+  de développement) : **Stok 195**, **Veille 56**, **eWRC 126** verts. Suite Wisp sans Chrome
+  (`-m "not integration"`) : **3489 passés**, 61 désélectionnés, **1 échec**
+  (`test_lecture_avance.py`, hors `api.py` : il échoue à l'identique avec l'`api.py` d'avant), 12 min 53. La
+  passe complète (intégration comprise, 09:55) donnait 3548 passés et 2 échecs : mon test de pose au chrono
+  (corrigé, il se mesure maintenant en pauses demandées) et
+  `test_renouvellement_navigateur.py::test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes`
+  (94,9 s contre 60 s **avec l'`api.py` d'avant aussi** : 117,5 s, vérifié — hors de `api.py`, aucun module du
+  moteur ne l'importe).
+- **Commits** : Wisp `5150bf1` (le lot et la pose), `1219dca` (tests de la pose en pauses demandées) ; écosystème
+  (sondes `serie`/`lot`, README, rapport) à suivre.
+- **Reste** : la Veille et eWRC lisent toujours page par page (cartes `produit` à ouvrir : recherche + 153
+  annonces d'un côté, 2 pages par épreuve + fiches de l'autre, avec `lire_pages`) ; `lire_pages` ne prend pas
+  `session` (une session lit un login à la fois) ; `test_lecture_avance.py` est le seul échec resté, hors
+  `api.py` (il échoue à l'identique avec l'`api.py` d'avant).
