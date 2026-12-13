@@ -1778,3 +1778,38 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Reste** : un vrai défi managed (site Cloudflare réel, ou le faux site local `sc-cloudflare-challenge`) pour mesurer
   la résolution de bout en bout ; l'erreur 400070 de la démo cache la suite ; l'empreinte (headless) et le proxy
   (Chrome) restent à brancher dans les passes réelles.
+
+## 2026-12-13 — Un échec de lecture remonte : compteur, `echecs.jsonl`, rapport, `--strict` (core)
+
+- **Le problème mesuré** (carte `t_64d9fab3`) : la sonde `outils/sondes-wisp/sonde_recolte.py` (site local, `/liste`
+  → `/fiche-un` 200 + `/fiche-manquante` 404) rendait **code 0**, « 3 pages (2 fiche, 1 liste), 1 produits,
+  **0 échec(s)** », un rapport **ACCEPTÉ** à 100 % et **aucune trace** de la fiche manquante : seul l'état SQLite
+  savait (`etat = faite`, `decision = introuvable`), et cette décision comptait comme une page faite.
+- **Définition retenue** : un échec de lecture = une page attendue qui n'a rien rendu — statut >= 400 **hors**
+  `statuts_de_fin`, sélecteur `requis` absent (page anormale, page vide après l'attente), extraction cassée. Une fin
+  déclarée par la recette devient la décision **`fin`** : la page reste faite, comptée dans `pages.fins`.
+- **Ce qui change** : `etat.compteurs` (`echecs` = échec + introuvable + anormale, `faites` ne les compte plus,
+  `lues` = faites + échecs), `etat.echecs_lecture(passe)` (adresse, type, statut, décision, dans l'ordre de lecture),
+  `faites_par_type` du même compte ; `passe-NNN/echecs.jsonl` (listé dans `resume.json`) ; `resume.json` porte
+  `pages.echecs`, `pages.fins`, `strict` et `qualite.echecs_lecture` ; le résumé de fin dit « N échec(s) de lecture
+  (voir echecs.jsonl) » ; `rapport.md` a une section « Échecs de lecture », la complétude est dite « lignes écrites »
+  et le verdict passe à `ACCEPTÉ avec avertissements` ; `--strict` rend le code **1** (gardé dans l'état de la passe,
+  une reprise le garde).
+- **Mesure** (sonde `sonde_recolte.py`, 13/12 14:5x) : **code 1** (`--strict`), « 1 échec(s) de lecture »,
+  `passe-001/echecs.jsonl` (113 o : `{"adresse": "…/fiche-manquante", "type": "fiche", "statut": 404,
+  "decision": "introuvable"}`), `échecs comptés = 1 (dont 1 introuvable, 0 anormale ; 0 fin déclarée) · qualité :
+  ACCEPTÉ avec avertissements (1 échec) · strict : True`, rapport 979 o (« Échecs de lecture », complétude
+  « lignes écrites »).
+- **Tests** : `tests/test_echecs_lecture.py` (3 : compté et tracé, `--strict` = code 1, fin déclarée non comptée) ;
+  compteurs (7 cas, dont une fin déclarée, + `echecs_lecture` + `faites_par_type`) ; godmode (8 fiches sans leur
+  `h1` = 8 échecs de lecture, 1 page faite). Suite Wisp complète (`PLAYWRIGHT_BROWSERS_PATH` sur le cache du SSD) :
+  **3564 passés, 1 échec** (`test_renouvellement_navigateur`, 68,8 s contre 60 s sous charge — il échoue aussi sur
+  HEAD : 92,2 s), 35 min 22 s. Trois suites : **Stok 195**, **Veille 87**, **eWRC 126**, 0 échec.
+- **Piège mesuré** : la suite complète sans `PLAYWRIGHT_BROWSERS_PATH` fait **33 échecs** (« Executable doesn't exist
+  at `~/Library/Caches/ms-playwright/chromium-1248` ») : le cache interne porte `chromium-1259`, le `chromium-1248`
+  demandé est sur le SSD (`/Volumes/ssd 1 to /ecosysteme-hermes/cache/ms-playwright`) — ce n'est pas un défaut du code.
+- **Commits** : Wisp `aad7427` ; écosystème (sonde `--strict` + compte des échecs, README du dossier, sortie brute)
+  `0a934b4`, `5fe7628`.
+- **Reste** : le pointeur du sous-module `vendor/wisp` des trois projets n'est pas avancé (`5150bf1` partout) : Stok,
+  la Veille et eWRC ne verront `pages.echecs`, `echecs.jsonl` et `--strict` qu'une fois ce pointeur avancé (carte à
+  ouvrir côté `produit`) ; `wisp recolte noter` ne compare toujours que les adresses couvertes (inchangé).
