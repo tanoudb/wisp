@@ -357,31 +357,23 @@ def test_la_pose_regarde_le_reseau_avant_le_dom() -> None:
 def test_la_pose_d_un_long_polling_va_au_bout_du_budget() -> None:
     """Un long-polling ne se repose jamais : la pose tient son budget, sans lever pour autant."""
     page = PageSync(reseau_au_repos=False, immobile=False)
-    debut = time.perf_counter()
     api._poser_la_page(page, 0.3)
-    duree_ms = (time.perf_counter() - debut) * 1000
-    assert 200 <= duree_ms <= 2_000  # le budget entier, la page travaillait encore
+    assert 100 <= sum(page.poses) <= 300  # des pauses dans le budget, la page travaillait encore
     assert len(page.evaluations) >= 2  # le DOM a été regardé jusqu'au bout
 
 
 def test_la_pose_rend_la_main_des_que_le_dom_est_immobile() -> None:
     page = PageSync(immobile=True)
-    debut = time.perf_counter()
     api._poser_la_page(page, 1.5)
-    duree_ms = (time.perf_counter() - debut) * 1000
-    assert duree_ms < 500  # aucune attente : la page ne bouge plus (une machine chargée peut tarder un peu)
-    assert page.poses == []  # pas une milliseconde d'attente aveugle
+    assert page.poses == []  # pas une milliseconde d'attente aveugle : la page ne bouge plus
     assert len(page.evaluations) == 1 and page.evaluations[0][1] == api.QUIETTE_MS
 
 
 def test_la_pose_qui_bouge_encore_va_au_bout_du_budget() -> None:
     page = PageSync(immobile=False)
-    debut = time.perf_counter()
     api._poser_la_page(page, 0.3)
-    duree_ms = (time.perf_counter() - debut) * 1000
-    assert 200 <= duree_ms <= 2_000  # la pose tient son budget (une machine chargée peut le dépasser un peu)
+    assert 100 <= sum(page.poses) <= 300  # des pauses dans le budget (300 ms), pas la pose entière
     assert len(page.evaluations) >= 2  # le DOM a été regardé jusqu'au bout
-    assert sum(page.poses) >= 200  # les pauses de la pose, à la mesure près
 
 
 def test_la_pose_d_une_page_qui_ne_se_surveille_pas_est_aveugle() -> None:
