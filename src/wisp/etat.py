@@ -743,6 +743,11 @@ class Etat:
         return [dict(ligne) for ligne in reversed(lignes)]
 
     def compteurs(self, passe: int) -> dict[str, int]:
+        """Les compteurs de la passe. `faites` : pages terminées qui ne sont pas un échec de lecture (contenu lu, ou
+        fin déclarée par la recette dans `statuts_de_fin`) ; `echecs` : pages terminées sans contenu (statut >= 400 hors
+        fin déclarée, `requis` absent, page vide, extraction cassée) ; `fins` : dont les fins déclarées, comptées dans
+        `faites`. `lues` = `faites` + `echecs` : toute page terminée. `anormales` et `introuvables` détaillent les
+        échecs par décision."""
         par_etat = dict(self._cx.execute("SELECT etat, COUNT(*) FROM pages WHERE passe = ? GROUP BY etat", (passe,)))
         par_decision = dict(
             self._cx.execute("SELECT decision, COUNT(*) FROM pages WHERE passe = ? GROUP BY decision", (passe,))
@@ -752,9 +757,12 @@ class Etat:
             " COALESCE(SUM(relocalisations), 0) FROM pages WHERE passe = ?",
             (passe,),
         ).fetchone()
+        # Une page terminée qui n'a rien rendu : elle n'est ni « faite » ni invisible, elle est un échec de lecture.
+        sans_contenu = par_decision.get("introuvable", 0) + par_decision.get("anormale", 0)
         return {
-            "faites": par_etat.get("faite", 0),
-            "echecs": par_etat.get("echec", 0),
+            "faites": par_etat.get("faite", 0) - sans_contenu,
+            "echecs": par_etat.get("echec", 0) + sans_contenu,
+            "fins": par_decision.get("fin", 0),
             "interdites_robots": par_decision.get("interdite", 0),
             "anormales": par_decision.get("anormale", 0),
             "introuvables": par_decision.get("introuvable", 0),
@@ -767,6 +775,18 @@ class Etat:
             "en_cours": par_etat.get("en_cours", 0),
             "lues": par_etat.get("faite", 0) + par_etat.get("echec", 0),
         }
+
+    def echecs_lecture(self, passe: int) -> list[dict[str, Any]]:
+        """Les pages de la passe qui n'ont rien rendu (une par ligne : adresse, type, statut, décision), dans l'ordre de
+        lecture : celles que `compteurs` compte dans `echecs`. Une fin déclarée par la recette (`statuts_de_fin`,
+        décision `fin`) n'en est pas une."""
+        lignes = self._cx.execute(
+            "SELECT adresse, type, statut, decision FROM pages WHERE passe = ?"
+            " AND (etat = 'echec' OR COALESCE(decision, '') IN ('introuvable', 'anormale'))"
+            " ORDER BY rang_lecture, id",
+            (passe,),
+        ).fetchall()
+        return [dict(ligne) for ligne in lignes]
 
     def passe_de_base(self, jusqu_a: int | None = None) -> int:
         """La plus récente passe (au plus `jusqu_a`) lancée avec `--tout-refaire` (elle a effacé les
@@ -846,8 +866,12 @@ class Etat:
         ).fetchone()[0]
 
     def faites_par_type(self, passe: int) -> dict[str, int]:
+        """Pages terminées avec leur contenu, par type (même compte que `compteurs()['faites']` : une page qui n'a rien
+        rendu, décision `introuvable` ou `anormale`, n'y est pas)."""
         lignes = self._cx.execute(
-            "SELECT type, COUNT(*) FROM pages WHERE passe = ? AND etat = 'faite' GROUP BY type ORDER BY type", (passe,)
+            "SELECT type, COUNT(*) FROM pages WHERE passe = ? AND etat = 'faite'"
+            " AND COALESCE(decision, '') NOT IN ('introuvable', 'anormale') GROUP BY type ORDER BY type",
+            (passe,),
         )
         return dict(lignes)
 

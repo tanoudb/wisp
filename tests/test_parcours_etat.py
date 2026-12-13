@@ -274,13 +274,16 @@ def test_reprendre_une_passe_remet_les_pages_en_cours_a_faire(etat, passe):
 
 
 def test_compteurs_de_la_passe(etat, passe):
-    etat.empiler(passe, [(f"http://h/{i}", "x") for i in range(6)])
+    """`echecs` compte les pages terminées qui n'ont rien rendu (échec franc, introuvable, page anormale) : elles ne
+    sont pas dans `faites`, qui ne garde que les pages avec leur contenu et les fins déclarées (`fins`)."""
+    etat.empiler(passe, [(f"http://h/{i}", "x") for i in range(7)])
     cas = [
         ("faite", 200, "ok", 0, 0),
         ("faite", 404, "introuvable", 0, 0),
         ("faite", 200, "anormale", 0, 0),
         ("echec", 500, "echec", 0, 0),
         ("interdite", None, "interdite", 0, 0),
+        ("faite", 404, "fin", 0, 0),  # `statuts_de_fin` de la recette : une fin attendue, pas un échec
         ("faite", 200, "ok", 3, 1),  # 3 liens hors site, 1 lien exclu
     ]
     for etat_page, statut, decision, hors, exclus in cas:
@@ -289,9 +292,15 @@ def test_compteurs_de_la_passe(etat, passe):
             page, etat=etat_page, statut=statut, decision=decision, hors_site=hors, exclus=exclus, quand=QUAND
         )
     c = etat.compteurs(passe)
-    assert c["faites"] == 4 and c["echecs"] == 1 and c["interdites_robots"] == 1
-    assert c["anormales"] == 1 and c["introuvables"] == 1 and c["hors_site"] == 3
-    assert c["liens_exclus"] == 1 and c["a_faire"] == 0 and c["lues"] == 5
+    assert c["lues"] == 6 and c["faites"] == 3 and c["echecs"] == 3
+    assert c["fins"] == 1 and c["anormales"] == 1 and c["introuvables"] == 1
+    assert c["interdites_robots"] == 1 and c["hors_site"] == 3
+    assert c["liens_exclus"] == 1 and c["a_faire"] == 0
+    assert etat.faites_par_type(passe) == {"x": 3}  # même compte que `faites` : les échecs n'y sont pas
+    echecs = etat.echecs_lecture(passe)
+    assert [e["decision"] for e in echecs] == ["introuvable", "anormale", "echec"]
+    assert [e["adresse"] for e in echecs] == ["http://h/1", "http://h/2", "http://h/3"]
+    assert [e["statut"] for e in echecs] == [404, 200, 500]
 
 
 def test_dernieres_pages_lues_dans_l_ordre_de_lecture(etat, passe):

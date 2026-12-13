@@ -413,10 +413,12 @@ refusés, et toute valeur **fixe** d'un en-tête dont le nom dit un jeton, une c
 (`x-api-key`, `x-session-token`…) aussi : ces valeurs se relèvent sur la page, elles ne s'écrivent pas.
 
 `statuts_de_fin` (parmi 403, 404, 410) : un de ces statuts sur ce type veut dire « plus de page » ; la page est faite
-(décision `introuvable`), sans alerte de la sentinelle, sans montée de transport ni de cran, et sans réduire la largeur de
+(décision `fin`), sans alerte de la sentinelle, sans montée de transport ni de cran, et sans réduire la largeur de
 lecture. Un refus **explicite** (401, 451, 403 qui dit « banni ») reste une alerte. À n'écrire que pour une suite dont on
 a vu le site refuser la page d'après : un vrai blocage au milieu de la suite arrêterait la récolte plus tôt, sans alerte
-(le rapport compte les pages « introuvables »).
+(le rapport compte les pages « fins » dans `pages.fins`, et ce n'est pas un échec de lecture). Un 404 d'une page que la
+recette **n'a pas** déclaré comme fin est un échec de lecture : compté, tracé dans `echecs.jsonl` (voir la fin de ce
+document).
 
 **Écrite par la commande.** Quand une page charge ses lots par htmx (`hx-get` + `hx-trigger`, `hx-headers`), le profil
 relève l'appel, lit le lot **sans** en-tête puis avec ceux de la page (et le `referer` de la page), retire un à un ceux
@@ -831,6 +833,31 @@ choisit jamais les hôtes), `depart`, `rythme` (courtois), `moteur` et `autorisa
   aucun champ lisible). `--ecraser` remplace un brouillon existant.
 - `python -m wisp.sans_recette <url> --llm` : même appel, déclenché seulement quand l'extraction sans recette est peu sûre
   (moins de 2 champs reconnus ou confiance sous 0,7). Sans `--llm`, un message le suggère, rien n'est envoyé.
+
+## Échecs de lecture (une page attendue qui n'a rien rendu)
+
+Une page mise en file (par le départ ou par un lien suivi) qui ne rend rien d'exploitable est un **échec de lecture** :
+
+- un statut >= 400 que la recette **n'a pas** déclaré dans `statuts_de_fin` (un 404 de fiche, un 500, un 403 refusé) ;
+- son sélecteur `requis` absent du corps reçu (page « anormale », y compris une page vide après l'attente) ;
+- une extraction cassée (le HTML a fait échouer la lecture de cette page).
+
+Ce n'est pas une page faite : la passe ne la compte plus dans `pages.faites` ni dans `pages.par_type`, elle la compte
+dans `pages.echecs` (`pages.fins` compte à part les fins déclarées par la recette, qui restent des pages faites). Trois
+traces, toujours :
+
+1. **Le résumé de fin** dit `N échec(s) de lecture` ; `resume.json` porte `pages.echecs` et `qualite.echecs_lecture` ;
+   `wisp recolte etat` détaille (`dont N anormale(s), N introuvable(s), N fin(s) déclarée(s)`).
+2. **`passe-NNN/echecs.jsonl`** : une ligne JSON par page, dans l'ordre de lecture —
+   `{"adresse": "…", "type": "fiche", "statut": 404, "decision": "introuvable"}`. Le fichier n'est écrit que s'il y a
+   quelque chose à dire, et il est listé dans `resume.json` (`fichiers`).
+3. **`rapport.md`** : une section « Échecs de lecture » liste les pages (20 au plus, le reste est dans `echecs.jsonl`),
+   la complétude est dite « lignes écrites », et le verdict est `ACCEPTÉ avec avertissements` (jamais `ACCEPTÉ` seul
+   quand une page manque). Avec `--strict`, la passe rend en plus le code de sortie `1`.
+
+Une **fin déclarée** (`statuts_de_fin`, décision `fin`) n'est pas un échec : la recette a dit que ce statut veut dire
+« plus de page ». Sans `--strict`, une passe terminée avec un échec de lecture rend `0` : c'est à la commande qui
+conduit Wisp (Stok) de décider sur le code, et un 404 ne se réessaie pas.
 
 ## Ce que Wisp refuse
 

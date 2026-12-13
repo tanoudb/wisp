@@ -111,7 +111,7 @@ wisp modele entrainer|evaluer|activer|lister|revenir             la décision ap
 `wisp --help` et `wisp recolte lancer --help` donnent toutes les options. Les principales pour `lancer` :
 `--moteur http|navigateur|auto`, `--identite NOM` ou `--identites a,b,c`, `--defis oui|non` (ou `--sans-defis`),
 `--renouveler N`, `--seuil-usure S` (avec `--identites`), `--humain`, `--attente-humain S`, `--pages-max N`, `--tranche NOM=VALEUR`, `--sans TYPE`, `--tout-refaire`,
-`--robots` (respecter robots.txt), `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--user-agent-robots TEXTE`, `--sortie DOSSIER`, `--hote NOM`.
+`--robots` (respecter robots.txt), `--sans-cache`, `--proxy-robots http://HOTE:PORT`, `--user-agent-robots TEXTE`, `--sortie DOSSIER`, `--hote NOM`, `--strict`.
 (`--proxy-robots`, `--user-agent-robots` et `--sans-cache` existent aussi sur `wisp profiler`, `wisp recette proposer` et `wisp recolte essayer`.)
 Mémoire des sites (sur `lancer` et `reprendre`) : `--sans-memoire`, `--cerveau` ou `--sans-cerveau`, `--sensible [NOM]`,
 et `--source reel|synthetique|labo|rejeu` (sur `lancer`).
@@ -129,7 +129,8 @@ commande, **sans modifier le fichier de la recette** : `--hote livres.exemple.fr
 sous-domaines d'`exemple.fr`. Il est gardé dans l'état de la récolte : une reprise garde le même périmètre (et le dit).
 
 **Codes de sortie** : `0` tout s'est bien passé ; `1` alerte ou arrêt (récolte arrêtée sur un signe d'alerte,
-interrompue, notation sous le seuil, contrôle de qualité `BLOQUÉ`, page non lue, erreur inattendue) ; `2` erreur d'usage,
+interrompue, notation sous le seuil, contrôle de qualité `BLOQUÉ`, échec de lecture avec `--strict`, page non lue, erreur
+inattendue) ; `2` erreur d'usage,
 refusée avant toute requête (option, recette invalide, autorisation absente, `robots.txt`, verrou pris, récolte inconnue) ;
 `3` pour `wisp "<demande>"` : la page de départ a **répondu** par un défi ou un refus (403, DataDome…) que Wisp ne franchit pas.
 Une page qui n'a pas répondu (réseau coupé, délai, nom introuvable, certificat, adresse absente d'un rejeu hors ligne)
@@ -348,6 +349,15 @@ Le format d'une recette est décrit dans [`docs/recettes.md`](docs/recettes.md).
 Chaque récolte a son dossier (`outputs/recoltes/<nom>/`) avec `etat.sqlite3` (l'avancement : pages à faire, lues,
 enregistrements, événements) et un dossier `passe-NNN/` par passe (exports et `resume.json`). L'état fait foi ; les
 exports sont réécrits en entier à chaque arrêt.
+
+**Un échec de lecture ne se cache pas.** Une page attendue (mise en file par le départ ou par un lien) qui n'a rien
+rendu est un **échec de lecture** : statut >= 400 hors fin déclarée par la recette (`statuts_de_fin`), sélecteur `requis`
+absent, page vide après l'attente, ou extraction cassée. Elle est comptée (`echecs` dans `resume.json` et dans
+`wisp recolte etat`, `pages.echecs` du résumé de fin), tracée dans `passe-NNN/echecs.jsonl` (une ligne JSON par page :
+`adresse`, `type`, `statut`, `decision`), et `rapport.md` la liste sous « Échecs de lecture » — la complétude du rapport
+ne porte que sur les lignes écrites, et le verdict ne dit jamais `ACCEPTÉ` seul quand une page manque (il est `ACCEPTÉ
+avec avertissements`). `--strict` rend en plus le code de sortie non nul (`1`) : sans, une passe terminée avec un 404
+reste en `0` (Stok décide de relancer sur le code, et un 404 n'est pas à réessayer).
 
 - **Une coupure** (Ctrl-C, plantage, extinction) laisse l'état intact : `wisp recolte reprendre <nom>` va jusqu'au
   bout, avec le moteur, l'identité et les options de départ. Les pages qui étaient en cours reviennent en file.

@@ -380,6 +380,11 @@ class Options:
     # plafonds, abandons mous de la sentinelle) ; jamais les lignes dures (aucun solveur). Éteint par défaut,
     # gardé dans l'état de la passe : une reprise reste en godmode.
     godmode: bool = False
+    # `--strict` : une page attendue qui n'a rien rendu (échec de lecture : `compteurs()['echecs']`) rend le code de
+    # sortie non nul (1), même quand la passe est terminée. Éteint par défaut : Stok décide sur le code (0 fini, 127
+    # introuvable, 130 interrompu, autre = nouvel essai), et un 404 n'est pas à réessayer. Gardé dans l'état de la
+    # passe : une reprise garde le même réglage.
+    strict: bool = False
 
     @property
     def ignorer_robots(self) -> bool:
@@ -1251,6 +1256,7 @@ class Parcours:
             "exploration": o.exploration,
             "sans_modele": o.sans_modele,
             "godmode": o.godmode,
+            "strict": o.strict,
         }
 
     def _pages_max(self) -> int | None:
@@ -2261,11 +2267,15 @@ class Parcours:
             self._ecrire_sorties(dossier_passe, resume)
             c = etat.compteurs(passe)
             self._ecran(
-                f"Récolte terminée : {pages_faites(c['faites'])}, {c['echecs']} échec(s). Données : {dossier_passe}"
+                f"Récolte terminée : {pages_faites(c['faites'])}, {c['echecs']} échec(s) de lecture"
+                + (", voir echecs.jsonl" if c["echecs"] else "")
+                + f". Données : {dossier_passe}"
             )
             for ligne in lignes_hors_site(resume["hors_site_hotes"]):
                 self._ecran(ligne)
         code = {"terminee": 0, "limitee": 0, "attente": 0, "finie": 0, "arretee": 3}.get(statut, 1)
+        if code == 0 and self.options.strict and resume["pages"]["echecs"]:
+            code = 1  # `--strict` : une page attendue qui n'a rien rendu n'est pas un succès
         return Bilan(code, statut, passe, arret, resume, dossier_passe)
 
     # ── Sentinelle : ressources de la page ──────────────────────────────
@@ -2639,7 +2649,16 @@ class Parcours:
         reussie = reponse.statut is not None and 200 <= reponse.statut < 300
 
         total_ms = lambda: (self._horloge() - debut) * 1000  # noqa: E731
-        if reponse.statut in (404, 410) or reponse.statut in fins:
+        if reponse.statut in fins:
+            # `statuts_de_fin` : la recette a déclaré que ce statut veut dire « plus de page » : une fin attendue, pas un
+            # échec de lecture (elle reste « faite »).
+            decision = "fin"
+            etat.terminer_page(
+                page, etat="faite", statut=reponse.statut, decision=decision, quand=quand(),
+                duree_chargement_ms=reponse.duree_ms, duree_totale_ms=total_ms(),
+            )  # fmt: skip
+        elif reponse.statut in (404, 410):
+            # La page attendue n'existe pas : un échec de lecture (compté, tracé dans `echecs.jsonl`).
             decision = "introuvable"
             etat.terminer_page(
                 page, etat="faite", statut=reponse.statut, decision=decision, quand=quand(),
@@ -3455,8 +3474,15 @@ class Parcours:
         if statut == "terminee":
             self._ecran(
                 f"Terminée : {c['faites']} page{'s' if c['faites'] > 1 else ''} ({par_type}), {lignes}, "
-                f"{c['echecs']} échec(s), "
-                f"{c['relocalisations']} relocalisation(s), {c['interdites_robots']} interdite(s) par robots.txt, "
+                f"{c['echecs']} échec(s)"
+                + (
+                    f" de lecture (voir echecs.jsonl"
+                    + (f" ; {c['fins']} fin(s) déclarée(s) à part" if c["fins"] else "")
+                    + ")"
+                    if c["echecs"]
+                    else ""
+                )
+                + f", {c['relocalisations']} relocalisation(s), {c['interdites_robots']} interdite(s) par robots.txt, "
                 f"durée {duree:.1f} s"
             )
         elif statut == "limitee":
@@ -3498,6 +3524,8 @@ class Parcours:
         code = {"terminee": 0, "limitee": 0, "arretee": 3}.get(statut, 1)
         if code == 0 and (resume.get("qualite") or {}).get("verdict") == qualite.BLOQUE:
             code = 1  # des données non écrites par le contrôle de qualité : jamais un succès silencieux
+        if code == 0 and self.options.strict and c["echecs"]:
+            code = 1  # `--strict` : une page attendue qui n'a rien rendu n'est pas un succès
         return Bilan(code, statut, passe, arret, resume, dossier_passe)
 
     def _resume(self, etat: Etat, passe: int, statut: str, arret: dict[str, Any] | None) -> dict[str, Any]:
@@ -3518,6 +3546,7 @@ class Parcours:
             "moteur": ligne["moteur"],
             "autorisation": self.recette.autorisation or "aucune (hôtes locaux)",
             "godmode": self.options.godmode,
+            "strict": self.options.strict,
             "robots": premiere,
             "tranche": self.options.tranche,
             "bornes": {"pages_max": self._pages_max(), "par_type": self.recette.bornes.par_type},
@@ -3525,6 +3554,7 @@ class Parcours:
             "pages": {
                 "faites": c["faites"],
                 "echecs": c["echecs"],
+                "fins": c["fins"],
                 "interdites_robots": c["interdites_robots"],
                 "hors_site": c["hors_site"],
                 "anormales": c["anormales"],
@@ -3630,12 +3660,14 @@ class Parcours:
             specs,
             hotes=tuple(self.recette.hotes),
             precedent=qualite.volumes_precedents(self.dossier, passe),
+            echecs=etat.echecs_lecture(passe),
         )
         controle.en_attente = {nom: sum(1 for c, _ in attente if c == nom) for nom in sorted({c for c, _ in attente})}
         resume["qualite"] = controle.resume()
         if controle.en_attente:
             resume["en_attente"] = controle.en_attente
         fichiers = qualite.ecrire_rapport(controle, dossier_passe, self.recette.nom, passe)
+        fichiers += qualite.ecrire_echecs(controle, dossier_passe)  # la trace des pages qui n'ont rien rendu
         if controle.verdict == qualite.BLOQUE:
             self._ecran(f"Qualité : BLOQUÉ, données non écrites ({'; '.join(controle.bloquants)}). Voir rapport.md.")
             return sorted(fichiers)

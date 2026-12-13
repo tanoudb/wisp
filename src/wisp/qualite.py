@@ -78,6 +78,7 @@ class Controle:
     chiffres: dict[str, dict[str, Any]]
     seuils_version: str = ""
     en_attente: dict[str, int] = field(default_factory=dict)  # lignes à deux niveaux dont la fiche reste à lire
+    echecs: list[dict[str, Any]] = field(default_factory=list)  # pages attendues qui n'ont rien rendu
 
     def resume(self) -> dict[str, Any]:
         return {
@@ -86,6 +87,7 @@ class Controle:
             "bloquants": self.bloquants,
             "alertes": self.alertes,
             "collections": self.chiffres,
+            "echecs_lecture": len(self.echecs),
         }
 
     def phrase_en_attente(self) -> str:
@@ -455,6 +457,15 @@ def _controler_collection(
         chiffres["vides_dans_la_source"] = vides
 
 
+def _phrase_echecs(n: int) -> str:
+    """« 1 page attendue n'a rien rendu » / « 3 pages attendues n'ont rien rendu »."""
+    return (
+        "1 page attendue n'a rien rendu"
+        if n == 1
+        else f"{n} pages attendues n'ont rien rendu"
+    )
+
+
 def controler(
     collections: dict[str, list[dict[str, Any]]],
     specs: dict[str, SpecCollection],
@@ -462,13 +473,19 @@ def controler(
     hotes: tuple[str, ...],
     precedent: dict[str, int] | None = None,
     seuils: dict[str, Any] | None = None,
+    echecs: list[dict[str, Any]] | None = None,
 ) -> Controle:
-    """Contrôle la sortie d'une récolte. Une collection sans spec est ignorée (rien à juger)."""
+    """Contrôle la sortie d'une récolte. Une collection sans spec est ignorée (rien à juger). `echecs` : les pages
+    attendues qui n'ont rien rendu (`etat.echecs_lecture`) ; elles ne sont ni dans les lignes jugées ni dans la
+    complétude, et elles rendent le verdict « ACCEPTÉ avec avertissements » (jamais un 100 % muet)."""
     seuils = seuils if seuils is not None else charger_seuils()
     sortie = Controle(ACCEPTE, [], [], {}, [], {}, str(seuils.get("version", "")))
     for nom, lignes in collections.items():
         if nom in specs:
             _controler_collection(nom, lignes, specs[nom], tuple(hotes), (precedent or {}).get(nom), seuils, sortie)
+    sortie.echecs = list(echecs or [])
+    if sortie.echecs:
+        sortie.alertes.append(f"{_phrase_echecs(len(sortie.echecs))} (échec de lecture : `echecs.jsonl`)")
     sortie.verdict = BLOQUE if sortie.bloquants else AVERTISSEMENTS if sortie.alertes else ACCEPTE
     return sortie
 
@@ -535,6 +552,19 @@ def _phrases_des_vides(c: dict[str, Any]) -> list[str]:
     ]
 
 
+def _phrases_echecs(echecs: list[dict[str, Any]], maximum: int = 20) -> list[str]:
+    """« fiche · http://… : statut 404, décision introuvable » : une ligne par page qui n'a rien rendu (les
+    `maximum` premières ; le reste est dans `echecs.jsonl`)."""
+    lignes = [
+        f"- {e.get('type') or 'page'} · {e.get('adresse')} : statut {e.get('statut') or 'aucun'}, "
+        f"décision {e.get('decision') or 'aucune'}"
+        for e in echecs[:maximum]
+    ]
+    if len(echecs) > maximum:
+        lignes.append(f"- … et {len(echecs) - maximum} autre(s), toutes dans `echecs.jsonl`")
+    return lignes
+
+
 def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
     lignes = [f"# Rapport de qualité — {nom}, passe {passe}", "", f"**Verdict : {controle.verdict}**", ""]
     if controle.en_attente:
@@ -553,6 +583,18 @@ def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
         ]
     if controle.alertes:
         lignes += ["Avertissements :", "", *[f"- {m}" for m in controle.alertes], ""]
+    if controle.echecs:
+        n = len(controle.echecs)
+        lignes += [
+            "## Échecs de lecture",
+            "",
+            f"{_phrase_echecs(n)} (statut >= 400 hors fin déclarée, sélecteur `requis` absent, page vide, extraction "
+            "cassée) : elles ne sont **pas** dans les lignes jugées ci-dessous, et la complétude ne porte que sur "
+            "celles qui ont été écrites (`echecs.jsonl`).",
+            "",
+            *_phrases_echecs(controle.echecs),
+            "",
+        ]
     lignes += ["## Chiffres", ""]
     for coll, c in controle.chiffres.items():
         lignes += [
@@ -563,7 +605,8 @@ def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
             f"- adresses écartées : {c['adresses_ecartees']}",
             f"- valeurs douteuses mises de côté : {c['douteuses']}",
             f"- valeurs mises à vide (type) : {c['types_mis_a_vide']}",
-            f"- complétude globale : {c['completude_globale']:.1%}",
+            f"- complétude globale : {c['completude_globale']:.1%}"
+            + (" (lignes écrites ; voir « Échecs de lecture »)" if controle.echecs else ""),
             "",
             "| Champ | Complétude |",
             "|---|---|",
@@ -573,6 +616,29 @@ def texte_du_rapport(controle: Controle, nom: str, passe: int) -> str:
         ]
     lignes += ["Détail des lignes mises de côté : `qualite.csv`.", f"Seuils : version {controle.seuils_version}.", ""]
     return "\n".join(lignes)
+
+
+def ecrire_echecs(controle: Controle, dossier: Path) -> list[str]:
+    """Écrit `echecs.jsonl` dans `dossier` : une ligne JSON par page attendue qui n'a rien rendu (adresse, type,
+    statut, décision), dans l'ordre de lecture. Rien à dire (aucun échec) : aucun fichier, liste vide."""
+    if not controle.echecs:
+        return []
+    dossier.mkdir(parents=True, exist_ok=True)
+    contenu = "".join(
+        json.dumps(
+            {
+                "adresse": e.get("adresse"),
+                "type": e.get("type"),
+                "statut": e.get("statut"),
+                "decision": e.get("decision"),
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+        for e in controle.echecs
+    )
+    _ecrire_atomique(dossier / "echecs.jsonl", contenu, "utf-8")
+    return ["echecs.jsonl"]
 
 
 def ecrire_rapport(controle: Controle, dossier: Path, nom: str, passe: int) -> list[str]:
@@ -598,7 +664,6 @@ def ecrire_rapport(controle: Controle, dossier: Path, nom: str, passe: int) -> l
 
 __all__ = [
     "ACCEPTE", "AVERTISSEMENTS", "BLOQUE", "Controle", "MiseDeCote", "SpecChamp", "SpecCollection",
-    "charger_seuils", "completude_globale", "completude_par_champ", "controler", "ecrire_rapport", "specs_de_recette",
-    "vides_dans_la_source",
-    "volumes_precedents",
+    "charger_seuils", "completude_globale", "completude_par_champ", "controler", "ecrire_echecs", "ecrire_rapport",
+    "specs_de_recette", "texte_du_rapport", "vides_dans_la_source", "volumes_precedents",
 ]  # fmt: skip

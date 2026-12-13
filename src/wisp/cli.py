@@ -997,6 +997,7 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         exploration=args.exploration,
         sans_modele=args.sans_modele,
         godmode=godmode,
+        strict=getattr(args, "strict", False),
     )
     if isinstance(moteur_prete, MoteurDePagesLues) and nom_moteur == "navigateur":
         moteur = moteur_prete  # l'échantillon d'un `--essai` : les pages que Chrome a lues, rien d'autre
@@ -1138,6 +1139,7 @@ def _lancer_partage(
         cerveau=args.cerveau,
         sans_modele=args.sans_modele,  # `--exploration` reste refusée avec `--identites` (`_verifier_exploration`)
         godmode=getattr(args, "godmode", False),
+        strict=getattr(args, "strict", False),
     )
     if getattr(args, "godmode", False):
         print(AVERTISSEMENT, flush=True)
@@ -1199,6 +1201,7 @@ def _reprendre_partage(args: argparse.Namespace, reglages: Reglages, dossier: Pa
         cerveau=args.cerveau if args.cerveau is not None else gardees.get("cerveau"),
         sans_modele=bool(gardees.get("sans_modele", False)),
         godmode=_passe_en_godmode(passe),
+        strict=_passe_en_strict(passe),
     )
     if options.godmode:
         print(AVERTISSEMENT, flush=True)
@@ -1456,6 +1459,12 @@ def _passe_en_godmode(passe: dict[str, Any]) -> bool:
     return bool((passe["options"] or {}).get("godmode", False))
 
 
+def _passe_en_strict(passe: dict[str, Any]) -> bool:
+    """La passe a-t-elle été lancée avec `--strict` ? Gardé dans son état : la reprise compte les échecs de lecture
+    de la même façon (sans, une reprise ne change pas le code de sortie de la passe)."""
+    return bool((passe["options"] or {}).get("strict", False))
+
+
 def _recette_de_la_passe(
     passe: dict[str, Any], *, en_plus: Iterable[str] = (), dire: bool = False
 ) -> tuple[Recette, str]:
@@ -1511,6 +1520,7 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
         Options(
             defis=defis, hotes_en_plus=_hotes_de_la_passe(passe, nouveaux), memoire=not args.sans_memoire,
             sensible=args.sensible, cerveau=args.cerveau, godmode=_passe_en_godmode(passe),
+            strict=_passe_en_strict(passe),
         ),
         options_reprise=_options_reprise(args),
     )  # fmt: skip
@@ -1653,9 +1663,10 @@ def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
         + (" · une passe tourne en ce moment (verrou pris)" if d["tourne"] else "")
     )
     print(
-        f"  {pages_faites(c['faites'])} ({par_type or 'aucune'}), {c['a_faire']} à faire, {c['echecs']} échec(s), "
-        f"{c['interdites_robots']} interdite(s) par robots.txt, {c['anormales']} anormale(s), "
-        f"{c['introuvables']} introuvable(s), {c['hors_site']} lien(s) hors site"
+        f"  {pages_faites(c['faites'])} ({par_type or 'aucune'}), {c['a_faire']} à faire, "
+        f"{c['echecs']} échec(s) de lecture (dont {c['anormales']} anormale(s), {c['introuvables']} introuvable(s), "
+        f"{c['fins']} fin(s) déclarée(s) par la recette), "
+        f"{c['interdites_robots']} interdite(s) par robots.txt, {c['hors_site']} lien(s) hors site"
     )
     if d["incrementale"]:
         i = d["incrementale"]
@@ -2488,6 +2499,12 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     _ajouter_proxy_robots(lancer)
     _ajouter_memoire(lancer)
+    lancer.add_argument(
+        "--strict",
+        action="store_true",
+        help="rendre le code de sortie non nul (1) quand une page attendue n'a rien rendu (échec de lecture, "
+        "`echecs.jsonl`), même si la passe est terminée ; off par défaut",
+    )
     from .generations import GENERATIONS
 
     lancer.add_argument(

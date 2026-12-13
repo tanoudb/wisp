@@ -195,7 +195,9 @@ def test_godmode_va_au_bout_malgre_des_pages_sans_leur_selecteur(tmp_path):
     arrete, _, _ = parcourir(tmp_path / "a", texte(), FauxMoteur(8, sans_titre=True), Options())
     assert arrete.lancer().statut == "arretee"
     bout, _, _ = parcourir(tmp_path / "b", texte(), FauxMoteur(8, sans_titre=True), Options(godmode=True))
-    assert bout.lancer().resume["pages"]["faites"] == 9
+    bilan = bout.lancer()
+    # les 8 fiches sans leur `h1` requis sont des échecs de lecture (comptés), la liste est lue : godmode va au bout
+    assert bilan.resume["pages"]["echecs"] == 8 and bilan.resume["pages"]["faites"] == 1
 
 
 def test_la_sentinelle_mole_ne_coupe_plus_mais_les_signes_durs_restent():
