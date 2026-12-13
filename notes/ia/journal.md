@@ -1592,5 +1592,48 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   Suite complète **sans Chrome** (`-m "not integration"`) : **3452 passés**, 57 désélectionnés, 1 échec de
   **durée** déjà connu (`test_lecture_avance.py` : `1,023 < 1,008 s` ; échoue aussi avec `git stash` de `api.py`).
 - **Reste** : la Veille et eWRC lisent toujours un `str` (adoption de `lire_page_detail` : carte `produit`) ; les
-  57 tests `integration` (Chrome) n'ont pas tourné dans cette passe — la passe complète s'est **bloquée** sur un
-  verrou de fil (aucun test nommé, ~10 min, sans enfant ni socket : à instruire).
+  57 tests `integration` (Chrome) n'ont pas tourné dans cette passe.
+- **La passe complète, mesurée après coup** (35:20) : **3476 passés, 34 échecs** — tous des tests qui retombent sur
+  le **Chromium de Patchright**, **jamais installé ici** (`patchright install chromium` absent) : `BrowserType.launch`
+  échoue, « Executable doesn't exist at …/ms-playwright/chromium-1248/… », vérifié sur deux d'entre eux
+  (`test_reponse_json_navigateur`, `test_ua_coherence_workers`). Les tests qui passent par le Chrome du système
+  (`channel="chrome"`) passent ; le moteur, lui, retombe sur Chromium quand Chrome manque (l'écart `canal`, carte
+  `t_25811fab`). Rien à voir avec cette façade : aucun des fichiers en échec n'importe `wisp.api`. Installer le
+  Chromium sur le SSD (`PLAYWRIGHT_BROWSERS_PATH`), jamais dans le cache de la maison : carte `core`.
+
+
+## 2026-12-13 — Façade : une page de vérification au titre anodin lève (`DefiNonPasse`)
+- **Fait** : `wisp.api` ne juge plus le défi par le seul titre. `_attendre_fin_du_defi` rend maintenant
+  `(passé, nature)` et, dès que le titre est anodin, regarde le contenu (sensibilité `fort`, le défaut) : la même
+  reconnaissance que la sentinelle (`sentinelle.detecter_defi` : en-tête `cf-mitigated`, formulaire de
+  vérification, cadre Turnstile/reCAPTCHA/hCaptcha, balise `challenges.cloudflare.com`), puis le `<noscript>` de
+  défi, la sous-ressource `challenges.cloudflare.com` **demandée** (notée par `page.on("request")`, branché avant
+  `goto`) et les libellés du texte visible (sans accents, en minuscules, sur une page de moins de
+  `TEXTE_DEFI_COURT = 4000` caractères : une vraie page parle de vérification sans en être une). Défi non passé
+  lève `DefiNonPasse` (un `RuntimeError` : ce qui attrapait déjà `RuntimeError` continue), dont le message dit ce
+  qui a reconnu la page — « contenu (libellé « verification de securite ») » pour le cas de la sonde. La lecture
+  du contenu est inchangée : mêmes attentes (`domcontentloaded`, 1,5 s de pose) puis `inner_text("body")` ou
+  `content()`.
+- **Réglage** : `sensibilite_defi` (`fort` par défaut, `titre` pour l'ancien geste) sur `lire_page`,
+  `lire_page_detail` et `_lire_detail` ; une autre valeur lève `ValueError` (une faute de frappe ne baisse jamais
+  la sensibilité en silence). Elle règle la sensibilité, elle ne l'éteint pas : un titre de défi reste toujours un
+  défi. `SENSIBILITES_DEFI` et `SENSIBILITE_DEFI_DEFAUT` sont exposés.
+- **Pourquoi** : mesuré le 13/12 05:19 (sonde `defi`, serveur local servant `<title>Accueil</title>` +
+  « Vérification de sécurité ») — `lire_page` rendait la page de vérification comme le contenu demandé : la
+  Veille et eWRC auraient enregistré une page vide comme une vraie lecture. Carte `t_12b01839` (écart n° 2 du
+  rapport `rapports/boucle-2026-12-13.md`, côté écosystème).
+- **Vérifié** : `tests/test_api_detail.py` **20 passés** (8 nouveaux : titre anodin + libellé lève, `<noscript>`
+  de défi lève, sous-ressource demandée lève, article long qui parle de vérification est lu,
+  `sensibilite_defi="titre"` rend la page — l'ancien geste, demandé —, sensibilité inconnue → `ValueError`,
+  façade exposée (`DefiNonPasse`, `SENSIBILITES_DEFI`), `lire_page` transmet la sensibilité). Sonde réelle
+  `python outils/sondes-wisp/sondes.py defi` (écosystème) : « lire_page a levé = RuntimeError: Défi non passé
+  pour http://127.0.0.1:51263/defi (après 5 s) : contenu (libellé « verification de securite ») », cas sorti en
+  code 1 (la levée est la mesure) ; `sensibilite_defi='titre'` a rendu la page, demandé. Suite complète sans
+  Chrome (`-m "not integration"`) : **3459 passés**, 57 désélectionnés, 2 échecs **déjà connus et sensibles à la
+  charge** (`test_crawl_delay_strict.py` : passe seul ; `test_lecture_avance.py` : échoue à l'identique avec
+  `git stash` de `api.py`). Les 8 sondes repassent en 32 s, coût par page inchangé (2,49 s). Les trois projets :
+  Stok **195**, Veille **45**, eWRC **79 + 3 échecs hors Wisp** (`test_collecter_rallye.py` : refonte
+  `voiture_ewrc.py` en cours côté `produit`, arbre non commité), leurs 14 tests Wisp/Chrome verts.
+- **Reste** : la Veille et eWRC lisent toujours `lire_page` sans nommer le défi (attraper `DefiNonPasse` quand le
+  projet veut distinguer « défi » de « panne » : carte `produit`) ; les 57 tests `integration` (Chrome) n'ont pas
+  tourné dans cette passe ; `test_lecture_avance.py` reste sensible à la charge.

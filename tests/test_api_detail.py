@@ -44,19 +44,37 @@ class FausseReponse:
 
 
 class FaussePage:
-    """Un onglet : `goto` mène à la réponse, `content()` rend le DOM, `title()` dit le défi."""
+    """Un onglet : `goto` mène à la réponse, `content()` rend le DOM, `title()` dit le défi, `on()` note les
+    demandes de la page (la sous-ressource `challenges.cloudflare.com` d'une vérification)."""
 
-    def __init__(self, reponse=None, titre="Fiche", url="https://exemple.fr/fiche", texte="cellule"):
+    def __init__(
+        self,
+        reponse=None,
+        titre="Fiche",
+        url="https://exemple.fr/fiche",
+        texte="cellule",
+        html=None,
+        demandes=(),
+    ):
         self._reponse = reponse
         self.titre = titre
         self.url = url
         self._texte = texte
+        self._html = html
+        self.demandes = tuple(demandes)  # les sous-ressources demandées au chargement, en plus de la page
         self.attendus: list[int] = []
         self.lu = False
+        self._ecouteurs: dict[str, list] = {}
 
     def goto(self, url: str, timeout: int = 0):
         self.url = url if self._reponse is None else self._reponse.url
+        for demandee in (url, *self.demandes):
+            for ecouteur in self._ecouteurs.get("request", []):
+                ecouteur(type("Requete", (), {"url": demandee})())
         return self._reponse
+
+    def on(self, evenement: str, ecouteur) -> None:
+        self._ecouteurs.setdefault(evenement, []).append(ecouteur)
 
     def title(self) -> str:
         return self.titre
@@ -69,7 +87,7 @@ class FaussePage:
 
     def content(self) -> str:
         self.lu = True
-        return DOM
+        return DOM if self._html is None else self._html
 
     def inner_text(self, _sel: str) -> str:
         self.lu = True
@@ -173,3 +191,95 @@ def test_la_duree_est_mesuree() -> None:
     detail = api._lire_detail(page, "https://exemple.fr/fiche", 5, False)
     assert detail.duree_ms >= 0.0 and isinstance(detail.duree_ms, float)
     assert page.attendus == [1500]  # la page a eu son temps de pose
+
+
+# Une vérification intitulée « Accueil » (le cas de la sonde `defi`) : le titre est anodin, le contenu le dit.
+VERIFICATION = (
+    '<!doctype html><html><head><meta charset="utf-8"><title>Accueil</title></head><body>'
+    "<h1>Accueil</h1><p>Vérification de sécurité — contrôlez votre navigateur avant de continuer.</p>"
+    '<form><input name="jeton" value=""></form></body></html>'
+)
+# Une vérification sans libellé de défi, mais dont le `<noscript>` dit pourquoi elle s'affiche.
+NOSCRIPT_DEFI = (
+    "<!doctype html><html><head><title>Accueil</title></head><body><h1>Accueil</h1>"
+    "<noscript>Votre navigateur n'a pas exécuté la vérification : activez JavaScript pour continuer.</noscript>"
+    "</body></html>"
+)
+# Un article qui parle de vérification sans en être une : plus long que `TEXTE_DEFI_COURT`, jamais un défi.
+TEXTE_ARTICLE = "Le reste de l'article parle de son sujet, sans aucune page de vérification. " * 70
+ARTICLE = (
+    "<!doctype html><html><head><title>Article</title></head><body><h1>Article</h1>"
+    "<p>Vérification de sécurité : comment activer la double authentification sur votre compte.</p>"
+    "<p>" + TEXTE_ARTICLE + "</p></body></html>"
+)
+SOUS_RESSOURCE = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/jsch/v1"
+# Le texte visible de la vérification (ce que `inner_text("body")` rend), et celui qui s'affiche au titre anodin.
+TEXTE_VERIFICATION = "Accueil Vérification de sécurité — contrôlez votre navigateur avant de continuer. jeton"
+
+
+def test_une_verification_au_titre_anodin_leve() -> None:
+    page = FaussePage(FausseReponse(), titre="Accueil", html=VERIFICATION, texte=TEXTE_VERIFICATION)
+    with pytest.raises(api.DefiNonPasse) as erreur:
+        api._lire_detail(page, "https://exemple.fr/accueil", 1, False)
+    assert "Défi non passé" in str(erreur.value)
+    assert "libellé" in str(erreur.value) and "verification de securite" in str(erreur.value)
+    assert isinstance(erreur.value, RuntimeError)  # les projets qui attrapaient RuntimeError continuent
+
+
+def test_le_noscript_de_defi_leve() -> None:
+    page = FaussePage(FausseReponse(), titre="Accueil", html=NOSCRIPT_DEFI, texte="Accueil")
+    with pytest.raises(api.DefiNonPasse) as erreur:
+        api._lire_detail(page, "https://exemple.fr/accueil", 1, False)
+    assert "<noscript>" in str(erreur.value)
+
+
+def test_la_sous_ressource_demandee_leve() -> None:
+    page = FaussePage(
+        FausseReponse(),
+        titre="Accueil",
+        html="<html><body><h1>Accueil</h1></body></html>",
+        texte="Accueil",
+        demandes=(SOUS_RESSOURCE,),
+    )
+    with pytest.raises(api.DefiNonPasse) as erreur:
+        api._lire_detail(page, "https://exemple.fr/accueil", 1, False)
+    assert "sous-ressource demandée" in str(erreur.value) and "challenges.cloudflare.com" in str(erreur.value)
+
+
+def test_un_article_qui_parle_de_verification_est_lu() -> None:
+    page = FaussePage(FausseReponse(), titre="Article", html=ARTICLE, texte=TEXTE_ARTICLE)
+    detail = api._lire_detail(page, "https://exemple.fr/article", 1, False)
+    assert detail.html == ARTICLE  # une vraie page n'est jamais prise pour un défi
+    assert len(TEXTE_ARTICLE) > api.TEXTE_DEFI_COURT and "Vérification de sécurité" in detail.html
+
+
+def test_la_sensibilite_titre_ne_regarde_que_le_titre() -> None:
+    page = FaussePage(FausseReponse(), titre="Accueil", html=VERIFICATION, texte="Accueil")
+    detail = api._lire_detail(page, "https://exemple.fr/accueil", 1, False, sensibilite_defi="titre")
+    assert detail.html == VERIFICATION  # l'ancien geste, demandé : la sensibilité se règle, jamais par défaut
+
+
+def test_une_sensibilite_inconnue_leve_value_error() -> None:
+    page = FaussePage(FausseReponse())
+    with pytest.raises(ValueError) as erreur:
+        api._lire_detail(page, "https://exemple.fr/fiche", 1, False, sensibilite_defi="faible")
+    assert "sensibilite_defi" in str(erreur.value) and "fort, titre" in str(erreur.value)
+
+
+def test_la_facade_expose_le_defi_et_sa_sensibilite() -> None:
+    assert {"DefiNonPasse", "SENSIBILITES_DEFI"} <= set(api.__all__)
+    assert api.SENSIBILITE_DEFI_DEFAUT == "fort"
+    assert inspect.signature(api.lire_page).parameters["sensibilite_defi"].default == "fort"
+    assert inspect.signature(api.lire_page_detail).parameters["sensibilite_defi"].default == "fort"
+
+
+def test_lire_page_transmet_la_sensibilite(monkeypatch) -> None:
+    vus: list[dict] = []
+
+    def faux_detail(_url, **options):
+        vus.append(options)
+        return Reponse(200, "https://exemple.fr/fiche", "<html>lue</html>", 1.0, None, {}, b"lue")
+
+    monkeypatch.setattr(api, "lire_page_detail", faux_detail)
+    assert api.lire_page("https://exemple.fr/fiche", sensibilite_defi="titre") == "<html>lue</html>"
+    assert vus[0]["sensibilite_defi"] == "titre"
