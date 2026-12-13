@@ -1573,3 +1573,24 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   deux tests de durée à rendre relatifs (mesurer un aller simple au lieu de la latence nominale) ; le
   test `test_lecture_avance.py` et `test_plafond_hote.py` restent sensibles à la charge.
 
+
+## 2026-12-13 — Façade : `lire_page_detail` rend la `Reponse` du moteur (statut, en-têtes, octets, adresse finale)
+- **Fait** : `wisp.api.lire_page_detail(url, *, proxy, channel, delai_defi_s, rendu, session) -> Reponse` : le même
+  geste que `lire_page` (Chrome headful, attente du défi, proxy, session), mais il rend la réponse entière —
+  `statut` (un 404 est visible), `adresse_finale` (redirections suivies), `entetes` (clés en minuscules),
+  `location`, `corps` (les octets envoyés par le serveur) et `html` (le DOM rendu, ou le texte visible avec
+  `rendu=True`). `lire_page` reste un `str` : il rend `lire_page_detail(...).html`, même code, aucune
+  duplication. `Reponse` (`wisp.parcours`) est importable depuis `wisp.api` et exposé dans `__all__`.
+- **Pourquoi** : mesuré le 13/12 (sondes `facade`, `statut`, `brut`) — la Veille et eWRC n'avaient qu'un `str` :
+  une page 404 était rendue comme un succès muet, les octets du serveur n'étaient jamais atteignables (le
+  parseur normalise le DOM : un `<a>` hors cellule sort du `<table>`), et le statut manquait à Stok.
+- **Vérifié** : `python outils/sondes-wisp/sondes.py facade statut brut` (écosystème) — statut 404 visible,
+  `adresse_finale` = l'URL lue, en-têtes rendus, `corps` == les 215 octets servis (identiques), le DOM déplacé
+  toujours visible ; `from wisp.api import Reponse` réussit. Nouveaux tests `tests/test_api_detail.py` (12, aucun
+  navigateur) : 404, octets ≠ DOM, redirection suivie et non suivie, `goto` sans réponse, corps non livrable,
+  `rendu=True`, défi non passé (lève), `lire_page` = `lire_page_detail(...).html`.
+  Suite complète **sans Chrome** (`-m "not integration"`) : **3452 passés**, 57 désélectionnés, 1 échec de
+  **durée** déjà connu (`test_lecture_avance.py` : `1,023 < 1,008 s` ; échoue aussi avec `git stash` de `api.py`).
+- **Reste** : la Veille et eWRC lisent toujours un `str` (adoption de `lire_page_detail` : carte `produit`) ; les
+  57 tests `integration` (Chrome) n'ont pas tourné dans cette passe — la passe complète s'est **bloquée** sur un
+  verrou de fil (aucun test nommé, ~10 min, sans enfant ni socket : à instruire).
