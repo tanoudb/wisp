@@ -1536,3 +1536,9 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - Reste : le pseudo du compte reste dans l'adresse du dépôt GitHub (renommage/transfert de compte, hors git) et GitHub
   garde des copies en cache (demander la purge au support). Trois sauvegardes `.bundle` de l'ancien historique restent
   à supprimer une fois la purge confirmée.
+
+## 2026-12-13 — Écosystème (orchestration DeepSeek + Claude)
+- **Mutualisation** : ajout `src/wisp/api.py` (`lire_page(url, proxy, channel, delai_defi_s, rendu)` — Chrome headful + proxy + défi Cloudflare/DataDome) ; `src/wisp/sessions.py` (P4 : profil Chrome persistant `$WISP_SESSIONS/<nom>/`, verrou flock, un site par session, login À LA MAIN) + `lire_page(session=)`.
+- **P5 multi-source** : branché dans `plan.essayer(multi_source=False)` + `--multi-source` (CLI) + recoupement (`Essai.recouper`/`convergentes`) + divergence (`Essai.divergences`, ligne rapport « Divergence entre sources »). Comportement par défaut inchangé.
+- Commits : b8671d1, d4dca5e, b5a5441, c45090a, d679aef, 5e09621. Suite complète 3420 verts.
+- Cas d'usage (hors dépôt, SSD) : eWRC (collecteur + ETL + rapport + complétude par modèle + hebdo) et Veille (9/9 fonctions + web UI). DokoSync non modifié (changements additifs).
