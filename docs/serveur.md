@@ -66,6 +66,35 @@ seuils lus de là, `wisp --version` et les dossiers (`WISP_RACINE`, `XDG_STATE_H
 **`--shm-size=1g`.** Chromium partage sa mémoire par `/dev/shm` ; les 64 Mo de Docker par défaut le font planter sur une
 page lourde. `--ipc=host` convient aussi.
 
+## Le registre privé `pypi.internal`
+
+Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.1.0`**, la
+première version publiée : la carte des projets de l'écosystème demande `wisp>=0.1.0`. Le registre rend le paquet local
+dès qu'il existe et ne relaie PyPI que sinon (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le
+paquet homonyme `wisp` de PyPI est en `0.0.8b0`, une pré-version plus basse, donc `0.1.0` passe devant même si un
+client lit les deux.
+
+```bash
+uv build                                                              # la roue et l'archive dans dist/
+uv publish --publish-url http://pypi.internal/ --username ethan --password local dist/wisp-*.whl
+curl -fsS http://pypi.internal/simple/wisp/                            # la page d'index : la roue publiée y est
+uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; print(wisp.__version__)"
+uv run --no-project --index http://pypi.internal/simple/ --with wisp wisp --version
+```
+
+L'identifiant du registre est `ethan`, son mot de passe `local` (le homelab, jamais un compte public ; le script les lit
+dans `WISP_PYPI_UTILISATEUR` et `WISP_PYPI_MOT_DE_PASSE`, sinon ces valeurs). `--index` est indispensable : sans lui,
+`uv` ne lit que PyPI. Ses dépendances (Patchright compris) viennent du même registre, qui les relaie. `bash
+scripts/publier_pypi_internal.sh` fait ces commandes (construit, publie, relit la page, installe **hors du dépôt**) et
+vérifie en plus les seuils embarqués : la version lue est celle du `pyproject.toml`, chaque `docs/essais/*.json` du dépôt
+est dans la roue installée, et rien n'est lu dans le dossier du dépôt ; `--verifier` ne fait que relire et installer,
+`--garder` garde le dossier temporaire.
+
+Mesuré le 13/12/2026 : roue `wisp-0.1.0-py3-none-any.whl` (746 Ko) publiée ; la page d'index ne liste qu'elle (le
+registre ne relaie plus PyPI une fois le paquet local publié) ; installation hors du dépôt : version `0.1.0`, `wisp.api`
+importé, les 6 seuils lus sous `site-packages/wisp/seuils`, `wisp --version` = `wisp 0.1.0`.
+
 ## Limites
 
 - **Chromium sous Linux.** Il pèse plusieurs centaines de Mo sur le disque et de 300 à 500 Mo de mémoire par instance en
@@ -103,6 +132,10 @@ en moins de 0,5 Go). **Mesurée le 06/12 après correction : 1,62 Go** (`docker 
   (`bash scripts/verifier_embarquement.sh`, ou `tests/test_embarquement_paquet.py`, marqué `lent` : roue construite et
   installée hors du dépôt, seuils lus de là, dossiers de travail).
 - **À lancer par la coordination** : `docker build -t wisp .` (taille à noter ci-dessus), puis `bash scripts/banc_conteneur.sh`.
+- **Le registre privé** (demande le homelab joignable) : `bash scripts/publier_pypi_internal.sh` (construit, publie, relit
+  la page, installe hors du dépôt) ou `--verifier` (relit et installe seulement). Lancé le 13/12/2026 : code 0 sur le
+  homelab (1 s en `--verifier`, cache d'`uv` chaud) ; `tests/test_pypi_internal.py` garde la section, le script et la
+  version d'accord sans réseau.
 
 ## Rejouer le banc dans le conteneur
 
