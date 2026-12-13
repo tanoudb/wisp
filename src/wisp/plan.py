@@ -70,6 +70,7 @@ from .marchands import (
     lignes_de_recette,
     liste_de_produits,
 )
+from .multisource import PlanSources, ResultatSource, SourceDecl, executer, sources_retenues
 from .parcours import Reponse
 from .profil import Profil, _bloc_utile, _pertinence, lire_json, peu_de_texte
 from .qualite import (
@@ -88,6 +89,7 @@ from .reperage import Repere, corps_de, lignes_de_pages, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
+from .sources import Protection
 
 
 class Methode(StrEnum):
@@ -542,6 +544,10 @@ class Essai:
     secondes: float
     seuils: str
     enregistrements: list[dict[str, Any]] = field(default_factory=list)  # ceux de l'échantillon de la méthode retenue
+    # Multi-source (`essayer(..., multi_source=True)`) : les sources qui passent le seuil (`rang-méthode`, dans l'ordre
+    # du plan) et leurs enregistrements, pour `wisp.sources.recouper_entites`. Vides sans l'option.
+    sources: list[str] = field(default_factory=list)
+    par_source: dict[str, list[dict[str, Any]]] = field(default_factory=dict, repr=False)
 
     def journal(self) -> list[str]:
         """Une ligne par méthode : le résultat, la complétude par champ, le coût (pages, secondes)."""
@@ -560,6 +566,8 @@ class Essai:
             else:
                 lignes.append(f"{r.rang}. {r.methode} {LIBELLES[r.methode]} : {r.statut} ({r.motif})")
         lignes.append(f"Essai : {self.pages} pages, {self.secondes:.2f} s au total")
+        if self.sources:
+            lignes.append(f"Sources retenues (multi-source) : {', '.join(self.sources)}")
         if self.avertissement:
             lignes.append(f"AVERTISSEMENT : {self.avertissement}")
         return lignes
@@ -579,6 +587,7 @@ class Essai:
                 }
                 for r in self.resultats
             ],
+            **({"sources": self.sources} if self.sources else {}),  # absent sans multi-source : essai.json inchangé
         }
 
 
@@ -2134,10 +2143,16 @@ def essayer(
     *,
     seuils: dict[str, Any] | None = None,
     horloge: Callable[[], float] = time.perf_counter,
+    multi_source: bool = False,
 ) -> Essai:
     """Joue le plan dans l'ordre, sur un échantillon. S'arrête à la première méthode qui passe le seuil ; sinon garde la
     meilleure (la moins chère à égalité) avec un avertissement. Un échantillon de moins de `enregistrements_min`
-    enregistrements est élargi de `pages_en_plus` pages avant de juger (méthodes par pages seulement)."""
+    enregistrements est élargi de `pages_en_plus` pages avant de juger (méthodes par pages seulement).
+
+    `multi_source=True` (P5) : quand le plan dresse plusieurs sources pour les mêmes champs (API, sitemap, HTML…), il
+    est confié à `multisource.executer` : **toutes** les méthodes sont jouées, celles qui passent le seuil sont retenues
+    (`Essai.sources`, `Essai.par_source`), pour la redondance et le recoupement. La méthode gardée pour la recette
+    reste la première du plan qui passe, comme sans l'option. Un plan d'une seule méthode suit le chemin habituel."""
     seuils = seuils if seuils is not None else charger_seuils()
     ech = seuils["echantillon"]
     mesure = _Mesure(acces, seuils["bornes"], horloge)
@@ -2146,19 +2161,14 @@ def essayer(
     meilleure: tuple[float, ResultatMethode, list[dict[str, Any]]] | None = None
     gardes: dict[Methode, list[dict[str, Any]]] = {}
     arret_essai = ""
-    for etape in plan:
-        resultat = ResultatMethode(etape.rang, etape.methode, "non essayée")
-        resultats.append(resultat)
-        if retenue is not None:
-            resultat.motif = f"la méthode {retenue.rang} suffit"
-            continue
-        if arret_essai:
-            resultat.motif = arret_essai
-            continue
+
+    def jouer(etape: Etape, resultat: ResultatMethode) -> bool:
+        """Joue une méthode et remplit son résultat ; vrai si elle passe le seuil."""
+        nonlocal arret_essai, meilleure
         manque = _manque(etape, acces)
         if manque:
             resultat.statut, resultat.motif = "impossible", manque
-            continue
+            return False
         mesure.commencer()
         pages_gardees.definir_etape(f"essai {etape.methode}")
         lignes: list[dict[str, Any]] = []
@@ -2179,11 +2189,11 @@ def essayer(
         resultat.pages, resultat.secondes = mesure.pages, mesure.secondes()
         if motif_borne and mesure.pages == 0:  # la borne a refusé la toute première page : rien n'a été essayé
             resultat.statut, resultat.motif = "non essayée", motif_borne
-            continue
+            return False
         if resultat.statut == "échec":
             resultat.par_champ = completude_par_champ([], champs)
             resultat.completude = 0.0
-            continue
+            return False
         lignes = comme_la_recolte(
             lignes, champs, [a for a in (etape.adresse, etape.depart) if a], tuple(resultat.hotes_admis)
         )
@@ -2198,10 +2208,48 @@ def essayer(
         resultat.statut = "rejetée" if rejet else "retenue"
         resultat.motif = "; ".join(m for m in (rejet or "", motif_borne, resultat.fiches) if m)
         gardes[etape.methode] = lignes
-        if rejet is None:
-            retenue = resultat
-        elif meilleure is None or globale > meilleure[0]:
+        if rejet is not None and (meilleure is None or globale > meilleure[0]):
             meilleure = (globale, resultat, lignes)
+        return rejet is None
+
+    sources: list[str] = []
+    par_source: dict[str, list[dict[str, Any]]] = {}
+    if multi_source and len(plan) > 1:
+        resultats = [ResultatMethode(e.rang, e.methode, "non essayée") for e in plan]
+        jeu = {_nom_de_source(e): (e, r) for e, r in zip(plan, resultats, strict=True)}
+        plan_sources = _plan_de_sources(plan, champs)
+
+        def lancer(source: SourceDecl) -> ResultatSource:
+            etape, resultat = jeu[source.nom]
+            if arret_essai:
+                resultat.motif = arret_essai
+                return ResultatSource(source.nom, 1, 0, None, arret_essai)
+            ok = jouer(etape, resultat)
+            lues = gardes.get(etape.methode) if ok else None
+            if lues is not None:
+                par_source[source.nom] = lues  # lues tout de suite : deux sources de même méthode se partagent `gardes`
+            return ResultatSource(source.nom, 0 if ok else 1, resultat.pages, lues, resultat.motif)
+
+        bilan = executer(plan_sources, lancer, toutes=True)
+        noms = {s.nom for s in sources_retenues(plan_sources, bilan)}
+        for nom, (etape, resultat) in jeu.items():  # dans l'ordre du plan, quel que soit l'ordre d'exécution
+            if nom in noms:
+                sources.append(nom)
+                if retenue is None:
+                    retenue = resultat
+                    gardes[etape.methode] = par_source[nom]
+    else:
+        for etape in plan:
+            resultat = ResultatMethode(etape.rang, etape.methode, "non essayée")
+            resultats.append(resultat)
+            if retenue is not None:
+                resultat.motif = f"la méthode {retenue.rang} suffit"
+                continue
+            if arret_essai:
+                resultat.motif = arret_essai
+                continue
+            if jouer(etape, resultat):
+                retenue = resultat
     avertissement = None
     choisie = retenue
     lignes_choisies = gardes.get(retenue.methode, []) if retenue else []
@@ -2230,4 +2278,43 @@ def essayer(
         horloge() - mesure.debut_total,
         str(seuils.get("version", "")),
         lignes_choisies,
+        sources,
+        par_source,
     )
+
+
+# ── Le multi-source (P5) : le plan vu comme un plan de sources ─────────────────────────────────────
+
+# Protection déclarée de chaque méthode (jamais devinée d'un site) : l'ordre de `multisource.executer` (la moins
+# protégée, puis la moins chère) redonne celui du plan, car `cout` est le rang.
+_PROTECTION_DE_METHODE: dict[Methode, Protection] = {
+    Methode.M1: Protection.OUVERTE,
+    Methode.M2: Protection.OUVERTE,
+    Methode.M3: Protection.OUVERTE,
+    Methode.M4: Protection.OUVERTE,
+    Methode.M5: Protection.OUVERTE,
+    Methode.M6: Protection.LEGERE,
+    Methode.M9: Protection.LEGERE,
+    Methode.M7: Protection.MODEREE,
+    Methode.M8: Protection.FORTERESSE,
+}
+
+
+def _nom_de_source(etape: Etape) -> str:
+    return f"{etape.rang}-{etape.methode}"
+
+
+def _plan_de_sources(plan: list[Etape], champs: list[SpecChamp]) -> PlanSources:
+    """Le plan de méthodes comme `PlanSources` : une source par étape (nom `rang-méthode`), l'hôte de son adresse, la
+    protection de sa méthode. Les champs ne filtrent rien : chaque méthode est jugée sur sa complétude."""
+    sources = tuple(
+        SourceDecl(
+            nom=_nom_de_source(e),
+            recette=Path(),  # l'essai ne lit aucune recette : la méthode est jouée par `_jouer`
+            hote=urlsplit(e.adresse or "").hostname or "inconnu",
+            protection=_PROTECTION_DE_METHODE[e.methode],
+            cout=float(e.rang),
+        )
+        for e in plan
+    )
+    return PlanSources(sources=sources, champs=frozenset())

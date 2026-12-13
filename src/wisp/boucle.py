@@ -136,6 +136,9 @@ class Options:
     nom: str | None = None
     pages_max: int | None = None
     seuils: dict[str, Any] | None = None
+    # P5 : jouer toutes les sources du plan et retenir celles qui passent le seuil (`plan.essayer(multi_source=True)`) ;
+    # faux par défaut : la première méthode qui passe suffit, comme avant
+    multi_source: bool = False
     sites: Mapping[str, str] = field(default_factory=dict)
     reparer: bool = False  # reprendre la recette déjà écrite dans la sortie ; si elle casse, la réparer (étape 6)
     rythme: str = (
@@ -463,7 +466,7 @@ def _produire(
         return _Produit(None, None, f"le profil dit d'arrêter ({profil.raison}) : aucune méthode à essayer")
     _etape(options, "essai")
     acces = services.acces_de_defi() if _defi_vu(profil, services) else services.acces
-    essai = essayer(plan, demande.champs, acces, seuils=options.seuils)
+    essai = essayer(plan, demande.champs, acces, seuils=options.seuils, multi_source=options.multi_source)
     fabrication: Fabrication | None = None
     motif = _motif_d_arret(essai)
     sans_seuil = motif is not None  # aucune méthode n'atteint le seuil (et non : la fabrique n'a pas pu écrire)
