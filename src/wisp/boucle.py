@@ -351,6 +351,7 @@ def lancer(
     _dire(f"[4/6] Méthodes     essai sur échantillon : {essai.pages} pages, {essai.secondes:.2f} s")
     for ligne in essai.journal()[:-1]:
         _dire(f"   {ligne}")
+    divergence = _divergence_entre_sources(essai, demande, options)
     journal = options.sortie / "essai.json"
     base = {
         "demande": texte,
@@ -358,6 +359,7 @@ def lancer(
         "adresse": adresse,
         "cible": cible.origine,
         "rythme": rythme_servi(cible, options) or "libre",
+        **({"divergence": divergence} if divergence else {}),
     }
     if fabrication is None:
         _journal(journal, {**base, "essai": essai.en_dict(), "arret": motif})
@@ -503,6 +505,39 @@ def _produire(
         motif = f"la page de départ a répondu par {defi} et aucune méthode ne le franchit ({detail})"
         return _Produit(essai, fabrication, motif, defi=True)
     return _Produit(essai, fabrication, motif)
+
+
+_NOMS_D_IDENTIFIANT = ("id", "identifiant", "reference", "ref", "numero", "code")
+
+
+def _cle_d_appariement(demande: Demande) -> str | None:
+    """Le champ qui identifie une entité d'une source à l'autre : `lien` (nom ou type) s'il existe, sinon le premier
+    champ d'identifiant de la demande. None si aucun : rien n'est apparié au hasard."""
+    noms = [c.nom for c in demande.champs]
+    if "lien" in noms:
+        return "lien"
+    for champ in demande.champs:
+        if champ.type == "lien":
+            return champ.nom
+    return next((n for n in noms if n in _NOMS_D_IDENTIFIANT), None)
+
+
+def _divergence_entre_sources(essai: Essai, demande: Demande, options: Options) -> dict[str, Any] | None:
+    """Multi-source : recoupe les sources retenues. Si elles se contredisent sur un champ, une ligne d'avertissement
+    (jamais un arrêt) ; les valeurs convergentes restent celles que l'essai donne (`Essai.convergentes`). Rend le
+    détail pour le journal, ou None (option éteinte, pas de clé, aucune valeur convergente, ou sources d'accord)."""
+    cle = _cle_d_appariement(demande)
+    if not options.multi_source or cle is None or not essai.convergentes(cle):
+        return None
+    divergences = essai.divergences(cle)
+    if not divergences:
+        return None
+    champs = sum(len(noms) for noms in divergences.values())
+    _dire(
+        f"   Divergence entre sources : {len(divergences)} entité(s), {champs} champ(s) divergent(s) "
+        f"(clé {cle} ; valeurs convergentes gardées, les autres écartées)"
+    )
+    return {"cle": cle, "entites": len(divergences), "champs": champs, "detail": divergences}
 
 
 def _arret_externe(resume: Mapping[str, Any]) -> str | None:

@@ -587,6 +587,16 @@ class Essai:
                 lignes.append({cle: fusion.cle, **sures})
         return lignes
 
+    def divergences(self, cle: str) -> dict[str, list[str]]:
+        """Par entité, les champs sur lesquels les sources retenues se contredisent (aucune valeur commune, ou une
+        source dissidente face à la majorité). Vide sans multi-source ou quand les sources s'accordent."""
+        trouvees: dict[str, list[str]] = {}
+        for fusion in self.recouper(cle):
+            noms = [nom for nom, c in fusion.champs.items() if c.statut == "divergence" or c.dissidents]
+            if noms:
+                trouvees[fusion.cle] = noms
+        return trouvees
+
     def en_dict(self) -> dict[str, Any]:
         return {
             "retenue": self.retenue.value if self.retenue else None,
