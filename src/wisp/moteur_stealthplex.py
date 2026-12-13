@@ -58,9 +58,7 @@ class MoteurStealthplex:
         choisis = tuple(sous_moteurs)
         interdits = [s for s in choisis if s not in SOUS_MOTEURS_PERMIS]
         if interdits:
-            raise ValueError(
-                f"sous-moteur refusé : {', '.join(interdits)} (permis : {', '.join(SOUS_MOTEURS_PERMIS)})"
-            )
+            raise ValueError(f"sous-moteur refusé : {', '.join(interdits)} (permis : {', '.join(SOUS_MOTEURS_PERMIS)})")
         if not choisis:
             raise ValueError("aucun sous-moteur choisi")
         self.hotes_autorises = tuple(hotes_autorises)

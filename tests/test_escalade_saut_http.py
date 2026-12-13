@@ -14,7 +14,7 @@ from wisp.parcours import Reponse
 
 BONNE = '<html><body><ul><li class="annonce">T2 Lyon</li></ul><p>Une annonce ordinaire.</p></body></html>'
 DEFI = (
-    '<html><head><title>Just a moment...</title></head><body>'
+    "<html><head><title>Just a moment...</title></head><body>"
     '<form id="challenge-form" action="/a?__cf_chl_f_tk=zz"></form></body></html>'
 )
 COQUILLE = '<html><head><script src="/app.js"></script></head><body><div id="root"></div></body></html>'
