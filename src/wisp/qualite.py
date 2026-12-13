@@ -6,8 +6,8 @@ Deux choses, sur des listes d'enregistrements (des dictionnaires), sans réseau 
   `Controle` : un verdict (ACCEPTÉ, ACCEPTÉ avec avertissements, BLOQUÉ), les lignes retenues, et la trace de tout ce
   qui a été retiré, mis de côté ou mis à vide. Une valeur n'est jamais corrigée ; rien ne disparaît sans trace.
 
-Les seuils sont lus dans un fichier daté (`docs/essais/seuils-qualite-<date>.json`), jamais écrits dans le code : on
-ne les change pas après avoir vu un résultat, on écrit une version nouvelle du fichier.
+Les seuils sont lus dans un fichier daté (`docs/essais/seuils-qualite-<date>.json`, dans la roue `wisp/seuils/`),
+jamais écrits dans le code : on ne les change pas après avoir vu un résultat, on écrit une version nouvelle du fichier.
 
 `ecrire_rapport` écrit `rapport.md` et `qualite.csv`. Ce qui est écrit dans les fichiers de sortie finals (ou non,
 quand le verdict est BLOQUÉ) est décidé par l'appelant (`parcours`).
@@ -101,7 +101,7 @@ class Controle:
 
 def charger_seuils(chemin: Path | str | None = None) -> dict[str, Any]:
     """Les seuils : le fichier donné, sinon le plus récent `seuils-qualite-<date>.json` du dossier des seuils
-    (`WISP_SEUILS`, sinon `<racine de travail>/docs/essais`)."""
+    (`WISP_SEUILS`, sinon `<paquet>/seuils` d'une roue installée, sinon `<racine de travail>/docs/essais`)."""
     if chemin is None:
         dossier = seuils()
         fichiers = sorted(dossier.glob("seuils-qualite-*.json"))

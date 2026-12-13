@@ -9,8 +9,8 @@ Deux temps, sans état et sans accès réseau propre (l'accès est celui de l'ap
    `qualite`) juge : on garde la **première** méthode qui atteint le seuil ; sinon la meilleure, avec un avertissement.
    Le coût de l'essai est borné (pages, secondes) et écrit dans le journal.
 
-Les seuils et les bornes sont lus dans `docs/essais/seuils-plan-<date>.json`, jamais écrits ici : on ne les change pas
-après avoir vu un résultat, on écrit une version nouvelle du fichier.
+Les seuils et les bornes sont lus dans `docs/essais/seuils-plan-<date>.json` (dans la roue : `wisp/seuils/`), jamais
+écrits ici : on ne les change pas après avoir vu un résultat, on écrit une version nouvelle du fichier.
 
 Jamais de valeur inventée : un champ qu'une méthode ne sait pas lire reste vide (et pèse sur sa complétude). Un corps de
 requête POST n'est rejoué que tel que le navigateur l'a relevé.
@@ -139,7 +139,7 @@ class Etape:
 
 def charger_seuils(chemin: Path | str | None = None) -> dict[str, Any]:
     """Le fichier donné, sinon le plus récent `seuils-plan-<date>.json` du dossier des seuils
-    (`WISP_SEUILS`, sinon `<racine de travail>/docs/essais`)."""
+    (`WISP_SEUILS`, sinon `<paquet>/seuils` d'une roue installée, sinon `<racine de travail>/docs/essais`)."""
     if chemin is None:
         dossier = seuils()
         fichiers = sorted(dossier.glob("seuils-plan-*.json"))

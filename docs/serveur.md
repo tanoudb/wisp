@@ -54,6 +54,15 @@ WISP_OUTPUTS=/srv/projet/outputs`). Wisp n'écrit jamais dans son propre paquet 
 variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`) ; sans variable et depuis le
 dépôt, il écrit à la racine du dépôt, comme ci-dessus.
 
+**Les seuils d'un paquet installé.** La roue (`uv build`) emporte les seuils livrés de `docs/essais/*.json`, rangés sous
+`wisp/seuils/` : un Wisp installé les lit **dans son propre paquet**, jamais dans le dossier de l'application qui
+l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` ; seul le moteur, à son premier usage, demande
+Patchright). `WISP_SEUILS` reste prioritaire pour un autre dossier de seuils, et un paquet qui n'a pas ces données
+(installation éditable, vieille roue) retombe sur `<WISP_RACINE>/docs/essais`. C'est ce que vérifie
+`bash scripts/verifier_embarquement.sh` : la roue construite hors du dépôt, installée dans un environnement temporaire, ses
+seuils lus de là, `wisp --version` et les dossiers (`WISP_RACINE`, `XDG_STATE_HOME`, `WISP_SEUILS`), rien dans
+`site-packages`.
+
 **`--shm-size=1g`.** Chromium partage sa mémoire par `/dev/shm` ; les 64 Mo de Docker par défaut le font planter sur une
 page lourde. `--ipc=host` convient aussi.
 
@@ -90,7 +99,9 @@ en moins de 0,5 Go). **Mesurée le 06/12 après correction : 1,62 Go** (`docker 
 ## Ce qui est vérifié
 
 - Écrit et testé sans Docker : le repli de canal (`tests/test_canal_navigateur.py`, faux Playwright, aucun navigateur) ;
-  la cohérence du `Dockerfile`, de `.dockerignore`, du banc et de ce guide (`tests/test_conteneur.py`).
+  la cohérence du `Dockerfile`, de `.dockerignore`, du banc et de ce guide (`tests/test_conteneur.py`) ; le paquet
+  (`bash scripts/verifier_embarquement.sh`, ou `tests/test_embarquement_paquet.py`, marqué `lent` : roue construite et
+  installée hors du dépôt, seuils lus de là, dossiers de travail).
 - **À lancer par la coordination** : `docker build -t wisp .` (taille à noter ci-dessus), puis `bash scripts/banc_conteneur.sh`.
 
 ## Rejouer le banc dans le conteneur

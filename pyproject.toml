@@ -29,6 +29,33 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/wisp"]
 
+# Les seuils livrés (`docs/essais/*.json`) voyagent avec la roue, sous `wisp/seuils/` : un Wisp installé
+# (`site-packages`) lit ses seuils dans son paquet, pas dans le dossier de l'application qui l'embarque.
+# `force-include` n'accepte pas de motif (`*`) : chaque fichier livré est listé, et
+# `tests/test_embarquement_paquet.py` garde cette liste d'accord avec `docs/essais/*.json`.
+[tool.hatch.build.targets.wheel.force-include]
+"docs/essais/gel-c3-2026-12-03.json" = "wisp/seuils/gel-c3-2026-12-03.json"
+"docs/essais/gel-c5-2026-12-03.json" = "wisp/seuils/gel-c5-2026-12-03.json"
+"docs/essais/gel-calibre-2026-12-03.json" = "wisp/seuils/gel-calibre-2026-12-03.json"
+"docs/essais/lots-lus.json" = "wisp/seuils/lots-lus.json"
+"docs/essais/seuils-plan-2026-12-04.json" = "wisp/seuils/seuils-plan-2026-12-04.json"
+"docs/essais/seuils-qualite-2026-12-04.json" = "wisp/seuils/seuils-qualite-2026-12-04.json"
+
+# L'archive source ne liste que le code, le README, `pyproject.toml` et les seuils livrés : sans cette section,
+# elle emportait `.venv/` (lien symbolique absolu vers l'interpréteur), ce qui fait échouer `uv build` en « unsafe
+# symbolic-link target … is absolute ». Ni le banc, ni les notes, ni les expériences n'y entrent.
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/wisp",
+    "README.md",
+    "pyproject.toml",
+    "docs/essais",
+]
+exclude = [
+    "deploy",
+    "notes",
+]
+
 [tool.ruff]
 line-length = 120
 target-version = "py312"
@@ -38,4 +65,11 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integration: tests réels avec navigateurs et site local (plus lents)"]
+# `uv run pytest` (la commande du README) lance le script `pytest`, qui ne met pas le dossier courant dans
+# `sys.path` : sans cette ligne, `from tests.test_api_lot import …` échoue à la collecte (« No module named
+# 'tests' ») et la suite ne démarre pas. `python -m pytest` la lançait déjà (le dossier courant y est).
+pythonpath = ["."]
+markers = [
+    "integration: tests réels avec navigateurs et site local (plus lents)",
+    "lent: tests qui construisent la roue (`uv build`) et l'installent (plus lents)",
+]

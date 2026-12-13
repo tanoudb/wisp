@@ -175,3 +175,41 @@ def test_le_journal_d_essai_va_dans_le_dossier_de_travail(monkeypatch, tmp_path:
     chemin = cli._ecrire_journal_essai(Essai(), "exemple.fr")
     assert chemin == tmp_path.resolve() / "plan" / "exemple.fr" / "essai.json"
     assert chemin.read_text(encoding="utf-8").startswith("{")
+
+
+def _paquet_avec_seuils(tmp_path: Path) -> Path:
+    """Un paquet installé qui emporte ses seuils (`site-packages/wisp/seuils/`, les données de la roue)."""
+    paquet = tmp_path / "venv" / "lib" / "python3.12" / "site-packages" / "wisp"
+    (paquet / "seuils").mkdir(parents=True)
+    (paquet / "seuils" / "seuils-plan-2026-12-04.json").write_text('{"version": "2026-12-04"}', encoding="utf-8")
+    return paquet
+
+
+def test_les_seuils_livres_dans_le_paquet_gagnent_sur_la_racine(monkeypatch, tmp_path: Path) -> None:
+    """Un Wisp installé lit les seuils de sa roue (`<paquet>/seuils`), pas ceux de l'application qui l'embarque : la
+    roue emporte `docs/essais/*.json` sous `wisp/seuils/`, et `WISP_RACINE` ne les déplace pas (`WISP_SEUILS`, si)."""
+    paquet = _paquet_avec_seuils(tmp_path)
+    monkeypatch.setattr(reglages, "PAQUET", paquet)
+    assert reglages.seuils() == paquet / "seuils"
+    monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
+    assert reglages.seuils() == paquet / "seuils"  # les seuils de la roue, jamais `<projet>/docs/essais`
+    monkeypatch.setenv("WISP_SEUILS", str(tmp_path / "seuils"))
+    assert reglages.seuils() == (tmp_path / "seuils").resolve()  # la variable gagne toujours
+
+
+def test_un_paquet_sans_seuils_lit_ceux_du_depot(monkeypatch, tmp_path: Path) -> None:
+    """Une installation qui n'a pas emporté ses seuils (paquet éditable, vieille roue) : ceux du dépôt, comme avant."""
+    monkeypatch.setattr(reglages, "PAQUET", tmp_path / "site-packages" / "wisp")
+    monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
+    assert reglages.seuils() == (tmp_path / "projet").resolve() / "docs" / "essais"
+
+
+def test_le_paquet_embarque_ne_cree_aucun_dossier_de_seuils(monkeypatch, tmp_path: Path) -> None:
+    """Lire les seuils d'une roue ne crée rien : ni `seuils/` dans le paquet, ni `docs/essais` dans la racine."""
+    paquet = tmp_path / "site-packages" / "wisp"
+    paquet.mkdir(parents=True)
+    monkeypatch.setattr(reglages, "PAQUET", paquet)
+    monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
+    assert reglages.seuils() == (tmp_path / "projet").resolve() / "docs" / "essais"
+    assert not (paquet / "seuils").exists()
+    assert not (tmp_path / "projet" / "docs").exists()

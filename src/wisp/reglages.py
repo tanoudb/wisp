@@ -66,8 +66,13 @@ def outputs() -> Path:
 
 def seuils() -> Path:
     """Le dossier des seuils écrits (`seuils-qualite-<date>.json`, `seuils-plan-<date>.json`) : `WISP_SEUILS`, sinon
-    `<racine()>/docs/essais` (livrés dans le dépôt). Un dossier absent : le moteur le dit, il ne devine aucun seuil."""
-    return _dossier("WISP_SEUILS") or racine() / "docs" / "essais"
+    `<paquet>/seuils` **s'il existe** (les seuils livrés avec la roue), sinon `<racine()>/docs/essais` (livrés dans le
+    dépôt). Un Wisp installé lit donc ses seuils dans son propre paquet, pas dans le dossier de l'application qui
+    l'embarque. Un dossier absent : le moteur le dit, il ne devine aucun seuil."""
+    if (donne := _dossier("WISP_SEUILS")) is not None:
+        return donne
+    livres = PAQUET / "seuils"
+    return livres if livres.is_dir() else racine() / "docs" / "essais"
 
 
 @dataclass(frozen=True)

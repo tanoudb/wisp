@@ -1,7 +1,9 @@
-"""Le script `scripts/verifier_installation.sh` et la section « Installation » du README disent les mêmes commandes.
+"""Les scripts `scripts/verifier_installation.sh` et `scripts/verifier_embarquement.sh` disent les mêmes commandes que
+le README : la section « Installation » et la section « Le paquet (roue et archive source) ».
 
-Le script n'est pas lancé ici (il clone, installe, ouvre le réseau) : la coordination le lance. Ce test garde le
-README et le script d'accord, et vérifie les garde-fous du script (outils jamais ceux du poste, code de sortie).
+Les scripts ne sont pas lancés ici (ils clonent, construisent, installent, ouvrent le réseau) : la coordination les
+lance. Ce test garde le README et les deux scripts d'accord, et vérifie leurs garde-fous (outils jamais ceux du poste,
+rien hors du dossier temporaire, code de sortie).
 
 Convention : chaque commande du README est reprise dans le script sur une ligne `#README: <commande>`, juste avant
 la commande réelle (qui, elle, a ses chemins temporaires). Les deux listes doivent être identiques, dans l'ordre."""
@@ -13,20 +15,28 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 SCRIPT = RACINE / "scripts" / "verifier_installation.sh"
+SCRIPT_EMBARQUEMENT = RACINE / "scripts" / "verifier_embarquement.sh"
 README = RACINE / "README.md"
 
+SECTION_INSTALLATION = "\n## Installation"
+SECTION_EMBARQUEMENT = "\n## Le paquet (roue et archive source)"
 
-def _section_installation() -> str:
+
+def _section(titre: str) -> str:
     texte = README.read_text(encoding="utf-8")
-    debut = texte.index("\n## Installation")
+    debut = texte.index(titre)
     suite = texte.find("\n## ", debut + 1)
     return texte[debut:suite]
 
 
-def _commandes_du_readme() -> list[str]:
+def _section_installation() -> str:
+    return _section(SECTION_INSTALLATION)
+
+
+def _commandes_du_readme(titre: str = SECTION_INSTALLATION) -> list[str]:
     """Les lignes du premier bloc `bash` de la section, sans commentaire de fin de ligne ni ligne vide."""
-    bloc = re.search(r"```bash\n(.*?)```", _section_installation(), re.S)
-    assert bloc, "la section Installation du README n'a pas de bloc bash"
+    bloc = re.search(r"```bash\n(.*?)```", _section(titre), re.S)
+    assert bloc, f"la section {titre.strip()!r} du README n'a pas de bloc bash"
     lignes = []
     for ligne in bloc.group(1).splitlines():
         ligne = re.sub(r"\s+#\s.*$", "", ligne).strip()
@@ -35,8 +45,8 @@ def _commandes_du_readme() -> list[str]:
     return lignes
 
 
-def _commandes_du_script() -> list[str]:
-    return [m.group(1).strip() for m in re.finditer(r"^#README: (.+)$", SCRIPT.read_text(encoding="utf-8"), re.M)]
+def _commandes_du_script(script: Path = SCRIPT) -> list[str]:
+    return [m.group(1).strip() for m in re.finditer(r"^#README: (.+)$", script.read_text(encoding="utf-8"), re.M)]
 
 
 def test_le_script_existe_et_se_lance_avec_bash():
@@ -88,3 +98,49 @@ def test_le_script_ne_rend_zero_qu_a_la_fin_et_dit_chaque_etape_ratee():
 def test_le_readme_dit_le_dossier_clone_doit_rester():
     # Sans `--editable`, les seuils de qualité et le dossier outputs/ seraient cherchés dans l'outil installé.
     assert "dossier cloné" in _section_installation()
+
+
+def test_le_script_d_embarquement_existe_et_se_lance_avec_bash():
+    assert SCRIPT_EMBARQUEMENT.is_file()
+    assert SCRIPT_EMBARQUEMENT.read_text(encoding="utf-8").startswith("#!/usr/bin/env bash\n")
+
+
+def test_readme_et_script_d_embarquement_disent_les_memes_commandes():
+    assert _commandes_du_readme(SECTION_EMBARQUEMENT) == _commandes_du_script(SCRIPT_EMBARQUEMENT)
+
+
+def test_les_commandes_du_paquet_y_sont():
+    commandes = _commandes_du_readme(SECTION_EMBARQUEMENT)
+    assert any(c.startswith("uv build ") for c in commandes)
+    assert any(c.startswith("uv venv ") and "--python 3.12" in c for c in commandes)
+    assert any(c.startswith("uv pip install --python ") and c.endswith(".whl") for c in commandes)
+    assert any(c.endswith("/wisp --version") for c in commandes)
+
+
+def test_le_script_d_embarquement_construit_la_roue_hors_du_depot_et_ne_touche_rien():
+    script = SCRIPT_EMBARQUEMENT.read_text(encoding="utf-8")
+    assert "mktemp -d" in script
+    assert "--out-dir" in script  # la roue et l'archive hors du dépôt
+    assert "uv venv" in script and "--python 3.12" in script
+    assert "$TMP" in script
+    assert "sudo" not in script
+    assert "uv tool install" not in script  # rien dans les outils du poste
+    assert "git push" not in script and "git clone" not in script
+
+
+def test_le_script_d_embarquement_lit_les_seuils_de_la_roue_sans_dependance():
+    script = SCRIPT_EMBARQUEMENT.read_text(encoding="utf-8")
+    assert "--no-deps" in script  # `reglages` et ses seuils se lisent sans aucun paquet tiers
+    assert "wisp/seuils" in script  # la roue inspectée : les seuils livrés y sont
+    assert "from wisp import reglages" in script
+    assert "est_installe()" in script
+    assert "WISP_RACINE=" in script and "WISP_SEUILS=" in script
+
+
+def test_le_script_d_embarquement_ne_rend_zero_qu_a_la_fin_et_dit_chaque_etape_ratee():
+    script = SCRIPT_EMBARQUEMENT.read_text(encoding="utf-8")
+    assert "set -e" not in script.replace("set -euo", "").replace("set -eu", "")
+    assert re.search(r"^echec\(\)", script, re.M)
+    # prérequis, roue, environnement, archive, roue inspectée, sans dépendance, dépendances, version, dossiers
+    assert script.count("etape ") >= 7
+    assert script.rstrip().endswith("exit 0")

@@ -2,8 +2,8 @@
 
 Étape 2 de la conception (`docs/conception/boucle-produit-2026-12-04.md`, § 3 et § 7) : le profil d'une adresse donne une
 **liste ordonnée de méthodes d'acquisition**, puis un **essai sur échantillon** garde la première qui remplit les champs
-demandés. Code : `src/wisp/plan.py`. Seuils et bornes : `docs/essais/seuils-plan-2026-12-04.json` (on ne les change pas
-après avoir vu un résultat : version nouvelle du fichier).
+demandés. Code : `src/wisp/plan.py`. Seuils et bornes : `docs/essais/seuils-plan-2026-12-04.json` (dans la roue
+installée : `wisp/seuils/` ; on ne les change pas après avoir vu un résultat : version nouvelle du fichier).
 
 ## Les neuf méthodes
 

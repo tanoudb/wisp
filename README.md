@@ -54,13 +54,35 @@ lui-même : `uv sync --extra dev` (pytest, ruff), puis `uv run pytest -q`.
 Les fichiers écrits (récoltes, identités, mémoire des sites) vont sous `outputs/` à la racine du dépôt, dossier ignoré par git.
 
 Une application qui **embarque** Wisp (sous-module git, subtree, paquet installé) ne le laisse pas écrire dans son propre
-paquet : elle pose `WISP_RACINE` (son dossier de travail : `outputs/`, `experiences/`, `autorisations.yaml`, et ses seuils),
-ou `WISP_OUTPUTS` et `WISP_SEUILS` pour les séparer. Les trois se lisent à chaque commande, jamais à l'import : Wisp seul
+paquet : elle pose `WISP_RACINE` (son dossier de travail : `outputs/`, `experiences/`, `autorisations.yaml`), ou
+`WISP_OUTPUTS` et `WISP_SEUILS` pour les séparer. Les trois se lisent à chaque commande, jamais à l'import : Wisp seul
 n'en a besoin d'aucune, et sans elles rien ne change (racine du dépôt). Un Wisp **installé** (paquet dans site-packages)
 sans variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans
 l'environnement Python. Les autres dossiers ont leur variable
 (`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`) ;
-`docs/essais/` reste la source des seuils livrés.
+`docs/essais/` reste la source des seuils livrés, que la roue emporte (section suivante).
+
+## Le paquet (roue et archive source)
+
+`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.0.1-py3-none-any.whl`, le paquet installable) et
+l'archive source (`wisp-0.0.1.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
+livrés de `docs/essais/*.json`, rangés sous `wisp/seuils/` : un Wisp installé lit ses seuils dans son propre paquet,
+jamais dans ceux de l'application qui l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` n'a besoin
+d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright).
+
+```bash
+uv build --out-dir /tmp/wisp-dist                                    # la roue et l'archive source, hors du dépôt
+uv venv /tmp/wisp-embarquement --python 3.12                          # l'environnement d'essai, hors du dépôt
+uv pip install --python /tmp/wisp-embarquement/bin/python /tmp/wisp-dist/wisp-*.whl
+/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.0.1
+```
+
+Un Wisp installé écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`) ; `WISP_RACINE` (son dossier de travail)
+et `WISP_SEUILS` (un autre dossier de seuils) le déplacent, et un paquet embarqué ne reçoit **rien** dans son
+`site-packages`. `bash scripts/verifier_embarquement.sh` fait ces commandes dans un dossier temporaire (roue construite,
+environnement hors du dépôt, rien du poste touché) et vérifie en plus la roue (ses seuils dessous, aucun `.venv`) et
+l'archive, les seuils lus sans aucune dépendance, et les dossiers : il ne rend 0 que si tout passe, et `--garder`
+conserve le dossier.
 
 ## Démarrage en 5 minutes
 
@@ -422,10 +444,16 @@ reste en `0` (Stok décide de relancer sur le code, et un 404 n'est pas à rées
 ## Tests
 
 ```bash
-uv run pytest -q                       # toute la suite (1 602 tests, environ 6 minutes)
+uv run pytest -q                       # toute la suite (3 578 tests, environ 13 minutes sans le navigateur)
 uv run pytest -q -m "not integration"  # sans les tests qui lancent un vrai navigateur
 uv run ruff check src tests && uv run ruff format --check src tests
 ```
+
+Les tests marqués `lent` construisent la roue (`uv build`) et l'installent hors du dépôt
+(`tests/test_embarquement_paquet.py`, environ 5 s, rien du poste touché) : `-m "not integration and not lent"` les
+écarte. Un test de durée (`tests/test_lecture_avance.py`, 12 pages lues en parallèle sous 0,7 × 12 × 0,12 s) échoue
+quand la machine est chargée : mesuré à 1,10 s pour un seuil de 1,01 s, il échoue aussi sur le commit d'avant
+(`git worktree add` sur `HEAD`), et il passe seul au calme — voir la carte des tests de durée.
 
 Le test de bout en bout de la commande (`tests/test_cli.py`) lit un faux site local, `tests/site_factice.py` (un serveur
 sur 127.0.0.1, une liste paginée puis des fiches, contenu connu d'avance) : il compare l'export à ce contenu, décrit la
