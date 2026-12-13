@@ -1637,3 +1637,39 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Reste** : la Veille et eWRC lisent toujours `lire_page` sans nommer le défi (attraper `DefiNonPasse` quand le
   projet veut distinguer « défi » de « panne » : carte `produit`) ; les 57 tests `integration` (Chrome) n'ont pas
   tourné dans cette passe ; `test_lecture_avance.py` reste sensible à la charge.
+
+
+## 2026-12-13 — Façade : une attente avant le rendu (`selecteur_attendu`, `texte_attendu`, `reseau_au_repos`)
+- **Fait** : `rendu=True` ne rend plus le texte de la page à l'instant T. `lire_page` et `lire_page_detail`
+  prennent `selecteur_attendu` (CSS à voir apparaître, `page.wait_for_selector`), `texte_attendu` (texte visible
+  à voir apparaître, `page.wait_for_function` sur `document.body.innerText`) et `reseau_au_repos`
+  (`networkidle`), bornés par `delai_attente_s` (défaut exposé `DELAI_ATTENTE_S_DEFAUT = 30.0` s). Le délai est
+  **commun** : ce qui reste du budget borne le geste suivant ; l'ordre est sélecteur, texte, réseau — le réseau
+  en dernier, une page en long-polling ne le vidant jamais et le texte déjà vu ne devant pas l'attendre. Un
+  dépassement lève `AttenteDepassee` (un `RuntimeError`, comme `DefiNonPasse`), dont le message dit ce qui
+  manquait, l'adresse et le délai ; un délai nul, négatif ou non numérique lève `ValueError` (une faute de
+  frappe ne se règle pas en silence sur une attente nulle). Les attentes viennent **après** le défi et
+  **avant** la pose de 1,5 s : une page de vérification n'attend jamais son contenu (`DefiNonPasse` d'abord).
+  `delai_defi_s` reste le délai du défi : les deux attentes sont indépendantes.
+- **Pourquoi** : mesuré le 13/12 (sonde `spa`, page locale `/spa` qui remplit `#contenu` à 4 s) — `rendu=True`
+  rendait « chargement… » même avec `delai_defi_s=10` (le titre est normal, donc aucun délai de défi ne
+  s'applique, et aucun paramètre n'attendait l'élément). Toute page rendue côté client était une course. Carte
+  `t_4ed8f090` (écart n° 3 du rapport `rapports/boucle-2026-12-13.md`).
+- **Vérifié** : `tests/test_api_attente.py` **13 passés** (sans attente la page se rend à l'instant T ; texte
+  attendu rend le contenu ; texte manquant → `AttenteDepassee` (adresse et délai dans le message, aucune page
+  rendue) ; sélecteur attendu ; sélecteur manquant → `AttenteDepassee` ; réseau au repos ; réseau jamais au
+  repos → `AttenteDepassee` ; budget commun (le texte n'a pas le délai entier après le sélecteur) ; budget
+  épuisé par le sélecteur → `AttenteDepassee` sans attendre le texte ; délai invalide → `ValueError` ; page de
+  vérification n'attend pas ; `lire_page` transmet l'attente), `tests/test_api_detail.py` + `test_sessions.py`
+  inchangés (20 + 4 passés). Sonde réelle `sondes.py spa` (écosystème) : `sans attente = 'chargement…'` ;
+  `texte_attendu='données prêtes' = 'données prêtes'` ; `sélecteur + texte + réseau au repos = 'données après
+  réseau\n\nprêt'` ; `dépassement (attente de 1 s) = AttenteDepassee: texte 'jamais affiché' absent de
+  http://127.0.0.1:63145/spa après 1 s (delai_attente_s)` ; cas en 19,2 s, les 8 cas de la passe en 52 s.
+  Suite complète sans Chrome (`-m "not integration"`) : **3470 passés**, 57 désélectionnés, **4 échecs déjà
+  connus et hors de `api.py`** (`test_crawl_delay_strict.py` et `test_plafond_hote.py` : verts seuls,
+  sensibles à la charge ; `test_lecture_avance.py` et `test_blocage_etude_reelle.py` : échouent à l'identique
+  avec l'`api.py` d'avant), 13 min 24 sur un poste chargé.
+- **Reste** : eWRC (`collecter_rallye.py:315`, `rendu=True` sur `/final-results`) et la Veille lisent toujours
+  sans attente (carte `produit` `t_4a788f58`) ; les 57 tests `integration` (Chrome) ne tournent pas : le
+  Chromium de Patchright n'est pas installé (carte `core` déjà ouverte) — les 34 échecs de la passe avec eux
+  sont tous là, hors Wisp.
