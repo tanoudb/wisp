@@ -1808,8 +1808,9 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Piège mesuré** : la suite complète sans `PLAYWRIGHT_BROWSERS_PATH` fait **33 échecs** (« Executable doesn't exist
   at `~/Library/Caches/ms-playwright/chromium-1248` ») : le cache interne porte `chromium-1259`, le `chromium-1248`
   demandé est sur le SSD (`/Volumes/ssd 1 to /ecosysteme-hermes/cache/ms-playwright`) — ce n'est pas un défaut du code.
-- **Commits** : Wisp `aad7427` ; écosystème (sonde `--strict` + compte des échecs, README du dossier, sortie brute)
+- **Commits** : Wisp `aad7427`, `ee55359` (ruff : commentaire, f-string, octet du test) ; écosystème (sonde `--strict`
+  + compte des échecs, README du dossier, sortie brute)
   `0a934b4`, `5fe7628`.
 - **Reste** : le pointeur du sous-module `vendor/wisp` des trois projets n'est pas avancé (`5150bf1` partout) : Stok,
-  la Veille et eWRC ne verront `pages.echecs`, `echecs.jsonl` et `--strict` qu'une fois ce pointeur avancé (carte à
-  ouvrir côté `produit`) ; `wisp recolte noter` ne compare toujours que les adresses couvertes (inchangé).
+  la Veille et eWRC ne verront `pages.echecs`, `echecs.jsonl` et `--strict` qu'une fois ce pointeur avancé (carte
+  ouverte côté `produit` : `t_c72c0a4f`) ; `wisp recolte noter` ne compare toujours que les adresses couvertes (inchangé).
