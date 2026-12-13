@@ -2149,8 +2149,14 @@ du tour) n'étaient pas déclarés dans `pyproject.toml` ; `tests/test_embarquem
 **Tests.** `tests/test_furtivite_injection_locale.py` (neuf, 7 verts en 32 s) : marqueur présent dans le monde
 principal sans interface et avec (absent du monde isolé), scripts qui changent le monde principal (langues du profil,
 plugins 4, écran, `navigator.webdriver` faux ; monde isolé : langues de l'en-tête, plugins 5), aucun marqueur sans
-l'option, et le script du marqueur est le dernier, juste après `automation.js`. `ruff check src tests` et
-`format --check` propres (427 fichiers).
+l'option, et le script du marqueur est le dernier, juste après `automation.js`. `tests/test_embarquement_paquet.py`
+**4 verts** (les trois JSON de mesure déclarés). Suite sans interface (`-m "not integration"`), **trois passes** :
+3 538/3 531/3 539 passés, et chaque passe a laissé tomber **ses propres tests de durée** — `test_blocage` (« moins
+d'une seconde », 8 cas), `test_ia_criteres` (gain mesuré), puis `test_crawl_delay_strict` (déjà noté sensible à la
+charge par `t_3d6622fd`) et `test_reperage_lourd` (2,3 s pour un budget de 2 s). La machine portait d'autres travaux :
+Unity `-batchmode` (326 % de CPU), puis Blender, puis des `node` (vitest, ~130 % chacun). Chacun de ces fichiers,
+seul, est vert (`test_blocage` 102, `test_ia_criteres` 31, `test_crawl_delay_strict` + `test_reperage_lourd` 9) :
+c'est la charge, pas le code. `ruff check src tests` et `format --check` propres (427 fichiers).
 
 **Ce qui reste.** Toute lecture de furtivité d'un test ou d'un script de mesure doit passer
 `isolated_context=False` ; le défaut de `page.evaluate` ne prouve rien sur le monde principal. Les scripts n'ont donc
