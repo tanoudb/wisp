@@ -97,6 +97,25 @@ def test_deux_sources_de_meme_methode_gardent_chacune_leurs_lignes():
     assert essai.par_source["2-M1"][0]["titre"] == "u0"
 
 
+def test_le_recoupement_ne_garde_que_les_valeurs_communes():
+    a = [{"lien": f"/{i}", "titre": f"t{i}", "prix": i} for i in range(10)]
+    b = [{"lien": f"/{i}", "titre": f"t{i}", "prix": i + 1 if i == 0 else i} for i in range(10)]  # prix de /0 diverge
+    plan = [etape(1, Methode.M1, A), etape(2, Methode.M2, B)]
+    faux, _ = acces({A: a, B: b})
+    essai = essayer(plan, [SpecChamp("lien"), *CHAMPS], faux, multi_source=True)
+    lignes = {ligne["lien"]: ligne for ligne in essai.convergentes("lien")}
+    assert len(lignes) == 10
+    assert lignes["/1"] == {"lien": "/1", "titre": "t1", "prix": 1}
+    assert lignes["/0"] == {"lien": "/0", "titre": "t0"}  # le prix qui diverge est écarté, pas tranché
+
+
+def test_sans_multi_source_rien_a_recouper():
+    plan = [etape(1, Methode.M1, A), etape(2, Methode.M2, B)]
+    faux, _ = acces({A: BONS, B: BONS})
+    essai = essayer(plan, CHAMPS, faux)
+    assert essai.recouper("titre") == [] and essai.convergentes("titre") == []
+
+
 def test_le_plan_de_sources_garde_l_ordre_du_plan():
     plan = [
         etape(1, Methode.M4, A),

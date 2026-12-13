@@ -194,3 +194,9 @@ def test_le_journal_de_la_commande_dit_la_methode_le_verdict_et_le_temps(tmp_pat
     assert journal["methode"] == "M6" and journal["verdict"] == "ACCEPTÉ" and journal["lignes"] == 12
     assert journal["secondes"] >= journal["secondes_recolte"] >= 0
     assert journal["champs"] == "titre,prix:nombre,ville,lien:lien"
+
+
+def test_le_drapeau_multi_source_active_l_option_de_la_boucle():
+    parser = cli.construire_parser_demande()
+    assert parser.parse_args([DEMANDE, "http://127.0.0.1/"]).multi_source is False
+    assert parser.parse_args([DEMANDE, "http://127.0.0.1/", "--multi-source"]).multi_source is True

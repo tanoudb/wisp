@@ -609,6 +609,7 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
         oui=args.oui,
         nom=nom,
         pages_max=args.pages_max,
+        multi_source=args.multi_source,
         sites=sites,
         reparer=args.reparer,
         rythme=args.rythme,
@@ -2944,6 +2945,12 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         "concernée). Sans cette option, une commande réussie garde sa méthode, et la suivante, sur le même site, la "
         "même forme d'adresse et les mêmes champs, la vérifie sur quelques pages avant de s'en servir. "
         "`wisp memoire methodes` les liste, `wisp memoire oublier-methodes HÔTE` les oublie",
+    )
+    parser.add_argument(
+        "--multi-source",
+        action="store_true",
+        help="jouer toutes les sources du plan (API, sitemap, HTML…) et garder celles qui passent le seuil, pour les "
+        "recouper ; sans cette option, la première méthode qui passe suffit",
     )
     parser.add_argument(
         "--garder-pages",

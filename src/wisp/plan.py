@@ -89,7 +89,7 @@ from .reperage import Repere, corps_de, lignes_de_pages, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
-from .sources import Protection
+from .sources import Fusion, Protection, recouper_entites
 
 
 class Methode(StrEnum):
@@ -570,6 +570,21 @@ class Essai:
             lignes.append(f"Sources retenues (multi-source) : {', '.join(self.sources)}")
         if self.avertissement:
             lignes.append(f"AVERTISSEMENT : {self.avertissement}")
+        return lignes
+
+    def recouper(self, cle: str) -> list[Fusion]:
+        """Recoupe les lignes de chaque source retenue, entité par entité (`cle` : le champ qui les identifie, par
+        exemple `lien`). Vide sans multi-source."""
+        return recouper_entites(self.par_source, cle)
+
+    def convergentes(self, cle: str) -> list[dict[str, Any]]:
+        """Une ligne par entité, avec les seules valeurs convergentes (accord ou majorité de sources) ; un champ
+        unique, divergent ou absent est écarté, jamais tranché au hasard. Une entité sans valeur sûre est omise."""
+        lignes = []
+        for fusion in self.recouper(cle):
+            sures = {nom: c.valeur for nom, c in fusion.champs.items() if c.statut in ("accord", "majorite")}
+            if sures:
+                lignes.append({cle: fusion.cle, **sures})
         return lignes
 
     def en_dict(self) -> dict[str, Any]:
