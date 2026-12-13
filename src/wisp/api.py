@@ -48,6 +48,12 @@ def lire_page(
         page = nav.new_page()
         page.goto(url, timeout=45000)
         passe = _attendre_fin_du_defi(page, delai_defi_s)
+        if passe:
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=10000)
+            except Exception:
+                pass  # un long-polling ne doit pas casser la lecture
+            page.wait_for_timeout(1500)  # laisse la page (React) finir de se poser
         contenu = page.inner_text("body") if (passe and rendu) else (page.content() if passe else "")
         nav.close()
     if not passe:
