@@ -17,9 +17,10 @@ viennent de PyPI.
 - `lire_pages([books.toscrape.com, quotes.toscrape.com], workers=2)` : **5,5 s**, deux `Reponse` à 200 (un seul Chrome,
   deux onglets).
 - `uv run wisp "<demande>" https://books.toscrape.com/ --pages-max 1` : **1,6 s** quand la mémoire des méthodes a la
-  méthode (3 requêtes de vérification), **4,4 s** au plan complet (profil, essai, récolte ; 5 requêtes) ; 20 livres,
-  verdict ACCEPTÉ, code 0.
-- `bash scripts/verifier_demarrage.sh` : **18,7 s** puis **24,3 s** avec une mémoire des méthodes neuve ; 6 étapes, code 0.
+  méthode (3 requêtes de vérification), **4,4 à 5,4 s** au plan complet (profil, essai, récolte ; 4 à 5 requêtes) ;
+  20 livres, verdict ACCEPTÉ, code 0.
+- `bash scripts/verifier_demarrage.sh` : **18,7 s** à **24,3 s** (mémoire des méthodes neuve, plan complet) ; 6 étapes,
+  code 0.
 
 Donc « 2 minutes » vaut avec le cache d'uv chaud (~25 s pour les trois exemples et la commande) ; à froid, c'est la
 résolution et le téléchargement des dépendances qui prennent l'essentiel du temps.
