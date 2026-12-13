@@ -1912,3 +1912,51 @@ prouver l'installation depuis le registre, hors du dépôt.
 **Reste** : la carte des trois projets (`produit`, `t_875f5a8d`) attend cette roue. Reprendre la roue publiée pour la
 prochaine version : changer `version` (`pyproject.toml`, `wisp.__version__`, `uv lock`, README) **puis**
 `bash scripts/publier_pypi_internal.sh` — une même version publiée ne se remplace pas (pypiserver refuse l'écrasement).
+
+
+## 2026-12-13 — Tests de durée : un aller simple mesuré, deux passes du même instant (carte `t_2bf4d8cb`)
+
+**Provenance** : deux tests comparaient des durées à la latence **nominale** du faux site, en secondes absolues
+(`test_lecture_avance.py` : `duree < 0,7 × 12 × 0,12 s` ; `test_plafond_hote.py` : `connue × 1,5 ≤ sequentielle`).
+Sur ce poste `time.sleep(0.12)` dure 0,13 à 0,27 s (13/12, machine chargée : Unity en batch à 410 % CPU) : la
+première borne tombait sans aucun changement de code (1,318 s mesurés pour 1,008 s), et elle échoue aussi sur `HEAD`
+(`git stash` à l'appui).
+
+**Fait**
+- `tests/outils_duree.py` (neuf) : `aller_simple(adresse, essais=3)` = médiane de 3 lectures d'une page par le client
+  du transport nu du moteur (`httpx`, `rapide.MoteurRapide._client_nu`) — une page, sans le coût fixe d'une passe
+  (CLI, état, mémoire) ; `PART_DU_PARALLELE = 0,55`, `ECART_DE_MESURE = 2`.
+- `tests/test_lecture_avance.py` : `test_les_pages_suivantes_...` mesure l'aller simple **avant et après** les deux
+  passes (six lectures : la dérive de la charge ne compte pas d'un seul côté), puis lit **les mêmes 12 pages deux fois
+  au même instant** — `concurrence: 4` puis `concurrence: 1` (recette construite dans le test) — et exige
+  `quatre < une × 0,55` (le parallélisme) et l'aller simple d'accord avec la page de la série à 2 près (la mesure est
+  bien celle du poste). `test_la_borne_du_parallele_rougit_quand_le_moteur_relit_une_page_a_la_fois` (neuf) : le vrai
+  moteur http derrière un verrou (une page lue à la fois, `lecture_parallele` vrai, donc le parcours lui lance bien
+  quatre lectures) ; les deux passes redeviennent une série et la borne des 55 % est **rouge** (mesure : 2,3 s pour la
+  passe à quatre de front, 2,1 s en série).
+- `tests/test_plafond_hote.py` : la passe au plafond retenu se compare à la **série du même site** (40 pages,
+  `concurrence: 1`) : `connue < sequentielle × 0,55` sous 4 pages de front ; le gel se prouve par les comptes
+  **mesurés** : le dernier départ au-dessus de la moitié (`en_vol > 4`) remplace le rang 16 supposé, puis plus aucun
+  refus et jamais plus de 4 lectures ensemble ; le plafond retenu est **lu** en mémoire (1 à 4) au lieu d'être supposé
+  4 ; sous une charge qui divise deux fois (2 pages de front, moitié du gain), la passe reste plus rapide que la série
+  et le gel reste prouvé par les comptes.
+
+**Mesure** (13/12, Mac ; `time.sleep(0.12)` = 0,13-0,27 s, `time.sleep(0.08)` = 0,13-0,16 s)
+- aller simple (médiane de 3) : **0,143-0,272 s** ; `12 × aller` = 1,7-3,3 s ; la passe en série fait 2,14-2,45 s,
+  soit **0,80-1,45 fois** ses douze allers simples (0,80 sous charge) : un plancher ferme de 90 % n'est pas mesurable
+  (3 lectures ont ±40 % de bruit, la page d'une passe est ~10 % plus rapide qu'un appel nu), d'où le contrôle à 2 près
+  et la borne des 55 % mesurée contre la série du même instant.
+- 12 pages `concurrence: 4` : **0,93-1,11 s** ; `concurrence: 1` : **2,14-2,45 s** → rapport **0,40-0,48** (seuil
+  0,55). Le coût fixe d'une passe (0,12-0,30 s, mesuré par une passe d'une page moins l'aller simple) et l'extraction
+  (0,04 s par page) s'annulent dans ce rapport ; `0,55 × 12 × aller simple` (0,9-1,8 s) ne les annule pas : cette
+  borne tombait sur 3 passes sur 8, même quand le moteur lisait bien quatre pages de front.
+- plafond, 40 pages : série **6,2 s**, plafond retenu 4 → passe connue **1,7 s** (0,27 de la série) ; sous charge, la
+  première rafale s'étale sur deux fenêtres, le plafond est divisé deux fois (2) et la passe connue vaut 0,58 de la
+  série.
+
+**Vérifié** : les 17 tests ciblés (`test_lecture_avance.py` 9, `test_plafond_hote.py` 8) verts **5 fois de suite**,
+dont une sous charge (`yes > /dev/null` × 18, charge 7-16) ; `ruff check src tests` et `ruff format --check src tests`
+(424 fichiers) propres ; suite complète sans Chrome (`uv run pytest -q -m "not integration"`) : **3 525 passés, 0
+échec**, 61 désélectionnés, **11 min 59 s**.
+
+**Reste** : les 57 tests `integration` (Chrome) n'ont pas tourné dans cette passe ; rien d'autre pour cette carte.
