@@ -1746,9 +1746,14 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   `channel=None` = Chromium ; journal du repli ; hors Linux inchangé ; signature et `__all__`) ;
   `test_api_detail`, `test_api_lot`, `test_api_attente`, `test_api_imbriquee`, `test_sessions`,
   `test_verrou_profil`, `test_frontieres_import` avec : **111 verts** ; `ruff check`/`format --check` propres.
+  Suite Wisp complète (intégration comprise, 32 min 10 s) : **3557 passés, 1 échec**,
+  `test_renouvellement_navigateur.py::test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes`
+  (66,6 s contre 60 s — le même échec de charge qu'avec l'`api.py` d'avant, 94,9 s et 117,5 s, hors `api.py`).
   Suites des trois projets (chacune avec **son** venv, son `vendor/wisp`) : **Stok 195**, **Veille 71**,
   **eWRC 126**, 0 échec.
 - **Commits** : Wisp `d9bfc63` ; écosystème (sonde `canal`, README, `derniere-sortie-canal.log`) `c651720`.
 - **Reste** : les trois projets lisent leur sous-module `vendor/wisp` — avancer son pointeur pour qu'ils en
   profitent ; `AGENTS.md` de Wisp (carte du code) n'est pas modifié (fichier protégé : l'écriture y demande
-  l'accord d'Ethan) ; `docs/serveur.md` et `README.md` gardent le cadre général.
+  l'accord d'Ethan) ; `docs/serveur.md` et `README.md` gardent le cadre général ; le seul échec de la suite
+  complète (`test_renouvellement_navigateur`, 66,6 s contre 60 s sous charge) échoue aussi avec l'`api.py`
+  d'avant.
