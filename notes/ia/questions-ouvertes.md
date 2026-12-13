@@ -58,3 +58,25 @@ Ce qui attend l’équipe.
    Décision de l’équipe (coût à la résolution) ; le solveur reste désactivé par défaut.
 3. **Ordre de priorité** : commencer la mesure par DataDome/leboncoin (cas d'usage pivot) puis Cloudflare, ou couvrir les
    6 fournisseurs d'abord en détection seule (profiler) ? À trancher.
+
+## Régime rapide (2026-12-13)
+Ethan a donné le régime rapide : un changement isolé à la fois, mesuré avant/après (vitesse + taux de défis/403) ;
+protocole écrit d'avance dans `docs/ia/objectifs-et-metriques-v6.md` (graines 801 à 808, hôtes de test 1200 à 1259,
+seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque :
+
+1. **Tranché** : la concurrence par transport (`CONCURRENCE_AUTO = 6`) ne se lève que si le transport `nu` est **prouvé**
+   (`fabrique.py:1779`, une page à la fois sinon) — on mesure 6 contre 12 avant de toucher au code ; le défaut reste
+   6 tant que la mesure ne montre pas un gain sans hausse des défis.
+2. **Tranché** : `api.lire_pages(workers=…)` (un Chrome, un onglet par adresse, résultats dans l'ordre) gagne déjà sur la
+   page seule — 557 ms la page à `workers=4`, 251 ms à `workers=8` (8 pages), 38 s pour 153 annonces à `workers=8` contre
+   238 s un Chrome par page. On mesure 4 contre 8 sur les hôtes 1200 à 1259 avant de changer `TRAVAUX_DEFAUT = 4`.
+3. **Blocage réel (mesure)** : Chrome chaud, lecture d'avance (`LECTURE_AVANCE_MAX = 4`) et sitemap
+   (`SITEMAP_FACTEUR_PAGES = 10`, plancher 20) n'ont **aucune** mesure avant/après sur site réel ; le banc des méthodes
+   (21 sites factices) ne dit rien du taux de défis. Recommandation : mesurer sur les hôtes autorisés, sinon la carte
+   « Décision humaine » pour un site réel avec accord écrit.
+4. **Blocage réel (furtivité)** : le 403 muet et la pose ~1,5 s touchent `furtivite/entetes.py`, `moteur.py` et
+   `profils/generateur.py`, modifiés non commités par un **autre cycle**. Ne pas y écrire tant qu'ils ne sont pas commités :
+   ordre des plafonds 1 à 5 d'abord.
+5. **Blocage réel (coût)** : le taux de 403 par le lot des 43 cibles (`docs/audit-anti-blocage-2026-12-09.md`) ne se
+   mesure que sur simulations ou faux site ; un compte réel, un achat ou un contournement de CAPTCHA = carte « Décision
+   humaine » bloquée.

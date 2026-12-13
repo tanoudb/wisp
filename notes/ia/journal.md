@@ -2002,3 +2002,43 @@ veut juste `uv add wisp` n'avait rien.
 d'intégration), `t_e675f382` (contrat public, roue `0.1.1`) et la carte neuve `t_3d6622fd` (UA headless, Sannysoft) ;
 puis la version `0.2.0`, `uv build` + `uv publish`, l'installation hors dépôt et la suite complète. Les cartes préalables
 sont liées comme parents de `t_9e7c6eb9` (aucune n'est faite ici, sauf le README).
+
+## 2026-12-13 21:5x — agent core (Hermes) — étape 1 de la mission : les règles et le protocole du régime rapide
+
+**Contexte** : Ethan a levé les plafonds par défaut non mesurés (« mode rapide / pleine puissance », 13/12 21h55) —
+un changement à la fois, mesuré avant/après (vitesse + taux de défis/403). Il a demandé d'abord la mémoire et le
+protocole du régime rapide, puis la carte kanban du travail.
+
+**Fait**
+- `notes/ia/contexte.md` : rempli (c'était le gabarit vide du 01/12) — ce qu'est Wisp, la boucle en cinq gestes
+  (demande, plan, fabrique, boucle, décision apprise), l'état au 13/12 (branche `hermes-dev`, dernier commit `888ab1c`,
+  suite ~8 min 30 / 1 936 tests, les 3 fichiers furtivité non commités, board `ecosysteme`), les protocoles v2 à v6 et
+  où vit le code.
+- `notes/ia/questions-ouvertes.md` : section « Régime rapide (2026-12-13) » — deux points tranchés (concurrence 6 tant
+  que le transport `nu` n'a pas prouvé un gain sans hausse des défis ; `TRAVAUX_DEFAUT = 4` contre 8 mesuré sur les
+  hôtes 1200-1259) et trois blocages réels (aucune mesure sur site réel pour Chrome chaud, lecture d'avance et sitemap ;
+  403 muet et pose 1,5 s dans les 3 fichiers furtivité d'un autre cycle ; le taux de 403 par le lot des 43 cibles ne se
+  mesure que sur simulations).
+- `docs/ia/objectifs-et-metriques-v6.md` (neuf, 75 lignes) : protocole écrit d'avance — question, les sept plafonds
+  (concurrence par transport 6→12, M9 parallèle 4→8, Chrome chaud, lecture d'avance 4→8, sitemap 10→20, 403 muet, pose
+  ~1,5 s), budget identique (60 hôtes, 40 pages, graines 801-808, hôtes 1200-1259, appariement par hôte), mesures
+  (pages/s, secondes/page médiane et p95, requêtes et octets par page, taux de défis et de 403, exactitude, IC 95 %
+  bootstrap 2 000 tirages graine 20261213), règle de verdict fixée **avant** (gain d'IC au-dessus de 0 ; sans perte :
+  défis et 403 au plus +1 point ; gardé, annulé ou non démontré) et l'ordre des étapes.
+- `docs/regles.md` (neuf) : « Conduite / régime rapide » — la règle unique (un changement, mesuré avant/après, garder
+  ou annuler), les sept plafonds et leur où, les inviolables même en régime rapide (aucun `.env`, Stok sur fixtures,
+  eWRC sans donnée inventée, Veille sans enchère, aucun CAPTCHA contourné, aucune dépense), git (push sur `hermes-dev`
+  seulement), la boucle sans fin et la mémoire.
+- `AGENTS.md` **non modifié** : l'écriture y est refusée par l'approbation d'Ethan (fichier d'instructions protégé) ;
+  la section vit donc dans `docs/regles.md`, et `notes/ia/contexte.md` le dit.
+- **Carte** : `hermes kanban --board ecosysteme create "Régime rapide : lever les plafonds non mesurés"` →
+  `t_603b1cca` (ready, assignee=core, workspace `dir:/Users/ethan/dev/wisp`, clé d'idempotence
+  `regime-rapide-20261213`), corps avec l'ordre des sept plafonds, les garde-fous et l'étape 1 (banc de mesure
+  avant/après, référence, plafond 1).
+
+**Vérifié** : documents relus (aucun seuil changé dans le code ; les 3 fichiers furtivité `entetes.py`, `moteur.py`,
+`profils/generateur.py` **non touchés**, toujours modifiés non commités par l'autre cycle) ; `git status` avant commit.
+
+**Reste** : la carte `t_603b1cca` — son étape 1 (banc de mesure avant/après et mesure de référence), puis les
+plafonds 1 à 5 ; les plafonds 6 et 7 après le commit des 3 fichiers furtivité par l'autre cycle ; une mesure qui
+exigerait un compte réel ou un CAPTCHA = carte « Décision humaine », bloquée.
