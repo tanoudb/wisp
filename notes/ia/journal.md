@@ -1542,3 +1542,34 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **P5 multi-source** : branché dans `plan.essayer(multi_source=False)` + `--multi-source` (CLI) + recoupement (`Essai.recouper`/`convergentes`) + divergence (`Essai.divergences`, ligne rapport « Divergence entre sources »). Comportement par défaut inchangé.
 - Commits : b8671d1, d4dca5e, b5a5441, c45090a, d679aef, 5e09621. Suite complète 3420 verts.
 - Cas d'usage (hors dépôt, SSD) : eWRC (collecteur + ETL + rapport + complétude par modèle + hebdo) et Veille (9/9 fonctions + web UI). DokoSync non modifié (changements additifs).
+
+## 2026-12-13 — Réglages embarqués : WISP_RACINE, WISP_OUTPUTS, WISP_SEUILS
+- **Fait** : `reglages.racine()` / `outputs()` / `seuils()` (variables lues à **chaque appel**, jamais à l'import) ;
+  `RACINE` reste le code (scripts, seuils livrés, commit git). Tous les modules qui écrivaient sous
+  `RACINE / "outputs"` passent par `outputs()` : `moteur` (signatures adaptatives), `cli` (`_dossier`,
+  `_ecrire_journal_essai`, sorties de boucle, recettes proposées, veille), `memoire`, `identite`,
+  `ia/chargeur` (modèles), `robots_lecteur` (cache), `entetes_locaux` (cache machine) ; les seuils de
+  `plan` et de `qualite` se lisent dans `seuils()` ; `autorisations.yaml` et
+  `experiences/sites-autorises.yaml` prennent leur fichier sous `racine()`. `robots_lecteur.DOSSIER_CACHE`
+  devient `None` (`outputs()/robots` à la lecture).
+- **Pourquoi** : Wisp va être embarqué par Stok, la Veille et eWRC (sous-module, subtree, paquet installé) :
+  sans variable, un paquet installé écrivait dans `site-packages` — mesuré sur une vraie roue
+  (`RACINE = <venv>/lib/python3.12`, `outputs` à côté). `est_installe()` + `racine_d_etat()` corrigent :
+  paquet installé sans variable → `$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`.
+- **Vérifié** : roue `uv build --wheel` installée hors du dépôt (sans dépendances, `reglages` chargé par son
+  chemin) : paquet reconnu installé, sans variable écriture dans l'état, avec `WISP_RACINE` dans le dossier
+  donné, rien créé dans `site-packages`. Tests : 14 nouveaux (`tests/test_reglages_embarquement.py`),
+  99 ciblés (réglages, plan, CLI du plan, qualité, exploration), suite complète **sans Chrome** :
+  3439 passés, 2 échecs de **durée** seulement (`test_lecture_avance.py`, constant, et `test_plafond_hote.py`,
+  intermittent) : le premier échoue aussi sans ces changements (vérifié par `git stash`), le second a passé
+  3 fois sur 3 avec ces changements et 2 fois sur 2 sans (échec non reproductible ; son commentaire dit
+  dépendre de la charge du poste). Sur ce poste `time.sleep(0.12)` dure 0,13 à 0,27 s (granularité du sommeil,
+  mesurée sous charge) : les bornes en secondes absolues tombent.
+  `tests/test_cli_plan.py` passait `cli.RACINE` (disparu) : il pose `WISP_OUTPUTS`.
+- **Aussi** : `ruff format --check` échouait sur deux fichiers d'un commit antérieur (`moteur_stealthplex`,
+  `test_escalade_saut_http`) : mis en forme, aucun changement de comportement.
+- **Reste** : `uv build` (sans `--wheel`) échoue : l'archive source emporte `.venv` (lien symbolique absolu) —
+  `[tool.hatch.build.targets.sdist]` à régler ; les seuils livrés ne sont pas dans la roue (`docs/essais`) ;
+  deux tests de durée à rendre relatifs (mesurer un aller simple au lieu de la latence nominale) ; le
+  test `test_lecture_avance.py` et `test_plafond_hote.py` restent sensibles à la charge.
+
