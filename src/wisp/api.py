@@ -56,6 +56,9 @@ _SOUS_RESSOURCE_DEFI = re.compile(r"challenges\.cloudflare\.com/", re.IGNORECASE
 # n'est jamais éteinte : une page dont le titre est un défi n'est jamais rendue comme lue.
 SENSIBILITES_DEFI = ("fort", "titre")
 SENSIBILITE_DEFI_DEFAUT = "fort"
+# Attente avant le rendu (`delai_attente_s`) : le délai maximal commun au sélecteur, au texte et au réseau au
+# repos. Il ne remplace pas `delai_defi_s` (le défi) : les deux attentes sont indépendantes.
+DELAI_ATTENTE_S_DEFAUT = 30.0
 
 
 class DefiNonPasse(RuntimeError):
@@ -63,6 +66,14 @@ class DefiNonPasse(RuntimeError):
 
     `RuntimeError` : un projet qui attrapait déjà `RuntimeError` continue de le faire ; celui qui veut nommer le
     cas attrape `DefiNonPasse`. Son message dit ce qui l'a reconnue (titre, formulaire, libellé, sous-ressource).
+    """
+
+
+class AttenteDepassee(RuntimeError):
+    """Ce qu'on attendait (sélecteur, texte, réseau au repos) n'est pas arrivé dans `delai_attente_s`.
+
+    `RuntimeError`, comme `DefiNonPasse` : un projet qui attrapait déjà `RuntimeError` continue de le faire. Le
+    message dit ce qui manquait, l'adresse et le délai : jamais une page rendue à moitié comme si elle était prête.
     """
 
 
@@ -198,6 +209,87 @@ def _etat_de(reponse, page, demandee: str) -> tuple[int | None, str, dict[str, s
     return reponse.status, adresse, entetes, entetes.get("location"), corps
 
 
+def _delai_attente_s(delai_attente_s: float) -> float:
+    """Le délai maximal d'attente en secondes ; une valeur qui n'est pas un nombre positif lève `ValueError`.
+
+    Un zéro ou un négatif ne veut pas dire « n'attends pas » (ce serait `selecteur_attendu=None`) : une faute de
+    frappe ne se règle jamais en silence sur une attente nulle.
+    """
+    try:
+        delai_s = float(delai_attente_s)
+    except (TypeError, ValueError) as erreur:
+        raise ValueError(
+            f"delai_attente_s : « {delai_attente_s} » n'est pas un nombre de secondes"
+            f" (défaut : {DELAI_ATTENTE_S_DEFAUT:g})"
+        ) from erreur
+    if delai_s <= 0:
+        raise ValueError(
+            f"delai_attente_s : {delai_s:g} s (il faut un délai positif ; sans attente, ne passez pas de sélecteur)"
+        )
+    return delai_s
+
+
+def _attendre_le_contenu(
+    page,
+    url: str,
+    *,
+    selecteur_attendu: str | None,
+    texte_attendu: str | None,
+    reseau_au_repos: bool,
+    delai_attente_s: float,
+) -> None:
+    """Attend, dans `delai_attente_s`, ce qui rend la page prête : le sélecteur, le texte, le réseau au repos.
+
+    Dans cet ordre : le sélecteur (`wait_for_selector`, l'élément monté), le texte visible (`wait_for_function` sur
+    `innerText`, une page React qui remplit son conteneur), puis le réseau au repos (`networkidle`). Le réseau en
+    dernier : une page en long-polling ne le vide jamais, et le texte déjà vu ne doit pas l'attendre. Le délai est
+    commun (ce qui reste du budget) : un dépassement lève `AttenteDepassee`, jamais une page rendue à moitié.
+    """
+    if selecteur_attendu is None and texte_attendu is None and not reseau_au_repos:
+        return
+    delai_s = _delai_attente_s(delai_attente_s)
+    budget_ms = int(delai_s * 1000)
+    debut = time.perf_counter()
+
+    def reste_ms() -> int:
+        """Ce qui reste du budget commun, en millisecondes : le geste suivant ne repart pas du délai entier."""
+        return max(1, budget_ms - int((time.perf_counter() - debut) * 1000))
+
+    def depasse(quoi: str) -> AttenteDepassee:
+        return AttenteDepassee(
+            f"{quoi} absent de {url} après {delai_s:g} s (delai_attente_s) — la page n'était pas prête, elle n'est"
+            " jamais rendue à moitié"
+        )
+
+    def budget_epuise() -> bool:
+        """Vrai si le budget est pris : il ne reste plus de temps au geste suivant."""
+        return reste_ms() <= 1
+
+    if selecteur_attendu:
+        try:
+            page.wait_for_selector(selecteur_attendu, timeout=reste_ms())
+        except Exception as erreur:  # noqa: BLE001 — l'échec d'attente est le résultat, il est nommé plus bas
+            raise depasse(f"sélecteur {selecteur_attendu!r}") from erreur
+        if budget_epuise() and (texte_attendu or reseau_au_repos):
+            raise depasse(f"texte {texte_attendu!r}" if texte_attendu else "réseau au repos")
+    if texte_attendu:
+        try:
+            page.wait_for_function(
+                "texte => Boolean(document.body && document.body.innerText.includes(texte))",
+                arg=texte_attendu,
+                timeout=reste_ms(),
+            )
+        except Exception as erreur:  # noqa: BLE001 — l'échec d'attente est le résultat, il est nommé plus bas
+            raise depasse(f"texte {texte_attendu!r}") from erreur
+        if budget_epuise() and reseau_au_repos:
+            raise depasse("réseau au repos")
+    if reseau_au_repos:
+        try:
+            page.wait_for_load_state("networkidle", timeout=reste_ms())
+        except Exception as erreur:  # noqa: BLE001 — l'échec d'attente est le résultat, il est nommé plus bas
+            raise depasse("réseau au repos (networkidle)") from erreur
+
+
 def _lire_detail(
     page,
     url: str,
@@ -205,6 +297,10 @@ def _lire_detail(
     rendu: bool,
     *,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
 ) -> Reponse:
     """Charge `url` dans `page`, attend la fin du défi, rend la `Reponse` complète (jamais un `str`).
 
@@ -212,6 +308,10 @@ def _lire_detail(
     (libellés de défi, formulaire de vérification, `<noscript>`, sous-ressource `challenges.cloudflare.com`) ;
     `titre` — par son titre seul. Lève `DefiNonPasse` (un `RuntimeError`) plutôt que de rendre une vérification
     comme le contenu demandé.
+
+    `attente` avant le rendu, dans `delai_attente_s` (défaut 30 s) : `selecteur_attendu` (CSS à voir apparaître,
+    `wait_for_selector`), `texte_attendu` (texte visible à voir apparaître, une page React qui remplit son
+    conteneur), `reseau_au_repos` (`networkidle`). Un dépassement lève `AttenteDepassee` (un `RuntimeError`).
     """
     controle = _controle_defi(sensibilite_defi)
     debut = time.perf_counter()
@@ -230,6 +330,14 @@ def _lire_detail(
             page.wait_for_load_state("domcontentloaded", timeout=10000)
         except Exception:
             pass  # un long-polling ne doit pas casser la lecture
+        _attendre_le_contenu(
+            page,
+            url,
+            selecteur_attendu=selecteur_attendu,
+            texte_attendu=texte_attendu,
+            reseau_au_repos=reseau_au_repos,
+            delai_attente_s=delai_attente_s,
+        )
         page.wait_for_timeout(1500)  # laisse la page (React) finir de se poser
     duree_ms = (time.perf_counter() - debut) * 1000
     statut, adresse, entetes, location, corps = _etat_de(reponse, page, url)
@@ -242,9 +350,30 @@ def _lire_detail(
     return Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps)
 
 
-def _lire(page, url: str, delai_defi_s: int, rendu: bool, *, sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT) -> str:
+def _lire(
+    page,
+    url: str,
+    delai_defi_s: int,
+    rendu: bool,
+    *,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+) -> str:
     """`lire_page` : le seul contenu de `_lire_detail` (compatibilité avec les projets)."""
-    return _lire_detail(page, url, delai_defi_s, rendu, sensibilite_defi=sensibilite_defi).html
+    return _lire_detail(
+        page,
+        url,
+        delai_defi_s,
+        rendu,
+        sensibilite_defi=sensibilite_defi,
+        selecteur_attendu=selecteur_attendu,
+        texte_attendu=texte_attendu,
+        reseau_au_repos=reseau_au_repos,
+        delai_attente_s=delai_attente_s,
+    ).html
 
 
 def _lire_en_session(
@@ -256,6 +385,10 @@ def _lire_en_session(
     rendu: bool,
     *,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
 ) -> Reponse:
     """`lire_page_detail` sur le profil persistant `nom` (mêmes cookies). Le site et le proxy sont ceux de la
     session."""
@@ -266,11 +399,18 @@ def _lire_en_session(
     if proxy is not None and sessions.verifier_proxy(proxy) != notes.get("proxy"):
         raise sessions.SessionRefusee(f"session {nom!r} : son proxy est fixé à l'ouverture, un autre est refusé")
     sessions.verifier_ou_noter_site(dossier, sessions.hote_de(url))
+    options = {
+        "sensibilite_defi": sensibilite_defi,
+        "selecteur_attendu": selecteur_attendu,
+        "texte_attendu": texte_attendu,
+        "reseau_au_repos": reseau_au_repos,
+        "delai_attente_s": delai_attente_s,
+    }
     ouverte = sessions.session_ouverte(nom)
     if ouverte is not None:  # navigateur déjà ouvert ici (login fait) : un nouvel onglet, le même profil
         page = ouverte.contexte.new_page()
         try:
-            return _lire_detail(page, url, delai_defi_s, rendu, sensibilite_defi=sensibilite_defi)
+            return _lire_detail(page, url, delai_defi_s, rendu, **options)
         finally:
             page.close()
     verrou = sessions.prendre_verrou(dossier)
@@ -278,7 +418,7 @@ def _lire_en_session(
         pilote, contexte = sessions._lancer_contexte(dossier / "chrome", notes.get("proxy"), channel)
         try:
             page = contexte.pages[0] if contexte.pages else contexte.new_page()
-            return _lire_detail(page, url, delai_defi_s, rendu, sensibilite_defi=sensibilite_defi)
+            return _lire_detail(page, url, delai_defi_s, rendu, **options)
         finally:
             contexte.close()
             pilote.stop()
@@ -295,6 +435,10 @@ def lire_page_detail(
     rendu: bool = False,
     session: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
 ) -> Reponse:
     """Charge `url` en Chrome headful et rend la `Reponse` complète une fois le défi passé.
 
@@ -313,13 +457,27 @@ def lire_page_detail(
     pour un site dont une vraie page porte un libellé de vérification. La sensibilité se règle, elle ne
     s'éteint pas : une page dont le titre est un défi n'est jamais rendue comme lue.
 
-    `session` : nom d'une session ouverte au moins une fois par `ouvrir_session` (voir `wisp.sessions`) : la page
-    est lue avec son profil persistant (cookies du login fait à la main). Le proxy et le site sont ceux de la
-    session ; un `proxy` différent, un autre site ou une session prise par un autre processus lèvent
-    `SessionRefusee`. Le profil est gardé après la lecture.
+    `attente` avant le rendu, commune aux trois gestes et bornée par `delai_attente_s` (défaut 30 s) :
+    `selecteur_attendu` — un sélecteur CSS à voir apparaître (`wait_for_selector`), quand le conteneur est monté
+    après coup ; `texte_attendu` — un texte à voir apparaître dans le texte visible, quand une page React remplit
+    un conteneur déjà là (sinon `rendu=True` rend « chargement… ») ; `reseau_au_repos` — le réseau au repos
+    (`networkidle`), quand la page charge ses données après coup. Le dépassement lève `AttenteDepassee` (un
+    `RuntimeError`) : une page qui n'est pas prête n'est jamais rendue comme lue.
     """
     if session is not None:
-        return _lire_en_session(session, url, proxy, channel, delai_defi_s, rendu, sensibilite_defi=sensibilite_defi)
+        return _lire_en_session(
+            session,
+            url,
+            proxy,
+            channel,
+            delai_defi_s,
+            rendu,
+            sensibilite_defi=sensibilite_defi,
+            selecteur_attendu=selecteur_attendu,
+            texte_attendu=texte_attendu,
+            reseau_au_repos=reseau_au_repos,
+            delai_attente_s=delai_attente_s,
+        )
     from patchright.sync_api import sync_playwright
 
     serveur = proxy or os.environ.get("WISP_PROXY")
@@ -327,7 +485,17 @@ def lire_page_detail(
     with sync_playwright() as p:
         nav = p.chromium.launch(headless=False, channel=channel, proxy=options)
         try:
-            return _lire_detail(nav.new_page(), url, delai_defi_s, rendu, sensibilite_defi=sensibilite_defi)
+            return _lire_detail(
+                nav.new_page(),
+                url,
+                delai_defi_s,
+                rendu,
+                sensibilite_defi=sensibilite_defi,
+                selecteur_attendu=selecteur_attendu,
+                texte_attendu=texte_attendu,
+                reseau_au_repos=reseau_au_repos,
+                delai_attente_s=delai_attente_s,
+            )
         finally:
             nav.close()
 
@@ -341,6 +509,10 @@ def lire_page(
     rendu: bool = False,
     session: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
 ) -> str:
     """Charge `url` en Chrome headful (fenêtre visible) et rend la page une fois le défi passé.
 
@@ -355,6 +527,11 @@ def lire_page(
     `titre` ne regarde que le titre (voir `lire_page_detail`). Un site dont une vraie page porte un libellé de
     vérification se lit avec `sensibilite_defi="titre"`, jamais en éteignant le contrôle par défaut.
 
+    `attente` avant le rendu (voir `lire_page_detail`), bornée par `delai_attente_s` (défaut 30 s) :
+    `selecteur_attendu` (CSS à voir apparaître), `texte_attendu` (texte visible à voir apparaître — une page
+    React qui remplit son conteneur après coup), `reseau_au_repos` (`networkidle`). Un dépassement lève
+    `AttenteDepassee` (un `RuntimeError`) : « chargement… » n'est jamais rendu comme le contenu demandé.
+
     `session` : nom d'une session ouverte au moins une fois par `ouvrir_session` (voir `wisp.sessions`) : la page
     est lue avec son profil persistant (cookies du login fait à la main). Le proxy et le site sont ceux de la
     session ; un `proxy` différent, un autre site ou une session prise par un autre processus lèvent
@@ -368,6 +545,10 @@ def lire_page(
         rendu=rendu,
         session=session,
         sensibilite_defi=sensibilite_defi,
+        selecteur_attendu=selecteur_attendu,
+        texte_attendu=texte_attendu,
+        reseau_au_repos=reseau_au_repos,
+        delai_attente_s=delai_attente_s,
     ).html
 
 
@@ -382,7 +563,9 @@ def fermer_session(nom: str) -> bool:
 
 
 __all__ = [
+    "AttenteDepassee",
     "DefiNonPasse",
+    "DELAI_ATTENTE_S_DEFAUT",
     "SENSIBILITES_DEFI",
     "Reponse",
     "fermer_session",
