@@ -1724,3 +1724,31 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   annonces d'un côté, 2 pages par épreuve + fiches de l'autre, avec `lire_pages`) ; `lire_pages` ne prend pas
   `session` (une session lit un login à la fois) ; `test_lecture_avance.py` est le seul échec resté, hors
   `api.py` (il échoue à l'identique avec l'`api.py` d'avant).
+
+## 2026-12-13 — Façade : le canal calculé comme le moteur, `channel=None` = Chromium embarqué (core, carte `t_25811fab`)
+
+- **Problème mesuré** (sonde `canal`, 05:25) : `api.lire_page` lançait `p.chromium.launch(headless=False,
+  channel=channel)` avec `channel='chrome'` sans passer par `canal_disponible` : sous Linux sans Chrome (image
+  Docker, serveur arm64), le lancement échouait là où le moteur, lui, tournait — le moteur retombe sur le
+  Chromium de Patchright depuis le 13/12, la façade non.
+- **Changement** : un seul calcul du canal, `moteur.canal_pour_la_machine(canal)` (`canal_disponible` avec
+  l'hôte réel et la présence réelle de Google Chrome, avertissement de repli au journal) ; `api.canal_de_lancement`
+  l'expose (dans `api.__all__`) et `lire_page`, `lire_page_detail`, `lire_pages` comme
+  `sessions.ouvrir_session` le passent à Patchright (`channel: str | None = "chrome"`). `channel=None` ne
+  demande aucun Chrome et lance le Chromium embarqué. `docs/serveur.md` le dit.
+- **Mesure** : sonde `canal` **code 0** (`outils/sondes-wisp/sondes.py canal`, sortie gardée dans
+  `derniere-sortie-canal.log` de l'écosystème) — sous Linux sans Chrome simulé (`moteur._HOTE_OS='linux'`,
+  `chrome_installe` faux), `lire_page(url)` = ok (107 caractères, repli sur le Chromium de Patchright) et
+  `lire_page(url, channel=None)` = ok (107 caractères, Chromium embarqué), Chromium 156 depuis
+  `cache/ms-playwright` du SSD (`PLAYWRIGHT_BROWSERS_PATH`) ; hors Linux rien ne change.
+- **Tests** : `tests/test_canal_navigateur.py` **19** (7 neufs : faux Playwright qui note le `channel` du
+  lancement — façade synchrone sous Linux sans Chrome, lot (`_lire_en_lot`), session (`ouvrir_session`) ;
+  `channel=None` = Chromium ; journal du repli ; hors Linux inchangé ; signature et `__all__`) ;
+  `test_api_detail`, `test_api_lot`, `test_api_attente`, `test_api_imbriquee`, `test_sessions`,
+  `test_verrou_profil`, `test_frontieres_import` avec : **111 verts** ; `ruff check`/`format --check` propres.
+  Suites des trois projets (chacune avec **son** venv, son `vendor/wisp`) : **Stok 195**, **Veille 71**,
+  **eWRC 126**, 0 échec.
+- **Commits** : Wisp `d9bfc63` ; écosystème (sonde `canal`, README, `derniere-sortie-canal.log`) `c651720`.
+- **Reste** : les trois projets lisent leur sous-module `vendor/wisp` — avancer son pointeur pour qu'ils en
+  profitent ; `AGENTS.md` de Wisp (carte du code) n'est pas modifié (fichier protégé : l'écriture y demande
+  l'accord d'Ethan) ; `docs/serveur.md` et `README.md` gardent le cadre général.
