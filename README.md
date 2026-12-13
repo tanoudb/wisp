@@ -25,6 +25,53 @@ Ce que Wisp fait aujourd'hui :
 Ce que Wisp ne fait pas : il n'a aucun solveur de CAPTCHA tiers et ne fabrique aucun jeton de validation ; il n'a jamais
 été essayé sur un site tiers dans ce dépôt (les tests visent un faux site local). Voir « Ce qui n'est pas vérifié ».
 
+## Démarrer en 2 minutes
+
+Le paquet est publié sur le registre privé (`http://pypi.internal/simple/`) : `uv add wisp` suffit, sans clone du dépôt
+(le clone reste la voie pour travailler sur Wisp lui-même, section « Installation »).
+
+```bash
+uv init mon-projet && cd mon-projet
+uv add wisp --index http://pypi.internal/simple/
+uv run python -c "import wisp; print(wisp.__version__)"
+uv run wisp "titre et prix de chaque livre" https://books.toscrape.com/ --oui --autorisation "<en vertu de quoi vous lisez ce site>" --pages-max 1
+```
+
+Comptez environ une minute de plus la **première** fois : `uv add` résout les dépendances et les télécharge de PyPI
+(1,4 s ensuite, avec le cache d'uv chaud ; mesuré le 13/12).
+
+`pip install --index-url http://pypi.internal/simple/ wisp` fait la même chose, et le registre se dit une fois pour
+toutes dans le `pyproject.toml` du projet :
+
+```toml
+[[tool.uv.index]]
+url = "http://pypi.internal/simple/"
+```
+
+Le moteur `navigateur` lance le Google Chrome installé sur la machine ; sans Chrome (serveur, conteneur), il lance le
+Chromium de Patchright : `uv run patchright install chromium` (et `PLAYWRIGHT_BROWSERS_PATH` pour le ranger ailleurs
+que dans le cache de la maison).
+
+Trois gestes, sans recette :
+
+```python
+from wisp.api import lire_page_detail, lire_pages
+
+# une page, avec son statut : un 404 ne passe plus pour une page lue
+page = lire_page_detail("https://books.toscrape.com/")
+print(page.statut, page.adresse_finale, len(page.html))   # 200 https://books.toscrape.com/ 51004
+
+# un lot d'adresses dans UN Chrome : un onglet par adresse, `workers` lectures de front
+for page in lire_pages(["https://books.toscrape.com/", "https://quotes.toscrape.com/"], workers=2):
+    print(type(page).__name__, page.statut)               # Reponse 200 (deux fois)
+```
+
+Les fichiers écrits suivent `WISP_RACINE` (ou `--sortie`) ; un Wisp installé sans variable écrit dans l'état de
+l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans `site-packages`. Mesures de ces
+commandes (installation, une page, un lot, la commande entière) dans
+[`docs/essais/demarrage-2-minutes-2026-12-13.md`](docs/essais/demarrage-2-minutes-2026-12-13.md) ;
+`bash scripts/verifier_demarrage.sh` les refait dans un dossier temporaire et ne rend 0 que si tout passe.
+
 ## Installation
 
 Prérequis : `git` et [`uv`](https://docs.astral.sh/uv/) (uv trouve ou télécharge Python 3.12 lui-même).
