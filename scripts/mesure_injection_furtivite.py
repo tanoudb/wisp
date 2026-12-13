@@ -342,7 +342,7 @@ def rendre_page(releves: list[dict], date: dt.date) -> str:
                     f"- {monde} : profil `{etat.get('profil', {}).get('type')}` "
                     f"(dans window : {etat.get('profil', {}).get('dans')}), natif "
                     f"`{etat.get('natif', {}).get('type')}`, témoin `{etat.get('temoin', {}).get('type')}`, "
-                    f"lanques {etat.get('langues')}, écran {etat.get('ecran')}, fenêtre {etat.get('fenetre')}, "
+                    f"langues {etat.get('langues')}, écran {etat.get('ecran')}, fenêtre {etat.get('fenetre')}, "
                     f"webdriver {etat.get('webdriver')}, plugins {etat.get('plugins')}, canvas "
                     f"{etat.get('canvas')}, audio {etat.get('audio')}, polices {etat.get('polices')}, "
                     f"WebGL {(etat.get('gpu') or {}).get('revele')}"
