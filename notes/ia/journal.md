@@ -2042,3 +2042,61 @@ protocole du régime rapide, puis la carte kanban du travail.
 **Reste** : la carte `t_603b1cca` — son étape 1 (banc de mesure avant/après et mesure de référence), puis les
 plafonds 1 à 5 ; les plafonds 6 et 7 après le commit des 3 fichiers furtivité par l'autre cycle ; une mesure qui
 exigerait un compte réel ou un CAPTCHA = carte « Décision humaine », bloquée.
+
+## 2026-12-13 — Sannysoft mesuré, UA sans interface corrigé, langues et viewport cohérents (core)
+
+**Mesure d'abord.** `scripts/mesure_sannysoft.py` (neuf) lit `https://bot.sannysoft.com/` en quatre lancements —
+profil réécrit sans interface puis avec, identité native sans interface puis avec — et écrit
+`docs/essais/sannysoft-2026-12-13.json` puis la page datée `.md` (générées, jamais retouchées à la main). Relevé
+avant correctif : le profil réécrit était propre sur les deux modes (une première passe comptait 7 lignes rouges :
+la page charge lodash, jQuery et ua-parser depuis des CDN que le périmètre coupait, `fpScanner.js` levait et toutes
+les lignes « (New) » restaient vides et rouges — la mesure autorise donc `cdnjs.cloudflare.com`,
+`cdn.jsdelivr.net` et `mc.yandex.ru`). L'identité native sans interface, elle, comptait **11 lignes rouges** :
+`User Agent` = `…HeadlessChrome/156.0.8078.4…`, `HEADCHR_UA`, `HEADCHR_CHROME_OBJ`, `HEADCHR_PERMISSIONS`,
+`HEADCHR_IFRAME`, `CHR_MEMORY`, `Chrome (New)` absent, `Plugins Length` 0, `WebGL Renderer` en SwiftShader, et
+`sec-ch-ua` portant `"HeadlessChrome";v="156"`. À côté du tableau : `navigator.languages` = `['en-US',
+'en;q=0.9']` (les qualités dans les étiquettes) avec `Accept-Language` = `en-US,en;q=0.9;q=0.9` (qualité doublée),
+l'écran annoncé égal au viewport (1512×982 pour un écran de profil de 2560×1440), et `outerHeight` 1160 pour
+`screen.height` 1080 (fenêtre plus haute que l'écran).
+
+**Correctifs** (un changement isolé par ligne rouge).
+1. UA sans interface : `entetes.ua_sans_marque_headless` / `version_reduite` donnent l'UA d'un Chrome de cet OS
+   sans « Headless » (version réduite, `Macintosh; Intel Mac OS X 10_15_7`, `X11; Linux x86_64`,
+   `Windows NT 10.0; Win64; x64`), posé par `--user-agent` (`moteur._ua_natif_sans_interface`, version lue une
+   fois par `_version_navigateur`). L'identité native sans interface lance en plus le **Chromium complet** et non
+   le « headless shell » (`_canal_de_lancement`) : mesuré, le shell annonce `HeadlessChrome` dans `sec-ch-ua` et
+   `navigator.userAgentData` de toutes ses requêtes, ce qu'un en-tête ni un script ne réécrivent. L'avertissement
+   de l'identité native sans interface ne reste que si la version est illisible avant le lancement.
+2. Langues : `--accept-lang=<étiquettes seules>` (`entetes.argument_accept_lang`, `entetes.langues`) et
+   `--lang=<locale>` au lancement ; `locale` retiré du contexte — Playwright le posait en
+   `Emulation.setUserAgentOverride(acceptLanguage=<une langue>)`, ce qui ramenait `navigator.languages` à une seule
+   langue — et `acceptLanguage` du CDP porte désormais les étiquettes seules. Mesuré : `navigator.languages` =
+   `['fr-FR', 'fr', 'en-US', 'en']` et `Accept-Language` = `fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7`, mêmes étiquettes,
+   même ordre, sans qualité doublée.
+3. Viewport : `new_context(screen=…)` pose l'écran du profil (Playwright posait l'écran égal au viewport) ;
+   `ProfilNavigateur.viewport()` laisse la hauteur des barres de fenêtre (`HAUTEUR_FENETRE_HORS_PAGE`), donc
+   `outerHeight` ne dépasse plus `screen.height` ; en headful, `_ajuster_fenetre_a_l_ecran` ramène la zone
+   d'affichage à la fenêtre que l'OS a ouverte (une fenêtre ne dépasse pas l'écran de l'hôte).
+
+**Mesure après** : **0 ligne rouge** dans les quatre configurations, aucun « HeadlessChrome » dans l'UA, dans
+`sec-ch-ua` ni dans un en-tête, langues de l'en-tête = langues de la page, écran et dpr du profil, `outer` qui
+contient `inner`. En identité native sans interface le WebGL est le vrai (ANGLE Metal, Apple M5 Pro) et les plugins
+sont là (5). Limite qui reste, dite dans la page : si l'écran du profil dépasse celui de l'hôte, la fenêtre est
+bornée par l'OS et la zone d'affichage suit la fenêtre (1920×940 pour un viewport de profil de 1920×1080 sous un
+écran de 1680×1050).
+
+**Tests.** `tests/test_furtivite_entetes.py` : +10 (UA natif sans marque pour les trois OS, version ou OS inconnu
+→ rien, version réduite, étiquettes de `navigator.languages` sans qualité, argument des langues, `acceptLanguage`
+du CDP, zone d'affichage sous l'écran du profil pour les trois OS, canal de l'identité native sans interface) et le
+cas natif du canal passe de `None` à `chromium` ; `tests/test_furtivite_identite_locale.py` (neuf, 3 tests
+d'intégration sur un faux site local : profil sans interface puis avec, identité native sans interface — UA
+annoncée, en-têtes reçus, langues, géométrie de la fenêtre). Suite sans interface : voir la ligne « Vérifié ».
+
+**Ce qui reste, mesuré hors de cette carte.** Les scripts de furtivité ne posent rien dans la page : `add_init_script`
+de Patchright 1.64.4 n'applique jamais son script (mesuré sur un faux site local et sur `example.com`, en headless
+comme en headful, avec ou sans `channel`, et même en envoyant `Page.addScriptToEvaluateOnNewDocument` par une session
+CDP : l'identifiant revient, `window.__WISP_PROFIL__` reste absent). Toute la couche JS — canvas, WebGL, audio,
+`navigator.languages`, écran, `outerWidth`/`outerHeight` — est donc inerte ; c'est la piste de ce qui reste à couvrir
+(marques de `navigator.userAgentData` sans « Google Chrome » en identité native sans interface, mesuré :
+`Not:A-Brand/8` et `Chromium/156`, là où un Chrome de bureau annonce aussi `Google Chrome` ; le WebGL en
+SwiftShader sur un hôte Linux sans carte graphique, non mesuré ici). Carte à ouvrir, hors de cette carte.
