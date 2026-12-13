@@ -459,11 +459,7 @@ def _controler_collection(
 
 def _phrase_echecs(n: int) -> str:
     """« 1 page attendue n'a rien rendu » / « 3 pages attendues n'ont rien rendu »."""
-    return (
-        "1 page attendue n'a rien rendu"
-        if n == 1
-        else f"{n} pages attendues n'ont rien rendu"
-    )
+    return "1 page attendue n'a rien rendu" if n == 1 else f"{n} pages attendues n'ont rien rendu"
 
 
 def controler(

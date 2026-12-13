@@ -61,7 +61,7 @@ class FauxSite:
                 elif self.path == "/fiche-un":
                     corps, statut = FICHE.encode(), 200
                 else:
-                    corps, statut = "<html><body>introuvable</body></html>".encode(), 404
+                    corps, statut = b"<html><body>introuvable</body></html>", 404
                 self.send_response(statut)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(corps)))

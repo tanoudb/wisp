@@ -2650,8 +2650,8 @@ class Parcours:
 
         total_ms = lambda: (self._horloge() - debut) * 1000  # noqa: E731
         if reponse.statut in fins:
-            # `statuts_de_fin` : la recette a déclaré que ce statut veut dire « plus de page » : une fin attendue, pas un
-            # échec de lecture (elle reste « faite »).
+            # `statuts_de_fin` : la recette a déclaré que ce statut veut dire « plus de page » : une fin attendue,
+            # pas un échec de lecture (elle reste « faite »).
             decision = "fin"
             etat.terminer_page(
                 page, etat="faite", statut=reponse.statut, decision=decision, quand=quand(),
@@ -3476,7 +3476,7 @@ class Parcours:
                 f"Terminée : {c['faites']} page{'s' if c['faites'] > 1 else ''} ({par_type}), {lignes}, "
                 f"{c['echecs']} échec(s)"
                 + (
-                    f" de lecture (voir echecs.jsonl"
+                    " de lecture (voir echecs.jsonl"
                     + (f" ; {c['fins']} fin(s) déclarée(s) à part" if c["fins"] else "")
                     + ")"
                     if c["echecs"]
