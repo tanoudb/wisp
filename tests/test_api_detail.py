@@ -190,7 +190,7 @@ def test_la_duree_est_mesuree() -> None:
     page = FaussePage(FausseReponse())
     detail = api._lire_detail(page, "https://exemple.fr/fiche", 5, False)
     assert detail.duree_ms >= 0.0 and isinstance(detail.duree_ms, float)
-    assert page.attendus == [1500]  # la page a eu son temps de pose
+    assert page.attendus == pytest.approx([1500], abs=50)  # la page a eu son temps de pose
 
 
 # Une vérification intitulée « Accueil » (le cas de la sonde `defi`) : le titre est anodin, le contenu le dit.

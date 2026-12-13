@@ -8,15 +8,22 @@ avec un proxy), pour qu'aucun projet ne le réécrive.
 Deux niveaux, le même geste : `lire_page` rend le contenu (un `str`, compatible avec ce que les projets
 appellent déjà) ; `lire_page_detail` rend la `Reponse` du moteur (`statut`, `adresse_finale`, `entetes`,
 `html`, `corps`, `location`, `tronque`), de quoi décider — un 404 ne passe plus pour une page lue.
+
+Un troisième geste, pour un lot : `lire_pages(urls, workers=N)` lit N adresses dans UN Chrome (une fenêtre,
+un onglet par adresse, `workers` lectures de front) et rend N résultats, dans l'ordre — la `Reponse` de
+chaque adresse, ou l'exception qui l'a empêchée. Le parcours d'une recherche et de ses 153 annonces ne paie
+plus 153 lancements de Chrome : une page coûte alors une page, pas un navigateur. Le moteur y est asynchrone
+(l'API synchrone de Playwright ne rend pas la main pendant une lecture, elle ne peut pas tenir deux onglets).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import time
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 from . import sessions
 from .parcours import Reponse
@@ -59,6 +66,30 @@ SENSIBILITE_DEFI_DEFAUT = "fort"
 # Attente avant le rendu (`delai_attente_s`) : le délai maximal commun au sélecteur, au texte et au réseau au
 # repos. Il ne remplace pas `delai_defi_s` (le défi) : les deux attentes sont indépendantes.
 DELAI_ATTENTE_S_DEFAUT = 30.0
+# La pose d'après-chargement (`delai_pose_s`) : le temps laissé à la page pour finir de se poser avant d'être
+# lue. Elle se juge en deux temps et ne coupe jamais une requête en cours : d'abord le réseau au repos
+# (`networkidle`, ce que Playwright exige : 500 ms sans requête), puis le DOM immobile depuis `QUIETTE_MS`.
+# Une page statique rend la main en ~0,65 s au lieu de 1,5 s ; une page qui charge encore ses données garde
+# le délai entier (le budget est commun aux deux temps). `0` ne pose pas (une page que l'appelant sait prête).
+DELAI_POSE_S_DEFAUT = 1.5
+QUIETTE_MS = 150  # le DOM est immobile quand rien n'a bougé depuis 150 ms
+PAS_POSE_MS = 100  # ce que la pose attend entre deux regards sur le DOM
+# Les lectures menées à la fois par `lire_pages` (une par onglet) : borné, et documenté plutôt que subi.
+TRAVAUX_DEFAUT = 4
+
+# L'observateur de mutations de la pose, posé une fois par page (`window.__wisp_pose`) : il note l'instant de
+# la dernière mutation, et la pose est finie quand rien n'a bougé depuis `quiette_ms`. Un observateur plutôt
+# qu'une empreinte du HTML : une page qui réécrit un texte sans changer de longueur le dit quand même.
+_QUIETTE_JS = """(quiette_ms) => {
+  const cle = '__wisp_pose';
+  if (!window[cle]) {
+    const etat = {derniere: Date.now()};
+    new MutationObserver(() => { etat.derniere = Date.now(); })
+      .observe(document.documentElement, {subtree: true, childList: true, attributes: true, characterData: true});
+    window[cle] = etat;
+  }
+  return Date.now() - window[cle].derniere >= quiette_ms;
+}"""
 
 
 class DefiNonPasse(RuntimeError):
@@ -229,6 +260,73 @@ def _delai_attente_s(delai_attente_s: float) -> float:
     return delai_s
 
 
+def _delai_pose_s(delai_pose_s: float) -> float:
+    """Le délai maximal de la pose, en secondes ; un nombre négatif ou illisible lève `ValueError`.
+
+    `0` ne veut pas dire « une pose nulle par accident » : c'est la pose qu'on refuse, demandé exprès.
+    """
+    try:
+        delai_s = float(delai_pose_s)
+    except (TypeError, ValueError) as erreur:
+        raise ValueError(
+            f"delai_pose_s : « {delai_pose_s} » n'est pas un nombre de secondes (défaut : {DELAI_POSE_S_DEFAUT:g})"
+        ) from erreur
+    if delai_s < 0:
+        raise ValueError(f"delai_pose_s : {delai_s:g} s (il faut un délai positif ou nul ; 0 : pas de pose)")
+    return delai_s
+
+
+def _poser_la_page(page, delai_pose_s: float = DELAI_POSE_S_DEFAUT) -> None:
+    """Laisse la page finir de se poser : réseau au repos, puis DOM immobile depuis `QUIETTE_MS`.
+
+    Bornée par `delai_pose_s` (défaut 1,5 s, `0` ne pose pas), budget commun aux deux temps. Le réseau
+    d'abord (`networkidle`) : une requête en cours remplit la page, la pose ne la coupe jamais. Puis le DOM,
+    tant qu'il reste du budget : `evaluate(_QUIETTE_JS)` regarde l'observateur de mutations toutes les
+    `PAS_POSE_MS`. Une page qui ne sait pas se surveiller (page simulée, moteur sans `evaluate`) reçoit le
+    reste du budget en une pose aveugle : l'ancien geste, jamais une page lue plus tôt qu'elle n'est prête.
+    """
+    budget_ms = _delai_pose_s(delai_pose_s) * 1000
+    if budget_ms <= 0:
+        return
+    debut = time.perf_counter()
+
+    def reste_ms() -> int:
+        """Ce qui reste du budget de pose, en millisecondes (zéro quand il est pris)."""
+        return max(0, int(budget_ms - (time.perf_counter() - debut) * 1000))
+
+    try:
+        page.wait_for_load_state("networkidle", timeout=max(1, reste_ms()))
+    except Exception:  # noqa: BLE001 — un long-polling ne se repose jamais : le DOM immobile juge alors
+        pass
+    surveiller = getattr(page, "evaluate", None)
+    if not callable(surveiller):
+        page.wait_for_timeout(reste_ms())
+        return
+    while reste_ms() > 0:
+        try:
+            immobile = surveiller(_QUIETTE_JS, QUIETTE_MS)
+        except Exception:  # noqa: BLE001 — une page qui ne se surveille pas reçoit le reste du budget
+            page.wait_for_timeout(reste_ms())
+            return
+        if immobile:
+            return
+        page.wait_for_timeout(min(PAS_POSE_MS, reste_ms()))
+
+
+def _travaux(workers: int) -> int:
+    """Le nombre de lectures menées à la fois par `lire_pages` ; zéro, un négatif ou un illisible lève
+    `ValueError`. Une borne nulle ne veut pas dire « toutes à la fois » : elle se demande en clair."""
+    try:
+        nombre = int(workers)
+    except (TypeError, ValueError) as erreur:
+        raise ValueError(
+            f"workers : « {workers} » n'est pas un nombre de lectures à la fois (défaut : {TRAVAUX_DEFAUT})"
+        ) from erreur
+    if nombre < 1:
+        raise ValueError(f"workers : {nombre} (il faut au moins une lecture à la fois ; défaut : {TRAVAUX_DEFAUT})")
+    return nombre
+
+
 def _attendre_le_contenu(
     page,
     url: str,
@@ -301,6 +399,7 @@ def _lire_detail(
     texte_attendu: str | None = None,
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
 ) -> Reponse:
     """Charge `url` dans `page`, attend la fin du défi, rend la `Reponse` complète (jamais un `str`).
 
@@ -338,7 +437,7 @@ def _lire_detail(
             reseau_au_repos=reseau_au_repos,
             delai_attente_s=delai_attente_s,
         )
-        page.wait_for_timeout(1500)  # laisse la page (React) finir de se poser
+        _poser_la_page(page, delai_pose_s)  # laisse la page (React) finir de se poser
     duree_ms = (time.perf_counter() - debut) * 1000
     statut, adresse, entetes, location, corps = _etat_de(reponse, page, url)
     contenu = (page.inner_text("body") if rendu else page.content()) if passe else ""
@@ -361,6 +460,7 @@ def _lire(
     texte_attendu: str | None = None,
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
 ) -> str:
     """`lire_page` : le seul contenu de `_lire_detail` (compatibilité avec les projets)."""
     return _lire_detail(
@@ -373,6 +473,7 @@ def _lire(
         texte_attendu=texte_attendu,
         reseau_au_repos=reseau_au_repos,
         delai_attente_s=delai_attente_s,
+        delai_pose_s=delai_pose_s,
     ).html
 
 
@@ -389,6 +490,7 @@ def _lire_en_session(
     texte_attendu: str | None = None,
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
 ) -> Reponse:
     """`lire_page_detail` sur le profil persistant `nom` (mêmes cookies). Le site et le proxy sont ceux de la
     session."""
@@ -405,6 +507,7 @@ def _lire_en_session(
         "texte_attendu": texte_attendu,
         "reseau_au_repos": reseau_au_repos,
         "delai_attente_s": delai_attente_s,
+        "delai_pose_s": delai_pose_s,
     }
     ouverte = sessions.session_ouverte(nom)
     if ouverte is not None:  # navigateur déjà ouvert ici (login fait) : un nouvel onglet, le même profil
@@ -439,6 +542,7 @@ def lire_page_detail(
     texte_attendu: str | None = None,
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
 ) -> Reponse:
     """Charge `url` en Chrome headful et rend la `Reponse` complète une fois le défi passé.
 
@@ -463,6 +567,10 @@ def lire_page_detail(
     un conteneur déjà là (sinon `rendu=True` rend « chargement… ») ; `reseau_au_repos` — le réseau au repos
     (`networkidle`), quand la page charge ses données après coup. Le dépassement lève `AttenteDepassee` (un
     `RuntimeError`) : une page qui n'est pas prête n'est jamais rendue comme lue.
+
+    La `pose` d'après-chargement, bornée par `delai_pose_s` (défaut 1,5 s ; `0` : pas de pose) : réseau au
+    repos, puis DOM immobile (`networkidle` + 150 ms sans mutation) — une page statique rend la main en
+    ~0,65 s, une page qui charge encore garde le délai entier. Voir `_poser_la_page`.
     """
     if session is not None:
         return _lire_en_session(
@@ -477,6 +585,7 @@ def lire_page_detail(
             texte_attendu=texte_attendu,
             reseau_au_repos=reseau_au_repos,
             delai_attente_s=delai_attente_s,
+            delai_pose_s=delai_pose_s,
         )
     from patchright.sync_api import sync_playwright
 
@@ -495,6 +604,7 @@ def lire_page_detail(
                 texte_attendu=texte_attendu,
                 reseau_au_repos=reseau_au_repos,
                 delai_attente_s=delai_attente_s,
+                delai_pose_s=delai_pose_s,
             )
         finally:
             nav.close()
@@ -513,6 +623,7 @@ def lire_page(
     texte_attendu: str | None = None,
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
 ) -> str:
     """Charge `url` en Chrome headful (fenêtre visible) et rend la page une fois le défi passé.
 
@@ -549,6 +660,7 @@ def lire_page(
         texte_attendu=texte_attendu,
         reseau_au_repos=reseau_au_repos,
         delai_attente_s=delai_attente_s,
+        delai_pose_s=delai_pose_s,
     ).html
 
 
@@ -562,14 +674,343 @@ def fermer_session(nom: str) -> bool:
     return sessions.fermer_session(nom)
 
 
+# ---------------------------------------------------------------------------------------------------
+# Le lot : un seul Chrome pour N adresses, `workers` lectures à la fois (API asynchrone de Patchright).
+#
+# Le même geste que `_lire_detail`, mot pour mot, en asynchrone : les décisions (défi, nature, libellé) sont
+# les mêmes fonctions pures, seuls la navigation et les attentes changent de temps verbal. C'est ce qui permet
+# d'ouvrir un onglet par adresse dans UNE fenêtre et de mener plusieurs lectures à la fois : l'API synchrone
+# de Playwright ne rend pas la main pendant une lecture, elle ne peut donc pas tenir deux onglets.
+# ---------------------------------------------------------------------------------------------------
+
+
+async def _poser_la_page_async(page, delai_pose_s: float = DELAI_POSE_S_DEFAUT) -> None:
+    """`_poser_la_page` en asynchrone : le même geste (réseau au repos, puis DOM immobile), mêmes bornes."""
+    budget_ms = _delai_pose_s(delai_pose_s) * 1000
+    if budget_ms <= 0:
+        return
+    debut = time.perf_counter()
+
+    def reste_ms() -> int:
+        return max(0, int(budget_ms - (time.perf_counter() - debut) * 1000))
+
+    try:
+        await page.wait_for_load_state("networkidle", timeout=max(1, reste_ms()))
+    except Exception:  # noqa: BLE001 — un long-polling ne se repose jamais : le DOM immobile juge alors
+        pass
+    surveiller = getattr(page, "evaluate", None)
+    if not callable(surveiller):
+        await page.wait_for_timeout(reste_ms())
+        return
+    while reste_ms() > 0:
+        try:
+            immobile = await surveiller(_QUIETTE_JS, QUIETTE_MS)
+        except Exception:  # noqa: BLE001 — une page qui ne se surveille pas reçoit le reste du budget
+            await page.wait_for_timeout(reste_ms())
+            return
+        if immobile:
+            return
+        await page.wait_for_timeout(min(PAS_POSE_MS, reste_ms()))
+
+
+async def _html_et_texte_de_async(page) -> tuple[str, str | None]:
+    """`_html_et_texte_de` en asynchrone : le HTML que la page rend, et son texte visible (`None` sinon)."""
+    try:
+        html = await page.content()
+    except Exception:  # noqa: BLE001 — une page qui ne rend rien : le titre seul juge
+        html = ""
+    try:
+        texte = await page.inner_text("body")
+    except Exception:  # noqa: BLE001 — un corps absent (cadre, page sans <body>) : le HTML juge
+        texte = None
+    return html, texte
+
+
+async def _attendre_fin_du_defi_async(
+    page,
+    delai_max_s: int,
+    *,
+    entetes: Mapping[str, str],
+    demandes: Iterable[str],
+    controle: bool,
+) -> tuple[bool, str | None]:
+    """`_attendre_fin_du_defi` en asynchrone : (défi passé, nature du défi restant), même jugement."""
+    nature: str | None = None
+    for _ in range(delai_max_s):
+        titre = (await page.title() or "").strip()
+        if any(libelle in titre.lower() for libelle in _TITRES_DEFI):
+            nature = f"titre « {titre} »"
+        elif not controle:
+            return True, None  # sensibilité « titre » : l'ancien geste, le contenu ne juge pas
+        else:
+            html, texte = await _html_et_texte_de_async(page)
+            nature = _nature_du_defi(html, texte, entetes, demandes)
+            if nature is None:
+                return True, None
+        await page.wait_for_timeout(1000)
+    return False, nature
+
+
+async def _attendre_le_contenu_async(
+    page,
+    url: str,
+    *,
+    selecteur_attendu: str | None,
+    texte_attendu: str | None,
+    reseau_au_repos: bool,
+    delai_attente_s: float,
+) -> None:
+    """`_attendre_le_contenu` en asynchrone : sélecteur, texte, réseau au repos, budget commun."""
+    if selecteur_attendu is None and texte_attendu is None and not reseau_au_repos:
+        return
+    delai_s = _delai_attente_s(delai_attente_s)
+    budget_ms = int(delai_s * 1000)
+    debut = time.perf_counter()
+
+    def reste_ms() -> int:
+        return max(1, budget_ms - int((time.perf_counter() - debut) * 1000))
+
+    def depasse(quoi: str) -> AttenteDepassee:
+        return AttenteDepassee(
+            f"{quoi} absent de {url} après {delai_s:g} s (delai_attente_s) — la page n'était pas prête, elle n'est"
+            " jamais rendue à moitié"
+        )
+
+    def budget_epuise() -> bool:
+        return reste_ms() <= 1
+
+    if selecteur_attendu:
+        try:
+            await page.wait_for_selector(selecteur_attendu, timeout=reste_ms())
+        except Exception as erreur:  # noqa: BLE001 — l'échec d'attente est le résultat, il est nommé plus bas
+            raise depasse(f"sélecteur {selecteur_attendu!r}") from erreur
+        if budget_epuise() and (texte_attendu or reseau_au_repos):
+            raise depasse(f"texte {texte_attendu!r}" if texte_attendu else "réseau au repos")
+    if texte_attendu:
+        try:
+            await page.wait_for_function(
+                "texte => Boolean(document.body && document.body.innerText.includes(texte))",
+                arg=texte_attendu,
+                timeout=reste_ms(),
+            )
+        except Exception as erreur:  # noqa: BLE001 — l'échec d'attente est le résultat, il est nommé plus bas
+            raise depasse(f"texte {texte_attendu!r}") from erreur
+        if budget_epuise() and reseau_au_repos:
+            raise depasse("réseau au repos")
+    if reseau_au_repos:
+        try:
+            await page.wait_for_load_state("networkidle", timeout=reste_ms())
+        except Exception as erreur:  # noqa: BLE001 — l'échec d'attente est le résultat, il est nommé plus bas
+            raise depasse("réseau au repos (networkidle)") from erreur
+
+
+async def _etat_de_async(
+    reponse, page, demandee: str
+) -> tuple[int | None, str, dict[str, str], str | None, bytes | None]:
+    """`_etat_de` en asynchrone : (statut, adresse finale, en-têtes, location, octets)."""
+    adresse = getattr(page, "url", None) or demandee
+    if reponse is None:
+        return None, adresse, {}, None, None
+    entetes = {str(cle).lower(): str(valeur) for cle, valeur in reponse.headers.items()}
+    adresse = getattr(reponse, "url", None) or adresse
+    try:
+        corps = await reponse.body()
+    except Exception:  # corps non livrable (navigation remplacée, 204, redirection) : jamais une invention
+        corps = None
+    return reponse.status, adresse, entetes, entetes.get("location"), corps
+
+
+async def _lire_detail_async(
+    page,
+    url: str,
+    delai_defi_s: int,
+    rendu: bool,
+    *,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+) -> Reponse:
+    """`_lire_detail` en asynchrone : même geste, même `Reponse`, même `DefiNonPasse`/`AttenteDepassee`."""
+    controle = _controle_defi(sensibilite_defi)
+    debut = time.perf_counter()
+    demandes = _demandes_de(page)  # branché AVANT la navigation : la sous-ressource s'y voit
+    reponse = await page.goto(url, timeout=45000)
+    entetes_reponse = getattr(reponse, "headers", None) or {}
+    passe, nature = await _attendre_fin_du_defi_async(
+        page,
+        delai_defi_s,
+        entetes={str(cle).lower(): str(valeur) for cle, valeur in entetes_reponse.items()},
+        demandes=demandes,
+        controle=controle,
+    )
+    if passe:
+        try:
+            await page.wait_for_load_state("domcontentloaded", timeout=10000)
+        except Exception:
+            pass  # un long-polling ne doit pas casser la lecture
+        await _attendre_le_contenu_async(
+            page,
+            url,
+            selecteur_attendu=selecteur_attendu,
+            texte_attendu=texte_attendu,
+            reseau_au_repos=reseau_au_repos,
+            delai_attente_s=delai_attente_s,
+        )
+        await _poser_la_page_async(page, delai_pose_s)  # laisse la page (React) finir de se poser
+    duree_ms = (time.perf_counter() - debut) * 1000
+    statut, adresse, entetes, location, corps = await _etat_de_async(reponse, page, url)
+    contenu = (await page.inner_text("body") if rendu else await page.content()) if passe else ""
+    if not passe:
+        raise DefiNonPasse(
+            f"Défi non passé pour {url} (après {delai_defi_s} s) : {nature}"
+            " — la page de vérification n'est jamais rendue comme lue"
+        )
+    return Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps)
+
+
+async def _lire_en_lot(
+    urls: Sequence[str],
+    *,
+    demarrer,
+    workers: int = TRAVAUX_DEFAUT,
+    proxy: str | None = None,
+    channel: str = "chrome",
+    delai_defi_s: int = 30,
+    rendu: bool = False,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+) -> list[Reponse | Exception]:
+    """Un Chrome, un onglet par adresse, `workers` lectures à la fois ; un résultat par adresse, dans l'ordre.
+
+    `demarrer` : la fabrique de Playwright (`async_playwright`), passée pour que les tests tiennent un faux
+    moteur — `lire_pages` passe la vraie. Une adresse en échec (`DefiNonPasse`, `AttenteDepassee`, panne)
+    rend son exception à sa place : les autres adresses sont lues quand même. Un Chrome impossible à lancer
+    lève, lui : sans fenêtre, aucune adresse n'a de résultat. Rien n'est laissé ouvert (onglets, contexte,
+    navigateur) même quand une lecture lève.
+    """
+    liste = [str(url) for url in urls]
+    if not liste:
+        return []
+    porte = asyncio.Semaphore(_travaux(workers))
+    serveur = proxy or os.environ.get("WISP_PROXY")
+    options = {"server": serveur} if serveur else None
+    resultats: list[Reponse | Exception] = []
+    async with demarrer() as p:
+        nav = await p.chromium.launch(headless=False, channel=channel, proxy=options)
+        try:
+            contexte = await nav.new_context()
+            try:
+
+                async def lire(url: str) -> Reponse | Exception:
+                    """Une adresse : un onglet, ouvert et fermé sous la porte (`workers` à la fois)."""
+                    async with porte:
+                        page = await contexte.new_page()
+                        try:
+                            return await _lire_detail_async(
+                                page,
+                                url,
+                                delai_defi_s,
+                                rendu,
+                                sensibilite_defi=sensibilite_defi,
+                                selecteur_attendu=selecteur_attendu,
+                                texte_attendu=texte_attendu,
+                                reseau_au_repos=reseau_au_repos,
+                                delai_attente_s=delai_attente_s,
+                                delai_pose_s=delai_pose_s,
+                            )
+                        except Exception as erreur:  # noqa: BLE001 — l'échec d'une adresse ne perd pas les autres
+                            return erreur
+                        finally:
+                            await page.close()
+
+                resultats = list(await asyncio.gather(*(lire(url) for url in liste)))
+            finally:
+                await contexte.close()
+        finally:
+            await nav.close()
+    return resultats
+
+
+def lire_pages(
+    urls: Iterable[str],
+    *,
+    workers: int = TRAVAUX_DEFAUT,
+    proxy: str | None = None,
+    channel: str = "chrome",
+    delai_defi_s: int = 30,
+    rendu: bool = False,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+) -> list[Reponse | Exception]:
+    """Lit N adresses dans UN Chrome (une fenêtre, un onglet par adresse) et rend N résultats.
+
+    Le même geste que `lire_page_detail`, une page à la fois en apparence : une seule fenêtre est lancée, un
+    onglet par adresse, et `workers` lectures sont menées de front (défaut 4). Le coût d'une page n'est plus
+    celui d'un lancement de navigateur : mesuré le 13/12 sur le serveur local des sondes, 3 pages en 1670 ms
+    au lieu de 1360-1670 ms la page seule (557 ms la page, et 251 ms la page à `workers=8` sur 8 pages) ;
+    153 annonces ≈ 38 s à `workers=8` au lieu de 238 s un Chrome par page. `workers` se règle (au moins 1) :
+    il borne les onglets ouverts à la fois, et c'est la mémoire de la machine qui le conseille, pas une
+    valeur cachée.
+
+    Un résultat par adresse, dans l'ordre de `urls` : la `Reponse` de cette adresse, ou l'exception qui l'a
+    empêchée (`DefiNonPasse`, `AttenteDepassee`, panne réseau) — une adresse en échec n'emporte pas les
+    autres, et l'appelant voit laquelle a échoué et pourquoi. Les options sont celles de `lire_page_detail`,
+    appliquées à chaque adresse. Les onglets, le contexte et la fenêtre sont fermés à la fin, même si une
+    lecture lève ; une liste vide ne lance aucun Chrome.
+
+    `lire_pages` est synchrone, comme les projets qui l'appellent (le moteur interne est asynchrone pour
+    tenir plusieurs onglets) : il ne s'appelle pas depuis une boucle `asyncio` déjà lancée (l'appelant y
+    passe par `asyncio.to_thread`). `session` n'est pas pris ici : une session lit une page de login à la
+    fois, profil persistant oblige.
+    """
+    liste = list(urls)
+    travaux = _travaux(workers)
+    if not liste:
+        return []
+    from patchright.async_api import async_playwright
+
+    return asyncio.run(
+        _lire_en_lot(
+            liste,
+            demarrer=async_playwright,
+            workers=travaux,
+            proxy=proxy,
+            channel=channel,
+            delai_defi_s=delai_defi_s,
+            rendu=rendu,
+            sensibilite_defi=sensibilite_defi,
+            selecteur_attendu=selecteur_attendu,
+            texte_attendu=texte_attendu,
+            reseau_au_repos=reseau_au_repos,
+            delai_attente_s=delai_attente_s,
+            delai_pose_s=delai_pose_s,
+        )
+    )
+
+
 __all__ = [
     "AttenteDepassee",
     "DefiNonPasse",
     "DELAI_ATTENTE_S_DEFAUT",
+    "DELAI_POSE_S_DEFAUT",
+    "QUIETTE_MS",
     "SENSIBILITES_DEFI",
+    "TRAVAUX_DEFAUT",
     "Reponse",
     "fermer_session",
     "lire_page",
     "lire_page_detail",
+    "lire_pages",
     "ouvrir_session",
 ]

@@ -128,7 +128,9 @@ def test_sans_attente_la_page_se_rend_a_l_instant() -> None:
     detail = api._lire_detail(page, "https://exemple.fr/spa", 5, True)
     assert detail.html == CHARGE  # la course, mesurée : rien n'attend le contenu
     assert page.selecteurs_attendus == [] and page.textes_attendus == []
-    assert page.poses == [1500]  # la pose d'après-chargement seule
+    # La pose d'après-chargement seule : une page simulée ne se surveille pas (`evaluate` absent), elle reçoit
+    # donc le budget entier — à la mesure près, la pose précédente de 1,5 s.
+    assert page.poses == pytest.approx([1500], abs=50)
 
 
 def test_le_texte_attendu_rend_le_contenu_fini() -> None:
@@ -137,7 +139,7 @@ def test_le_texte_attendu_rend_le_contenu_fini() -> None:
     assert detail.html == PRET  # plus « chargement… », le contenu une fois prêt
     ((texte, delai_ms),) = page.textes_attendus
     assert texte == PRET and 9_000 <= delai_ms <= 10_000  # le budget entier, à la mesure près
-    assert page.poses == [1500]
+    assert page.poses == pytest.approx([1500], abs=50)
     assert isinstance(detail, Reponse)
 
 
@@ -157,7 +159,7 @@ def test_le_selecteur_attendu_est_attendu() -> None:
     assert selecteur == "#contenu" and 9_000 <= delai_ms <= 10_000
     assert detail.html == CHARGE  # le conteneur est monté, son contenu arrive : d'où `texte_attendu` aussi
     assert page.lu is True
-    assert page.poses == [1500]
+    assert page.poses == pytest.approx([1500], abs=50)
 
 
 def test_le_selecteur_manquant_leve_attente_depassee() -> None:
@@ -172,8 +174,10 @@ def test_le_reseau_au_repos_est_attendu() -> None:
     page = FaussePage()
     api._lire_detail(page, "https://exemple.fr/spa", 5, False, reseau_au_repos=True, delai_attente_s=10)
     assert ("domcontentloaded", 10_000) in page.etats_attendus  # le chargement d'abord, le repos ensuite
-    ((etat, delai_ms),) = [vue for vue in page.etats_attendus if vue[0] == "networkidle"]
-    assert 9_000 <= delai_ms <= 10_000
+    # Deux « networkidle » : celui de la pose d'après-chargement (son propre budget, 1,5 s), puis celui de
+    # l'attente demandée — c'est le plus large qui doit avoir le budget de `delai_attente_s`.
+    delais = [delai for etat, delai in page.etats_attendus if etat == "networkidle"]
+    assert len(delais) == 2 and 9_000 <= max(delais) <= 10_000
 
 
 def test_le_reseau_jamais_au_repos_leve_attente_depassee() -> None:
