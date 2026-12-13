@@ -77,6 +77,19 @@ PAS_POSE_MS = 100  # ce que la pose attend entre deux regards sur le DOM
 # Les lectures menées à la fois par `lire_pages` (une par onglet) : borné, et documenté plutôt que subi.
 TRAVAUX_DEFAUT = 4
 
+
+def canal_de_lancement(channel: str | None) -> str | None:
+    """Le canal que Patchright reçoit vraiment : celui que le moteur calcule (`moteur.canal_pour_la_machine`),
+    avec l'hôte réel et la présence réelle de Google Chrome, l'avertissement de repli écrit au journal.
+
+    Sans ce calcul, la façade ne tournait pas là où le moteur tourne : sous Linux sans Google Chrome (image
+    Docker, serveur arm64), `chrome` échouait au lancement alors que le moteur, lui, retombait sur le Chromium
+    de Patchright. `channel=None` ne demande aucun Chrome : il lance le Chromium embarqué."""
+    from .moteur import canal_pour_la_machine
+
+    return canal_pour_la_machine(channel)
+
+
 # L'observateur de mutations de la pose, posé une fois par page (`window.__wisp_pose`) : il note l'instant de
 # la dernière mutation, et la pose est finie quand rien n'a bougé depuis `quiette_ms`. Un observateur plutôt
 # qu'une empreinte du HTML : une page qui réécrit un texte sans changer de longueur le dit quand même.
@@ -481,7 +494,7 @@ def _lire_en_session(
     nom: str,
     url: str,
     proxy: str | None,
-    channel: str,
+    channel: str | None,
     delai_defi_s: int,
     rendu: bool,
     *,
@@ -533,7 +546,7 @@ def lire_page_detail(
     url: str,
     *,
     proxy: str | None = None,
-    channel: str = "chrome",
+    channel: str | None = "chrome",
     delai_defi_s: int = 30,
     rendu: bool = False,
     session: str | None = None,
@@ -554,6 +567,12 @@ def lire_page_detail(
     Le headless est détecté (Cloudflare, DataDome) : on lance toujours en headful, comme le mode `--identite`
     de Wisp. `proxy` : `http://hote:port`, sinon `WISP_PROXY` s'il est défini, sinon connexion directe. Lève
     `DefiNonPasse` (un `RuntimeError`) si le défi ne passe pas : jamais une page rendue à moitié.
+
+    `channel` : le navigateur lancé, calculé comme le moteur (`moteur.canal_disponible`, avec l'hôte réel et la
+    présence réelle de Google Chrome). `chrome` (défaut) : Google Chrome ; sous Linux sans Chrome (image Docker,
+    serveur arm64), la façade retombe sur le Chromium de Patchright et le dit au journal, au lieu d'échouer au
+    lancement là où le moteur, lui, tourne. `chromium` : le Chromium installé par Patchright (identité de
+    Chromium, pas de Google Chrome) ; `None` : le Chromium embarqué, sans aucun Google Chrome.
 
     `sensibilite_defi` : `fort` (défaut) reconnaît une page de vérification par son titre ET son contenu
     (libellés de défi, formulaire de vérification, `<noscript>` de défi, sous-ressource
@@ -592,7 +611,7 @@ def lire_page_detail(
     serveur = proxy or os.environ.get("WISP_PROXY")
     options = {"server": serveur} if serveur else None
     with sync_playwright() as p:
-        nav = p.chromium.launch(headless=False, channel=channel, proxy=options)
+        nav = p.chromium.launch(headless=False, channel=canal_de_lancement(channel), proxy=options)
         try:
             return _lire_detail(
                 nav.new_page(),
@@ -614,7 +633,7 @@ def lire_page(
     url: str,
     *,
     proxy: str | None = None,
-    channel: str = "chrome",
+    channel: str | None = "chrome",
     delai_defi_s: int = 30,
     rendu: bool = False,
     session: str | None = None,
@@ -630,6 +649,8 @@ def lire_page(
     Le contenu seul (compatible avec les projets) ; pour décider — statut, en-têtes, octets, adresse finale —
     appeler `lire_page_detail`, qui fait exactement le même geste et rend la `Reponse` entière.
     `proxy` : `http://hote:port`, sinon `WISP_PROXY` s'il est défini, sinon connexion directe.
+    `channel` : celui de `lire_page_detail` — `chrome` (défaut) retombe sur le Chromium de Patchright sous
+    Linux sans Google Chrome, `None` lance le Chromium embarqué.
     `rendu` : rend le texte visible (`inner_text`) au lieu du HTML brut — utile quand le champ cherché est
     rendu côté client (React) et absent du HTML initial. Lève `DefiNonPasse` (un `RuntimeError`) si le défi ne
     passe pas : jamais la page de vérification rendue comme le contenu demandé.
@@ -664,7 +685,7 @@ def lire_page(
     ).html
 
 
-def ouvrir_session(nom: str, *, proxy: str | None = None, channel: str = "chrome", url: str | None = None):
+def ouvrir_session(nom: str, *, proxy: str | None = None, channel: str | None = "chrome", url: str | None = None):
     """Voir `wisp.sessions.ouvrir_session` : ouvre le profil persistant, Chrome reste ouvert pour un login à la main."""
     return sessions.ouvrir_session(nom, proxy=proxy, channel=channel, url=url)
 
@@ -877,7 +898,7 @@ async def _lire_en_lot(
     demarrer,
     workers: int = TRAVAUX_DEFAUT,
     proxy: str | None = None,
-    channel: str = "chrome",
+    channel: str | None = "chrome",
     delai_defi_s: int = 30,
     rendu: bool = False,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
@@ -903,7 +924,7 @@ async def _lire_en_lot(
     options = {"server": serveur} if serveur else None
     resultats: list[Reponse | Exception] = []
     async with demarrer() as p:
-        nav = await p.chromium.launch(headless=False, channel=channel, proxy=options)
+        nav = await p.chromium.launch(headless=False, channel=canal_de_lancement(channel), proxy=options)
         try:
             contexte = await nav.new_context()
             try:
@@ -943,7 +964,7 @@ def lire_pages(
     *,
     workers: int = TRAVAUX_DEFAUT,
     proxy: str | None = None,
-    channel: str = "chrome",
+    channel: str | None = "chrome",
     delai_defi_s: int = 30,
     rendu: bool = False,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
@@ -972,7 +993,9 @@ def lire_pages(
     `lire_pages` est synchrone, comme les projets qui l'appellent (le moteur interne est asynchrone pour
     tenir plusieurs onglets) : il ne s'appelle pas depuis une boucle `asyncio` déjà lancée (l'appelant y
     passe par `asyncio.to_thread`). `session` n'est pas pris ici : une session lit une page de login à la
-    fois, profil persistant oblige.
+    fois, profil persistant oblige. `channel` : celui de `lire_page_detail` — `chrome` (défaut) retombe sur
+    le Chromium de Patchright sous Linux sans Google Chrome, `None` lance le Chromium embarqué (voir
+    `canal_de_lancement`) : le lot ne s'arrête plus faute de Google Chrome là où le moteur tourne.
     """
     liste = list(urls)
     travaux = _travaux(workers)
@@ -1008,6 +1031,7 @@ __all__ = [
     "SENSIBILITES_DEFI",
     "TRAVAUX_DEFAUT",
     "Reponse",
+    "canal_de_lancement",
     "fermer_session",
     "lire_page",
     "lire_page_detail",

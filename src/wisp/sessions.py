@@ -214,14 +214,22 @@ def options_proxy(proxy: str | None) -> dict[str, str] | None:
     return {"server": proxy} if proxy else None
 
 
-def _lancer_contexte(profil: Path, proxy: str | None, channel: str):
-    """Lance Chrome headful sur un profil persistant. Rend (pilote, contexte). Le headless est détecté : jamais."""
+def _lancer_contexte(profil: Path, proxy: str | None, channel: str | None):
+    """Lance Chrome headful sur un profil persistant. Rend (pilote, contexte). Le headless est détecté : jamais.
+
+    Le canal est celui que le moteur calcule (`moteur.canal_pour_la_machine`) : sous Linux sans Google Chrome,
+    `chrome` retombe sur le Chromium de Patchright au lieu d'échouer ; `None` lance le Chromium embarqué."""
     from patchright.sync_api import sync_playwright
+
+    from .moteur import canal_pour_la_machine
 
     pilote = sync_playwright().start()
     try:
         contexte = pilote.chromium.launch_persistent_context(
-            str(profil), headless=False, channel=channel, proxy=options_proxy(proxy)
+            str(profil),
+            headless=False,
+            channel=canal_pour_la_machine(channel),
+            proxy=options_proxy(proxy),
         )
     except BaseException:
         pilote.stop()
@@ -233,12 +241,17 @@ def session_ouverte(nom: str) -> Session | None:
     return _OUVERTES.get(nom)
 
 
-def ouvrir_session(nom: str, *, proxy: str | None = None, channel: str = "chrome", url: str | None = None) -> Session:
+def ouvrir_session(
+    nom: str, *, proxy: str | None = None, channel: str | None = "chrome", url: str | None = None
+) -> Session:
     """Ouvre le profil persistant `nom` en Chrome headful et LAISSE le navigateur ouvert : l'utilisateur s'y connecte
     à la main (Wisp ne saisit jamais d'identifiant). `url` : page à afficher, et site de la session s'il n'en a pas.
 
     `proxy` : `http://hote:port`, sinon `WISP_PROXY`, sinon direct ; fixé à la première ouverture. Rend la `Session` ;
-    `fermer_session(nom)` (ou `session.fermer()`) ferme Chrome et garde le profil."""
+    `fermer_session(nom)` (ou `session.fermer()`) ferme Chrome et garde le profil.
+    `channel` : le navigateur lancé, calculé comme le moteur (`moteur.canal_pour_la_machine`) — sous Linux sans
+    Google Chrome, `chrome` (défaut) retombe sur le Chromium de Patchright au lieu d'échouer ; `None` lance le
+    Chromium embarqué."""
     verifier_nom(nom)
     if nom in _OUVERTES:
         raise SessionRefusee(f"session {nom!r} déjà ouverte dans ce processus")

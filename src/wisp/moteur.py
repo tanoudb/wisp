@@ -128,6 +128,19 @@ def canal_disponible(
     )
 
 
+def canal_pour_la_machine(canal: str | None) -> str | None:
+    """Le canal que Chrome reçoit vraiment sur CETTE machine : `canal_disponible` avec l'hôte réel et la présence
+    réelle de Google Chrome, l'avertissement de repli écrit au journal.
+
+    La façade `wisp.api` et les sessions passent par ici, comme le moteur (`DriverWisp`), pour qu'un seul calcul
+    du canal serve partout : sous Linux sans Chrome, `chrome` devient le Chromium de Patchright au lieu d'un
+    échec de lancement (image Docker, serveur Linux arm64) ; `None` reste `None` (le Chromium embarqué)."""
+    canal, avertissement = canal_disponible(canal, _HOTE_OS)
+    if avertissement is not None:
+        log.warning(avertissement)
+    return canal
+
+
 # Hôtes des widgets CAPTCHA — sous-ressources uniquement, jamais cibles de navigation.
 HOTES_CHALLENGES = (
     "challenges.cloudflare.com",

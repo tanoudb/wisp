@@ -20,9 +20,11 @@ Patchright** avec ses bibliothèques système, et **Xvfb** (un écran virtuel). 
 Ampere, Graviton, un Mac qui fait tourner Docker en arm64). Le moteur `navigateur` demande `channel: chrome` ; si Chrome
 est absent d'une machine **Linux**, Wisp lance à la place le Chromium de Patchright (`wisp.moteur.canal_disponible`) et le
 dit : un avertissement dans le journal à l'ouverture et la clé `canal_repli` dans la configuration enregistrée avec la
-récolte. Sur macOS et Windows rien ne change : un Chrome absent reste une erreur franche. Un Chromium n'a pas l'empreinte
-d'un Chrome de bureau : sur un site qui s'oppose aux navigateurs automatisés, la lecture peut échouer là où un Chrome de
-bureau aurait passé. Le moteur `http` n'a besoin d'aucun navigateur.
+récolte. La façade de bibliothèque (`wisp.api`) et les sessions calculent le canal de la même façon
+(`moteur.canal_pour_la_machine`) : `lire_page(url)` retombe sur le Chromium lui aussi, et `channel=None` lance le
+Chromium embarqué, sans Google Chrome. Sur macOS et Windows rien ne change : un Chrome absent reste une erreur franche.
+Un Chromium n'a pas l'empreinte d'un Chrome de bureau : sur un site qui s'oppose aux navigateurs automatisés, la lecture
+peut échouer là où un Chrome de bureau aurait passé. Le moteur `http` n'a besoin d'aucun navigateur.
 
 ## Lancer une extraction
 
