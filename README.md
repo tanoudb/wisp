@@ -451,9 +451,15 @@ uv run ruff check src tests && uv run ruff format --check src tests
 
 Les tests marqués `lent` construisent la roue (`uv build`) et l'installent hors du dépôt
 (`tests/test_embarquement_paquet.py`, environ 5 s, rien du poste touché) : `-m "not integration and not lent"` les
-écarte. Un test de durée (`tests/test_lecture_avance.py`, 12 pages lues en parallèle sous 0,7 × 12 × 0,12 s) échoue
-quand la machine est chargée : mesuré à 1,10 s pour un seuil de 1,01 s, il échoue aussi sur le commit d'avant
-(`git worktree add` sur `HEAD`), et il passe seul au calme — voir la carte des tests de durée.
+écarte. Les tests de durée ne comparent plus à une latence **nominale** en secondes absolues : ils mesurent un
+**aller simple** (une page lue seule sur le même faux site, médiane de 3 lectures, `tests/outils_duree.py`) et les
+**mêmes pages deux fois au même instant** — avec `concurrence: 4`, puis une page à la fois (`concurrence: 1`,
+recette construite dans le test) : la récolte à quatre de front doit coûter moins de 55 % de la série, et l'aller
+simple doit valoir la page de la série à 2 près (`tests/test_lecture_avance.py`, qui prouve aussi que cette borne
+rougit sous un moteur qui relit une page à la fois ; `tests/test_plafond_hote.py` compare de même la passe au
+plafond retenu à sa récolte en série). Une borne en secondes absolues tombait sous charge sans aucun changement de
+code (`time.sleep(0.12)` dure 0,13 à 0,27 s sur ce poste, mesuré le 13/12) ; la borne mesurée suit le poste au lieu
+de le supposer.
 
 Le test de bout en bout de la commande (`tests/test_cli.py`) lit un faux site local, `tests/site_factice.py` (un serveur
 sur 127.0.0.1, une liste paginée puis des fiches, contenu connu d'avance) : il compare l'export à ce contenu, décrit la

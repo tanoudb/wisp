@@ -1,20 +1,28 @@
 """Pages lues d'avance : quand l'adresse des pages suivantes se devine sans risque (suite numérotée `page=N`, lien
 « page suivante » qui suit un modèle évident `/p/N`), la récolte les demande en parallèle, dans le rythme. Une page
 devinée n'entre jamais dans la récolte tant qu'un vrai lien ne la désigne pas : une page vide ou absente n'ouvre rien.
-Faux site local avec latence."""
+Faux site local avec latence. Le parallélisme se prouve contre un **aller simple mesuré** (médiane de 3 lectures),
+jamais contre la latence nominale du faux site.
+"""
 
 from __future__ import annotations
 
 import json
+import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
+from outils_duree import ECART_DE_MESURE, PART_DU_PARALLELE, aller_simple
 
 from wisp import cli
 from wisp.devinette import deviner_la_suite
+from wisp.parcours import Options, Parcours
+from wisp.rapide import MoteurRapide
+from wisp.recettes import lire_texte
 
 LATENCE_S = 0.12
 
@@ -150,6 +158,13 @@ def recolter(tmp_path: Path, texte: str) -> list[str]:
     return sorted(json.loads(ligne)["ref"] for ligne in fichier.read_text(encoding="utf-8").splitlines())
 
 
+def recolter_et_mesurer(tmp_path: Path, texte: str) -> tuple[list[str], float]:
+    """La récolte d'une recette et sa durée (`monotonic`, attentes de `Retry-After` comprises)."""
+    debut = time.monotonic()
+    lignes = recolter(tmp_path, texte)
+    return lignes, time.monotonic() - debut
+
+
 def attendues(pages: int) -> list[str]:
     return sorted(f"{n}-{i}" for n in range(1, pages + 1) for i in range(3))
 
@@ -181,16 +196,93 @@ def test_ce_qui_ne_suit_pas_un_modele_evident_ne_se_devine_pas():
 
 
 def test_les_pages_suivantes_d_un_lien_se_lisent_en_parallele_sans_rien_changer_aux_donnees(site, tmp_path):
+    """Le parallélisme se mesure sur le même faux site, au même instant, deux fois : les mêmes 12 pages avec
+    `concurrence: 4`, puis avec `concurrence: 1` (recette construite dans le test). Le coût fixe d'une passe et
+    l'extraction de chaque page sont payés pareil des deux côtés, donc le rapport est celui du parallélisme.
+    Mesuré le 13/12 : 1,0-1,1 s à quatre de front contre 2,1-2,4 s en série (0,43-0,46), avec un aller simple de
+    page (médiane de 3 lectures) de 0,14-0,27 s — `0,55 × 12 × aller simple` tombe sous le coût fixe d'une passe,
+    donc l'aller simple contrôle la page de la série (à 2 près) et la borne des 55 % se mesure contre la série."""
     s = site(12)
-    debut = time.monotonic()
-    lignes = recolter(tmp_path / "a", s.recette_html(4))
-    duree = time.monotonic() - debut
-    assert lignes == attendues(12)
-    assert s.max_en_vol >= 2  # des pages ont été demandées ensemble
-    # 12 pages en série font 12 × 0,12 s ; lues d'avance, bien moins
-    assert duree < 12 * LATENCE_S * 0.7
+    # La latence réelle du poste à cet instant : une page lue seule (médiane de 3 lectures), avant et après les
+    # deux passes, pour que la charge du poste ne compte pas d'un seul côté.
+    avant = aller_simple(s.racine + "/p/1")
+    deja = len([v for v in s.vues if v.startswith("/p/")])  # la mesure de l'aller simple n'est pas la récolte
+    lignes_quatre, quatre = recolter_et_mesurer(tmp_path / "quatre", s.recette_html(4))
+    lignes_une, une = recolter_et_mesurer(tmp_path / "une", s.recette_html(1))
+    aller = (avant + aller_simple(s.racine + "/p/1")) / 2
+    assert lignes_quatre == lignes_une == attendues(12)
+    # L'aller simple mesuré vaut bien la page que la série paie (à 2 près) : c'est la latence réelle du poste, pas
+    # une latence nominale (mesuré le 13/12 : 0,80-1,45 fois, dont 0,80 sous charge).
+    assert une / 12 / ECART_DE_MESURE <= aller <= une / 12 * ECART_DE_MESURE, (
+        f"{une / 12:.3f} s la page contre {aller:.3f} s d'aller simple"
+    )
+    # Lue à quatre de front, la même récolte coûte moins de 55 % de la série : c'est le parallélisme.
+    assert quatre < une * PART_DU_PARALLELE, f"{quatre:.2f} s contre {une:.2f} s en série"
     vues = [v for v in s.vues if v.startswith("/p/")]
-    assert len(vues) <= 12 + 4  # la devinette ne dépasse pas la fenêtre au-delà de la dernière page
+    assert len(vues) - deja <= 2 * (12 + 4)  # la devinette ne dépasse pas la fenêtre au-delà de la dernière page
+
+
+class MoteurQuiRelitEnSerie:
+    """Le vrai moteur http du parcours, mais un verrou : une page lue à la fois, même quand la recette demande
+    `concurrence: 4`. Il dit pourtant `lecture_parallele` : le parcours lui lance bien quatre lectures, il les relit
+    en série — exactement le cas que la borne des 55 % doit voir rouge."""
+
+    def __init__(self, moteur: MoteurRapide) -> None:
+        self.moteur = moteur
+        self.nom = moteur.nom
+        self.accepte_post = moteur.accepte_post
+        self.accepte_entetes = moteur.accepte_entetes
+        self.accepte_conditionnel = moteur.accepte_conditionnel
+        self.lecture_parallele = True
+        self._verrou = threading.Lock()
+
+    def lire(self, adresse: str, conditionnel=None):
+        with self._verrou:  # une seule lecture à la fois : la seconde attend la première
+            return self.moteur.lire(adresse, conditionnel)
+
+    def ouvrir(self) -> None:
+        self.moteur.ouvrir()
+
+    def fermer(self) -> None:
+        self.moteur.fermer()
+
+    def relire(self):
+        return self.moteur.relire()
+
+    def description(self) -> dict[str, Any]:
+        return self.moteur.description()
+
+    def __getattr__(self, nom: str):
+        return getattr(self.moteur, nom)
+
+
+def test_la_borne_du_parallele_rougit_quand_le_moteur_relit_une_page_a_la_fois(site, tmp_path):
+    """La preuve que la borne des 55 % mesure bien le parallélisme : même faux site, mêmes recettes, mais un moteur
+    qui relit une page à la fois. Les deux passes redeviennent une série, et la borne est rouge."""
+    s = site(12)
+    moteur = MoteurQuiRelitEnSerie(MoteurRapide(("127.0.0.1",), ("127.0.0.1",)))
+    try:
+        lignes_quatre, quatre = _passe_avec(moteur, tmp_path / "quatre", s.recette_html(4))
+        lignes_une, une = _passe_avec(moteur, tmp_path / "une", s.recette_html(1))
+    finally:
+        moteur.fermer()
+    assert lignes_quatre == lignes_une == attendues(12)  # les deux passes ont bien lu leurs douze pages
+    # La borne du test de parallélisme (`quatre < une × 0,55`) est rouge : une page à la fois, les quatre lectures
+    # lancées ensemble attendent l'une après l'autre, et le temps redevient celui de la série.
+    assert quatre >= une * PART_DU_PARALLELE, f"{quatre:.2f} s contre {une:.2f} s en série"
+
+
+def _passe_avec(moteur: MoteurQuiRelitEnSerie, dossier: Path, texte: str) -> tuple[list[str], float]:
+    """Une passe du parcours sur ce moteur, sa durée, et les lignes écrites (le travail de la passe)."""
+    debut = time.monotonic()
+    Parcours(
+        lire_texte(texte), texte, "essai.yaml", moteur, dossier, Options(),
+        ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(3),
+    ).lancer()  # fmt: skip
+    duree = time.monotonic() - debut
+    fichier = next(Path(dossier).glob("passe-*/lignes.jsonl"))
+    lignes = sorted(json.loads(ligne)["ref"] for ligne in fichier.read_text(encoding="utf-8").splitlines())
+    return lignes, duree
 
 
 def test_une_page_devinee_qui_n_est_pas_un_vrai_lien_n_entre_jamais_dans_la_recolte(site, tmp_path):
