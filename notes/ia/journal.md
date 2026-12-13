@@ -1846,7 +1846,8 @@ les seuils livrés ne sont pas dans la roue.
 - après : `uv build` → `Successfully built …/wisp-0.0.1.tar.gz` (788 500 o) et `…/wisp-0.0.1-py3-none-any.whl`
   (764 289 o), ~1 s ; archive 193 fichiers (aucun `.venv`, aucun `outputs`/`tests`/`notes`/`deploy`), roue 162
   fichiers dont les 6 `wisp/seuils/*.json`.
-- `bash scripts/verifier_embarquement.sh` → **code 0**, 9 étapes, ~10 s : roue installée `--no-deps` dans un venv
+- `bash scripts/verifier_embarquement.sh` → **code 0**, 9 étapes, **4,7 s** (cache d'`uv` chaud ; ~10 s au
+  premier lancement, paquets à télécharger) : roue installée `--no-deps` dans un venv
   hors du dépôt → `reglages.est_installe()` vrai, `seuils()` = `<site-packages>/wisp/seuils` (6 fichiers), aucun
   `outputs` ni `docs` dans le paquet ; avec `WISP_RACINE` les écritures vont sous `<WISP_RACINE>/outputs` et les
   seuils restent ceux de la roue ; sans variable, `$XDG_STATE_HOME/wisp` ; `WISP_SEUILS` gagne ; `wisp --version` =
