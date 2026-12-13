@@ -1697,7 +1697,10 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   (**222 ms la page**) ; 153 annonces ≈ **34 s** au lieu de 244 s un Chrome par page (et 370 s avant la pose).
   La pose seule : 677 ms sur une page statique, 1503 ms sur une page dont la requête dure 2,5 s (jamais coupée),
   678 ms sur une page qui se remplit par un `setTimeout` de 4 s (hors de portée, comme avant — d'où
-  `texte_attendu`).
+  `texte_attendu`). Une seconde passe à 11:35 sur une machine chargée (charge 5,2, Chrome du produit en
+  parallèle) donne 3 pages en 1,81–2,00 s (2,20 s sur la passe la plus chargée) : le lancement (~0,35 s) et le
+  premier onglet (~0,46 s) sont ce qui reste au-dessus de 2 s, pas les pages (734 ms chacune, dont 500 ms de
+  `networkidle` et 150 ms de DOM immobile).
 - **Tests** : `tests/test_api_lot.py` **16** (faux moteur : une seule fenêtre pour 3 adresses — un lancement, un
   contexte, un onglet par adresse tous refermés ; parallélisme borné (5 adresses, `workers=2` → 2 onglets au
   plus) ; défi et panne à leur place ; `AttenteDepassee` à sa place ; liste vide sans Chrome ; `workers` refusé
