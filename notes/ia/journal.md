@@ -1757,3 +1757,24 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
   l'accord d'Ethan) ; `docs/serveur.md` et `README.md` gardent le cadre général ; le seul échec de la suite
   complète (`test_renouvellement_navigateur`, 66,6 s contre 60 s sous charge) échoue aussi avec l'`api.py`
   d'avant.
+
+## 2026-12-13 — Furtivité mesurée et clic Turnstile dans la frame du widget (core)
+
+- **Mesure Sannysoft** (`bot.sannysoft.com`, Chrome headful de Patchright, 13/12 12:45) : **tout passe** (WebDriver
+  missing, Chrome présent, WebGL `Apple M5 Pro`, plugins 5, langues fr-FR, permissions par défaut). En **headless**,
+  seul l'ancien UA échoue (la chaîne porte `HeadlessChrome`) ; en **proxy** (`192.168.1.201:8888`), la page passe
+  aussi (WebDriver missing, 200) — le relais homelab fonctionne avec Chrome, contrairement à ce que disait la carte
+  `t_974b8bd1` (mesuré à nouveau, `curl` 200 en 0,23 s).
+- **Mesure Turnstile** (`https://nopecha.com/demo/turnstile`, page de démonstration publique) : Wisp attendait 35 s
+  (« Défi Cloudflare non résolu »). Cause mesurée : le widget est un iframe **géré par Playwright**, absent de
+  `query_selector('iframe')` ; le centre de l'iframe tombe sur le texte, et le clic au centre restait sans effet. Le
+  clic sur l'`input` de la **frame** (`page.frames`) valide la case : le widget affiche « ☑ Succès ! » (mesuré au
+  script, capture locale dans le dossier temporaire), mais la frame renvoie ensuite `errCode = 400070` et la page de
+  démo ne navigue pas — ce n'est pas une preuve sur un vrai défi, seulement sur le widget.
+- **Correctif** : `defis/cloudflare.py` — `_frames_defi` (les frames `challenges.cloudflare.com`), `_succes_dans_les_frames`
+  (« Succès / success » dans la frame), `_cliquer_case` (clique l'`input` visible de la frame, la souris simulée d'abord,
+  repli sur l'ancien clic d'iframe), `est_page_defi` ne voit plus un défi quand la case est validée. Tests :
+  `tests/test_cloudflare_case.py` (3, dont le clic sur la case et le repli d'iframe).
+- **Reste** : un vrai défi managed (site Cloudflare réel, ou le faux site local `sc-cloudflare-challenge`) pour mesurer
+  la résolution de bout en bout ; l'erreur 400070 de la démo cache la suite ; l'empreinte (headless) et le proxy
+  (Chrome) restent à brancher dans les passes réelles.

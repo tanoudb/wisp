@@ -27,6 +27,34 @@ _SIGNES_TEXTE = (
     "attention required",
 )
 
+_FRAME_DEFI = "challenges.cloudflare.com"
+
+_SIGNES_SUCCES = ("succès", "succes", "success", "vérifié", "verified")
+
+
+def _frames_defi(page) -> list:
+    """Les frames Turnstile de la page (celles de `challenges.cloudflare.com`).
+
+    Le widget du défi est un iframe géré par le navigateur : il n'apparaît pas toujours
+    dans `query_selector('iframe')`, mais Playwright l'expose dans `page.frames`.
+    """
+    try:
+        return [f for f in page.frames if _FRAME_DEFI in (getattr(f, "url", "") or "")]
+    except Exception:
+        return []
+
+
+def _succes_dans_les_frames(page) -> bool:
+    """La case a-t-elle été validée (le widget affiche « Succès ! ») ?"""
+    for frame in _frames_defi(page):
+        try:
+            texte = (frame.evaluate("document.body?.innerText || ''") or "").lower()
+        except Exception:
+            continue
+        if any(signe in texte for signe in _SIGNES_SUCCES):
+            return True
+    return False
+
 
 def est_page_defi(page) -> bool:
     """Détecte une page de défi Cloudflare (managed ou interactive).
@@ -35,7 +63,10 @@ def est_page_defi(page) -> bool:
     mots-clés caractéristiques dans le titre ou le début du corps. Une page
     chargée avec du vrai contenu (> 5 000 caractères) n'est jamais un défi,
     même si sa documentation mentionne des mots comme « just a moment ».
+    Une case déjà validée (« Succès ! » dans le widget) n'est plus un défi.
     """
+    if _succes_dans_les_frames(page):
+        return False
     try:
         titre = (page.title() or "").lower()
         for signe in _SIGNES_TEXTE:
@@ -48,6 +79,8 @@ def est_page_defi(page) -> bool:
             return True
     except Exception:
         pass
+    if _frames_defi(page):
+        return True
     try:
         taille = page.evaluate("document.body?.innerText?.length || 0")
         if taille < 5000:
@@ -64,26 +97,59 @@ def attendre_resolution(page, souris=None, timeout: float = TIMEOUT_S) -> bool:
     """Attend la résolution d'un défi Cloudflare.
 
     Pour un défi managed : attend que la page change (résolution automatique).
-    Pour un défi interactif : clique sur l'iframe Turnstile puis attend.
+    Pour un défi interactif : clique la case Turnstile dans la frame du widget,
+    puis attend le succès affiché par le widget ou la page finale.
 
-    Retourne True si le défi est résolu (la page finale ne porte plus les signes).
+    Retourne True si le défi est résolu.
     """
     debut = time.monotonic()
     clic_fait = False
 
     while time.monotonic() - debut < timeout:
-        if not est_page_defi(page):
+        if _succes_dans_les_frames(page) or not est_page_defi(page):
             duree = time.monotonic() - debut
             log.info("Défi Cloudflare résolu en %.1fs (clic=%s)", duree, clic_fait)
             return True
 
         if not clic_fait:
-            clic_fait = _cliquer_iframe(page, souris)
+            clic_fait = _cliquer_case(page, souris)
 
         time.sleep(1.0)
 
     log.warning("Défi Cloudflare non résolu en %.0fs", timeout)
     return False
+
+
+def _cliquer_case(page, souris=None) -> bool:
+    """Clique la case du widget Turnstile, dans la frame du défi.
+
+    Le widget est un iframe géré par Playwright : `query_selector('iframe')` ne le
+    voit pas toujours, et le clic au centre de l'iframe tombe sur le texte, pas sur
+    la case. On cherche donc l'`input` (la case) dans la frame et on clique son
+    centre — la souris simulée d'abord, si elle est fournie.
+    """
+    for frame in _frames_defi(page):
+        for selecteur in ("input[type=checkbox]", "input", "label"):
+            try:
+                loc = frame.locator(selecteur).first
+                if loc.count() == 0 or not loc.is_visible():
+                    continue
+                box = loc.bounding_box()
+                if not box or box["width"] < 5 or box["height"] < 5:
+                    continue
+                cx = box["x"] + box["width"] / 2
+                cy = box["y"] + box["height"] / 2
+                if souris:
+                    souris.deplacer_vers(cx, cy)
+                    time.sleep(0.1 + random.uniform(0.05, 0.15))
+                    page.mouse.click(cx, cy)
+                else:
+                    loc.click(timeout=5000)
+                log.debug("Clic sur la case Turnstile à (%.0f, %.0f)", cx, cy)
+                return True
+            except Exception:
+                continue
+    return _cliquer_iframe(page, souris)
 
 
 def _cliquer_iframe(page, souris) -> bool:
