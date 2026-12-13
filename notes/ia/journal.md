@@ -1814,3 +1814,60 @@ Aussi : `WISP_DATE_MESURE` et `WISP_SORTIE_MESURE` dans `_c3_commun` (sans elles
 - **Reste** : le pointeur du sous-module `vendor/wisp` des trois projets n'est pas avancé (`5150bf1` partout) : Stok,
   la Veille et eWRC ne verront `pages.echecs`, `echecs.jsonl` et `--strict` qu'une fois ce pointeur avancé (carte
   ouverte côté `produit` : `t_c72c0a4f`) ; `wisp recolte noter` ne compare toujours que les adresses couvertes (inchangé).
+
+## 2026-12-13 — Paquet : roue et archive propres, seuils livrés dedans, banc d'embarquement (core, carte `t_8f7f5046`)
+
+**Provenance** : trous mesurés le 13/12 après les réglages embarqués (`b800bf7`) : `uv build` sans `--wheel` échoue, et
+les seuils livrés ne sont pas dans la roue.
+
+**Fait**
+- `pyproject.toml` : `[tool.hatch.build.targets.sdist]` (include `src/wisp`, `README.md`, `pyproject.toml`,
+  `docs/essais` ; exclude `deploy`, `notes`). Sans cette section, l'archive source emportait `.venv/` (lien symbolique
+  absolu vers l'interpréteur) et `uv build` mourait sur « unsafe symbolic-link target … is absolute ». La roue reçoit
+  les seuils livrés par `[tool.hatch.build.targets.wheel.force-include]` : `docs/essais/*.json` sous `wisp/seuils/`
+  (un motif `*` n'y est pas accepté, donc chaque fichier est listé, et un test garde la liste d'accord avec le dépôt).
+- `reglages.seuils()` = `WISP_SEUILS`, sinon `<paquet>/seuils` **s'il existe** (données de la roue), sinon
+  `<racine()>/docs/essais` (dépôt) : un Wisp installé lit ses seuils dans son paquet, jamais dans le dossier de
+  l'application qui l'embarque.
+- `wisp/__init__.py` : `DriverWisp` importé au premier usage (`__getattr__`, PEP 562) : `import wisp` et
+  `import wisp.reglages` ne demandent plus Patchright ni parsel, donc `--no-deps` suffit pour lire les seuils
+  (`from wisp import DriverWisp` marche toujours).
+- `pyproject.toml` : marqueur `lent` (les tests qui construisent la roue) et `pythonpath = ["."]` : `uv run pytest`,
+  la commande du README, ne collectait pas (`from tests.test_api_lot import …` → « No module named 'tests' » : le
+  script `pytest` ne met pas le dossier courant dans `sys.path`, `python -m pytest` le faisait — défaut d'avant, masqué).
+- Livrables : `scripts/verifier_embarquement.sh` (calqué sur `verifier_installation.sh` : 9 étapes, dossier
+  temporaire, `--garder`), `tests/test_embarquement_paquet.py` (roue réelle, marquée `lent`), README (section « Le
+  paquet (roue et archive source) », `#README:` gardés d'accord par `tests/test_installation.py`, étendu aux deux
+  scripts), `docs/serveur.md` et `docs/plan.md`.
+
+**Mesure** (13/12, dossier temporaire sur le SSD)
+- avant : `uv build` → `error: Failed to build … Invalid tar file … at byte 7720448: unsafe symbolic-link target
+  "/Users/ethan/.local/share/uv/python/cpython-3.12-macos-aarch64-none/bin/python3.12": is absolute`.
+- après : `uv build` → `Successfully built …/wisp-0.0.1.tar.gz` (788 500 o) et `…/wisp-0.0.1-py3-none-any.whl`
+  (764 289 o), ~1 s ; archive 193 fichiers (aucun `.venv`, aucun `outputs`/`tests`/`notes`/`deploy`), roue 162
+  fichiers dont les 6 `wisp/seuils/*.json`.
+- `bash scripts/verifier_embarquement.sh` → **code 0**, 9 étapes, ~10 s : roue installée `--no-deps` dans un venv
+  hors du dépôt → `reglages.est_installe()` vrai, `seuils()` = `<site-packages>/wisp/seuils` (6 fichiers), aucun
+  `outputs` ni `docs` dans le paquet ; avec `WISP_RACINE` les écritures vont sous `<WISP_RACINE>/outputs` et les
+  seuils restent ceux de la roue ; sans variable, `$XDG_STATE_HOME/wisp` ; `WISP_SEUILS` gagne ; `wisp --version` =
+  `wisp 0.0.1` hors du dépôt.
+- avant le correctif `pythonpath` : `uv run pytest -q tests/test_canal_navigateur.py` → `ERROR … ModuleNotFoundError:
+  No module named 'tests'` (même chose sur `HEAD` en `git worktree`), `uv run python -m pytest` → 19 verts.
+
+**Tests** : 4 neufs dans `tests/test_embarquement_paquet.py` (le garde-fou `force-include` ↔ `docs/essais/*.json`
+sans roue, puis roue et archive construites, roue installée sans dépendance, `WISP_RACINE`) et 3 dans
+`tests/test_reglages_embarquement.py` (seuils de la roue qui gagnent sur `WISP_RACINE`, paquet sans seuils, aucun
+dossier créé par une lecture) ; `tests/test_installation.py` 13 (7 neufs : le script d'embarquement et le README
+d'accord, ses garde-fous) ; 119 ciblés verts (réglages, installation, plan, qualité, embarquement, CLI du plan,
+exploration). Suite complète sans Chrome (`uv run pytest -q -m "not integration"`) : **3 516 passés, 1 échec, 61
+désélectionnés, 12 min 55 s** — l'échec est le test de durée
+`test_lecture_avance.py::test_les_pages_suivantes_d_un_lien_se_lisent_en_parallele_sans_rien_changer_aux_donnees`
+(1,10 s pour un seuil de 1,01 s), qui échoue **aussi sur `HEAD`** (3 fois sur 3, `git worktree add` à l'appui), donc
+pas un défaut de ce changement. ruff : `ruff check src tests` et `ruff format --check src tests` (422 fichiers) propres.
+
+**Commits** : Wisp `416e540` (paquet, seuils, script et tests) ; le journal et `PROGRESSION.md` dans le
+commit suivant.
+
+**Reste** : rien pour cette carte ; les tests de durée restent la carte `t_2bf4d8cb`. Le pointeur du sous-module
+`vendor/wisp` des trois projets n'a pas besoin d'avancer : ils embarquent le dépôt (seuils de `docs/essais`), pas la
+roue.
