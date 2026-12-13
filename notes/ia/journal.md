@@ -1960,3 +1960,45 @@ dont une sous charge (`yes > /dev/null` × 18, charge 7-16) ; `ruff check src te
 échec**, 61 désélectionnés, **11 min 59 s**.
 
 **Reste** : les 57 tests `integration` (Chrome) n'ont pas tourné dans cette passe ; rien d'autre pour cette carte.
+
+## 2026-12-13 — « Démarrer en 2 minutes » : le paquet du registre, sans clone (core, carte `t_9e7c6eb9`)
+
+**Contexte** : la roue `0.1.0` est publiée sur `http://pypi.internal/` (carte `t_d210aeca`) et les trois projets
+l'installent depuis le registre. Le README n'expliquait que le clone (`uv tool install --editable .`) : un développeur qui
+veut juste `uv add wisp` n'avait rien.
+
+**Fait**
+- README : section « Démarrer en 2 minutes » (avant « Installation ») — `uv add wisp --index
+  http://pypi.internal/simple/` dans un projet neuf, sans clone ; `pip install --index-url …` ; le registre dans
+  `[[tool.uv.index]]` ; le Chromium de Patchright quand Chrome manque ; trois exemples (`lire_page_detail`,
+  `lire_pages`, `uv run wisp …`) et où vont les fichiers (`WISP_RACINE` ou `--sortie`, sinon l'état de l'utilisateur).
+- `scripts/verifier_demarrage.sh` (neuf) : 6 étapes dans un dossier temporaire (sur le SSD), cache d'uv de la machine
+  (`WISP_CACHE_UV` pour le déplacer), mémoire des méthodes dans le dossier (`WISP_METHODES`, plus celle du poste), roue
+  résolue depuis le registre lue dans `uv.lock` ; code 0 seulement si tout passe, `--garder` garde le dossier.
+- `tests/test_installation.py` : 5 tests (la section ; les commandes du README et du script identiques, `#README:` ;
+  les trois exemples ; les garde-fous : rien du poste, ni `sudo`, ni clone, ni `git push`) et le module dit les trois
+  scripts.
+- `docs/essais/demarrage-2-minutes-2026-12-13.md` (neuf) : la mesure.
+
+**Mesure** (13/12, Mac ; Python 3.14.7 choisi par uv ; cache d'uv sur le SSD, chaud sauf mention)
+- `uv init mon-projet` + `uv add wisp --index http://pypi.internal/simple/` : **1,4 s** (26 paquets, `wisp 0.1.0`) ;
+  **1 min 16 s** à froid, et deux essais à cache froid ont dépassé 120 s puis échoué sur un délai réseau
+  (`typing-extensions`, `frostwork` lus sur PyPI) : le premier `uv add` demande un lien correct vers PyPI.
+- `lire_page_detail(books.toscrape.com)` : **3,8 s**, 200, 51 004 o ; `lire_pages([books, quotes], workers=2)` :
+  **5,5 s**, deux `Reponse` 200 (un Chrome, deux onglets, contre 2 × 3,8 s).
+- `uv run wisp "…" books.toscrape.com --pages-max 1` : **1,6 s** avec la méthode gardée (3 requêtes de vérification),
+  **4,4-5,4 s** au plan complet ; 20 livres, ACCEPTÉ, code 0.
+- `bash scripts/verifier_demarrage.sh` : **18,7 s** puis **24,3 s** (mémoire des méthodes neuve), 6 étapes, code 0.
+
+**Vérifié** : `pytest tests/test_installation.py -q` 18 verts ; les tests qui lisent le README
+(`test_deploiement_linux`, `test_documents_decision`, `test_pypi_internal`, `test_conteneur`, sans `integration` ni
+`lent`) 44 verts ; `ruff check src tests` et `ruff format --check src tests` (424 fichiers) propres.
+
+**Commits** : Wisp `364de19` (README, script, tests, essais).
+
+**Reste** pour la carte `t_9e7c6eb9` (cap produit `0.2.0`) : les cartes préalables `t_64faa2d6` (magasin de CA du venv),
+`t_928900c5` (page de défi sur `robots.txt`), `t_9a8618cf` (proxy injoignable), `t_49e0ac40` (`lire_pages(session=)`),
+`t_984de6f8` (seuils livrés), `t_8bf197b7` (sessions sous `racine()`), `t_e5a152e3` (Chromium sur le SSD, 34 tests
+d'intégration), `t_e675f382` (contrat public, roue `0.1.1`) et la carte neuve `t_3d6622fd` (UA headless, Sannysoft) ;
+puis la version `0.2.0`, `uv build` + `uv publish`, l'installation hors dépôt et la suite complète. Les cartes préalables
+sont liées comme parents de `t_9e7c6eb9` (aucune n'est faite ici, sauf le README).
