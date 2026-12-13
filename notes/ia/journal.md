@@ -2090,7 +2090,11 @@ bornée par l'OS et la zone d'affichage suit la fenêtre (1920×940 pour un view
 du CDP, zone d'affichage sous l'écran du profil pour les trois OS, canal de l'identité native sans interface) et le
 cas natif du canal passe de `None` à `chromium` ; `tests/test_furtivite_identite_locale.py` (neuf, 3 tests
 d'intégration sur un faux site local : profil sans interface puis avec, identité native sans interface — UA
-annoncée, en-têtes reçus, langues, géométrie de la fenêtre). Suite sans interface : voir la ligne « Vérifié ».
+annoncée, en-têtes reçus, langues, géométrie de la fenêtre). Suite sans interface (`-m "not integration"`) :
+**3 540 passés, 0 échec** (11 min 51 s, 64 désélectionnés) ; une passe antérieure, lancée pendant que quatre
+Chromium s'ouvraient pour la mesure, a fait tomber `test_crawl_delay_strict.py::…_meme_en_parallele` (quatre
+départs espacés de 0,2 s) — seul, le fichier rend **5 verts** : c'est la charge, pas le code. `ruff check src
+tests` et `format --check` propres (425 fichiers).
 
 **Ce qui reste, mesuré hors de cette carte.** Les scripts de furtivité ne posent rien dans la page : `add_init_script`
 de Patchright 1.64.4 n'applique jamais son script (mesuré sur un faux site local et sur `example.com`, en headless
