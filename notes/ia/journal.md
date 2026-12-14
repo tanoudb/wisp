@@ -2575,3 +2575,34 @@ génère depuis les mesures (essayé sur un essai à 6 hôtes, puis effacé) ; a
 par la mesure (`outputs/` est ignoré).
 
 **Reste** : le plafond 1 (6 → 12), puis 4 (4 → 8) et 5 (10 → 20) ; les plafonds 3, 6 et 7 par une carte à part.
+
+
+## 2026-12-14 17:4x — agent core (Hermes) — Régime rapide, plafond 1 mesuré : la concurrence 6 → 12 est **annulée**
+
+**Contexte** : suite de la carte `t_603b1cca` (étape 1 : banc, référence, commit, puis plafond 1). Le banc
+`scripts/mesure_regime_rapide.py` est commité (`d5c9cda`), le témoin mesuré (180 passes, 1 193 s).
+
+**Fait**
+- **Mesure du plafond 1** (`outputs/regime-rapide/2026-12-14/plafond-1.json`, 17:00 → 17:20) : le même jeu
+  (60 hôtes, 3 jours, 40 pages, graines 801 à 808), avec `fabrique.CONCURRENCE_AUTO` = 12 appliqué **dans le
+  processus** (aucun fichier touché par la mesure). **180 passes en 1 169 s.**
+- **Verdict** (règle écrite d'avance, `docs/essais/regime-rapide-2026-12-14.md`) : écart de vitesse apparié
+  **−9,69 page/s, IC 95 % [−18,73 ; −1,26]** — entièrement au-dessous de 0 ; défis, 403 et exactitude
+  **inchangés** (+0,000 point, IC [0 ; 0]). **Verdict : annulé** → **le plafond reste à 6, aucun changement de
+  code** (rien à commiter côté `src/`).
+- **Pourquoi (mesuré, pas supposé)** : sur le faux site local, une passe complète de 40 pages dure **0,07 à
+  0,27 s**, et **129 passes sur 180 s'arrêtent avant leurs 40 pages** (41 hôtes limitent à 4 ou 6 requêtes par
+  10 s : 429 en rafale, la sentinelle arrête la passe ; 2 hôtes sont bannis au 30ᵉ page). L'écart mesure donc la
+  **capacité du faux site** (le nombre de connexions qu'il tient), pas la latence d'un vrai réseau : la levée 6 → 12
+  ne se prouve pas sur ce banc, et le résultat ne se transfère pas à un site réel.
+- `docs/essais/regime-rapide-2026-12-14.md` (généré par `rapport`, jamais retouché à la main) : jeu, tableau du
+  témoin, détail du plafond 1, tableau par hôte, section « Résolution et limites ».
+
+**Vérifié** : `uv run ruff check` et `ruff format --check` propres sur le banc ; le rapport se régénère depuis les
+deux JSON ; `git status` avant commit (aucun fichier de furtivité touché : `furtivite/entetes.py`, `moteur.py`,
+`profils/generateur.py` inchangés ; `src/` inchangé).
+
+**Reste** : les plafonds 2 (M9 4 → 8, banc `api.lire_pages`), 4 (lecture d'avance 4 → 8) et 5 (sitemap 10 → 20)
+— ces deux derniers demandent un jeu où la suite se devine (liste `suivante`) et un sitemap, donc un **protocole
+v7** qui écrit d'avance la latence par page du faux site (le banc v6 ne résout rien sous ~1 s de passes) ; les
+plafonds 3, 6 et 7 par une carte à part (page de navigateur : 12 à 23 s d'interaction humaine par page).

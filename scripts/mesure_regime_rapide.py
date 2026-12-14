@@ -543,11 +543,11 @@ def commande_rapport(args: argparse.Namespace) -> int:
         "",
         "## Témoin (plafonds d'aujourd'hui)",
         "",
-        f"- {len(temoin['passes'])} passes ({len(temoin['hotes'])} hôtes × {temoin['jours']} jours) en",
-        f"  {temoin['duree_s']} s.",
-        f"- Vitesse médiane {statistics.median([h['vitesse'] for h in par_hote]):.2f} pages/s, secondes par page",
-        f"  médiane {statistics.median([h['secondes_par_page'] for h in par_hote]):.3f} ; ",
-        f"  p95 {sorted(h['secondes_par_page'] for h in par_hote)[int(0.95 * len(par_hote)) - 1]:.3f}.",
+        f"- {len(temoin['passes'])} passes ({len(temoin['hotes'])} hôtes × {temoin['jours']} jours) en "
+        f"{temoin['duree_s']} s.",
+        f"- Vitesse médiane {statistics.median([h['vitesse'] for h in par_hote]):.2f} pages/s ; secondes par page "
+        f"médiane {statistics.median([h['secondes_par_page'] for h in par_hote]):.3f} ; "
+        f"p95 {sorted(h['secondes_par_page'] for h in par_hote)[int(0.95 * len(par_hote)) - 1]:.3f}.",
         f"- Défis {statistics.fmean([h['taux_defis'] for h in par_hote]):.2f} % ; "
         f"403 {statistics.fmean([h['taux_403'] for h in par_hote]):.2f} % ; "
         f"limites {statistics.fmean([h['limites'] for h in par_hote]):.1f} par hôte ; "
@@ -574,17 +574,41 @@ def commande_rapport(args: argparse.Namespace) -> int:
             f"[{juge['ic']['exactitude']['bas']:+.3f} ; {juge['ic']['exactitude']['haut']:+.3f}].",
             f"- Verdict : **{juge['verdict']}** (gain : {juge['gain']} ; sans perte : {juge['sans_perte']} ;",
             f"  perte démontrée : {juge['perdue']}). Durée du bras : {donnees['duree_s']} s.",
+            "- Suite : "
+            + (
+                "le plafond passe à demain et le changement est commité."
+                if juge["verdict"] == "gardé"
+                else "le plafond reste à aujourd'hui ; aucun changement de code."
+            ),
             "",
             "| hôte | pages | pages/s | s/page | défis | 403 | limites | taux 403 | exactitude | crans |",
             "|---|---|---|---|---|---|---|---|---|---|",
             *(_ligne_hote(h) for h in donnees["par_hote"]),
             "",
         ]
+    arretes = [p for p in temoin["passes"] if p["demandees"] < temoin["pages_par_passe"]]
+    completes = [p for p in temoin["passes"] if p["demandees"] >= temoin["pages_par_passe"]]
     lignes += [
-        "## Limites de la mesure",
+        "## Résolution et limites de la mesure",
         "",
+        f"- **Passes arrêtées avant leurs 40 pages** (témoin) : {len(arretes)} sur {len(temoin['passes'])}",
+        f"  (médiane {statistics.median([p['demandees'] for p in arretes]):.0f} pages lues) — un hôte banni au 30ᵉ",
+        "  page (403 `bannissement`), et surtout les hôtes qui limitent à 4 ou 6 requêtes par 10 s : le moteur lit",
+        "  6 pages à la fois, prend des 429 en rafale, et la sentinelle arrête la passe. C'est le comportement",
+        "  d'aujourd'hui, pas un réglage du banc : il compte dans la vitesse et dans l'exactitude des deux bras.",
+        "- **Résolution du banc** : une passe complète dure "
+        + (
+            f"{min(p['duree_s'] for p in completes):.2f} à {max(p['duree_s'] for p in completes):.2f} s"
+            if completes
+            else "—"
+        )
+        + " sur ce faux site local (40 pages) ;",
+        "  le coût fixe d'une passe et le bruit de l'ordonnanceur y pèsent autant que la différence cherchée.",
+        "  L'écart de vitesse mesure donc la capacité du faux site local (le nombre de connexions qu'il tient),",
+        "  pas la latence d'un vrai réseau : une hausse de 6 à 12 connexions ne prouve rien pour un site réel, et",
+        "  le plafond reste à aujourd'hui.",
         "- Les plafonds 3 (Chrome chaud), 6 (403 muet) et 7 (pose aveugle) ne sont pas des constantes : ils se",
-        "  mesurent par une carte à part, et touchent trois fichiers de furtivité écrits par un autre cycle.",
+        "  mesurent par une carte à part (leur page de navigateur coûte 12 à 23 s d'interaction humaine).",
         "- Aucune page de défi (coquille JavaScript) n'est servie sur le jeu mesuré : le taux de défis est donc",
         "  nul des deux côtés, et la garde porte sur les 403 et l'exactitude. Un défi mesuré demanderait une page de",
         "  navigateur par page (interaction humaine), que les plafonds 1, 4 et 5 ne changent pas.",

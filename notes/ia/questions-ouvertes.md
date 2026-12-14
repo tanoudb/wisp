@@ -64,7 +64,12 @@ Ethan a donné le régime rapide : un changement isolé à la fois, mesuré avan
 protocole écrit d'avance dans `docs/ia/objectifs-et-metriques-v6.md` (graines 801 à 808, hôtes de test 1200 à 1259,
 seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque :
 
-1. **Tranché** : la concurrence par transport (`CONCURRENCE_AUTO = 6`) ne se lève que si le transport `nu` est **prouvé**
+1. **Mesuré le 14/12 (annulé)** : la concurrence par transport, 6 contre 12, sur les 60 hôtes de test (graines 801
+   à 808) : écart de vitesse −9,69 page/s, IC 95 % [−18,73 ; −1,26], défis/403/exactitude inchangés → **le défaut
+   reste 6** (banc `scripts/mesure_regime_rapide.py`, rapport `docs/essais/regime-rapide-2026-12-14.md`). La cause
+   mesurée : le faux site local borne la passe (0,07 à 0,27 s les 40 pages ; 129 passes sur 180 arrêtées par des 429),
+   donc l'écart dit la capacité du faux site, pas la latence d'un vrai réseau.
+   **Tranché (ancien)** : la concurrence par transport (`CONCURRENCE_AUTO = 6`) ne se lève que si le transport `nu` est **prouvé**
    (`fabrique.py:1779`, une page à la fois sinon) — on mesure 6 contre 12 avant de toucher au code ; le défaut reste
    6 tant que la mesure ne montre pas un gain sans hausse des défis.
 2. **Tranché** : `api.lire_pages(workers=…)` (un Chrome, un onglet par adresse, résultats dans l'ordre) gagne déjà sur la
