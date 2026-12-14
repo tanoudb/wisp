@@ -2538,3 +2538,40 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
   scripts/verifier_embarquement.sh` 9 étapes vertes ; `tests/test_pypi_internal.py` 7 et `test_installation.py` 18 verts ;
   ruff `check` propre (l'`I001` de `test_cache_navigateurs.py` et les écarts de format de `cli.py:307`, `rapide.py:543`,
   `test_tls_magasin.py` sont **déjà sur HEAD**).
+
+
+## 2026-12-14 16:5x — agent core (Hermes) — Régime rapide, étape 1 : le banc de mesure et la référence
+
+**Contexte** : carte `t_603b1cca` (« Régime rapide : lever les plafonds non mesurés »), étape 1 écrite dans son
+corps : le banc avant/après (vitesse + défis/403), la mesure de référence (plafonds d'aujourd'hui), le commit, puis
+le plafond 1. Protocole écrit d'avance : `docs/ia/objectifs-et-metriques-v6.md` ; conduite : `docs/regles.md`.
+
+**Fait**
+- `scripts/mesure_regime_rapide.py` (neuf) : le banc du régime rapide. `temoin` mesure les plafonds d'aujourd'hui,
+  `plafond N` rejoue **le même jeu** avec le seul changement du plafond (appliqué dans le processus, aucun fichier
+  touché par la mesure), `rapport` écrit `docs/essais/regime-rapide-<date>.md`. Jeu écrit d'avance : 60 hôtes
+  `hote-1200` à `hote-1259` tirés sur l'empreinte du gel C5 (`generer_hotes_apres_gel`, fournisseur indépendant),
+  3 jours, 40 pages par passe et par hôte, pages tirées par les graines 801 à 808 (un huitième des hôtes par graine),
+  **appariement par hôte**, IC 95 % par bootstrap par hôte (2 000 tirages, graine 20261213), seuils du verdict
+  (1 point) lus dans le protocole. Faux site du banc (`tests/site_factice.py`, catalogue, `rc_elements` 80) : chaque
+  page servie est comptée (statut, coquille JavaScript, limite) ; mémoire des sites isolée par bras, robots.txt ignoré
+  (le défaut), moteur `auto`, aucun site réel, aucun CAPTCHA, aucun compte.
+- **Pages du jeu** : celles que l'hôte rend en **HTTP simple** (règle `rapide` du jour 0). Une coquille JavaScript et
+  un refus d'identité coûtent une page de navigateur (interaction humaine mesurée à 12 à 23 s par page), que les
+  plafonds 1, 4 et 5 ne changent pas ; un refus d'identité arrête en plus la passe. Ces pages restent hors du jeu ;
+  les 403 et les limites, eux, restent mesurés.
+- **Mesure de référence** (16:27 → 16:47, `outputs/regime-rapide/2026-12-14/temoin.json`) : **180 passes en
+  1 193 s**, vitesse médiane **0,99 page/s**, secondes par page médiane **1,009**, p95 **1,467**, défis **0 %**,
+  403 **0,83 %**, limites **5,25 par hôte**, exactitude **44,1 %**.
+- **Constat lu dans la référence** (à ne pas confondre avec un échec du banc) : **129 passes sur 180 s'arrêtent
+  avant leurs 40 pages** (médiane 7 pages lues) — 2 hôtes sont bannis au 30e page (403 `bannissement`, comme prévu),
+  et surtout **41 hôtes limitent à 4 ou 6 requêtes par 10 s** : le moteur lit 6 pages à la fois, prend des 429 en
+  rafale, et la sentinelle arrête la passe (`arret` « statut 429 »). C'est le comportement d'aujourd'hui, pas un
+  réglage du banc ; il compte dans la vitesse et dans l'exactitude des deux bras.
+
+**Vérifié** : `uv run ruff check scripts/mesure_regime_rapide.py` et `ruff format --check` propres ; le rapport se
+génère depuis les mesures (essayé sur un essai à 6 hôtes, puis effacé) ; aucun fichier de furtivité touché
+(`furtivite/entetes.py`, `moteur.py`, `profils/generateur.py` : rien de modifié), aucun autre fichier du dépôt modifié
+par la mesure (`outputs/` est ignoré).
+
+**Reste** : le plafond 1 (6 → 12), puis 4 (4 → 8) et 5 (10 → 20) ; les plafonds 3, 6 et 7 par une carte à part.
