@@ -2518,7 +2518,8 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
   `tests/test_embarquement_paquet.py` : sans la ligne, la roue emportait 9 seuils pour 10.
 - **Mesuré** : `bash scripts/publier_pypi_internal.sh` → roue `wisp-0.2.0-py3-none-any.whl` (794 729 o, 776,1 Kio, 10
   seuils livrés, sha256 `f4e2e4e1d…`) publiée sur `http://pypi.internal/` (republiée deux fois sous le même numéro : le
-  registre accepte, la page d'index suit la dernière), la page d'index ne liste qu'elle ; `--verifier` : installation hors
+  registre accepte, la page d'index suit la dernière), la page d'index la liste à côté de `0.1.0` et `0.1.1` ; `--verifier` :
+  installation hors
   du dépôt (`UV_NO_CACHE=1 uv run --no-project --index … --with wisp`), version `0.2.0`, 10 seuils sous
   `site-packages/wisp/seuils`, `est_installe()` vrai, `wisp --version` = `wisp 0.2.0`.
 - **Venv vierge** (`uv venv`, `uv pip install --index-url http://pypi.internal/simple/ wisp`) : version `0.2.0`, les sept
@@ -2531,6 +2532,7 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
 - **Mesure Sannysoft** (`scripts/mesure_sannysoft.py`, 14/12) : quatre lancements, **0 ligne rouge** partout (profil et
   identité native, sans interface puis avec), aucun `HeadlessChrome` (UA, `sec-ch-ua`, en-têtes), langues de l'en-tête =
   langues de la page, `navigator.webdriver` faux ; `docs/essais/sannysoft-2026-12-14.{json,md}`.
+- **Suite d'intégration** (`-m integration`, 27 min 22) : **69 passés / 2 échecs**, tous deux des mesures de durée sous charge — `test_renouvellement_navigateur` (« 15 pages, 3 Chrome » 90,0 s pour un plafond de 60 s, le même échec que sur HEAD à 99,9 s) et `test_fiches_par_chrome_reel::test_un_defi_qui_se_resout_seul…` (vert 2/2 seul et 3/3 avec son fichier, 17,7 s).
 - **Tests** : suite sans interface **3 646 passés / 0 échec** (`-n 2`, 6 min 36 ; un passage `-n 4` avait laissé tomber
   `test_lecture_avance` — mesure de durée, vert 10/10 seul — avant le correctif de l'horloge) ; `bash
   scripts/verifier_embarquement.sh` 9 étapes vertes ; `tests/test_pypi_internal.py` 7 et `test_installation.py` 18 verts ;
