@@ -2754,6 +2754,11 @@ Le premier lancement avait 7 échecs **neufs**, tous corrigés : `from wisp.cli 
 HEAD) ; `ruff format --check` : mes fichiers sont formatés (3 fichiers non formatés **déjà sur HEAD** : `rapide.py`,
 `tests/test_cache_navigateurs.py`, `tests/test_tls_magasin.py`).
 
+**Après fusion** (14/12, `hermes-dev`, avec le découpage de `parcours.py` en `wisp/parcours/` d'une autre carte) :
+suite complète **3 711 passés / 8 échoués** en 7 min 58 (3 719 tests), les 8 mêmes échecs de charge d'avant
+(aucun échec neuf) ; conflit résolu : `tests/test_hotes_parcours.py` remplace le lecteur de robots.txt de la
+commande dans `cli.moteurs`, l'essai et les gardes du parcours dans leurs modules.
+
 **Reste** : `recolte/partagee.py` (467 l.) est le plus gros module : à découper seulement si une mesure le demande (la
 récolte partagée et ses identités) ; les mesures de durée de la suite restent à faire sur un poste sans autre carte
 (7 échecs de charge aujourd'hui, 25 sur HEAD).
