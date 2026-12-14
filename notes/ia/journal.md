@@ -2203,8 +2203,9 @@ après `fermer`, rien écrit dans le HOME de la sonde, `~/.wisp/sessions` vide ;
 `derniere-sortie-embarquement.log`), rapport `rapports/sessions-embarquees-2026-12-14.md`.
 
 Tests : `test_sessions.py` **26 verts** (+4 : `WISP_RACINE` seul et HOME intact, `WISP_OUTPUTS`, `WISP_SESSIONS` qui
-gagne, paquet installé) ; suite sans interface **3548 passés, 1 échec** au premier passage
-(`test_crawl_delay_strict.py::test_l_horloge_d_hote_espace_les_departs_meme_en_parallele`, marges de 0,02 s sur 0,2 s,
-lancée pendant que les trois suites des projets tournaient), **0 échec** repassée seule ; ruff propre sur les fichiers
-touchés. Projets (roue `wisp 0.1.0`, aucun test de session chez eux) : Stok **325**, Veille **113**, eWRC **133**,
-0 échec. Les trois projets n'ont pas encore ce correctif : publier une roue 0.1.1 et la poser chez eux est la suite.
+gagne, paquet installé) ; suite sans interface **3549 passés, 0 échec** au troisième passage (186 s) — les deux premiers
+n'ont laissé tomber qu'un test de durée chacun (`test_crawl_delay_strict`, marges de 0,02 s sur 0,2 s, puis
+`test_blocage[title_sans_fin]`, hostile jugé en moins d'une seconde), lancés pendant que les trois suites des projets
+tournaient (charge 5,3) ; chacun est vert seul ; ruff propre sur les fichiers touchés. Projets (roue `wisp 0.1.0`,
+aucun test de session chez eux) : Stok **325**, Veille **113**, eWRC **133**, 0 échec. Les trois projets n'ont pas
+encore ce correctif : la roue 0.1.1 que publiera la carte `t_e675f382` le portera, et `t_9333c7b4` la posera chez eux.
