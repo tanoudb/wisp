@@ -54,14 +54,17 @@ WISP_OUTPUTS=/srv/projet/outputs`). Wisp n'écrit jamais dans son propre paquet 
 variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`) ; sans variable et depuis le
 dépôt, il écrit à la racine du dépôt, comme ci-dessus.
 
-**Les seuils d'un paquet installé.** La roue (`uv build`) emporte les seuils livrés de `docs/essais/*.json`, rangés sous
-`wisp/seuils/` : un Wisp installé les lit **dans son propre paquet**, jamais dans le dossier de l'application qui
-l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` ; seul le moteur, à son premier usage, demande
-Patchright). `WISP_SEUILS` reste prioritaire pour un autre dossier de seuils, et un paquet qui n'a pas ces données
-(installation éditable, vieille roue) retombe sur `<WISP_RACINE>/docs/essais`. C'est ce que vérifie
-`bash scripts/verifier_embarquement.sh` : la roue construite hors du dépôt, installée dans un environnement temporaire, ses
-seuils lus de là, `wisp --version` et les dossiers (`WISP_RACINE`, `XDG_STATE_HOME`, `WISP_SEUILS`), rien dans
-`site-packages`.
+**Les seuils d'un moteur embarqué.** Les seuils livrés suivent le **code**, pas le dossier de travail :
+`reglages.seuils()` lit `WISP_SEUILS`, sinon `<paquet>/seuils` (la roue les emporte), sinon `docs/essais` **à côté du
+code** (le dépôt, ou le sous-module `vendor/wisp` d'un projet), sinon `<racine()>/docs/essais` (le dossier de travail).
+Un projet qui embarque le moteur donne donc `WISP_RACINE` **seul** : ses récoltes lisent
+`<projet>/vendor/wisp/docs/essais` sans `WISP_SEUILS`, et l'en-tête de la passe dit lequel a été lu
+(`Seuils : <dossier> (<origine>)`). Sans aucun seuil, le message dit le dossier lu et les trois dossiers cherchés
+(présent ou absent) : le moteur ne devine aucun seuil. `bash scripts/verifier_embarquement.sh` vérifie la roue
+(construite hors du dépôt, installée dans un environnement temporaire, ses seuils lus de là, `wisp --version` et les
+dossiers — `WISP_RACINE`, `XDG_STATE_HOME`, `WISP_SEUILS` —, rien dans `site-packages`) ; dans le dépôt de
+l'écosystème, `outils/sondes-wisp/sonde_embarquement.py` refait le cas du projet embarqué (`vendor/wisp`, `WISP_RACINE`
+seul) et la mesure est notée dans `ecosysteme-hermes` (`rapports/seuils-embarques-2026-12-14.md`).
 
 **`--shm-size=1g`.** Chromium partage sa mémoire par `/dev/shm` ; les 64 Mo de Docker par défaut le font planter sur une
 page lourde. `--ipc=host` convient aussi.

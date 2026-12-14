@@ -102,12 +102,14 @@ Les fichiers écrits (récoltes, identités, mémoire des sites) vont sous `outp
 
 Une application qui **embarque** Wisp (sous-module git, subtree, paquet installé) ne le laisse pas écrire dans son propre
 paquet : elle pose `WISP_RACINE` (son dossier de travail : `outputs/`, `experiences/`, `autorisations.yaml`), ou
-`WISP_OUTPUTS` et `WISP_SEUILS` pour les séparer. Les trois se lisent à chaque commande, jamais à l'import : Wisp seul
-n'en a besoin d'aucune, et sans elles rien ne change (racine du dépôt). Un Wisp **installé** (paquet dans site-packages)
-sans variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans
+`WISP_OUTPUTS` pour séparer les écritures. Les deux se lisent à chaque commande, jamais à l'import : Wisp seul n'en a
+besoin d'aucune, et sans elles rien ne change (racine du dépôt). Un Wisp **installé** (paquet dans site-packages) sans
+variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans
 l'environnement Python. Les autres dossiers ont leur variable
-(`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`) ;
-`docs/essais/` reste la source des seuils livrés, que la roue emporte (section suivante).
+(`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`).
+Les seuils livrés, eux, suivent le **code** : `docs/essais/` du dépôt (ou du sous-module `vendor/wisp`) et la roue les
+emporte sous `wisp/seuils/` ; un projet embarqué les lit donc **sans** `WISP_SEUILS` (section suivante), et un projet
+qui écrit ses propres seuils (calibrage) les donne par `WISP_SEUILS`.
 
 ## Le paquet (roue et archive source)
 
@@ -115,7 +117,9 @@ l'environnement Python. Les autres dossiers ont leur variable
 l'archive source (`wisp-0.1.0.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
 livrés de `docs/essais/*.json`, rangés sous `wisp/seuils/` : un Wisp installé lit ses seuils dans son propre paquet,
 jamais dans ceux de l'application qui l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` n'a besoin
-d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright).
+d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright). Un projet qui embarque le moteur par un
+sous-module ou une dépendance de chemin (`vendor/wisp`) lit `vendor/wisp/docs/essais` **sans variable** : les seuils
+livrés suivent le code, pas le dossier de travail.
 
 ```bash
 uv build --out-dir /tmp/wisp-dist                                    # la roue et l'archive source, hors du dépôt

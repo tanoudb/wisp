@@ -64,15 +64,58 @@ def outputs() -> Path:
     return _dossier("WISP_OUTPUTS") or racine() / "outputs"
 
 
+def _seuils_livres() -> Path:
+    """Les seuils livrés avec le **code** : `<paquet>/seuils` quand la roue les emporte, sinon
+    `<RACINE>/docs/essais` (le dépôt, et donc aussi le sous-module `vendor/wisp` d'un projet qui embarque le moteur)."""
+    livres = PAQUET / "seuils"
+    return livres if livres.is_dir() else RACINE / "docs" / "essais"
+
+
+def _seuils_recherches() -> list[tuple[str, Path | None]]:
+    """Les dossiers des seuils, dans l'ordre où ils se lisent, avec leur origine : `WISP_SEUILS`, les seuils livrés
+    avec le code, le dossier de travail. Sert aux messages : aucun dossier n'est créé ni lu (seulement `is_dir`)."""
+    return [
+        ("WISP_SEUILS", _dossier("WISP_SEUILS")),
+        ("seuils livrés avec le code", _seuils_livres()),
+        ("dossier de travail", racine() / "docs" / "essais"),
+    ]
+
+
 def seuils() -> Path:
     """Le dossier des seuils écrits (`seuils-qualite-<date>.json`, `seuils-plan-<date>.json`) : `WISP_SEUILS`, sinon
-    `<paquet>/seuils` **s'il existe** (les seuils livrés avec la roue), sinon `<racine()>/docs/essais` (livrés dans le
-    dépôt). Un Wisp installé lit donc ses seuils dans son propre paquet, pas dans le dossier de l'application qui
-    l'embarque. Un dossier absent : le moteur le dit, il ne devine aucun seuil."""
+    les seuils **livrés avec le code** (`<paquet>/seuils` d'une roue qui les emporte, sinon
+    `<RACINE>/docs/essais` du dépôt ou du sous-module `vendor/wisp`), sinon `<racine()>/docs/essais` (le dossier de
+    travail). Un moteur embarqué lit donc ses seuils livrés **sans variable**, même quand
+    `<racine()>/docs/essais` n'existe pas. Un dossier absent : le moteur le dit, il ne devine aucun seuil."""
     if (donne := _dossier("WISP_SEUILS")) is not None:
         return donne
-    livres = PAQUET / "seuils"
+    livres = _seuils_livres()
     return livres if livres.is_dir() else racine() / "docs" / "essais"
+
+
+def origine_seuils() -> str:
+    """D'où viennent les seuils que `seuils()` rend : « WISP_SEUILS », « les seuils livrés avec la roue », « les seuils
+    livrés avec le code » (le dépôt, ou le sous-module `vendor/wisp`), sinon « le dossier de travail ». Pour les
+    messages qui disent lequel a été lu."""
+    if _dossier("WISP_SEUILS") is not None:
+        return "WISP_SEUILS"
+    if (PAQUET / "seuils").is_dir():
+        return "les seuils livrés avec la roue"
+    if (RACINE / "docs" / "essais").is_dir():
+        return "les seuils livrés avec le code"
+    return "le dossier de travail"
+
+
+def message_sans_seuils(motif: str) -> str:
+    """Le message quand aucun fichier `motif` n'est trouvé dans `seuils()` : le dossier lu et son origine, puis les
+    dossiers cherchés dans l'ordre (présent ou absent), pour qu'un projet sache lequel poser ou quel fichier manque."""
+    cherches = []
+    for origine, chemin in _seuils_recherches():
+        if chemin is None:
+            cherches.append(f"{origine} (non posée)")
+        else:
+            cherches.append(f"{origine} ({chemin}, {'présent' if chemin.is_dir() else 'absent'})")
+    return f"aucun fichier {motif} dans {seuils()} ({origine_seuils()}) ; cherché : {', '.join(cherches)}"
 
 
 @dataclass(frozen=True)

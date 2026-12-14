@@ -2161,3 +2161,27 @@ c'est la charge, pas le code. `ruff check src tests` et `format --check` propres
 **Ce qui reste.** Toute lecture de furtivité d'un test ou d'un script de mesure doit passer
 `isolated_context=False` ; le défaut de `page.evaluate` ne prouve rien sur le monde principal. Les scripts n'ont donc
 pas été touchés (leur contenu était bon) : c'était la lecture et le ménage des marqueurs.
+
+## 2026-12-14 — Seuils d'un moteur embarqué : trouvés avec le code, sans variable (core, carte `t_984de6f8`)
+
+`reglages.seuils()` suivait le dossier de travail (`WISP_SEUILS`, sinon `<racine()>/docs/essais`) alors que les
+seuils livrés suivent le **code** (`docs/essais`, que la roue range sous `wisp/seuils/`) : un projet qui embarque le
+moteur (`vendor/wisp`, `WISP_RACINE=<projet>/var/wisp`) n'avait rien sous `var/wisp/docs/essais` et
+`wisp recolte lancer` sortait en code 1 avant la première page (mesuré le 13/12 à 06:31). L'ordre est maintenant :
+`WISP_SEUILS`, puis les seuils livrés avec le code (`<paquet>/seuils` de la roue, sinon `<RACINE>/docs/essais` du
+dépôt ou du sous-module), puis `<racine()>/docs/essais` (le dossier de travail). `origine_seuils()` dit lequel a été
+lu ; l'en-tête de la passe l'écrit (`Seuils : <dossier> (<origine>)`) ; `message_sans_seuils(<motif>)` (l'erreur des
+lecteurs de la qualité et du plan) dit le dossier lu et les trois cherchés, présent ou absent.
+
+Mesure (serveur local, vrai projet `<tmp>/projet/vendor/wisp` = copie de `src` et de `docs/essais`, `PYTHONPATH`
+dessus, `WISP_RACINE` seul) : code **0**, **2 pages**, `seuils()` = `<projet>/vendor/wisp/docs/essais` (« les seuils
+livrés avec le code »), **0 fichier neuf** dans le moteur ; la Veille (roue de l'index privé) lit les seuils de sa
+roue et rend 0, 2 pages. Sonde rejouable : `outils/sondes-wisp/sonde_embarquement.py` (dans `ecosysteme-hermes`),
+rapport `rapports/seuils-embarques-2026-12-14.md`.
+
+Tests : `test_reglages_embarquement.py` **22 verts** ; qualité + plan + embarquement **92 verts** ; suite sans
+interface **3546 passés, 0 échec** (70 désélectionnés, 13 min 09) ; intégration **69 passés, 1 échec** —
+`test_renouvellement_navigateur` (15 pages, 3 Chrome : 87,1 s pour un plafond de 60 s), **reproduit à l'identique
+sans ce changement** (worktree du HEAD : 89,0 s) sur une machine chargée ; Chromium 1248 (Patchright 1.64.4)
+manquait et a été installé pour la mesure. Projets : Stok **321**, Veille **95**, eWRC **126**, 0 échec (les chiffres
+du 13/12, 195/45/82, dataient d'avant leur migration sur la roue de l'index privé).

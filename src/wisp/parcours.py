@@ -61,7 +61,7 @@ from .recettes import (
     niveaux_par_collection,
 )
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
-from .reglages import charger
+from .reglages import charger, origine_seuils, seuils
 from .robots import Robots
 from .robots_lecteur import NOTE_MEME_IP, SORTIE_DIRECTE, LecteurRobots, controler_proxy, refuser_proxy_d_identite
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
@@ -1879,6 +1879,7 @@ class Parcours:
             else "aucune (hôtes locaux)"
         )
         self._ecran(f"Recette {recette.nom} · moteur {moteur} · autorisation : {autorisation}")
+        self._ecran(f"Seuils : {seuils()} ({origine_seuils()})")
         if self.options.godmode:
             self._ecran(AVERTISSEMENT)
         if self.options.ignorer_robots:

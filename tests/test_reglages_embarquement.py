@@ -40,11 +40,14 @@ def test_sans_variable_tout_reste_dans_le_depot() -> None:
     assert reglages.seuils() == racine / "docs" / "essais"
 
 
-def test_la_racine_de_travail_donne_les_deux_autres(monkeypatch, tmp_path: Path) -> None:
+def test_la_racine_de_travail_ne_deplace_pas_les_seuils_livres(monkeypatch, tmp_path: Path) -> None:
+    """`WISP_RACINE` déplace les écritures, pas les seuils : ceux du code restent lus (le dossier de travail ne sert
+    qu'à défaut, voir les tests d'embarquement)."""
     monkeypatch.setenv("WISP_RACINE", str(tmp_path))
     assert reglages.racine() == tmp_path.resolve()
     assert reglages.outputs() == tmp_path.resolve() / "outputs"
-    assert reglages.seuils() == tmp_path.resolve() / "docs" / "essais"
+    assert reglages.seuils() == reglages.RACINE / "docs" / "essais"
+    assert reglages.origine_seuils() == "les seuils livrés avec le code"
 
 
 def test_chaque_dossier_se_deplace_seul(monkeypatch, tmp_path: Path) -> None:
@@ -197,11 +200,87 @@ def test_les_seuils_livres_dans_le_paquet_gagnent_sur_la_racine(monkeypatch, tmp
     assert reglages.seuils() == (tmp_path / "seuils").resolve()  # la variable gagne toujours
 
 
-def test_un_paquet_sans_seuils_lit_ceux_du_depot(monkeypatch, tmp_path: Path) -> None:
-    """Une installation qui n'a pas emporté ses seuils (paquet éditable, vieille roue) : ceux du dépôt, comme avant."""
+def test_un_paquet_sans_seuils_lit_ceux_du_code(monkeypatch, tmp_path: Path) -> None:
+    """Une installation qui n'a pas emporté ses seuils (paquet éditable, vieille roue) lit ceux du **code** : le
+    `docs/essais` de la racine du dépôt (ou du sous-module `vendor/wisp`), pas le dossier de travail."""
     monkeypatch.setattr(reglages, "PAQUET", tmp_path / "site-packages" / "wisp")
     monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
+    assert reglages.seuils() == reglages.RACINE / "docs" / "essais"
+    assert reglages.origine_seuils() == "les seuils livrés avec le code"
+
+
+def test_un_moteur_embarque_lit_les_seuils_de_son_code(monkeypatch, tmp_path: Path) -> None:
+    """Un projet qui embarque le moteur (`vendor/wisp` : sous-module local ou dépendance de chemin) donne `WISP_RACINE`
+    seul : le moteur lit les seuils livrés **avec son code** (`<projet>/vendor/wisp/docs/essais`), pas
+    `<projet>/var/wisp/docs/essais`, qui n'existe pas."""
+    projet = tmp_path / "projet"
+    moteur = projet / "vendor" / "wisp"
+    (moteur / "docs" / "essais").mkdir(parents=True)
+    monkeypatch.setattr(reglages, "PAQUET", moteur / "src" / "wisp")
+    monkeypatch.setattr(reglages, "RACINE", moteur)
+    monkeypatch.setenv("WISP_RACINE", str(projet / "var" / "wisp"))
+    assert reglages.seuils() == moteur / "docs" / "essais"
+    assert reglages.origine_seuils() == "les seuils livrés avec le code"
+    assert not (projet / "var" / "wisp" / "docs").exists()  # rien n'est créé par la lecture
+
+
+def test_un_embarquement_sans_seuils_lit_le_dossier_de_travail(monkeypatch, tmp_path: Path) -> None:
+    """Embarcation sans seuils livrés (copie sans `docs/essais`) : le dossier de travail, le dernier de l'ordre."""
+    moteur = tmp_path / "wisp"
+    (moteur / "src" / "wisp").mkdir(parents=True)
+    monkeypatch.setattr(reglages, "PAQUET", moteur / "src" / "wisp")
+    monkeypatch.setattr(reglages, "RACINE", moteur)
+    monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
     assert reglages.seuils() == (tmp_path / "projet").resolve() / "docs" / "essais"
+    assert reglages.origine_seuils() == "le dossier de travail"
+
+
+def test_la_variable_des_seuils_gagne_sur_ceux_du_code(monkeypatch, tmp_path: Path) -> None:
+    """`WISP_SEUILS` gagne toujours, même quand le code livre ses seuils."""
+    moteur = tmp_path / "vendor" / "wisp"
+    (moteur / "docs" / "essais").mkdir(parents=True)
+    monkeypatch.setattr(reglages, "PAQUET", moteur / "src" / "wisp")
+    monkeypatch.setattr(reglages, "RACINE", moteur)
+    monkeypatch.setenv("WISP_SEUILS", str(tmp_path / "seuils"))
+    assert reglages.seuils() == (tmp_path / "seuils").resolve()
+    assert reglages.origine_seuils() == "WISP_SEUILS"
+
+
+def test_le_message_dit_quel_dossier_a_ete_lu(monkeypatch, tmp_path: Path) -> None:
+    """Le message d'un fichier absent dit le dossier lu, son origine, et les trois dossiers cherchés dans l'ordre."""
+    moteur = tmp_path / "wisp"
+    (moteur / "src" / "wisp").mkdir(parents=True)
+    monkeypatch.setattr(reglages, "PAQUET", moteur / "src" / "wisp")
+    monkeypatch.setattr(reglages, "RACINE", moteur)
+    monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
+    message = reglages.message_sans_seuils("seuils-qualite-<date>.json")
+    assert message.startswith(
+        f"aucun fichier seuils-qualite-<date>.json dans {(tmp_path / 'projet').resolve() / 'docs' / 'essais'} "
+        "(le dossier de travail)"
+    )
+    assert "WISP_SEUILS (non posée)" in message
+    assert f"{moteur / 'docs' / 'essais'}, absent" in message
+    assert "dossier de travail" in message
+
+
+def test_les_chargeurs_disent_le_dossier_lu(monkeypatch, tmp_path: Path) -> None:
+    """Les seuils de la qualité et du plan lèvent le même message : le dossier lu et l'ordre cherché."""
+    from wisp import plan, qualite
+
+    moteur = tmp_path / "wisp"
+    (moteur / "src" / "wisp").mkdir(parents=True)
+    monkeypatch.setattr(reglages, "PAQUET", moteur / "src" / "wisp")
+    monkeypatch.setattr(reglages, "RACINE", moteur)
+    monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
+    for charger, motif in (
+        (qualite.charger_seuils, "seuils-qualite-<date>.json"),
+        (plan.charger_seuils, "seuils-plan-<date>.json"),
+    ):
+        with pytest.raises(FileNotFoundError) as erreur:
+            charger()
+        assert f"aucun fichier {motif} dans" in str(erreur.value)
+        assert "(le dossier de travail)" in str(erreur.value)
+        assert "seuils livrés avec le code" in str(erreur.value)
 
 
 def test_le_paquet_embarque_ne_cree_aucun_dossier_de_seuils(monkeypatch, tmp_path: Path) -> None:
@@ -210,6 +289,6 @@ def test_le_paquet_embarque_ne_cree_aucun_dossier_de_seuils(monkeypatch, tmp_pat
     paquet.mkdir(parents=True)
     monkeypatch.setattr(reglages, "PAQUET", paquet)
     monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
-    assert reglages.seuils() == (tmp_path / "projet").resolve() / "docs" / "essais"
+    assert reglages.seuils() == reglages.RACINE / "docs" / "essais"
     assert not (paquet / "seuils").exists()
     assert not (tmp_path / "projet" / "docs").exists()
