@@ -10,7 +10,8 @@ rendre, et `SiteFactice.recette()` le texte de la recette qui lit ce site. Aucun
         site.requetes               # les chemins demandés, dans l'ordre
 
 Réglages d'essai : `delai_fiche` (secondes d'attente avant de servir une fiche : de quoi couper une récolte en route),
-`robots` (texte de `/robots.txt`), `defi_apres` (à partir de la N-ième fiche demandée, le site sert une page de défi
+`robots` (texte de `/robots.txt`), `robots_defi` (`/robots.txt` rend une vérification : 403 et la page du défi, comme
+un site derrière un CDN), `defi_apres` (à partir de la N-ième fiche demandée, le site sert une page de défi
 au lieu de la fiche).
 
 Bannissement (`bannir_apres=K`) : le site reconnaît un visiteur à son cookie `visiteur` (il en donne un au premier
@@ -110,6 +111,7 @@ class SiteFactice:
         *,
         delai_fiche: float = 0.0,
         robots: str = "User-agent: *\nAllow: /\n",
+        robots_defi: bool = False,
         defi_apres: int | None = None,
         bannir_apres: int | None = None,
         port: int = 0,
@@ -144,6 +146,7 @@ class SiteFactice:
         self._nb_visiteurs = 0
         self.annonces, self.par_page = annonces, par_page
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
+        self.robots_defi = robots_defi  # `/robots.txt` : une vérification (403 + page) au lieu du fichier
         self.requetes: list[str] = []
         self.entetes_vus: list[dict[str, str]] = []  # les en-têtes (noms en minuscules) de chaque page demandée
         self.posts: list[tuple[str, bytes, str]] = []  # (chemin, corps, Content-Type) de chaque POST reçu
@@ -896,6 +899,8 @@ pages:
             if entetes_requete is not None:
                 self.entetes_vus.append({k.lower(): v for k, v in entetes_requete.items()})
         if morceaux.path == "/robots.txt":
+            if self.robots_defi:  # une vérification à la place du fichier : 403 et la page du défi, comme Cloudflare
+                return 403, "text/html; charset=utf-8", DEFI, {"cf-mitigated": "challenge"}
             annonces = "".join(f"Sitemap: {self.racine}{chemin}\n" for chemin in self.sitemaps_annonces)
             return 200, "text/plain; charset=utf-8", self.robots + annonces
         if morceaux.path.startswith("/sm/"):

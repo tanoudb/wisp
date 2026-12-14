@@ -107,6 +107,14 @@ def test_la_recette_peut_demander_de_respecter_robots(tmp_path):
             parcourir(tmp_path, site, "\nrobots:\n  respecter: true\n")
 
 
+def test_une_page_de_defi_a_la_place_du_fichier_rien_n_est_permis(tmp_path):
+    """Le site rend 403 et la page du défi pour `/robots.txt` : le fichier n'est pas lu, donc rien n'est permis."""
+    with SiteFactice(annonces=6, par_page=3, robots_defi=True) as site:
+        with pytest.raises(RefusParcours, match="robots.txt non lu"):
+            parcourir(tmp_path, site, respecter_robots=True)
+        assert site.requetes == ["/robots.txt"]  # aucune page demandée
+
+
 def test_le_resume_dit_que_robots_est_ignore_par_defaut(tmp_path):
     with SiteFactice(annonces=6, par_page=3) as site:
         bilan = parcourir(tmp_path, site)

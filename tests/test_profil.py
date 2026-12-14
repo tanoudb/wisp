@@ -160,6 +160,23 @@ def test_robots_sans_reponse_recommande_l_arret(tmp_path):
     assert profil.recommandation == "arret" and "ConnectError" in profil.robots.erreur
 
 
+def test_robots_en_page_de_verification_recommande_l_arret(tmp_path):
+    """Le site rend 403 et une page de vérification : le fichier n'est pas lu, donc rien n'est permis."""
+
+    def repondre(_requete: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, text="<html><body>Just a moment...</body></html>")
+
+    def lire(adresse: str) -> Reponse:
+        raise AssertionError("la page ne doit pas être demandée")
+
+    profil = profiler(
+        "https://exemple.test/page", lire, lecteur_robots=lecteur_de(repondre, tmp_path), respecter_robots=True
+    )
+    assert profil.recommandation == "arret" and profil.robots.etat == "non lu"
+    assert profil.raison == "robots.txt non lu (page de vérification, statut 403) : rien n'est permis"
+    assert "robots.txt : non lu (statut 403), une page à la place du fichier : rien n'est permis" in texte(profil)
+
+
 def test_redirection_interne_est_suivie(site):
     """Lot 2.3 de l'audit du 05/12 : un 302 vers le même site est suivi (avant : arrêt au premier saut)."""
     profil = profil_de(site, "/profil/redirige")

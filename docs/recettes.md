@@ -805,7 +805,11 @@ compris sans `--robots`), sous-domaine découvert en cours de route, `wisp profi
   Périmètre (`hotes`, `WISP_HOTES_AUTORISES`) vérifié ; jusqu'à 5 redirections, chacune contrôlée (une redirection vers
   un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts, selon la RFC 9309 : 4xx (sauf 429) = fichier
   « indisponible » (§ 2.3.1.3), tout est permis ; 5xx, 429 ou pas de réponse = fichier « injoignable » (§ 2.3.1.4), rien
-  n'est permis pour la passe. Règle choisie : on ne la contourne pas, on corrige la cause (l'empreinte ci-dessus) ; un
+  n'est permis pour la passe. **Une page n'est pas un fichier** : un 4xx dont le corps est une page (balisage HTML :
+  `<!doctype html`, `<html`, `challenges.cloudflare.com` — une vérification de CDN, une page d'erreur) dit que le fichier
+  n'a pas été lu : état « non lu », rien n'est permis pour la passe (le rapport dit « robots.txt non lu (page de
+  vérification, statut 403) : rien n'est permis », jamais « le site interdit »). Un vrai 404 au corps vide reste
+  « absent ». Règle choisie : on ne la contourne pas, on corrige la cause (l'empreinte ci-dessus) ; un
   5xx n'est jamais gardé en cache, la passe suivante relit.
 - **Sortie** : `robots.proxy` (ou `--proxy-robots`, qui l'emporte) ; un proxy SOCKS5 n'est pas accepté. Sans proxy,
   la lecture sort directement, par la même adresse IP que la récolte : la passe l'écrit une fois dans son journal (« même
@@ -813,8 +817,9 @@ compris sans `--robots`), sous-domaine découvert en cours de route, `wisp profi
   `WISP_PROXY` est refusé (code 2).
 - **Cache** : sur disque, `outputs/robots/` (ignoré par git ; `WISP_CACHE_ROBOTS` pour un autre dossier), un fichier par
   origine (schéma + hôte + port), valable `robots.cache_h` heures (24 par défaut), partagé par toutes les commandes et
-  tous les processus (verrou par origine : N identités = une seule lecture). Une erreur serveur, un 429 ou une panne
-  ne sont jamais gardés. Un fichier de cache illisible est ignoré avec une alerte. `--sans-cache` force une lecture.
+  tous les processus (verrou par origine : N identités = une seule lecture). Une erreur serveur, un 429, une panne ou une
+  page de vérification ne sont jamais gardés (une page n'est pas le fichier : la passe suivante relit). Un fichier de
+  cache illisible est ignoré avec une alerte. `--sans-cache` force une lecture.
 - **Compte rendu** : `resume.json` (`robots`, `robots_origines`) et `wisp recolte etat` (`--json` : `robots`) disent, par
   origine, `lecture` (`réseau` ou `cache`), `lu_le`, `age_s` et `sortie` (`direct` ou `proxy robots`).
 

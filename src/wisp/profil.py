@@ -38,7 +38,7 @@ from .marchands import Plateforme, compter_produits_microdonnees
 from .marchands import reconnaitre as reconnaitre_plateforme
 from .parcours import Reponse
 from .reglages import charger
-from .robots import Robots
+from .robots import Robots, phrase_non_lu
 from .robots_lecteur import LecteurRobots
 from .sentinelle import ENTETE_REFUS
 from .sitemap import OCTETS_MAX, Lecture, lire_sitemap, sitemaps_annonces
@@ -82,7 +82,8 @@ _LIEN = re.compile(r"<a\b[^>]{0,500}\bhref\s*=", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class ProfilRobots:
-    etat: str  # « lu », « absent » (tout permis), « inaccessible » (rien de permis), « ignoré » (défaut : non appliqué)
+    etat: str  # « lu », « absent » (tout permis), « non lu » (page de vérification : rien), « inaccessible »
+    # (rien de permis), « ignoré » (défaut : non appliqué)
     statut: int | None
     permis: bool
     groupe: str | None = None
@@ -305,6 +306,8 @@ def recommander(
                 None,
             )
         return "arret", f"robots.txt inaccessible (statut {robots.statut}) : rien n'est permis", None
+    if robots.etat == "non lu":  # une page à la place du fichier : rien n'est lu, donc rien n'est permis
+        return "arret", phrase_non_lu(robots.statut), None
     if not robots.permis:
         regle = f" ({robots.regles[-1]})" if robots.regles else ""
         return "arret", f"robots.txt interdit cette adresse pour l'agent {AGENT}{regle}", None
@@ -474,6 +477,12 @@ def _suivre_les_sauts_internes(
             _, regles, lus = _lire_robots(cible, lecteur)
             demandees += lus
             origine_des_regles = origine(cible)
+            if regles is not None and regles.etat == "non lu":
+                return (
+                    reponse,
+                    faites + demandees,
+                    (f"robots.txt de l'origine d'arrivée non lu (page de vérification, statut {regles.statut})"),
+                )
             if regles is None or regles.etat == "inaccessible":
                 return reponse, faites + demandees, "robots.txt de l'origine d'arrivée inaccessible"
         if regles is not None and not regles.permis(chemin_et_requete(cible)):
@@ -828,6 +837,8 @@ def texte(profil: Profil) -> str:
         lignes.append("robots.txt : ignoré (sans `--robots`) : aucune règle ni Crawl-delay appliqué")
     elif r.etat == "absent":
         lignes.append(f"robots.txt : absent (statut {r.statut}) : tout est permis")
+    elif r.etat == "non lu":
+        lignes.append(f"robots.txt : non lu (statut {r.statut}), une page à la place du fichier : rien n'est permis")
     else:
         lignes.append(
             f"robots.txt : lu (statut {r.statut}), groupe « {r.groupe or 'aucun'} », "

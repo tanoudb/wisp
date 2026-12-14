@@ -62,7 +62,7 @@ from .recettes import (
 )
 from .reglage_defis import MOTIF_OPTION_DESACTIVEE, ReglageDefis, defis_effectifs
 from .reglages import charger, origine_seuils, seuils
-from .robots import Robots
+from .robots import Robots, phrase_non_lu
 from .robots_lecteur import NOTE_MEME_IP, SORTIE_DIRECTE, LecteurRobots, controler_proxy, refuser_proxy_d_identite
 from .rythme import ATTENTE_MAX_S, STATUTS_LIMITE, Cadence, rythme_de
 from .sentinelle import FENETRE, STATUTS_ALERTE, Alerte, Sentinelle, detecter_defi, verdict_identite
@@ -1350,6 +1350,11 @@ class Parcours:
                     f"robots.txt inaccessible (statut {robots.statut}) pour {_origine(adresse)} : "
                     "rien n'est permis pour cette passe (sans `--robots`, robots.txt est ignoré)"
                 )
+            if robots.etat == "non lu":  # une page à la place du fichier : rien n'est lu, donc rien n'est permis
+                raise RefusParcours(
+                    f"{phrase_non_lu(robots.statut)} pour {_origine(adresse)} : rien n'est permis pour cette passe "
+                    "(sans `--robots`, robots.txt est ignoré)"
+                )
             interdit = depart.sitemap != SITEMAP_ROBOTS and not robots.permis(_chemin_et_requete(adresse))
             if not reprise and interdit:
                 raise RefusParcours(f"robots.txt interdit le départ : {adresse}")
@@ -1904,6 +1909,7 @@ class Parcours:
                     "absent": "aucune règle (tout est permis)",
                     "lu": f"lu, groupe {resume['groupe'] or 'aucun'} (le reste est permis)",
                     "inaccessible": "inaccessible (rien n'est permis)",
+                    "non lu": "non lu, page de vérification (rien n'est permis)",
                 }[resume["etat"]]
                 lu = (
                     f"lu le {resume['lu_le']}"
@@ -3766,6 +3772,8 @@ def essayer(
     if respecter_robots or recette.robots.respecter:  # lu par le lecteur à part, avant que le moteur ne s'ouvre
         lecteur = lecteur_robots or lecteur_de_recette(recette)
         robots = lecteur.lire(adresse).robots(recette.robots.agent)
+        if robots.etat == "non lu":  # une page à la place du fichier : rien n'est lu, donc rien n'est permis
+            raise RefusParcours(f"{phrase_non_lu(robots.statut)} : {adresse} (sans `--robots`, robots.txt est ignoré)")
         if robots.etat == "inaccessible" or not robots.permis(_chemin_et_requete(adresse)):
             raise RefusParcours(
                 f"robots.txt ne permet pas cette page : {adresse} (sans `--robots`, robots.txt est ignoré)"

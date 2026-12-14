@@ -41,7 +41,7 @@ from .magasins import magasin
 from .perimetre import DestinationRefusee, verifier_url
 from .proxy_identite import ProxyInvalide, analyser
 from .reglages import outputs
-from .robots import TAILLE_MAX_OCTETS, Robots
+from .robots import TAILLE_MAX_OCTETS, Robots, page_web
 
 CACHE_H_DEFAUT = 24
 CACHE_H_MIN = 1
@@ -294,8 +294,9 @@ class LecteurRobots:
                     return gardee
             lecture = self._depuis_le_reseau(origine)
             if lecture.statut is not None and lecture.statut != 429 and lecture.statut < 500:
-                if pages_gardees.rejeu() is None:
-                    self._au_cache(lecture)  # une panne ou un 5xx n'est jamais gardé : la prochaine passe relit
+                if pages_gardees.rejeu() is None and not page_web(lecture.texte):
+                    # une panne, un 5xx ou une page de vérification ne sont jamais gardés : la prochaine passe relit
+                    self._au_cache(lecture)
             return lecture
 
     # ── réseau ──────────────────────────────────────────────────────────

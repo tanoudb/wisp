@@ -1649,17 +1649,15 @@ def donnees_etat(dossier: Path, passe: dict[str, Any], *, avec_pages: bool = Fal
 
 
 def _dire_robots(r: dict[str, Any]) -> str:
-    """Une ligne : `lu le … (sortie)`, `cache de N min (sortie)`, ou `absent` ; `ignoré` sans `--robots`."""
+    """Une ligne : `lu le … (sortie)`, `cache de N min (sortie)`, `absent` ou `non lu` ; `ignoré` sans `--robots`."""
     if r["lecture"] is None:
         return str(r["etat"])  # passe d'avant le lecteur à part, ou robots ignoré sans lecture
     quand = f"lu le {r['lu_le']}" if r["lecture"] == "réseau" else f"cache de {(r['age_s'] or 0) // 60} min"
-    etat = (
-        "absent (tout est permis), "
-        if r["etat"] == "absent"
-        else "inaccessible, "
-        if r["etat"] == "inaccessible"
-        else ""
-    )
+    etat = {
+        "absent": "absent (tout est permis), ",
+        "inaccessible": "inaccessible, ",
+        "non lu": "non lu (page de vérification), ",
+    }.get(str(r["etat"]), "")
     return f"{etat}{quand} · sortie : {r['sortie']}"
 
 
@@ -1820,6 +1818,11 @@ def _lire_pour_proposer(
         for adresse in adresses:
             chemin = urlsplit(adresse)
             robots = lecteur.lire(adresse).robots(lecteur.agent)  # un robots.txt par origine (cache compris)
+            if robots.etat == "non lu":  # une page à la place du fichier : rien n'est lu, donc rien n'est permis
+                raise RefusParcours(
+                    f"robots.txt non lu (page de vérification, statut {robots.statut}) : {adresse} "
+                    "(sans `--robots`, robots.txt est ignoré)"
+                )
             if robots.etat == "inaccessible" or not robots.permis(
                 chemin.path + (f"?{chemin.query}" if chemin.query else "")
             ):
