@@ -174,7 +174,7 @@ def _etat_avec(tmp_path, etats: list[str]):
 
 
 def test_l_evenement_de_la_file_dit_page_revenue_ou_plus_personne_ne_tient_rien(tmp_path):
-    from wisp.cli import _reveil_de_la_file
+    from wisp.cli.recolte.partagee import _reveil_de_la_file
 
     reveil = _reveil_de_la_file(str(tmp_path))
     assert reveil() is False  # aucun état : pas d'événement
@@ -183,14 +183,14 @@ def test_l_evenement_de_la_file_dit_page_revenue_ou_plus_personne_ne_tient_rien(
 
 
 def test_une_page_a_faire_reveille(tmp_path):
-    from wisp.cli import _reveil_de_la_file
+    from wisp.cli.recolte.partagee import _reveil_de_la_file
 
     _etat_avec(tmp_path, ["faite", "en_cours", "a_faire"])
     assert _reveil_de_la_file(str(tmp_path))() is True
 
 
 def test_plus_aucune_page_en_cours_reveille(tmp_path):
-    from wisp.cli import _reveil_de_la_file
+    from wisp.cli.recolte.partagee import _reveil_de_la_file
 
     _etat_avec(tmp_path, ["faite", "faite"])
     assert _reveil_de_la_file(str(tmp_path))() is True

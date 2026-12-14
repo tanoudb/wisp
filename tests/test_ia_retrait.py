@@ -58,14 +58,14 @@ def _recette(hote: str = "hote-001.localhost"):
 
 
 def test_le_retrait_appris_est_branche_et_journalise(tmp_path, monkeypatch) -> None:
-    from wisp import cli
+    from wisp.cli.recolte import partagee
     from wisp.memoire import base
     from wisp.parcours import Options
 
     monkeypatch.setenv("WISP_MEMOIRE", str(tmp_path / "memoire"))
     monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
     monkeypatch.setattr("wisp.ia.chargeur.charger_decideur", lambda alerte=None: Faux("retirer"))
-    decideur, fermer = cli._retrait_appris(Options(source="synthetique"), _recette(), "texte", "ident-a", print)
+    decideur, fermer = partagee._retrait_appris(Options(source="synthetique"), _recette(), "texte", "ident-a", print)
     assert decideur is not None and decideur({"usure": {"pages": 9}}) is True
     fermer()
     con = base.ouvrir(tmp_path / "memoire" / "sites.sqlite3")
@@ -91,13 +91,15 @@ def _tout_le_contenu(chemin) -> str:
 
 def test_le_nom_de_l_identite_n_entre_jamais_en_clair_dans_la_memoire_partagee(tmp_path, monkeypatch) -> None:
     """Revue 2 : l'identifiant de passe est opaque (pas `retrait-<nom>-…`), le champ d'identité est haché."""
-    from wisp import cli
+    from wisp.cli.recolte import partagee
     from wisp.parcours import Options
 
     monkeypatch.setenv("WISP_MEMOIRE", str(tmp_path / "memoire"))
     monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
     monkeypatch.setattr("wisp.ia.chargeur.charger_decideur", lambda alerte=None: Faux("retirer"))
-    decideur, fermer = cli._retrait_appris(Options(source="synthetique"), _recette(), "texte", "ident-secrete", print)
+    decideur, fermer = partagee._retrait_appris(
+        Options(source="synthetique"), _recette(), "texte", "ident-secrete", print
+    )
     assert decideur({"usure": {"pages": 9}}) is True
     fermer()
     assert "ident-secrete" not in _tout_le_contenu(tmp_path / "memoire" / "sites.sqlite3")
@@ -107,7 +109,7 @@ def test_une_identite_sensible_n_ecrit_rien_dans_la_memoire_partagee(tmp_path, m
     """Revue 2 : le caractère sensible est contrôlé AVANT toute écriture (ni passe, ni décision)."""
     import json
 
-    from wisp import cli
+    from wisp.cli.recolte import partagee
     from wisp.parcours import Options
 
     monkeypatch.setenv("WISP_MEMOIRE", str(tmp_path / "memoire"))
@@ -116,7 +118,9 @@ def test_une_identite_sensible_n_ecrit_rien_dans_la_memoire_partagee(tmp_path, m
     dossier.mkdir(parents=True)
     (dossier / "identite.json").write_text(json.dumps({"sensible": True}), encoding="utf-8")
     monkeypatch.setattr("wisp.ia.chargeur.charger_decideur", lambda alerte=None: Faux("retirer"))
-    decideur, fermer = cli._retrait_appris(Options(source="synthetique"), _recette(), "texte", "ident-secrete", print)
+    decideur, fermer = partagee._retrait_appris(
+        Options(source="synthetique"), _recette(), "texte", "ident-secrete", print
+    )
     assert decideur({"usure": {"pages": 9}}) is True  # la décision elle-même reste prise
     fermer()
     base_sqlite = tmp_path / "memoire" / "sites.sqlite3"
@@ -125,12 +129,12 @@ def test_une_identite_sensible_n_ecrit_rien_dans_la_memoire_partagee(tmp_path, m
 
 
 def test_le_retrait_appris_est_absent_sans_modele_en_sensible_ou_sans_version_active(tmp_path, monkeypatch) -> None:
-    from wisp import cli
+    from wisp.cli.recolte import partagee
     from wisp.parcours import Options
 
     monkeypatch.setenv("WISP_MODELES", str(tmp_path / "vide"))
     with monkeypatch.context() as m:
         m.setattr("wisp.ia.chargeur.charger_decideur", lambda alerte=None: Faux("retirer"))
         for options in (Options(sans_modele=True), Options(sensible="mission-x")):
-            assert cli._retrait_appris(options, _recette(), "t", "ident-a", print)[0] is None
-    assert cli._retrait_appris(Options(), _recette(), "t", "ident-a", print)[0] is None  # aucun modèle actif
+            assert partagee._retrait_appris(options, _recette(), "t", "ident-a", print)[0] is None
+    assert partagee._retrait_appris(Options(), _recette(), "t", "ident-a", print)[0] is None  # aucun modèle actif

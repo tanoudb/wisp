@@ -19,6 +19,8 @@ from site_factice import SiteFactice
 
 from wisp import cli, gestionnaire
 from wisp import identite as ident
+from wisp.cli import moteurs
+from wisp.cli.recolte import partagee
 from wisp.lecture import LectureHumaine
 from wisp.rapide import MoteurRapide
 
@@ -73,9 +75,11 @@ class MoteurQuiPlante(MoteurRapide):
 @pytest.fixture(autouse=True)
 def navigateur_factice(tmp_path, monkeypatch):
     monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
-    monkeypatch.setattr(cli, "EN_FILS", True)
-    monkeypatch.setattr(cli, "ATTENTE_FILE_S", 0.02)
-    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
+    monkeypatch.setattr(partagee, "EN_FILS", True)
+    monkeypatch.setattr(partagee, "ATTENTE_FILE_S", 0.02)
+    monkeypatch.setattr(
+        partagee, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0)
+    )
     monkeypatch.setattr(MoteurQuiPlante, "plantes", {"ident-a": "REF-002"})
     monkeypatch.setattr(MoteurQuiPlante, "vues", {})
     monkeypatch.setattr(MoteurQuiPlante, "apres_la_chute", [])
@@ -83,7 +87,7 @@ def navigateur_factice(tmp_path, monkeypatch):
     def construire(nom, recette, reglages, identite=None, defis=None):
         return MoteurQuiPlante(identite, reglages.hotes_autorises, tuple(recette.hotes))
 
-    monkeypatch.setattr(cli, "construire_moteur", construire)
+    monkeypatch.setattr(moteurs, "construire_moteur", construire)
 
 
 def test_une_page_lue_par_une_identite_qui_tombe_n_est_jamais_un_echec(tmp_path):
@@ -117,7 +121,7 @@ def test_un_echec_reel_d_une_identite_en_bonne_sante_reste_un_echec(tmp_path, mo
             raise RuntimeError("panne réseau")
 
     monkeypatch.setattr(
-        cli,
+        moteurs,
         "construire_moteur",
         lambda nom, recette, reglages, identite=None, defis=None: SansBannir(
             identite, reglages.hotes_autorises, tuple(recette.hotes)

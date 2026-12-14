@@ -350,7 +350,7 @@ class Acces:
     # Une lecture avec des en-têtes (ceux que la page envoie avec ses appels de lots) : (adresse, en-têtes) → page
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None
     # Une fiche lue par le Chrome qui a passé le défi de la liste (mêmes cookies, même contexte) ; un défi sur la
-    # fiche se passe comme sur la liste : seulement quand le profil a vu un défi (`cli.acces_de_defi`).
+    # fiche se passe comme sur la liste : seulement quand le profil a vu un défi (`cli.demande`, `acces_de_defi`).
     # Sans lui, rien ne change.
     rendu_fiche: Callable[[str], Reponse] | None = None
     # Pourquoi aucune fiche n'est lue par Chrome (`--defis non`) : dit dans le journal quand une fiche aurait servi

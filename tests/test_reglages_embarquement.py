@@ -152,30 +152,30 @@ def test_la_commande_ecrit_dans_le_dossier_de_travail(monkeypatch, tmp_path: Pat
     """`wisp recolte lancer` sans `--sortie` écrit sous `WISP_OUTPUTS`, jamais sous le paquet installé."""
     from argparse import Namespace
 
-    from wisp import cli
+    from wisp.cli.commun import _dossier
 
     monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet"))
-    assert cli._dossier(Namespace(sortie=None), "annonces") == (
+    assert _dossier(Namespace(sortie=None), "annonces") == (
         (tmp_path / "projet").resolve() / "outputs" / "recoltes" / "annonces"
     )
     monkeypatch.setenv("WISP_OUTPUTS", str(tmp_path / "ecritures"))
-    assert cli._dossier(Namespace(sortie=None), "annonces") == (
+    assert _dossier(Namespace(sortie=None), "annonces") == (
         (tmp_path / "ecritures").resolve() / "recoltes" / "annonces"
     )
     donne = tmp_path / "donne"
-    assert cli._dossier(Namespace(sortie=str(donne)), "annonces") == donne  # `--sortie` gagne
+    assert _dossier(Namespace(sortie=str(donne)), "annonces") == donne  # `--sortie` gagne
 
 
 def test_le_journal_d_essai_va_dans_le_dossier_de_travail(monkeypatch, tmp_path: Path) -> None:
     """Le journal de l'essai du plan (`outputs/plan/<hôte>/essai.json`) suit `WISP_OUTPUTS`."""
-    from wisp import cli
+    from wisp.cli.profiler import _ecrire_journal_essai
 
     class Essai:
         def en_dict(self) -> dict[str, object]:
             return {"methode": "M7"}
 
     monkeypatch.setenv("WISP_OUTPUTS", str(tmp_path))
-    chemin = cli._ecrire_journal_essai(Essai(), "exemple.fr")
+    chemin = _ecrire_journal_essai(Essai(), "exemple.fr")
     assert chemin == tmp_path.resolve() / "plan" / "exemple.fr" / "essai.json"
     assert chemin.read_text(encoding="utf-8").startswith("{")
 

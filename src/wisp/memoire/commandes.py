@@ -1,7 +1,7 @@
 """Le travail des commandes `wisp memoire` : voir, qualite, geler, oublier, exporter, juger.
 
-`cli.py` lit les arguments et affiche ; ce module rend des données (des dictionnaires prêts pour JSON, ou des lignes
-JSON Lines). Une entrée invalide lève `MemoireRefusee` (ou `InstantaneRefuse`) : code de sortie 2.
+`cli.memoire` lit les arguments et affiche ; ce module rend des données (des dictionnaires prêts pour JSON,
+ou des lignes JSON Lines). Une entrée invalide lève `MemoireRefusee` (ou `InstantaneRefuse`) : code de sortie 2.
 
 Lecture : la mémoire partagée est ouverte en lecture seule (rien n'est créé quand elle n'existe pas encore). Seuls
 `geler` et `oublier` l'écrivent. Les épisodes d'une passe sensible ne sortent jamais par `exporter` sans

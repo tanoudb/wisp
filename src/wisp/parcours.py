@@ -364,8 +364,8 @@ class Options:
     # l'état de la passe : une reprise garde le même réglage.
     defis: ReglageDefis | None = None
     # `--hote` : hôtes (ou jokers `*.domaine`) ajoutés à ceux de la recette pour cette récolte. Déjà fondus dans
-    # `recette.hotes` par la ligne de commande (`cli.recette_elargie`) ; gardés ici, dans l'état de la passe, pour
-    # qu'une reprise garde le même périmètre.
+    # `recette.hotes` par la ligne de commande (`cli.commun.recette_elargie`) ; gardés ici, dans l'état de la
+    # passe, pour qu'une reprise garde le même périmètre.
     hotes_en_plus: tuple[str, ...] = ()
     # Mémoire des sites (`wisp.memoire`) : chaque tentative est notée (vrai par défaut, ne change aucune conduite) ;
     # `--sans-memoire` coupe lecture et écriture. `source` : `--source` impose la provenance des épisodes (sinon
