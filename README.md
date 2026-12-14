@@ -82,6 +82,27 @@ front, verrou du profil pris une fois pour tout le lot et rendu à la fin, même
 processus est refusée : `fermer_session` d'abord, son profil garde le login et le lot ouvre son Chrome dessus — une page de
 compte se lit alors à la vitesse d'une page ordinaire, sans rouvrir Chrome par adresse.
 
+Deux gestes de plus, hors du moteur, par la même façade :
+
+```python
+from wisp.api import LecteurRobots, outputs, racine, seuils
+
+# le robots.txt d'une origine, lu comme le moteur le lit : jamais le Chrome d'une identité
+lecture = LecteurRobots(["books.toscrape.com"]).lire("https://books.toscrape.com/catalogue/")
+print(lecture.statut, lecture.source)                 # 200 réseau
+print(lecture.robots("wisp").permis("/catalogue/"))   # True (rien ne l'interdit)
+
+# les dossiers du moteur : les seuils livrés (la roue les emporte), le dossier de travail et ses écritures
+print(seuils(), racine(), outputs())
+```
+
+`LecteurRobots` et `LectureRobots` sont la lecture des `robots.txt` (le seul chemin par lequel Wisp lit un
+`robots.txt`, sans navigateur ni cookies d'identité) ; `racine()`, `racine_d_etat()`, `outputs()`, `seuils()` et
+`est_installe()` sont les dossiers du moteur (les mêmes que `wisp.reglages`, lus à chaque appel : `WISP_RACINE` ou
+`WISP_SEUILS` posé entre deux appels se voit). C'est ce dont un projet qui construit sa propre collecte a besoin
+sans importer l'interne : ces noms faisaient déjà partie de la roue, ils sont désormais du contrat public
+(`__all__` de `wisp.api`).
+
 Une lecture prend ~1,6 s, mais elle prend parfois ~31 s et réussit : la fermeture du navigateur attend alors
 30 s un Chrome qui ne sort pas (mesuré le 14/12/2026, voir
 [`docs/essais/lecture-lente-2026-12-14.md`](docs/essais/lecture-lente-2026-12-14.md)). Chaque étape est donc
@@ -143,8 +164,8 @@ qui écrit ses propres seuils (calibrage) les donne par `WISP_SEUILS`.
 
 ## Le paquet (roue et archive source)
 
-`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.1.0-py3-none-any.whl`, le paquet installable) et
-l'archive source (`wisp-0.1.0.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
+`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.1.1-py3-none-any.whl`, le paquet installable) et
+l'archive source (`wisp-0.1.1.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
 livrés de `docs/essais/*.json`, rangés sous `wisp/seuils/` : un Wisp installé lit ses seuils dans son propre paquet,
 jamais dans ceux de l'application qui l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` n'a besoin
 d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright). Un projet qui embarque le moteur par un
@@ -155,7 +176,7 @@ livrés suivent le code, pas le dossier de travail.
 uv build --out-dir /tmp/wisp-dist                                    # la roue et l'archive source, hors du dépôt
 uv venv /tmp/wisp-embarquement --python 3.12                          # l'environnement d'essai, hors du dépôt
 uv pip install --python /tmp/wisp-embarquement/bin/python /tmp/wisp-dist/wisp-*.whl
-/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.1.0
+/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.1.1
 ```
 
 Un Wisp installé écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`) ; `WISP_RACINE` (son dossier de travail)

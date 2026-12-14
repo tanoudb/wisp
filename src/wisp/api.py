@@ -19,6 +19,13 @@ Le même lot sur une session (`lire_pages(urls, session="nom")`) lit N adresses 
 persistant de la session (`wisp.sessions`) : un onglet par adresse, `workers` lectures de front, verrou du
 profil pris une fois pour tout le lot et rendu à la fin. C'est le lot d'un login fait à la main : une page
 de compte se lit alors avec la même vitesse qu'une page ordinaire, sans rouvrir Chrome par adresse.
+
+Deux gestes de plus, hors du moteur, promis ici comme le reste : la lecture des `robots.txt`
+(`LecteurRobots`, `LectureRobots` — le seul chemin par lequel Wisp lit un `robots.txt`, jamais le Chrome
+d'une identité) et les dossiers du moteur (`racine()`, `outputs()`, `seuils()`, `racine_d_etat()`,
+`est_installe()` — les mêmes que `wisp.reglages`, lus à chaque appel). Un projet qui construit sa collecte
+lit ainsi un `robots.txt` et vérifie que `WISP_RACINE`/`WISP_SEUILS` atteignent le moteur par `wisp.api`
+seul : ces noms faisaient déjà partie de la roue, ils sont désormais du contrat.
 """
 
 from __future__ import annotations
@@ -36,8 +43,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import sessions
+from . import reglages, sessions
 from .parcours import Reponse
+from .robots_lecteur import LecteurRobots, LectureRobots
 from .sentinelle import detecter_defi
 
 # Titres de la page de défi (Cloudflare/DataDome) : tant que le titre en porte un, la page n'est pas encore lue.
@@ -966,6 +974,53 @@ def fermer_session(nom: str) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------------
+# La lecture des robots.txt et les dossiers du moteur : le contrat d'un projet qui construit sa collecte.
+#
+# Les projets de l'écosystème n'importent que `wisp.api` (le contrat public) : celui qui lit un `robots.txt`
+# dans ses propres tests prenait `wisp.robots_lecteur`, et celui qui vérifie que `WISP_RACINE`/`WISP_SEUILS`
+# atteignent le moteur prenait `wisp.reglages` — deux imports hors contrat, qui marchaient (la roue porte tout
+# le paquet) sans être promis. Ces noms sont donc promis ici, et rien de plus : les classes restent celles du
+# module (une seule définition, aucun emballage), et les fonctions lisent les dossiers à chaque appel, comme
+# `reglages` (`WISP_RACINE` changé entre deux appels se voit).
+# ---------------------------------------------------------------------------------------------------
+
+
+def racine() -> Path:
+    """Le dossier de travail du moteur (voir `wisp.reglages.racine`) : `WISP_RACINE`, sinon la racine du dépôt,
+    sinon l'état de l'utilisateur — les `outputs/` et les seuils d'un projet embarqué, jamais son `site-packages`.
+    """
+    return reglages.racine()
+
+
+def racine_d_etat() -> Path:
+    """Le dossier d'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`) : c'est là qu'écrit
+    un Wisp installé sans `WISP_RACINE` (voir `wisp.reglages.racine_d_etat`).
+    """
+    return reglages.racine_d_etat()
+
+
+def outputs() -> Path:
+    """Le dossier où le moteur écrit (identités, signatures, récoltes, journaux) : `WISP_OUTPUTS`, sinon
+    `<racine()>/outputs` (voir `wisp.reglages.outputs`). Rien n'est créé ici.
+    """
+    return reglages.outputs()
+
+
+def seuils() -> Path:
+    """Le dossier des seuils écrits : `WISP_SEUILS`, sinon les seuils livrés avec le code ou la roue, sinon le dossier
+    de travail (voir `wisp.reglages.seuils`). Un Wisp installé lit donc les seuils de son propre paquet.
+    """
+    return reglages.seuils()
+
+
+def est_installe() -> bool:
+    """Le code est-il installé dans un environnement (`site-packages`), donc hors de son dépôt (voir
+    `wisp.reglages.est_installe`) ?
+    """
+    return reglages.est_installe()
+
+
+# ---------------------------------------------------------------------------------------------------
 # Le lot : un seul Chrome pour N adresses, `workers` lectures à la fois (API asynchrone de Patchright).
 #
 # Le même geste que `_lire_detail`, mot pour mot, en asynchrone : les décisions (défi, nature, libellé) sont
@@ -1571,11 +1626,18 @@ __all__ = [
     "SEUIL_ETAPE_S",
     "SEUIL_LECTURE_S",
     "TRAVAUX_DEFAUT",
+    "LectureRobots",
+    "LecteurRobots",
     "Reponse",
     "canal_de_lancement",
+    "est_installe",
     "fermer_session",
     "lire_page",
     "lire_page_detail",
     "lire_pages",
+    "outputs",
     "ouvrir_session",
+    "racine",
+    "racine_d_etat",
+    "seuils",
 ]

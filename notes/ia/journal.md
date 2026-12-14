@@ -2457,3 +2457,33 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
 - **Docs** : `docs/recettes.md` § « `robots.txt` lu à part ». Rapport
   `ecosysteme-hermes/rapports/robots-defi-200-non-lu-2026-12-14.md`. La roue `0.2.0` (`t_9e7c6eb9`) portera les deux
   règles ; la Veille retirera sa rustine `droits.page_web` elle-même, après.
+
+## 2026-12-14 — `wisp.api` porte la lecture des `robots.txt` et les dossiers du moteur (core, carte `t_e675f382`)
+
+- **Ce qui manquait** : les trois projets n'importent que `wisp.api` (le contrat public, carte `t_875f5a8d`), mais la
+  Veille lisait un `robots.txt` dans son code de production (`droits.py`, `outils/sonde_droits_interencheures.py`) par
+  `wisp.robots_lecteur` (`LectureRobots`, `LecteurRobots`), et les tests des trois projets vérifiaient que
+  `WISP_RACINE`/`WISP_SEUILS` atteignent le moteur par `from wisp import reglages` (`racine()`, `outputs()`,
+  `seuils()`, `est_installe()`, `racine_d_etat()`) — trois imports hors contrat, qui marchaient (la roue porte tout
+  le paquet) sans être promis.
+- **Ce qui change** : `src/wisp/api.py` expose, dans `__all__` et dans sa docstring, `LecteurRobots` et
+  `LectureRobots` (les classes de `robots_lecteur` — la même définition, aucun emballage) et `racine()`,
+  `racine_d_etat()`, `outputs()`, `seuils()`, `est_installe()` (les fonctions de `reglages`, lues à chaque appel :
+  `WISP_RACINE` posé entre deux appels se voit). `import wisp.api` coûte toujours ~111 ms (mesuré) : `robots_lecteur`
+  importe `httpx`/`curl_cffi`, que la façade charge déjà, et Patchright n'est pas chargé. Version **`0.1.1`**
+  (`pyproject.toml`, `wisp.__version__`, `uv.lock`).
+- **Docs** : README § « Trois gestes, sans recette » — « Deux gestes de plus » (le `robots.txt` lu par `wisp.api`, les
+  dossiers du moteur), chaque nom en `code` (un test le garde d'accord) ; `docs/serveur.md` § « Le registre privé » — la
+  version `0.1.1`, la mesure du 14/12. La roue `0.2.0` (carte `t_9e7c6eb9`) se construira après ce commit : elle
+  portera ces noms et les deux règles de `t_9e7c6eb9`.
+- **Mesuré** : `bash scripts/publier_pypi_internal.sh` → roue `wisp-0.1.1-py3-none-any.whl` (772,1 Ko, 9 seuils
+  livrés) publiée sur `http://pypi.internal/`, la page d'index ne liste qu'elle ; installation hors du dépôt
+  (`uv run --no-project --index … --with wisp`) : version `0.1.1`, les sept noms dans `wisp.api` et `__all__`, un
+  `robots.txt` de fixture lu par `wisp.api` (`200`, `/prive` refusé, `/prive/public` permis), 9 seuils lus sous
+  `site-packages/wisp/seuils`, `est_installe()` vrai, racine `~/.local/state/wisp`, `wisp --version` = `wisp 0.1.1`.
+- **Tests** : `tests/test_api_robots_et_dossiers.py` (6 : noms dans `__all__`, README, mêmes classes, `robots.txt` de
+  fixture par `wisp.api` + cache disque, dossiers par variable, paquet installé sans variable) ; fixture
+  `tests/corpus_robots/robots.txt`. Suite sans interface **3 644 passés / 0 échec** (`-n 2`, 6 min 50 ; 3 638 avant,
+  +6), le test du registre relancé après publication (`7 passés`) ; ruff `check` et `format --check` propres sur les
+  fichiers touchés. Stok importe encore `wisp.recettes` dans `core/wisp/tests/test_connecteur.py` : hors de cette carte,
+  c'est la migration `produit` (`t_9333c7b4`) qui s'en occupe, avec `wisp>=0.1.1`.

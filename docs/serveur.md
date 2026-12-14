@@ -87,8 +87,11 @@ page lourde. `--ipc=host` convient aussi.
 ## Le registre privé `pypi.internal`
 
 Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
-s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.1.0`**, la
-première version publiée : la carte des projets de l'écosystème demande `wisp>=0.1.0`. Le registre rend le paquet local
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.1.1`** : la
+première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` ajoute au contrat
+public (`wisp.api`) la lecture des `robots.txt` (`LecteurRobots`, `LectureRobots`) et les dossiers du moteur (`racine()`,
+`outputs()`, `seuils()`, `racine_d_etat()`, `est_installe()`), que la migration des projets posera (`wisp>=0.1.1`). La
+carte des projets de l'écosystème demande `wisp>=0.1.0`. Le registre rend le paquet local
 dès qu'il existe et ne relaie PyPI que sinon (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le
 paquet homonyme `wisp` de PyPI est en `0.0.8b0`, une pré-version plus basse, donc `0.1.0` passe devant même si un
 client lit les deux.
@@ -112,6 +115,11 @@ est dans la roue installée, et rien n'est lu dans le dossier du dépôt ; `--ve
 Mesuré le 13/12/2026 : roue `wisp-0.1.0-py3-none-any.whl` (746 Ko) publiée ; la page d'index ne liste qu'elle (le
 registre ne relaie plus PyPI une fois le paquet local publié) ; installation hors du dépôt : version `0.1.0`, `wisp.api`
 importé, les 6 seuils lus sous `site-packages/wisp/seuils`, `wisp --version` = `wisp 0.1.0`.
+
+Mesuré le 14/12/2026 : roue `wisp-0.1.1-py3-none-any.whl` (772 Ko, 9 seuils livrés) publiée ; la page d'index ne
+liste qu'elle ; installation hors du dépôt : version `0.1.1`, `wisp.api` porte `LecteurRobots`, `LectureRobots`,
+`racine`, `outputs`, `seuils`, `racine_d_etat` et `est_installe` (le `robots.txt` de fixture s'y lit, `200` puis
+`/prive` refusé), les 9 seuils lus sous `site-packages/wisp/seuils`, `wisp --version` = `wisp 0.1.1`.
 
 ## Limites
 

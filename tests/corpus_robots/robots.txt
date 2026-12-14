@@ -1,0 +1,6 @@
+# Le robots.txt de fixture (tests/test_api_robots_et_dossiers.py) : les règles d'un site ordinaire, servies par un
+# transport httpx et lues par `wisp.api` seul. Aucune adresse réelle, aucun réseau.
+User-agent: *
+Disallow: /prive
+Allow: /prive/public
+Sitemap: https://exemple.test/sitemap.xml
