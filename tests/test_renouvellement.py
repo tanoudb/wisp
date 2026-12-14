@@ -19,6 +19,8 @@ from site_factice import ANONYME, SiteFactice
 
 from wisp import cli, gestionnaire
 from wisp import identite as ident
+from wisp.cli import moteurs
+from wisp.cli.recolte import partagee
 from wisp.gestionnaire import PartageRefuse, Politique, controler_reserve, creer_identite_neuve, politique_de
 from wisp.lecture import LectureHumaine
 from wisp.rapide import MoteurRapide
@@ -62,16 +64,18 @@ class MoteurIdentiteFactice(MoteurRapide):
 @pytest.fixture(autouse=True)
 def navigateur_factice(tmp_path, monkeypatch):
     monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
-    monkeypatch.setattr(cli, "EN_FILS", True)
-    monkeypatch.setattr(cli, "ATTENTE_FILE_S", 0.02)
+    monkeypatch.setattr(partagee, "EN_FILS", True)
+    monkeypatch.setattr(partagee, "ATTENTE_FILE_S", 0.02)
     # Pas de durée de lecture humaine (1,5 s au moins par page) ni de retours aléatoires à la liste : le test en
     # dépend sinon (durée, nombre de requêtes d'une visite).
-    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
+    monkeypatch.setattr(
+        partagee, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0)
+    )
 
     def construire(nom, recette, reglages, identite=None, defis=None):
         return MoteurIdentiteFactice(identite, reglages.hotes_autorises, tuple(recette.hotes))
 
-    monkeypatch.setattr(cli, "construire_moteur", construire)
+    monkeypatch.setattr(moteurs, "construire_moteur", construire)
 
 
 @pytest.fixture
@@ -568,7 +572,9 @@ def test_le_resume_final_d_une_recolte_partagee_donne_la_duree_totale(tmp_path, 
     d'une seconde chacune, une identité par page, donc au moins 3 s au total et moins de 3 s pour la dernière visite."""
     import re
 
-    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(1.0, 1.0, 1.0), p_retour=0.0, p_revoir=0.0))
+    monkeypatch.setattr(
+        partagee, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(1.0, 1.0, 1.0), p_retour=0.0, p_revoir=0.0)
+    )
     with SiteFactice(annonces=2, par_page=5, bannir_apres=1) as petit:
         assert recolter(tmp_path, petit, "ident-a", "--renouveler", "5") == 0
     sortie = capsys.readouterr()

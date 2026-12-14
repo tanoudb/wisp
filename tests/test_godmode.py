@@ -257,7 +257,9 @@ def test_la_ligne_de_commande_godmode_laisse_les_defis_comme_ils_etaient(tmp_pat
 
 def test_aucun_chemin_de_resolution_dans_le_module_godmode():
     """Le module godmode ne nomme, n'importe ni n'appelle rien qui touche aux défis ou à une résolution."""
-    arbre = ast.parse((Path(cli.__file__).parent / "godmode.py").read_text(encoding="utf-8"))
+    from wisp import godmode
+
+    arbre = ast.parse(Path(godmode.__file__).read_text(encoding="utf-8"))
     noms = {n.id for n in ast.walk(arbre) if isinstance(n, ast.Name)}
     noms |= {n.attr for n in ast.walk(arbre) if isinstance(n, ast.Attribute)}
     noms |= {a.name for n in ast.walk(arbre) if isinstance(n, ast.ImportFrom | ast.Import) for a in n.names}

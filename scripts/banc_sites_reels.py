@@ -838,10 +838,10 @@ def _section_debit(d: MesureDebit) -> list[str]:
 
 def forcer_l_empreinte() -> None:
     """Mesure du cran à empreinte seul : la commande n'a plus le choix du client nu (patch en mémoire, rien d'écrit)."""
-    from wisp import cli
+    from wisp.cli import demande
     from wisp.transport import EMPREINTE, Choix
 
-    cli.choisir = lambda *_args, **_kw: Choix(EMPREINTE, ("forcé par le banc (--empreinte)",))
+    demande.choisir = lambda *_args, **_kw: Choix(EMPREINTE, ("forcé par le banc (--empreinte)",))
 
 
 def main(argv: list[str]) -> int:

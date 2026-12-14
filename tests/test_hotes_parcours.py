@@ -12,6 +12,7 @@ from faux_robots import lecteur_factice
 
 from wisp import cli
 from wisp import parcours as module_parcours
+from wisp.cli import moteurs as module_moteurs
 from wisp.etat import Etat
 from wisp.parcours import Options, Parcours, Reponse
 from wisp.recettes import lire_texte
@@ -283,15 +284,15 @@ def commande(tmp_path, monkeypatch):
         moteurs.append(moteur)
         return moteur
 
-    monkeypatch.setattr(cli, "construire_moteur", faux_moteur)
+    monkeypatch.setattr(module_moteurs, "construire_moteur", faux_moteur)
 
     # le lecteur de robots.txt de la commande : faux réseau, mêmes règles que `MoteurMultiHotes()`
     def faux_lecteur(recette, **_):
         return lecteur_factice(recette.hotes, MoteurMultiHotes().robots, tmp_path)
 
-    # le lecteur de robots.txt de la commande (`cli`), de l'essai d'une page (`parcours.essai`) et du parcours
-    # lui-même (`parcours.gardes`, `_lecteur_robots`) : chaque module lit le nom de son propre global
-    monkeypatch.setattr(cli, "lecteur_de_recette", faux_lecteur)
+    # le lecteur de robots.txt de la commande (`cli.moteurs`), de l'essai d'une page (`parcours.essai`) et du
+    # parcours lui-même (`parcours.gardes`, `_lecteur_robots`) : chaque module lit le nom de son propre global
+    monkeypatch.setattr(module_moteurs, "lecteur_de_recette", faux_lecteur)
     monkeypatch.setattr(module_parcours.essai, "lecteur_de_recette", faux_lecteur)
     monkeypatch.setattr(module_parcours.gardes, "lecteur_de_recette", faux_lecteur)
     chemin = tmp_path / "recette.yaml"

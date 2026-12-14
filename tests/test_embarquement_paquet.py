@@ -114,7 +114,7 @@ def test_uv_build_produit_la_roue_et_l_archive_sans_environnement(dist: dict[str
     assert not [nom for nom in archive_noms if ".venv" in nom], "l'archive source emporte l'environnement"
     assert not [nom for nom in archive_noms if re.search(r"/(outputs|tests|notes|deploy|experiences)/", nom)]
     racine = archive_noms[0].split("/")[0]
-    assert f"{racine}/src/wisp/cli.py" in archive_noms and f"{racine}/README.md" in archive_noms
+    assert f"{racine}/src/wisp/cli/__init__.py" in archive_noms and f"{racine}/README.md" in archive_noms
     seuils = {Path(nom).name for nom in archive_noms if "/docs/essais/" in nom and nom.endswith(".json")}
     assert seuils == _seuils_livres(), "un seuil livré manque dans l'archive"
 

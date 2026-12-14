@@ -72,7 +72,9 @@ def test_sans_modele_est_transmis_a_la_recolte_partagee(tmp_path, site, monkeypa
     vus = []
     monkeypatch.setattr(gestionnaire, "controler_identites", lambda *a, **k: ([], []))
     monkeypatch.setattr(Parcours, "ouvrir_passe_partagee", lambda self, *a, **k: None)
-    monkeypatch.setattr(cli, "_faire_vivre", lambda modele, *a, **k: vus.append(modele.options.sans_modele) or 0)
+    from wisp.cli.recolte import partagee
+
+    monkeypatch.setattr(partagee, "_faire_vivre", lambda modele, *a, **k: vus.append(modele.options.sans_modele) or 0)
     recette = tmp_path / "recette.yaml"
     recette.write_text(site.recette(), encoding="utf-8")
     cli.main([

@@ -102,12 +102,38 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - Banc : `tests/site_factice.py`, chemins `/rc/` et `VERITE_CRANS` ; mesure : `scripts/mesure_memoire.py`, résultat
   `docs/essais/memoire-partie1-2026-12-02.md`.
 
+## Carte du code : la commande `wisp` (un module par groupe, 14/12/2026)
+`src/wisp/cli.py` (3 036 lignes) est découpé en `src/wisp/cli/`, un module par groupe de commandes ; la ligne de
+commande ne change pas (`wisp.cli:main`, même aide, mêmes codes de sortie, même `essai.json`).
+- `cli/__init__.py` : la façade (`main`, `executer`, `construire_parser`, `construire_parser_demande`, `GROUPES`,
+  `EPILOGUE`, `MOTEURS`, `NOM_SENSIBLE`, les codes `OK`, `ALERTE`, `USAGE`, `charger`) ; sa docstring dit les codes.
+- Un module par groupe, avec ses commandes et son parser (`_ajouter_groupe_*`) : `profiler.py` (`_profiler`,
+  `_ecrire_journal_essai`), `recette.py` (`_proposer`, `_lire_pour_proposer`), `recolte/` (un module par action, voir
+  plus bas), `memoire.py`, `modele.py`, `mission.py`.
+- `demande.py` : la commande sans groupe (`_demande`, `_demande_avec_pages`, `_Chromes`, `_regler_les_pages_gardees`,
+  `_memoire_des_methodes`, `construire_parser_demande`) ; `parser.py` : `construire_parser`, `GROUPES` et `main` ;
+  `executer.py` : l'aiguillage par groupe (il contrôle `--cafile` avant tout moteur) ; `options.py` : `EPILOGUE`,
+  `_formatter` et les options partagées (`_ajouter_sortie`, `_ajouter_defis`, `_ajouter_robots`,
+  `_ajouter_proxy_robots`, `_ajouter_magasin_ca`, `_ajouter_lecture_robots`, `_ajouter_memoire`,
+  `_ajouter_sensible`, `_ajouter_hote`, `_ajouter_rythme`).
+- `moteurs.py` : ce qui touche le réseau d'une commande (`construire_moteur`, `_controler_identite`,
+  `identite_de_la_passe`, `_lecteur_de_la_ligne`) ; `commun.py` : la sortie, les codes, la lecture d'une recette,
+  le dossier d'une récolte, l'état gardé d'une passe et l'affichage d'un essai.
+- `recolte/` : `lancer.py`, `reprendre.py`, `etat.py` (`donnees_etat`, `_etat_partage`), `essayer.py`, `noter.py` et
+  `veiller.py` (un module par action, avec son parser), `etat_de_passe.py` (`_passe_de`, `_recette_de_la_passe`,
+  `_defis_de_la_passe`) et `partagee.py` (récolte partagée : `_lancer_partage`, `_reprendre_partage`, `_faire_vivre`,
+  `_travailleur_identite`, `_retrait_appris`, `EN_FILS`, `ATTENTE_FILE_S`, `PLAFOND_VISITE_S`, `LECTURE_PARTAGEE`).
+- Les tests qui remplacent un moteur ou une horloge passent par `wisp.cli.moteurs` (`construire_moteur`,
+  `lecteur_de_recette`) et `wisp.cli.recolte.partagee` (`_faire_vivre`, ses constantes) : c'est là que le code les lit.
+  `tests/test_frontieres_import.py` compte chaque module de `wisp.cli` comme moteur ; `tests/test_embarquement_paquet.py`
+  vérifie que `src/wisp/cli/__init__.py` entre dans l'archive source.
+
 ## Carte du code : plan de méthodes (étape 2 de la boucle produit)
 - `src/wisp/plan.py` : `dresser_plan(profil)` (M1 à M9 ordonnées, une raison par rang), `essayer(plan, champs, acces)`
   (chaque méthode sur un échantillon, complétude de `qualite`, première qui passe le seuil, sinon la meilleure avec un
   avertissement, coût borné et journalisé), `sous_garde` (robots.txt avant toute adresse), `lire_champs`.
   Seuils et bornes : `docs/essais/seuils-plan-2026-12-04.json` (jamais dans le code). Guide : `docs/plan.md`.
-- Branchement : `wisp profiler --plan` / `--essayer --champs prix:nombre,ville,lien:lien` (`cli._profiler`) ; journal
+- Branchement : `wisp profiler --plan` / `--essayer --champs prix:nombre,ville,lien:lien` (`cli.profiler`) ; journal
   `outputs/plan/<hôte>/essai.json`. `api_json.ReponseJson.corps_requete` : le corps d'un POST relevé (jamais inventé).
 - Banc : `tests/banc_methodes.py` (21 sites factices locaux, navigateur et observateur factices), `tests/test_plan_banc.py`
   (affiche le taux de méthode attendue retenue, seuil 90 %), `tests/test_plan.py`, `tests/test_cli_plan.py`.
@@ -120,8 +146,9 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
   `Infabricable` pour M8.
 - `src/wisp/boucle.py` : `verifier_cible` (garde : adresse, autorisation, robots.txt avec `--robots` seulement, avant toute page) et `lancer` (la commande
   entière, avec `Services`, `permis`, `recolter` donnés : le même code tourne sur le vrai moteur et sur le banc).
-- Branchement : `cli.main` envoie à `construire_parser_demande()` tout premier mot qui n'est pas un groupe (`cli.GROUPES`, gardé
-  d'accord avec le parser par un test) ; `cli._demande` fournit les vrais moteurs et le registre `autorisations.yaml` (`wisp.autorisations`, à part des expériences).
+- Branchement : `cli.main` envoie à `cli.demande.construire_parser_demande()` tout premier mot qui n'est pas un groupe
+  (`cli.parser.GROUPES`, gardé d'accord avec le parser par un test) ; `cli.demande._demande` fournit les vrais moteurs et le
+  registre `autorisations.yaml` (`wisp.autorisations`, à part des expériences).
   Une demande ne peut donc pas s'appeler `profiler`, `recette`, `recolte`, `memoire` ni `modele`.
 - `src/wisp/lexique.py` : `CONCEPTS` (français et anglais, synonymes par type), partagé par `demande` (mots de la demande) et
   `reperage` (indices de classe). `src/wisp/reperage.py` : `blocs_repetes`, `reperer` → `Repere` (sélecteur, score, raison) ou
@@ -215,17 +242,17 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 
 ## Carte du code : politesse stricte et plateformes marchandes (branche `marchands`, 05/12/2026)
 - **`robots.txt` ignoré par défaut, respecté sur option** (05/12, révise le point 1 de « marchands ») : `Options.respecter_robots`
-  (`parcours.py` ; la propriété `ignorer_robots` en est le contraire, lue par le code existant), `--robots` (`cli._ajouter_robots`,
+  (`parcours.py` ; la propriété `ignorer_robots` en est le contraire, lue par le code existant), `--robots` (`cli.options._ajouter_robots`,
   sur la commande, `profiler`, `recette proposer`, `recolte lancer|essayer`), `robots: {respecter: true}` (`recettes.Robots`),
   `boucle.Options.respecter_robots` et `robots_dit` (la ligne « Cible » du rapport : `Robots.dire`), `profil.profiler(respecter_robots=)`
-  (état « ignoré », seules les lignes `Sitemap:` gardées). Sans l'option : ni `Disallow`, ni `Crawl-delay` (`cli._demande.permis`
+  (état « ignoré », seules les lignes `Sitemap:` gardées). Sans l'option : ni `Disallow`, ni `Crawl-delay` (`cli.demande`, `permis`
   rend vrai sans rien lire). **Le ralentissement sur 429, 503 et `Retry-After` (`DebitHote`) ne dépend pas de ce réglage.**
   `parcours.robots_respecte_dans` : une passe d'avant le 05/12 (clé `ignorer_robots`) garde sa conduite à la reprise.
   Test : `tests/test_robots_option.py`.
 - **Crawl-delay strict** (avec `--robots` seulement) : `requetes.HorlogeHote` (une horloge par hôte et par commande, départs réservés sous verrou, la fin
   de chaque réponse repousse le suivant) ; `rapide.MoteurRapide` y passe **chaque** envoi (`_selon_le_crawl_delay` sur
   `_lire_nu`, `_lire_empreinte`, `_flux_nu`, `_flux_empreinte`) et `en_cadence` y met aussi Chrome (profil, essai). Le délai est
-  réglé par `cli._demande.permis` (robots.txt de l'adresse donnée) et `Parcours._robots_de` (autres hôtes). Une page en mémoire
+  réglé par `cli.demande` (`permis`, robots.txt de l'adresse donnée) et `Parcours._robots_de` (autres hôtes). Une page en mémoire
   n'envoie rien et n'attend pas. Premier envoi après robots.txt : immédiat. Test : `tests/test_crawl_delay_strict.py`.
 - **Plateformes marchandes** : `src/wisp/marchands.py` (`reconnaitre` : Shopify, WooCommerce, prouvées par leur API sous la
   garde de robots.txt ; `champs_de`, `champs_schema`, `liste_de_produits`, `CHEMINS_PRODUIT`), `src/wisp/microdonnees.py` (bloc
@@ -237,7 +264,7 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - Qualité : `qualite.CHAMPS_MEDIA` (une image hors périmètre garde sa ligne) et `CHAMPS_CONSTANTS` (une devise identique n'alerte pas).
 - **Défis par Chrome, par défaut (audit du 05/12)** : un défi recommande `navigateur` (`profil.recommander(resoudre_defis=True)`) ;
   `plan.dresser_plan` essaie M7 puis M8 (avec `--identite`) ; `fabrique` fabrique M7 et M8 (`rendu_identite`, `resoudre_defis`
-  écrit dans la recette si faux) ; `boucle.Services.acces_de_defi` ouvre à la demande les deux Chrome (`cli._Chromes`, un seul à la
+  écrit dans la recette si faux) ; `boucle.Services.acces_de_defi` ouvre à la demande les deux Chrome (`cli.demande._Chromes`, un seul à la
   fois). Options : `--defis oui|non`, `--sans-defis`, `--identite NOM`, `resoudre_defis: false`. Un jeton `cf-chl` seul est
   « faible » (`blocage.MARQUEURS_DEFI.faibles`) : pas un défi sur une grande page de contenu. Tests : `test_defis_par_defaut.py`,
   `test_pages_defi.py`, `test_plan_banc.py`.
