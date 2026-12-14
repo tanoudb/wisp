@@ -157,7 +157,7 @@ def _verifier_exploration(args: argparse.Namespace, recette, *, hasard: bool = F
         )
 
 
-def _ajouter_lancer(actions: argparse.ArgumentParser) -> None:
+def _ajouter_lancer(actions: Any) -> None:  # `add_subparsers()` : un sous-parser par action
     lancer = actions.add_parser(
         "lancer",
         formatter_class=_formatter,

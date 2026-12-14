@@ -215,7 +215,8 @@ class Identite:
         cookie de connexion vit dans le profil Chrome ; cette note dit au scénario de lire l'espace sans se reconnecter,
         et qu'un renvoi vers la connexion est un signe d'alerte."""
         donnees = self.etat()
-        connexions = donnees.get("connexions") if isinstance(donnees.get("connexions"), dict) else {}
+        brut = donnees.get("connexions")
+        connexions: dict[str, Any] = brut if isinstance(brut, dict) else {}
         connexions[compte] = _aware(quand or self._horloge()).isoformat(timespec="seconds")
         self._ecrire({**donnees, "connexions": connexions})
 
@@ -304,7 +305,8 @@ def marquer_sensible(nom: str, mission: str) -> bool:
 
 def _plus(donnees: dict[str, Any], compteur: str, n: int) -> dict[str, Any]:
     """Les compteurs d'usure de `donnees`, avec `n` de plus sur `compteur` (les autres clés de `usure` sont gardées)."""
-    notes = donnees.get("usure") if isinstance(donnees.get("usure"), dict) else {}
+    brut = donnees.get("usure")
+    notes: dict[str, Any] = brut if isinstance(brut, dict) else {}
     return {**notes, compteur: usure.compteurs(donnees)[compteur] + n}
 
 
@@ -396,12 +398,12 @@ def _donnees_proxy(chemin: Path, libelle: str) -> dict[str, Any] | None:
 
 def _analyser_proxy(donnees: dict[str, Any], libelle: str) -> ProxyIdentite:
     try:
-        return analyser(
-            donnees.get("serveur"),
-            donnees.get("utilisateur"),
-            donnees.get("mot_de_passe"),
-            donnees.get("adresse_simulee"),
-        )
+        # Le JSON d'un fichier proxy est contrôlé par `analyser` (un serveur absent ou d'un autre type est refusé là).
+        serveur: Any = donnees.get("serveur")
+        utilisateur: Any = donnees.get("utilisateur")
+        mot_de_passe: Any = donnees.get("mot_de_passe")
+        adresse: Any = donnees.get("adresse_simulee")
+        return analyser(serveur, utilisateur, mot_de_passe, adresse)
     except ProxyInvalide as erreur:
         raise ProxyInvalide(f"{libelle} : {erreur}") from None
 
@@ -421,13 +423,12 @@ def lire_reserve_proxy(fichier: str) -> tuple[dict[str, Any], ProxyIdentite]:
 def attribuer_proxy(nom: str, donnees: dict[str, Any]) -> Path:
     """Donne à l'identité `nom` le proxy d'un fichier de la réserve (`lire_reserve_proxy`) : son `proxy.json` à elle,
     en 0600. Rien d'une autre identité n'est copié."""
-    return declarer_proxy(
-        nom,
-        donnees.get("serveur"),
-        donnees.get("utilisateur"),
-        donnees.get("mot_de_passe"),
-        adresse_simulee=donnees.get("adresse_simulee"),
-    )
+    # `analyser` (dans `declarer_proxy`) contrôle ces champs : rien de ce JSON n'est pris pour un texte avant lui.
+    serveur: Any = donnees.get("serveur")
+    utilisateur: Any = donnees.get("utilisateur")
+    mot_de_passe: Any = donnees.get("mot_de_passe")
+    adresse: Any = donnees.get("adresse_simulee")
+    return declarer_proxy(nom, serveur, utilisateur, mot_de_passe, adresse_simulee=adresse)
 
 
 def cle_proxy(proxy: ProxyIdentite) -> tuple[str, int, str | None]:

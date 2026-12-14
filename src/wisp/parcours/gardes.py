@@ -23,9 +23,10 @@ from ..rythme import rythme_de
 from ._base import ATTENTE_APRES_ALERTE_S, PASSES_NON_FINIES, RefusParcours, Verrou
 from .essai import lecteur_de_recette
 from .options import _JOURNAL, _adresse_du_depart, _chemin_et_requete, _origine
+from .socle import Socle
 
 
-class _Gardes:
+class _Gardes(Socle):
     def _evenement(self, etat: Etat, passe: int, genre: str, detail: Mapping[str, Any]) -> None:
         """Un événement de la passe : dans l'état, et dans le journal du labo (niveau DEBUG, fichier seulement). Dans
         une récolte partagée, il porte le nom de l'identité de la visite."""

@@ -248,7 +248,7 @@ def _etat_partage(partage: dict[str, Any]) -> None:
     print(f"  file : {partage['file']['a_faire']} à faire, {partage['file']['en_cours']} en cours")
 
 
-def _ajouter_etat(actions: argparse.ArgumentParser) -> None:
+def _ajouter_etat(actions: Any) -> None:  # `add_subparsers()` : un sous-parser par action
     etat = actions.add_parser(
         "etat",
         formatter_class=_formatter,

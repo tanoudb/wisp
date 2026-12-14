@@ -20,9 +20,10 @@ from ..recettes import (
 from ..sentinelle import Alerte, verdict_identite
 from ._base import RefusParcours, Reponse, _SautRefuse
 from .options import _chemin_et_requete, _hote, _secondes
+from .socle import Socle
 
 
-class _Pages:
+class _Pages(Socle):
     # ── Sentinelle : ressources de la page ──────────────────────────────
     def _controler_ressources(self) -> Alerte | None:
         """Un 403 reçu pour une photo ou un appel de données du même hôte est un refus (au même titre que celui de la

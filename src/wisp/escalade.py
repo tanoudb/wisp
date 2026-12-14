@@ -167,8 +167,10 @@ class MoteurAuto:
         # échec, comme pour un sitemap (`lire_borne`). Les appels de la mémoire ne lèvent jamais.
         memoire = self._memoire
         avant = memoire.avant(adresse, nom, possibles=[nom]) if memoire is not None else None
+        # `corps_post` n'est pas au protocole `Moteur` (voir `_base.Moteur`) : le cran `rapide` l'a.
+        complet: Any = cran
         try:
-            reponse = cran.lire(adresse, corps_post=corps_post)
+            reponse = complet.lire(adresse, corps_post=corps_post)
         except (DestinationRefusee, IdentiteRefusee, RefusParcours):
             raise  # aucune requête n'est partie : rien à noter
         except Exception:
@@ -279,10 +281,13 @@ class MoteurAuto:
                 instant = None  # figé pour la première tentative seulement
             try:
                 a_lire = sans_parametres(adresse, self._parametres_ignores) if self._niveau >= 1 else adresse
+                # Les en-têtes de recette et le conditionnel ne sont pas au protocole `Moteur` : un cran les annonce
+                # (`accepte_entetes`, `accepte_conditionnel`, le cran `rapide`), et les reçoit alors.
+                complet: Any = cran
                 if entetes and getattr(cran, "accepte_entetes", False):
-                    reponse = cran.lire(a_lire, conditionnel, entetes=entetes)
+                    reponse = complet.lire(a_lire, conditionnel, entetes=entetes)
                 elif conditionnel and getattr(cran, "accepte_conditionnel", False):
-                    reponse = cran.lire(a_lire, conditionnel)
+                    reponse = complet.lire(a_lire, conditionnel)
                 else:
                     reponse = cran.lire(a_lire)
             except (DestinationRefusee, IdentiteRefusee, RefusParcours):
@@ -471,7 +476,7 @@ class MoteurAuto:
                 d = self._decideur.decider("cran", contexte, possibles, faits, exploration_permise=permise)
             except Exception:  # noqa: BLE001 — un modèle qui plante : règles fixes, sans erreur pour la récolte
                 d = None
-        if permise:
+        if permise and exploration is not None:
             if d is None:  # la base de la collecte : le cran que les règles auraient pris
                 conseil = None
                 if self._conseil is not None:
@@ -484,7 +489,7 @@ class MoteurAuto:
                     "cran", base, possibles, contexte, politique="regles-fixes", version_politique="1"
                 )
             try:
-                d = exploration.choisir("cran", hote, d, possibles)
+                d = exploration.choisir("cran", hote, d, possibles)  # `permise` dit qu'il y en a un
             except Exception:  # noqa: BLE001
                 pass
         if d is None or d.point != "cran" or not cran_permis(str(d.action), possibles, self._noms, niveau):

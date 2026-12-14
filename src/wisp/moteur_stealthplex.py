@@ -79,7 +79,7 @@ class MoteurStealthplex:
     def manque(cls) -> str | None:
         """Ce qui manque pour lancer ce moteur, ou None."""
         try:
-            import StealthPlex  # noqa: F401
+            import StealthPlex  # noqa: F401  # pyright: ignore[reportMissingImports] — paquet optionnel (voir `manque`)
         except ImportError:
             return "paquet stealthplex absent (uv sync)"
         return None
@@ -87,8 +87,9 @@ class MoteurStealthplex:
     # ── Cycle de vie ───────────────────────────────────────────────────────────────────────────────────────────
 
     def ouvrir(self) -> None:
-        from StealthPlex.engines.registry import create_engine
-        from StealthPlex.exceptions import StealthPlexError
+        # Paquets optionnels : absents du dépôt par défaut (`manque()` le dit avant tout lancement).
+        from StealthPlex.engines.registry import create_engine  # pyright: ignore[reportMissingImports]
+        from StealthPlex.exceptions import StealthPlexError  # pyright: ignore[reportMissingImports]
 
         for nom in self.sous_moteurs:
             try:

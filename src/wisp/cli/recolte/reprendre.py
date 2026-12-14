@@ -8,6 +8,7 @@ périmètre (`--hote`) et ses options ; il refuse une passe partagée sans ses i
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 from ...godmode import reglages_ouverts
 from ...parcours import (
@@ -55,7 +56,8 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
         reglages = reglages_ouverts(reglages)
     nouveaux = _hotes_de_la_ligne(args)
     recette, texte = _recette_de_la_passe(passe, en_plus=nouveaux, dire=True)
-    nom_moteur = {"rapide": "http"}.get(passe["moteur"]["nom"], passe["moteur"]["nom"])
+    nom_garde = str(passe["moteur"]["nom"] or "http")  # un état d'avant ne nomme pas son moteur
+    nom_moteur = {"rapide": "http"}.get(nom_garde, nom_garde)
     defis = _defis_de_la_passe(passe, recette)
     moteur = moteurs.construire_moteur(
         nom_moteur, recette, reglages, moteurs.identite_de_la_passe(passe), defis
@@ -76,7 +78,7 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
     return _code(bilan)
 
 
-def _ajouter_reprendre(actions: argparse.ArgumentParser) -> None:
+def _ajouter_reprendre(actions: Any) -> None:  # `add_subparsers()` : un sous-parser par action
     reprendre = actions.add_parser(
         "reprendre",
         formatter_class=_formatter,

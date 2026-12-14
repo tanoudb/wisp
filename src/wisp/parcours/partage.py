@@ -10,9 +10,10 @@ from typing import Any
 from ..etat import Etat
 from ._base import PASSES_NON_FINIES, RefusParcours, Verrou
 from .options import Bilan, _refus_explicite_de, proxy_masque_de
+from .socle import Socle
 
 
-class _Partage:
+class _Partage(Socle):
     def visiter_partage(self, identite: str, pages_max: int) -> Bilan:
         """Une visite de l'identité `identite` sur une récolte partagée par plusieurs identités (étape 4.2) : au plus
         `pages_max` pages de la file commune, chacune prise par une seule identité à la fois.

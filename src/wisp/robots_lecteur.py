@@ -373,7 +373,9 @@ class LecteurRobots:
         def lire_chrome(url: str) -> tuple[int, str | None, str]:
             if self._compteur is not None:
                 self._compteur.envoyee("robots.txt")
-            reponse = session.get(url, timeout=DELAI_S, verify=self.magasin, allow_redirects=False, stream=True)
+            # Le `TypedDict` de curl_cffi dit `bool`, sa fonction accepte aussi un chemin (`bool | str | None`) :
+            # `self.magasin` est le chemin du magasin de CA, jamais un booléen.
+            reponse = session.get(url, timeout=DELAI_S, verify=self.magasin, allow_redirects=False, stream=True)  # pyright: ignore[reportArgumentType]
             try:
                 return reponse.status_code, reponse.headers.get("location"), _corps_borne(reponse.iter_content())
             finally:

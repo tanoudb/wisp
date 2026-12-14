@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
+from typing import Any
 
 from ...parcours import (
     Options,
@@ -179,7 +180,7 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
     return ALERTE if bilan_veille.arret == "alerte_site" else OK
 
 
-def _ajouter_veiller(actions: argparse.ArgumentParser) -> None:
+def _ajouter_veiller(actions: Any) -> None:  # `add_subparsers()` : un sous-parser par action
     veille = actions.add_parser(
         "veiller",
         formatter_class=_formatter,

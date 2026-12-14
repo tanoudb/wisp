@@ -1845,6 +1845,7 @@ class _Lecteur:
         return self._finir(champ, nom, [] if texte is None else [texte])
 
     def _champ_json(self, champ: Champ, nom: str, portee: _Portee) -> Any:
+        assert champ.chemin_json is not None  # un champ lu par `json` a son chemin (`Champ.chemin_json`)
         valeurs = evaluer(portee.element_json, champ.chemin_json)
         if champ.present:
             return bool(valeurs)
@@ -1862,6 +1863,7 @@ class _Lecteur:
         return lu
 
     def _adaptatif(self, champ: Champ, nom: str, regle: RegleEnregistrement) -> list[str]:
+        assert champ.css is not None  # un champ lu par le repérage a son sélecteur (`Champ.css`)
         existe = bool(self.analyseur.elements(champ.css))
         texte = self.analyseur.extraire_adaptatif(champ.css, f"{self.type}/{regle.collection}/{nom}")
         if texte is None:
@@ -1957,6 +1959,7 @@ class _Lecteur:
         désigne : relatives (à l'adresse de la page) ou absolues, sans fragment, http(s) seulement, et d'un hôte de la
         recette (les autres sont comptés, jamais suivis). Une valeur absente, nulle ou vide est la fin de la liste ; une
         valeur qui n'est pas un texte est une alerte."""
+        assert regle.chemin_json is not None  # une liaison `json` a son chemin (`RegleSuivre.chemin_json`)
         lecture = lire_bloc(self.html, regle.bloc or BLOC_REPONSE)
         liens: list[Lien] = []
         vues: set[str] = set()
@@ -1991,7 +1994,8 @@ class _Lecteur:
         json_ = self.recette.pages[self.type].reponse == "json"
         # Une réponse JSON, ou le bloc que la règle désigne dans la page HTML ; sinon seule la progression numérique est
         # permise (`_controles_reponse`).
-        corps = lire_bloc(self.html, BLOC_REPONSE if json_ else suite.bloc) if json_ or suite.bloc else None
+        bloc = BLOC_REPONSE if json_ else suite.bloc
+        corps = lire_bloc(self.html, bloc) if bloc else None
         if corps is not None and not corps.trouve:
             return []
 

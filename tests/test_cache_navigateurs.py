@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from outils_navigateurs import (
     SOUS_DOSSIER,
     VARIABLE,
@@ -73,10 +72,7 @@ def test_chaque_volume_ssd_est_regarde_dans_l_ordre(tmp_path):
 @pytest.mark.skipif(cache_navigateurs_ssd() is None, reason="pas de cache de navigateurs sur le SSD de ce poste")
 def test_le_conftest_pose_le_chemin_du_ssd_dans_une_passe_neuve():
     # La suite elle-même : `conftest` importé une fois, sans variable héritée, doit poser le cache du SSD.
-    code = (
-        "import sys; sys.path.insert(0, 'tests'); import conftest, os; "
-        f"print(os.environ.get({VARIABLE!r}))"
-    )
+    code = f"import sys; sys.path.insert(0, 'tests'); import conftest, os; print(os.environ.get({VARIABLE!r}))"
     environ = {k: v for k, v in os.environ.items() if k != VARIABLE}
     sortie = subprocess.run(
         [sys.executable, "-c", code], cwd=RACINE, env=environ, capture_output=True, text=True, timeout=60

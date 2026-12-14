@@ -555,7 +555,13 @@ reste en `0` (Stok décide de relancer sur le code, et un 404 n'est pas à rées
 uv run pytest -q                       # toute la suite (3 578 tests, environ 13 minutes sans le navigateur)
 uv run pytest -q -m "not integration"  # sans les tests qui lancent un vrai navigateur
 uv run ruff check src tests && uv run ruff format --check src tests
+uv run pyright                         # les types de src/wisp (aucune erreur, environ 6 s)
 ```
+
+`pyright` (extra `dev`) tient les types de `src/wisp` : le mode est `basic`, le périmètre `src/wisp` seulement, et
+`tests/test_types.py` refuse toute erreur comme tout fichier du moteur laissé hors du périmètre. Ce que les modules
+du parcours partagent (attributs et méthodes d'un module appelés par un autre) est déclaré une fois dans
+`parcours/socle.py` ; une signature qui change d'un côté sans l'autre y est signalée. Guide : `docs/types.md`.
 
 Les tests marqués `lent` construisent la roue (`uv build`) et l'installent hors du dépôt
 (`tests/test_embarquement_paquet.py`, environ 5 s, rien du poste touché) : `-m "not integration and not lent"` les

@@ -242,9 +242,7 @@ def test_la_commande_lit_avec_le_cafile_donne(tmp_path, site, magasins, capsys):
     ca, _, _ = magasins
     chemin = tmp_path / "recette.yaml"
     chemin.write_text(_recette(site), encoding="utf-8")
-    code = cli.main(
-        ["recolte", "essayer", str(chemin), f"{site}/page", "--moteur", "http", "--cafile", str(ca)]
-    )
+    code = cli.main(["recolte", "essayer", str(chemin), f"{site}/page", "--moteur", "http", "--cafile", str(ca)])
     assert code == 0, capsys.readouterr().out
     assert "ok" in capsys.readouterr().out
 

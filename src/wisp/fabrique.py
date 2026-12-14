@@ -307,7 +307,7 @@ def _cles_de_lignes(elements: list[dict[str, Any]]) -> set[str]:
 
 def _suivre_la_suite(
     suivi: Suivi,
-    recette_essai: Callable[[dict[str, Any]], Recette],
+    recette_essai: Callable[[list[dict[str, Any]]], Recette],
     premiere: tuple[str, str],
     lire: Callable[[str], Reponse],
     n: list[int],
@@ -689,6 +689,7 @@ def _api_post(
 
     def verifier(variable: dict[str, str], regle: dict[str, Any]) -> list[tuple[str, str]] | None:
         """Les pages lues avec cette règle (la première comprise), ou None : la suivante ne vient pas ou répète."""
+        assert etape.adresse is not None  # une étape de la fabrication a toujours son adresse
         recette = recette_essai({"corps": corps, "variable": variable}, [regle])
         pages = [(etape.adresse, reponse.html)]
         lignes_vues = _cles_de_lignes(elements)
@@ -791,7 +792,7 @@ def _suite_du_bloc(
     etape: Etape,
     valeur: Any,
     chemin: str,
-    cle: str,
+    cle: list[str],
     ecrits: dict[str, Any],
     collection: str,
     nb_elements: int,
@@ -894,6 +895,7 @@ def _fiches_du_bloc(
     l'objet de leur bloc qui porte les champs manquants (`plan.lire_les_fiches`, la même recherche que l'essai), avec
     ces champs ; None quand la liste suffit ou que la fiche n'apporte rien (la raison aux avertissements)."""
     assert etape.bloc is not None
+    assert etape.adresse is not None  # une étape de la fabrication a toujours son adresse
     manquants = champs_a_completer(_lignes_json(elements, champs, etape.adresse, 500), champs, seuils)
     if not manquants:
         return None
@@ -1015,7 +1017,7 @@ def _fiche_en_html(
         if structure is not None
         else {}
     )
-    if de_la_structure:
+    if de_la_structure and structure is not None:  # les champs de la structure viennent d'elle
         regles.append(
             {
                 "collection": collection,
@@ -1666,18 +1668,16 @@ def _regle_page_suivante(racine: Any, base: str, avertissements: list[str]) -> s
             classes = [c for c in (a.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
             if classes:
                 return "a." + ".".join(classes)
-            parent = a.getparent()  # `<li class="next"><a href=…>` : la classe est sur l'élément qui enveloppe le lien
-            classes = (
-                [c for c in (parent.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
-                if parent is not None
-                else []
-            )
-            if classes:
-                selecteur = f"{parent.tag}." + ".".join(classes) + " a"
-                # Le lien « suivant » est le dernier du bloc de pagination (après la flèche « < » et les numéros) :
-                # sans cela, la règle suivrait aussi le retour en arrière, déjà lu, avant la page suivante.
-                liens = [s for s in parent if s.tag == "a"]
-                return f"{selecteur}:last-of-type" if liens and liens[-1] is a else selecteur
+            # `<li class="next"><a href=…>` : la classe est sur l'élément qui enveloppe le lien.
+            parent = a.getparent()
+            if parent is not None:
+                classes = [c for c in (parent.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
+                if classes:
+                    selecteur = f"{parent.tag}." + ".".join(classes) + " a"
+                    # Le lien « suivant » est le dernier du bloc de pagination (après la flèche « < » et les numéros) :
+                    # sans cela, la règle suivrait aussi le retour en arrière, déjà lu, avant la page suivante.
+                    liens = [s for s in parent if s.tag == "a"]
+                    return f"{selecteur}:last-of-type" if liens and liens[-1] is a else selecteur
     avertissements.append(
         "le lien « page suivante » n'a ni rel=next ni classe : les pages suivantes ne sont pas suivies"
     )
@@ -1762,6 +1762,7 @@ def fabriquer(
         preparation.moteur = "navigateur"
         preparation.avertissements.append(f"M4 sur la page rendue : les annonces sont lues dans le bloc {etape.bloc}")
     elif m is Methode.M7:
+        assert rendu is not None  # M7 sans page rendue : le cas d'avant a rendu `Infabricable`
         preparation = _html(
             etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge, lire_entetes=lire_entetes
         )

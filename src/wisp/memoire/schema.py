@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 VERSION_SCHEMA = 1
@@ -191,7 +192,7 @@ def _nombre_valide(valeur: object) -> bool:
 
 
 def _defauts_bloc(
-    nom: str, bloc: dict[str, float | str], permis: tuple[str, ...], enumeres: dict[str, tuple[str, ...]]
+    nom: str, bloc: dict[str, float | str], permis: tuple[str, ...], enumeres: Mapping[str, Sequence[str]]
 ) -> list[str]:
     defauts: list[str] = []
     for cle, valeur in bloc.items():

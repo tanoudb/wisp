@@ -141,7 +141,7 @@ def _noter(args: argparse.Namespace, reglages: Reglages) -> int:
     return OK
 
 
-def _ajouter_noter(actions: argparse.ArgumentParser) -> None:
+def _ajouter_noter(actions: Any) -> None:  # `add_subparsers()` : un sous-parser par action
     noter = actions.add_parser(
         "noter",
         formatter_class=_formatter,

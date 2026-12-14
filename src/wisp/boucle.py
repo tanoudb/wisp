@@ -340,10 +340,11 @@ def lancer(
     with ouvrir() as services:
         produit = _produire(services, demande, adresse, cible, nom, options)
     if suivi is not None:
-        suivi.cout = {
-            "secondes": round(horloge() - t_plan, 2),
-            **({"requetes": _requetes_envoyees(options) - requetes_avant} if requetes_avant is not None else {}),
-        }
+        cout: dict[str, float] = {"secondes": round(horloge() - t_plan, 2)}
+        requetes = _requetes_envoyees(options)
+        if requetes_avant is not None and requetes is not None:
+            cout["requetes"] = requetes - requetes_avant
+        suivi.cout = cout
     code_d_arret = DEFI if produit.defi else ALERTE
     if produit.essai is None:
         return _arreter(produit.motif or "aucune méthode à essayer", code_d_arret)
@@ -467,7 +468,9 @@ def _produire(
             )
         return _Produit(None, None, f"le profil dit d'arrêter ({profil.raison}) : aucune méthode à essayer")
     _etape(options, "essai")
-    acces = services.acces_de_defi() if _defi_vu(profil, services) else services.acces
+    acces = services.acces
+    if _defi_vu(profil, services) and services.acces_de_defi is not None:  # `_defi_vu` le dit : ouvert
+        acces = services.acces_de_defi()
     essai = essayer(plan, demande.champs, acces, seuils=options.seuils, multi_source=options.multi_source)
     fabrication: Fabrication | None = None
     motif = _motif_d_arret(essai)

@@ -23,9 +23,10 @@ from ..rythme import STATUTS_LIMITE
 from ..sentinelle import Alerte
 from ._base import REDIRECTIONS, REDIRECTIONS_MAX, RefusParcours, Reponse, _SautRefuse
 from .options import _chemin_et_requete, _est_un_refus, _hote, _valider
+from .socle import Socle
 
 
-class _Http:
+class _Http(Socle):
     # ── Cache conditionnel (ETag, Last-Modified) ────────────────────────
     def _conditionnel_de(
         self, page: Page, changement: bool | None

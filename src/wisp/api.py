@@ -41,12 +41,15 @@ import traceback
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from . import reglages, sessions
 from .parcours import Reponse
 from .robots_lecteur import LecteurRobots, LectureRobots
 from .sentinelle import detecter_defi
+
+if TYPE_CHECKING:  # le type du proxy de Patchright : lui s'importe à la lecture
+    from patchright.sync_api import ProxySettings
 
 # Titres de la page de défi (Cloudflare/DataDome) : tant que le titre en porte un, la page n'est pas encore lue.
 _TITRES_DEFI = ("un instant", "just a moment", "attention required", "vérification", "verification")
@@ -190,7 +193,8 @@ def _journaliser_lecture(url: str, chrono: _Chrono) -> None:
 
 def _pile_du_fil_principal() -> str:
     """La pile du fil principal, lue depuis un autre fil : la lecture qui attend, même pendant son attente."""
-    cadre = sys._current_frames().get(threading.main_thread().ident)
+    fil = threading.main_thread().ident
+    cadre = sys._current_frames().get(fil) if fil is not None else None
     return "".join(traceback.format_stack(cadre)) if cadre is not None else ""
 
 
@@ -894,7 +898,9 @@ def lire_page_detail(
     options = {"server": serveur} if serveur else None
     chrono = _Chrono()  # le lancement et la fermeture sont chronométrés aussi : 30 s peuvent s'y passer
     with sync_playwright() as p:
-        nav = p.chromium.launch(headless=False, channel=canal_de_lancement(channel), proxy=options)
+        nav = p.chromium.launch(
+            headless=False, channel=canal_de_lancement(channel), proxy=cast("ProxySettings | None", options)
+        )
         chrono.marquer("lancement")
         try:
             page = nav.new_page()
@@ -1063,7 +1069,8 @@ async def _poser_la_page_async(page, delai_pose_s: float = DELAI_POSE_S_DEFAUT) 
         return
     while reste_ms() > 0:
         try:
-            immobile = await surveiller(_QUIETTE_JS, QUIETTE_MS)
+            # L'`evaluate` d'une page asynchrone est une coroutine (`patchright.async_api`).
+            immobile = await cast("Any", surveiller(_QUIETTE_JS, QUIETTE_MS))
         except Exception:  # noqa: BLE001 — une page qui ne se surveille pas reçoit le reste du budget
             await page.wait_for_timeout(reste_ms())
             return

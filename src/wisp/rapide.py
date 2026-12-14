@@ -325,8 +325,11 @@ class MoteurRapide:
         sienne, créée au premier besoin avec les cookies déjà posés, donc une connexion gardée par fil."""
         if self._session is None:
             self.ouvrir()
+        principale = self._session
+        if principale is None:  # `ouvrir()` la pose : sans elle, faute de programmation
+            raise RuntimeError("session pas ouverte")
         if threading.get_ident() == self._fil_principal:
-            return self._session
+            return principale
         session = getattr(self._local, "session", None)
         if session is None or session not in self._sessions_des_fils:
             from curl_cffi import requests
@@ -334,7 +337,7 @@ class MoteurRapide:
             session = requests.Session(
                 impersonate=self._impersonate, headers=self._entetes or None, curl_options=options_de_connexion()
             )
-            for cookie in self._session.cookies.jar:
+            for cookie in principale.cookies.jar:
                 session.cookies.jar.set_cookie(cookie)
             self._local.session = session
             with self._verrou_sessions:
@@ -540,9 +543,7 @@ class MoteurRapide:
     def _flux_empreinte(self, adresse: str, octets: int) -> tuple[int, dict[str, str], float, list[bytes], bool]:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
-        reponse = session.get(
-            adresse, timeout=self._timeout, verify=self._magasin, allow_redirects=False, stream=True
-        )
+        reponse = session.get(adresse, timeout=self._timeout, verify=self._magasin, allow_redirects=False, stream=True)
         morceaux: list[bytes] = []
         tronque = False
         try:

@@ -18,6 +18,8 @@ Outils (partagés, `~/atelier/cerveau/`) : `cerveau` (graphe 3D + spécialiste R
 - `uv run pytest -q` : toute la suite, vrai Chrome compris (environ 5 min 30).
 - `uv run pytest -q -m "not integration"` : sans navigateur (environ 4 min).
 - `uv run ruff check src tests` et `uv run ruff format --check src tests`.
+- `uv run pyright` : les types de `src/wisp` (aucune erreur, mode et périmètre dans `pyproject.toml`, environ 6 s ;
+  `tests/test_types.py` le garde). Guide : `docs/types.md`.
 - `uv run wisp memoire --help`, `uv run wisp memoire qualite`, `uv run wisp memoire voir <hôte>` (lecture seule).
 - `uv run python scripts/mesure_memoire.py --repetitions 5 --graine 1 --par-lancement 2` puis la même commande avec
   `--dossier <dossier affiché>` jusqu'à la fin : la mesure du critère de la mémoire (un vrai Chrome s'ouvre ; une
@@ -449,6 +451,9 @@ Lot de 16 h (`outputs/essais-2026-12-07-3`, attendus `scripts/essais_attendus/20
   `test_rejouer_essais.py`.
 
 ## Pièges
+- **Modules du parcours** : ce qu'un module de `parcours/` pose et qu'un autre lit ou appelle (attributs, méthodes)
+  se déclare aussi dans `parcours/socle.py`, dont chaque module hérite. Sans lui, `uv run pyright` voit une erreur
+  (« attribut inconnu de `_Lot*` ») là où le code marche. Guide : `docs/types.md`.
 - Sans `--robots` (le défaut depuis le 05/12) le `Crawl-delay` n'est pas appliqué. Avec `--robots`, il fixe un plancher que ni le transport ni la concurrence ne baissent : web-scraping.dev demande 2 s,
   donc ses 5 requêtes de récolte de témoignages valent au moins 10 s. Les pages déjà lues par le profil et l'essai n'attendent pas.
   Minimum d'une commande = (requêtes réellement envoyées − 1) × Crawl-delay : produits M9 de web-scraping.dev (18 requêtes,

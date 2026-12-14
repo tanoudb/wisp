@@ -15,9 +15,9 @@ mouvement de souris, défilement, pause), que `moteur.DriverWisp._sejour_humain`
 
 from __future__ import annotations
 
-import random
+from collections.abc import MutableSequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, Protocol
 
 from .lecture import duree_a_quantile
 
@@ -26,6 +26,20 @@ DUREE_SEJOUR_S: tuple[float, float, float] = (4.0, 11.0, 40.0)
 GESTES_MIN = 4
 
 Genre = Literal["souris", "defiler", "pause"]
+
+
+class Alea(Protocol):
+    """Un tirage aléatoire : une instance de `random.Random`, ou le module `random` (son état global)."""
+
+    def random(self) -> float: ...
+
+    def uniform(self, a: float, b: float) -> float: ...
+
+    def gauss(self, mu: float, sigma: float) -> float: ...
+
+    def shuffle(self, x: MutableSequence[Any]) -> None: ...
+
+    def lognormvariate(self, mu: float, sigma: float) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -38,13 +52,13 @@ class Etape:
     duree_s: float = 0.0
 
 
-def duree_du_sejour(alea: random.Random) -> float:
+def duree_du_sejour(alea: Alea) -> float:
     """Durée voulue du séjour sur une page, en secondes (log-normale bornée)."""
     q = min(max(alea.random(), 1e-9), 1 - 1e-9)
     return duree_a_quantile(DUREE_SEJOUR_S, q)
 
 
-def plan_du_sejour(alea: random.Random, duree_s: float | None = None) -> list[Etape]:
+def plan_du_sejour(alea: Alea, duree_s: float | None = None) -> list[Etape]:
     """Étapes d'un séjour : des gestes dans un ordre varié, séparés de pauses dispersées dont la somme vaut environ la
     durée (le temps pris par les gestes eux-mêmes est retranché par l'exécuteur)."""
     duree = duree_du_sejour(alea) if duree_s is None else duree_s

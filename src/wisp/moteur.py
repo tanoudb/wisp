@@ -25,7 +25,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlsplit
 
 from . import extraction, identite, pages_gardees, sejour
@@ -63,6 +63,12 @@ from .proxy_identite import ProxyInvalide, RelaisProxy
 from .reglages import argument_position_fenetre, outputs
 from .rythme import lire_retry_after
 from .sentinelle import MOTIF_NON_LU, RefusRessource, detecter_defi_ressource, motif_de_refus
+
+if TYPE_CHECKING:  # les types de Patchright : lui s'importe au premier lancement (`open()`), pas ici
+    from patchright.sync_api import Browser, BrowserContext, Page, Playwright, ProxySettings, ViewportSize
+
+# L'attente d'un `goto` : les quatre valeurs que Playwright accepte (`wait_until`).
+AttenteGoto = Literal["commit", "domcontentloaded", "load", "networkidle"]
 
 CORPS_REQUETE_MAX = 20_000  # le corps d'un POST relevé n'est gardé que s'il tient dans une recette (`post.corps`)
 
@@ -337,13 +343,27 @@ class DriverWisp(Driver):
         self._autres_donnees = 0  # réponses JSON d'appels de données d'un autre hôte, comptées sans être gardées
         self._signatures = extraction.Signatures(outputs() / "signatures_adaptatives.json")
         self._profil: ProfilNavigateur | None = None
-        self._pw = None
-        self._navigateur = None
-        self._contexte = None
-        self._page = None
+        self._pw: Playwright | None = None
+        self._navigateur: Browser | None = None
+        self._contexte: BrowserContext | None = None
+        self._page: Page | None = None
         self._souris: SimulateurSouris | None = None
         self._clavier: SimulateurClavier | None = None
         self._defilement: SimulateurDefilement | None = None
+
+    @property
+    def _pilote(self) -> Playwright:
+        """Le pilote Playwright, démarré par `open()` : sans lui, une faute de programmation."""
+        if self._pw is None:
+            raise RuntimeError("pilote Playwright pas démarré")
+        return self._pw
+
+    @property
+    def _onglet(self) -> Page:
+        """La page ouverte par `start_session()` : sans elle, une faute de programmation."""
+        if self._page is None:
+            raise RuntimeError("aucune page ouverte")
+        return self._page
 
     @staticmethod
     def _controler_identite(options: dict[str, Any]) -> str | None:
@@ -407,7 +427,7 @@ class DriverWisp(Driver):
         if self._pw is None:  # avant `open()` : aucun navigateur à interroger
             return None
         try:
-            exe = self._pw.chromium.executable_path
+            exe = self._pilote.chromium.executable_path
             sortie = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15).stdout
         except Exception as exc:  # noqa: BLE001 — étape best-effort : ne doit jamais empêcher le lancement
             log.warning("Version du Chromium embarqué non lue (%s)", exc)
@@ -601,6 +621,7 @@ class DriverWisp(Driver):
             "--enable-features=NetworkService,NetworkServiceInProcess",
         ]
         # ── GPU / backend graphique : cohérence avec le profil déclaré ──
+        profil = self._profil  # `open()` en donne un hors identité native
         if natif:
             # Aucun réglage de lancement ajouté, hors le partitionnement du stockage tiers, les arguments WebGL
             # (Linux sans carte graphique avec interface) et, sans interface, l'UA du navigateur sans la marque
@@ -609,7 +630,7 @@ class DriverWisp(Driver):
             ua_natif = self._ua_natif_sans_interface() if self._config.headless else None
             if ua_natif is not None:
                 args.append(f"--user-agent={ua_natif}")
-        elif self._profil.os == "macos" and _HOTE_OS == "macos":
+        elif profil is not None and profil.os == "macos" and _HOTE_OS == "macos":
             # macOS + profil macOS : Metal réel, cohérent avec renderer Apple.
             args += ["--use-gl=angle", "--use-angle=metal", "--ignore-gpu-blocklist"]
         elif _HOTE_OS == "linux":
@@ -638,10 +659,10 @@ class DriverWisp(Driver):
         if not self._config.headless:
             args += argument_position_fenetre()  # toujours en dernier : rien ne l'écrase
 
-        self._navigateur = self._pw.chromium.launch(
+        self._navigateur = self._pilote.chromium.launch(
             headless=self._config.headless,
             channel=self._canal_de_lancement(),
-            proxy=verrou,
+            proxy=cast("ProxySettings | None", verrou),  # `ProxySettings` : un TypedDict, `server` en tête
             args=args,
             ignore_default_args=None
             if natif
@@ -665,7 +686,7 @@ class DriverWisp(Driver):
             self._navigateur.close()
             self._navigateur = None
         if self._pw is not None:
-            self._pw.stop()
+            self._pilote.stop()
             self._pw = None
         if self._identite is not None:
             self._identite.liberer()
@@ -682,6 +703,9 @@ class DriverWisp(Driver):
 
         Avec un proxy d'identité, Chrome n'a pour proxy que le relais, sans bypass : Playwright y ajoute `<-loopback>`,
         le local passe donc aussi par le relais, qui est le verrou. Jamais `WISP_PROXY` ni un accès direct."""
+        ouverte = self._identite
+        if ouverte is None:  # `start_session` l'ouvre avant : sans elle, faute de programmation
+            raise RuntimeError("identité pas ouverte")
         # Identité native, toujours avec interface : stockage tiers partitionné, WebGL sans carte.
         arguments = arguments_natifs(headless=False, hote_os=_HOTE_OS, sans_gpu=sans_carte_graphique())
         if self._relais is not None:
@@ -695,18 +719,18 @@ class DriverWisp(Driver):
         else:
             proxy = self._proxy_navigateur(tuple(self.hotes_autorises) + HOTES_CHALLENGES)
         arguments += argument_position_fenetre()  # toujours en dernier : rien ne l'écrase
-        contexte = self._pw.chromium.launch_persistent_context(
-            user_data_dir=str(self._identite.dossier_profil),
+        contexte = self._pilote.chromium.launch_persistent_context(
+            user_data_dir=str(ouverte.dossier_profil),
             channel=self._config.channel,
             headless=False,
             no_viewport=True,
             ignore_https_errors=not self._verifier_tls,
-            proxy=proxy,
+            proxy=cast("ProxySettings | None", proxy),
             args=arguments,
         )
         self._version_chrome = contexte.browser.version if contexte.browser else None
         self._pages_visite = 0
-        self._identite.debut_visite({"chrome": self._version_chrome})
+        ouverte.debut_visite({"chrome": self._version_chrome})
         return contexte
 
     def _ajuster_fenetre_a_l_ecran(self, profil: ProfilNavigateur) -> None:
@@ -718,8 +742,11 @@ class DriverWisp(Driver):
         fenêtre plus petite que sa page. L'écran annoncé reste celui du profil ; seule la zone d'affichage
         suit la fenêtre réelle. Sans interface, aucune fenêtre ne borne (rien à ajuster).
         """
+        contexte, page = self._contexte, self._page
+        if contexte is None or page is None:  # sans session ouverte, rien à ajuster
+            return
         try:
-            cdp = self._contexte.new_cdp_session(self._page)
+            cdp = contexte.new_cdp_session(page)
             fenetre = cdp.send("Browser.getWindowForTarget")["windowId"]
             bornes = cdp.send("Browser.getWindowBounds", {"windowId": fenetre})["bounds"]
             vp = profil.viewport()
@@ -759,13 +786,16 @@ class DriverWisp(Driver):
         self.mesures.details["defis_resolus"] = []
 
         profil = self._profil
+        navigateur = self._navigateur
+        if navigateur is None:  # `open()` le lance : sans lui, faute de programmation
+            raise RuntimeError("navigateur pas lancé")
         if self._identite is not None:
             self._identite.verifier_etat()  # avant Chrome : une identité bannie depuis la visite d'avant ne revient pas
             self._contexte = self._lancer_identite()
         elif profil is None:
             # Identité native : rien n'est imposé au navigateur, ni fenêtre, ni User-Agent, ni en-tête, ni
             # script d'empreinte. Seul reste ce que le périmètre exige (certificat local, filtre réseau).
-            self._contexte = self._navigateur.new_context(ignore_https_errors=not self._verifier_tls, no_viewport=True)
+            self._contexte = navigateur.new_context(ignore_https_errors=not self._verifier_tls, no_viewport=True)
         else:
             vp = profil.viewport()
 
@@ -775,9 +805,9 @@ class DriverWisp(Driver):
             # préférence du navigateur (mêmes étiquettes, voir `entetes.argument_accept_lang`), le formatage
             # des dates de `--lang`. `screen` : Playwright posait l'écran égal au viewport (mesuré), il vaut
             # l'écran du profil, et la fenêtre reste dimensionnée sur le viewport.
-            self._contexte = self._navigateur.new_context(
+            self._contexte = navigateur.new_context(
                 ignore_https_errors=not self._verifier_tls,
-                viewport=vp,
+                viewport=cast("ViewportSize", vp),  # un TypedDict de Playwright
                 screen={"width": profil.screen_width, "height": profil.screen_height},
                 user_agent=profil.user_agent,
                 device_scale_factor=profil.device_pixel_ratio,
@@ -820,15 +850,15 @@ class DriverWisp(Driver):
             entetes_profil.surveiller_pages(self._contexte, profil)
         if profil is not None and not self._config.headless:
             self._ajuster_fenetre_a_l_ecran(profil)
-        self._page.on("request", lambda _: self._compter("request_count"))
-        self._page.on("request", self._compter_ressource)
-        self._page.on("requestfailed", lambda _: self._compter("error_count"))
-        self._page.on("response", self._noter_reponse)
-        self._page.on("requestfinished", self._noter_fin_de_requete)
-        self._page.on("response", self._noter_navigation)
+        self._onglet.on("request", lambda _: self._compter("request_count"))
+        self._onglet.on("request", self._compter_ressource)
+        self._onglet.on("requestfailed", lambda _: self._compter("error_count"))
+        self._onglet.on("response", self._noter_reponse)
+        self._onglet.on("requestfinished", self._noter_fin_de_requete)
+        self._onglet.on("response", self._noter_navigation)
         self._reponse = None
         if profil is None:  # taille réelle de la fenêtre, pour les mouvements de souris
-            largeur, hauteur = self._page.evaluate("[window.innerWidth, window.innerHeight]")
+            largeur, hauteur = self._onglet.evaluate("[window.innerWidth, window.innerHeight]")
             vp = {"width": int(largeur), "height": int(hauteur)}
 
         # Simulateurs de comportement humain
@@ -860,13 +890,15 @@ class DriverWisp(Driver):
         """Verse des cookies dans le contexte de la session (le moteur `auto` : ceux que le cran HTTP a reçus, pour que
         le navigateur soit le même visiteur). À appeler après `start_session`, avant la première page."""
         if cookies and self._contexte is not None:
-            self._contexte.add_cookies(cookies)
+            # Les cookies viennent de `curl_cffi` (`list[dict[str, Any]]`) : même forme, pas le `TypedDict`
+            # `SetCookieParam` de Playwright.
+            self._contexte.add_cookies(cast("Any", cookies))
 
     def close_session(self) -> None:
         if self._contexte is None:
             return
         try:
-            self._page.goto("about:blank")
+            self._onglet.goto("about:blank")
         except Exception:
             pass
         self._contexte.close()
@@ -928,7 +960,7 @@ class DriverWisp(Driver):
                     self._autres_donnees += 1
             elif len(self._reponses_donnees) < RELEVE_MAX:
                 self._reponses_donnees.append(reponse)  # le corps se lit plus tard, hors du gestionnaire
-        if reponse.request.is_navigation_request() and reponse.frame == self._page.main_frame:
+        if reponse.request.is_navigation_request() and reponse.frame == self._onglet.main_frame:
             self._reponse = reponse
             self._pages_visite += 1
         elif reponse.status == 403 and self._meme_hote(reponse.url):
@@ -959,7 +991,7 @@ class DriverWisp(Driver):
     def _meme_hote(self, url: str) -> bool:
         """`url` est-elle sur le même hôte que la page affichée ?"""
         try:
-            hote_page = (urlsplit(self._page.url).hostname or "").lower()
+            hote_page = (urlsplit(self._onglet.url).hostname or "").lower()
         except Exception:  # noqa: BLE001 — page fermée
             return False
         return bool(hote_page) and (urlsplit(url).hostname or "").lower() == hote_page
@@ -971,7 +1003,7 @@ class DriverWisp(Driver):
         if not self.hotes_navigation:
             return False
         try:
-            hote_page = (urlsplit(self._page.url).hostname or "").lower()
+            hote_page = (urlsplit(self._onglet.url).hostname or "").lower()
         except Exception:  # noqa: BLE001 — page fermée
             return False
         hote = (urlsplit(url).hostname or "").lower()
@@ -985,11 +1017,11 @@ class DriverWisp(Driver):
         avant de lire la liste. Un corps pas encore arrivé est attendu au plus `ATTENTE_CORPS_MS`."""
         if self._page is not None:
             try:
-                self._page.evaluate("0")
+                self._onglet.evaluate("0")
                 for _ in range(ATTENTE_CORPS_MS // PAS_CORPS_MS):
                     if all(id(r.request) in self._refus_finis for r in self._refus_ressources):
                         break
-                    self._page.wait_for_timeout(PAS_CORPS_MS)
+                    self._onglet.wait_for_timeout(PAS_CORPS_MS)
             except Exception:  # noqa: BLE001 — page fermée ou en navigation : on rend ce qu'on a
                 pass
         refus, self._refus_ressources = self._refus_ressources, []
@@ -1003,11 +1035,11 @@ class DriverWisp(Driver):
         `ATTENTE_CORPS_MS` puis la réponse est décrite sans corps."""
         if self._page is not None:
             try:
-                self._page.evaluate("0")  # l'API synchrone de Playwright ne livre ses événements que pendant un appel
+                self._onglet.evaluate("0")  # l'API synchrone de Playwright ne livre ses événements que pendant un appel
                 for _ in range(ATTENTE_CORPS_MS // PAS_CORPS_MS):
                     if all(id(r.request) in self._donnees_finies for r in self._reponses_donnees):
                         break
-                    self._page.wait_for_timeout(PAS_CORPS_MS)
+                    self._onglet.wait_for_timeout(PAS_CORPS_MS)
             except Exception:  # noqa: BLE001 — page fermée ou en navigation : on rend ce qu'on a
                 pass
         reponses, self._reponses_donnees = self._reponses_donnees, []
@@ -1074,9 +1106,9 @@ class DriverWisp(Driver):
         """UN clic sur un élément de la page elle-même (cadre principal : jamais un cadre d'un autre site), puis attend
         que le réseau se calme. Refusé (`ValueError`, avec le motif) si la page est un défi, si rien ne correspond, si
         l'élément est invisible ou est un cadre. Ne clique jamais deux fois et ne résout aucun défi."""
-        if detecter_defi_ressource(self._page.content(), self.etat_page()[2]) is not None:
+        if detecter_defi_ressource(self._onglet.content(), self.etat_page()[2]) is not None:
             raise ValueError("la page est un défi : aucun clic")
-        cible = self._page.locator(selecteur).first  # un locator de la page ne voit pas l'intérieur d'un cadre
+        cible = self._onglet.locator(selecteur).first  # un locator de la page ne voit pas l'intérieur d'un cadre
         if cible.count() == 0:
             raise ValueError(f"aucun élément de la page ne correspond à « {selecteur} »")
         if cible.evaluate("e => e.tagName.toLowerCase()") in ("iframe", "frame"):
@@ -1087,7 +1119,7 @@ class DriverWisp(Driver):
         # `_resoudre_defis`. La refuser ici (jamais accepter), puis laisser la bannière se retirer avant le clic.
         if defi_onetrust.est_banniere(self._page):
             defi_onetrust.refuser(self._page, self._souris)
-            self._page.wait_for_timeout(800)
+            self._onglet.wait_for_timeout(800)
         if self._config.souris.actif and self._souris:
             try:
                 self._souris.deplacer_vers_element(selecteur)
@@ -1102,7 +1134,7 @@ class DriverWisp(Driver):
     def compter(self, selecteur: str) -> int:
         """Combien d'éléments de la page correspondent au sélecteur (0 si la page change au même instant)."""
         try:
-            return self._page.locator(selecteur).count()
+            return self._onglet.locator(selecteur).count()
         except Exception:  # noqa: BLE001 — page en navigation : rien de compté
             return 0
 
@@ -1111,7 +1143,7 @@ class DriverWisp(Driver):
         réveille un défilement infini."""
         for _ in range(8):
             try:
-                reste = self._page.evaluate(
+                reste = self._onglet.evaluate(
                     "document.documentElement.scrollHeight - window.scrollY - window.innerHeight"
                 )
             except Exception:  # noqa: BLE001 — page en navigation
@@ -1119,12 +1151,12 @@ class DriverWisp(Driver):
             if reste <= 40:
                 return
             self.defiler(min(int(reste), 1200))
-            self._page.wait_for_timeout(150)
+            self._onglet.wait_for_timeout(150)
 
     def cliquer(self, selecteur: str) -> bool:
         """Clique le bouton « voir plus » s'il est là, visible et actif ; `False` sinon (ou si la page est un défi)."""
         try:
-            cible = self._page.locator(selecteur).first
+            cible = self._onglet.locator(selecteur).first
             if cible.count() == 0 or not cible.is_visible() or not cible.is_enabled():
                 return False
             # Dans la fenêtre d'abord : le geste de la souris vers un bouton à des milliers de pixels de l'écran (liste
@@ -1136,7 +1168,7 @@ class DriverWisp(Driver):
         return True
 
     def attendre(self, secondes: float) -> None:
-        self._page.wait_for_timeout(int(secondes * 1000))
+        self._onglet.wait_for_timeout(int(secondes * 1000))
 
     def _attendre_le_calme(self) -> None:
         """Après un clic : attend que plus aucune requête ne parte (`CALME_RESEAU_MS` de silence et les réponses de
@@ -1145,7 +1177,7 @@ class DriverWisp(Driver):
         calme, vues = 0, -1
         try:
             for _ in range(ATTENTE_RESEAU_MS // PAS_CORPS_MS):
-                self._page.wait_for_timeout(PAS_CORPS_MS)
+                self._onglet.wait_for_timeout(PAS_CORPS_MS)
                 arrivees = all(id(r.request) in self._donnees_finies for r in self._reponses_donnees)
                 if self.mesures.request_count == vues and arrivees:
                     calme += PAS_CORPS_MS
@@ -1203,12 +1235,12 @@ class DriverWisp(Driver):
         est obéi en entier s'il est plus long (`max`), la gigue ne fait qu'ajouter."""
         return max(retry_after or 0.0, min(0.5 * (2**essai), 8.0)) + random.uniform(0, 0.3)
 
-    def _naviguer_avec_essais(self, url: str, attente: str):
+    def _naviguer_avec_essais(self, url: str, attente: AttenteGoto):
         """goto avec nouvelles tentatives sur échec transitoire (exception réseau, 429, 5xx)."""
         derniere_exc: Exception | None = None
         for essai in range(self._nb_essais):
             try:
-                reponse = self._page.goto(url, wait_until=attente)
+                reponse = self._onglet.goto(url, wait_until=attente)
             except Exception as exc:  # noqa: BLE001 — erreurs réseau Playwright : on retente
                 derniere_exc = exc
                 if essai + 1 >= self._nb_essais:
@@ -1227,6 +1259,8 @@ class DriverWisp(Driver):
                 time.sleep(self._backoff(essai, retry_after))
                 continue
             return reponse
+        if derniere_exc is None:  # pragma: no cover — sans exception, la boucle aurait rendu la réponse
+            raise RuntimeError("navigation sans réponse")
         raise derniere_exc  # pragma: no cover
 
     def navigate(self, url: str) -> ResultatNavigation:
@@ -1238,7 +1272,7 @@ class DriverWisp(Driver):
         self._autres_donnees = 0
         debut = time.perf_counter()
         # Mode rapide : DOM prêt suffit (on n'attend pas les ressources, déjà coupées).
-        attente = "domcontentloaded" if self._bloquer_ressources else "load"
+        attente: AttenteGoto = "domcontentloaded" if self._bloquer_ressources else "load"
         reponse = self._naviguer_avec_essais(url, attente)
         duree = (time.perf_counter() - debut) * 1000
         self.mesures.navigation_time += duree
@@ -1259,7 +1293,7 @@ class DriverWisp(Driver):
                 self._interaction_selon_lecture()
 
         status = self._statut_apres_defi(reponse, status)
-        return ResultatNavigation(status, self._page.url, duree)
+        return ResultatNavigation(status, self._onglet.url, duree)
 
     def _statut_apres_defi(self, premiere, statut: int | None) -> int | None:
         """Le statut de la page telle qu'elle est maintenant : un défi qui se franchit seul (le navigateur recharge la
@@ -1269,7 +1303,7 @@ class DriverWisp(Driver):
         if statut in (403, 503) and self._reponse is premiere:
             entetes = {k.lower(): v for k, v in (premiere.headers or {}).items()} if premiere is not None else {}
             try:
-                defi = juger(statut, entetes, self._page.content()).etat == "defi"
+                defi = juger(statut, entetes, self._onglet.content()).etat == "defi"
             except Exception:  # noqa: BLE001 — la page peut être en train de changer : on garde le statut reçu
                 defi = False
             fin = time.monotonic() + ATTENTE_DEFI_SEUL_S
@@ -1279,10 +1313,10 @@ class DriverWisp(Driver):
                 courante = self._reponse
                 if courante is not None and courante is not premiere and not 300 <= (courante.status or 0) < 400:
                     break
-                self._page.wait_for_timeout(PAS_DEFI_SEUL_MS)
+                self._onglet.wait_for_timeout(PAS_DEFI_SEUL_MS)
             if defi and self._reponse is not premiere:
                 try:
-                    self._page.wait_for_load_state(
+                    self._onglet.wait_for_load_state(
                         "domcontentloaded", timeout=max(1.0, (fin - time.monotonic()) * 1000)
                     )
                 except Exception:  # noqa: BLE001 — la page peut encore bouger : on garde ce qui est arrivé
@@ -1405,7 +1439,7 @@ class DriverWisp(Driver):
         if self._defile_dans_la_visite:
             return False
         try:
-            return bool(self._page.evaluate(JS_PAGE_DEFILABLE))
+            return bool(self._onglet.evaluate(JS_PAGE_DEFILABLE))
         except Exception:  # noqa: BLE001 — page fermée ou en navigation : on ne sait pas, la loi habituelle s'applique
             return False
 
@@ -1417,9 +1451,9 @@ class DriverWisp(Driver):
         Détection par URL (redirection vers /lab/defi, /lab/turnstile…) ET par attribut
         ``data-arena`` sur le body (le gardien sert parfois le défi inline, sans redirection).
         """
-        url = self._page.url
+        url = self._onglet.url
         try:
-            arena = self._page.evaluate("document.body?.dataset?.arena || ''")
+            arena = self._onglet.evaluate("document.body?.dataset?.arena || ''")
         except Exception:
             arena = ""
         if arena:
@@ -1430,7 +1464,7 @@ class DriverWisp(Driver):
             log.debug("Défi PoW détecté (url=%s, arena=%s)", "/lab/defi" in url, arena)
             if defi_pow.attendre_resolution(self._page):
                 self.mesures.details["defis_resolus"].append("pow")
-                self._page.wait_for_load_state("load")
+                self._onglet.wait_for_load_state("load")
                 self._resoudre_defis()
             return
 
@@ -1441,7 +1475,7 @@ class DriverWisp(Driver):
             if defi_turnstile.resoudre(self._page, self._souris, avant_envoi=self._patienter_sur_defi):
                 self.mesures.details["defis_resolus"].append("turnstile_test")
                 try:
-                    self._page.wait_for_load_state("load", timeout=10000)
+                    self._onglet.wait_for_load_state("load", timeout=10000)
                 except Exception:
                     pass
                 self._resoudre_defis()
@@ -1454,7 +1488,7 @@ class DriverWisp(Driver):
             if defi_recaptcha.resoudre(self._page, self._souris, avant_envoi=self._patienter_sur_defi):
                 self.mesures.details["defis_resolus"].append("recaptcha_test")
                 try:
-                    self._page.wait_for_load_state("load", timeout=10000)
+                    self._onglet.wait_for_load_state("load", timeout=10000)
                 except Exception:
                     pass
                 self._resoudre_defis()
@@ -1488,7 +1522,7 @@ class DriverWisp(Driver):
             if defi_cloudflare.attendre_resolution(self._page, self._souris):
                 self.mesures.details["defis_resolus"].append("cloudflare")
                 try:
-                    self._page.wait_for_load_state("load", timeout=10000)
+                    self._onglet.wait_for_load_state("load", timeout=10000)
                 except Exception:
                     pass
                 self._resoudre_defis()
@@ -1522,12 +1556,12 @@ class DriverWisp(Driver):
         if attente > 0:
             # Pas `time.sleep` : chaque requête de la page passe par le filtre du moteur (`route`), qui ne répond que
             # pendant un appel au navigateur ; la page reste vivante pendant l'attente.
-            self._page.wait_for_timeout(attente * 1000)
+            self._onglet.wait_for_timeout(attente * 1000)
 
     def _resoudre_captcha_demo(self) -> None:
         """Résout le CAPTCHA demo de l'Arena (addition simple)."""
         try:
-            texte = self._page.text_content("label[for='reponse']") or ""
+            texte = self._onglet.text_content("label[for='reponse']") or ""
             if "+" not in texte:
                 return
             parties = texte.replace("?", "").strip().split("+")
@@ -1544,7 +1578,7 @@ class DriverWisp(Driver):
             if self._config.clavier.actif and self._clavier:
                 self._clavier.taper_dans(champ, str(resultat))
             else:
-                self._page.fill(champ, str(resultat))
+                self._onglet.fill(champ, str(resultat))
 
             tempo.pause_reflexion()
 
@@ -1552,10 +1586,10 @@ class DriverWisp(Driver):
             if self._config.souris.actif and self._souris:
                 self._souris.deplacer_vers_element(bouton)
                 tempo.pause_avant_clic()
-            self._page.click(bouton)
+            self._onglet.click(bouton)
 
             try:
-                self._page.wait_for_load_state("load", timeout=10000)
+                self._onglet.wait_for_load_state("load", timeout=10000)
             except Exception:
                 pass
             self.mesures.details["defis_resolus"].append("captcha_demo")
@@ -1585,12 +1619,12 @@ class DriverWisp(Driver):
             tempo.pause_avant_clic()
 
         # Clic avec gestion de navigation
-        navigue = self._page.eval_on_selector(
+        navigue = self._onglet.eval_on_selector(
             selector, "e => (e.tagName === 'A' && !!e.href) || (e.type === 'submit' && !!e.form)"
         )
         if navigue:
-            with self._page.expect_navigation(wait_until="load"):
-                self._page.click(selector)
+            with self._onglet.expect_navigation(wait_until="load"):
+                self._onglet.click(selector)
             # Comportement post-navigation (lecture, mouvement oisif)
             if self._config.interaction_post_page:
                 self._interaction_post_clic_navigation()
@@ -1602,7 +1636,7 @@ class DriverWisp(Driver):
                 if self._config.interaction_post_page and len(self.mesures.details["defis_resolus"]) > deja:
                     self._interaction_post_clic_navigation()
         else:
-            self._page.click(selector)
+            self._onglet.click(selector)
 
     def fill(self, selector: str, value: str) -> None:
         if self._config.eviter_pieges and not self._est_visible(selector):
@@ -1619,17 +1653,17 @@ class DriverWisp(Driver):
         if self._config.clavier.actif and self._clavier:
             self._clavier.taper_dans(selector, value)
         else:
-            self._page.fill(selector, value)
+            self._onglet.fill(selector, value)
 
     def select(self, selector: str, value: str) -> None:
         if self._config.souris.actif and self._souris:
             self._souris.deplacer_vers_element(selector)
             tempo.pause_avant_clic()
-        self._page.select_option(selector, value)
+        self._onglet.select_option(selector, value)
 
     def wait_for_element(self, selector: str, timeout_ms: int = 5000) -> str | None:
         try:
-            element = self._page.wait_for_selector(selector, state="attached", timeout=timeout_ms)
+            element = self._onglet.wait_for_selector(selector, state="attached", timeout=timeout_ms)
         except Exception:
             return None
         return element.text_content() if element is not None else None
@@ -1642,18 +1676,18 @@ class DriverWisp(Driver):
         maintenant : la page peut avoir changé seule (un défi qui se valide) sans que rien ne soit redemandé."""
         reponse = self._reponse
         entetes = {k.lower(): v for k, v in reponse.headers.items()} if reponse is not None else {}
-        return (reponse.status if reponse is not None else None), self._page.url, entetes
+        return (reponse.status if reponse is not None else None), self._onglet.url, entetes
 
     def dom(self) -> str:
-        return self._page.content()
+        return self._onglet.content()
 
     def texts(self, selector: str) -> list[str]:
-        return self._page.locator(selector).all_text_contents()
+        return self._onglet.locator(selector).all_text_contents()
 
     def analyser(self) -> Analyseur:
         """Analyseur rapide (parsel) sur le HTML de la page courante, partageant la mémoire de
         signatures du moteur. Le moteur récolte (furtif), l'analyseur extrait (css/xpath/adaptatif)."""
-        return Analyseur(self._page.content(), url=self._page.url, signatures=self._signatures)
+        return Analyseur(self._onglet.content(), url=self._onglet.url, signatures=self._signatures)
 
     def extraire_adaptatif(self, selecteur: str, cle: str) -> str | None:
         """Extrait le texte d'un élément. Si le sélecteur a cassé (site changé), relocalise
@@ -1661,9 +1695,9 @@ class DriverWisp(Driver):
 
         `cle` est un nom logique stable (ex. "prix", "titre") sous lequel la signature est rangée.
         """
-        domaine = extraction.domaine_de(self._page.url)
+        domaine = extraction.domaine_de(self._onglet.url)
         try:
-            feats = self._page.eval_on_selector(selecteur, extraction.CARAC_UN)
+            feats = self._onglet.eval_on_selector(selecteur, extraction.CARAC_UN)
         except Exception:  # noqa: BLE001 — sélecteur introuvable : on tentera la relocalisation
             feats = None
         if feats:
@@ -1674,7 +1708,7 @@ class DriverWisp(Driver):
         if not sig:
             return None
         try:
-            candidats = self._page.eval_on_selector_all(sig["tag"], extraction.CARAC_TOUS)
+            candidats = self._onglet.eval_on_selector_all(sig["tag"], extraction.CARAC_TOUS)
         except Exception:  # noqa: BLE001
             return None
         meilleur, sc = extraction.meilleur_candidat(sig, candidats)
@@ -1684,7 +1718,7 @@ class DriverWisp(Driver):
         return None
 
     def attendre_chargement(self) -> None:
-        self._page.wait_for_load_state("load")
+        self._onglet.wait_for_load_state("load")
 
     def deplacer_souris(self, x: int, y: int) -> None:
         # Tracé courbe par défaut (décision de l’équipe, 08/12) : jamais de ligne droite. La rectitude 1,0 et
@@ -1699,11 +1733,11 @@ class DriverWisp(Driver):
             else:
                 self._defilement.defiler_haut(abs(hauteur))
         else:
-            self._page.mouse.wheel(0, hauteur)
+            self._onglet.mouse.wheel(0, hauteur)
 
     def capture_screenshot(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._page.screenshot(path=str(path), full_page=True)
+        self._onglet.screenshot(path=str(path), full_page=True)
         return path
 
     def export_trace(self, path: Path) -> Path:
@@ -1717,7 +1751,7 @@ class DriverWisp(Driver):
     def _est_visible(self, selector: str) -> bool:
         try:
             return bool(
-                self._page.eval_on_selector(
+                self._onglet.eval_on_selector(
                     selector,
                     """e => {
                         const s = window.getComputedStyle(e);

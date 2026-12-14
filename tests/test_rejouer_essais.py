@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -280,7 +281,8 @@ essais:
 """,
         encoding="utf-8",
     )
-    # La commande est remplacée par un programme qui dort : seul le délai est ici sous test.
+    # La commande est remplacée par un programme qui dort : seul le délai est ici sous test. Elle est citée
+    # (`shlex.quote`) : un interpréteur dont le chemin contient une espace est décomposé correctement (`--commande`).
     code = re.main(
         [
             "--liste",
@@ -290,7 +292,7 @@ essais:
             "--racine-sortie",
             str(tmp_path / "out"),
             "--commande",
-            f"{sys.executable} -c 'import time; time.sleep(30)'",
+            f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'",
         ]
     )
     assert code == 1

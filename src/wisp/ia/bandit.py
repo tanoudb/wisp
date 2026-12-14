@@ -235,22 +235,28 @@ class BanditReference:
         sortie: dict[str, tuple[float, Callable[[random.Random], float]]] = {}
         for a in candidats:
             cle = str(a)
+            # Un tirage de Thompson par action : le logit de chaque classe (cran), ou la loi du rythme et du retrait.
+            tirage: Callable[[random.Random], float]
             if point == "cran":
                 tete = self._cran[cle]
                 moyennes, ecarts = tete.loi_des_logits(x)
                 ok = [tete.classes.index(i) for i in ("ok", "304")]
                 moyenne = self._score_cran(cle, sum(_softmax(moyennes)[i] for i in ok))
 
-                def tirage(rng, cle=cle, tete=tete, moyennes=moyennes, ecarts=ecarts, ok=ok):
+                def tirage_cran(rng, cle=cle, tete=tete, moyennes=moyennes, ecarts=ecarts, ok=ok):
                     p = _softmax([rng.gauss(m, s) for m, s in zip(moyennes, ecarts, strict=True)])
                     return self._score_cran(cle, sum(p[i] for i in ok))
+
+                tirage = tirage_cran
 
             else:
                 lineaire = (self._rythme if point == "rythme" else self._retrait)[cle]
                 moyenne, ecart = lineaire.loi(x)
 
-                def tirage(rng, moyenne=moyenne, ecart=ecart):
+                def tirage_valeur(rng, moyenne=moyenne, ecart=ecart):
                     return rng.gauss(moyenne, ecart)
+
+                tirage = tirage_valeur
 
             sortie[cle] = (moyenne, tirage)
         return sortie

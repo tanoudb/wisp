@@ -19,7 +19,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from .lexique import PAR_MOT
-from .qualite import SpecChamp
+from .qualite import SpecChamp, TypeChamp
 
 LONGUEUR_MAX = 2000
 CHAMPS_MAX = 30
@@ -39,7 +39,7 @@ def _cle(texte: str) -> str:
 
 
 # Le vocabulaire (français et anglais, avec synonymes par type) est dans `lexique.CONCEPTS`, partagé avec le repérage.
-_PAR_MOT = {mot: (c.nom, c.type) for mot, c in PAR_MOT.items()}
+_PAR_MOT: dict[str, tuple[str, TypeChamp]] = {mot: (c.nom, c.type) for mot, c in PAR_MOT.items()}
 
 # Un mot qui recouvre deux champs : jamais deviné.
 _AMBIGUS: dict[str, tuple[str, ...]] = {

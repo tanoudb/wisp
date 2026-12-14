@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from ...parcours import essayer
 from ...reglages import Reglages
@@ -48,7 +49,7 @@ def _essayer(args: argparse.Namespace, reglages: Reglages) -> int:
     return _afficher_essai(essai)
 
 
-def _ajouter_essayer(actions: argparse.ArgumentParser) -> None:
+def _ajouter_essayer(actions: Any) -> None:  # `add_subparsers()` : un sous-parser par action
     essai = actions.add_parser(
         "essayer",
         formatter_class=_formatter,

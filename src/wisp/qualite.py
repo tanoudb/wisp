@@ -383,7 +383,7 @@ def _controler_collection(
         q1, _, q3 = statistics.quantiles(valeurs, n=4, method="inclusive")
         bas, haut = q1 - cfg["facteur_iqr"] * (q3 - q1), q3 + cfg["facteur_iqr"] * (q3 - q1)
         for i in restantes:
-            valeur = copies[i].get(champ.nom)
+            valeur: Any = copies[i].get(champ.nom)  # un nombre du champ (`entier` ou `nombre`)
             if _vide(valeur) or not (valeur < bas or valeur > haut) or not _hors_plage(valeur, plage):
                 continue
             trace(i, "valeur douteuse", "mise de côté", champ.nom, valeur)
@@ -427,7 +427,7 @@ def _controler_collection(
     for champ in spec.champs:
         if champ.type != "texte":
             continue
-        valeurs = [ligne.get(champ.nom) for ligne in retenues if isinstance(ligne.get(champ.nom), str)]
+        valeurs = [v for ligne in retenues if isinstance(v := ligne.get(champ.nom), str)]
         if n >= mini_texte and valeurs and champ.nom not in CHAMPS_CONSTANTS:
             valeur, combien = (
                 Counter(v.strip() for v in valeurs if v.strip()).most_common(1)[0]

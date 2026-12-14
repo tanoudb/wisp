@@ -266,7 +266,9 @@ class Sentinelle:
             return None
         r = retenu[1]
         if r.defi is None:
-            precision = {MOTIF_BANNISSEMENT: " (motif bannissement)", MOTIF_NON_LU: " (corps non lu)"}.get(r.motif, "")
+            precision = {MOTIF_BANNISSEMENT: " (motif bannissement)", MOTIF_NON_LU: " (corps non lu)"}.get(
+                r.motif or "", ""
+            )
             detail = f"statut 403 sur une ressource de la page{precision}"
             return Alerte("statut", detail, r.adresse, 403, motif=r.motif)
         return Alerte("defi", f"page de défi ({r.defi}) sur une ressource de la page", r.adresse, 403, r.defi)
