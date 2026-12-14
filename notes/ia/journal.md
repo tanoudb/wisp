@@ -2473,9 +2473,10 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
   importe `httpx`/`curl_cffi`, que la façade charge déjà, et Patchright n'est pas chargé. Version **`0.1.1`**
   (`pyproject.toml`, `wisp.__version__`, `uv.lock`).
 - **Docs** : README § « Trois gestes, sans recette » — « Deux gestes de plus » (le `robots.txt` lu par `wisp.api`, les
-  dossiers du moteur), chaque nom en `code` (un test le garde d'accord) ; `docs/serveur.md` § « Le registre privé » — la
-  version `0.1.1`, la mesure du 14/12. La roue `0.2.0` (carte `t_9e7c6eb9`) se construira après ce commit : elle
-  portera ces noms et les deux règles de `t_9e7c6eb9`.
+  dossiers du moteur), chaque nom en `code` (un test le garde d'accord) ; l'exemple y lit `web-scraping.dev`
+  (vérifié : `200 réseau`, `/products` permis, `/robots-disallowed` refusé, commit `3faa836`) ; `docs/serveur.md` § « Le
+  registre privé » — la version `0.1.1`, la mesure du 14/12. La roue `0.2.0` (carte `t_9e7c6eb9`) se construira après
+  ce commit : elle portera ces noms et les deux règles de `t_9e7c6eb9`.
 - **Mesuré** : `bash scripts/publier_pypi_internal.sh` → roue `wisp-0.1.1-py3-none-any.whl` (772,1 Ko, 9 seuils
   livrés) publiée sur `http://pypi.internal/`, la page d'index ne liste qu'elle ; installation hors du dépôt
   (`uv run --no-project --index … --with wisp`) : version `0.1.1`, les sept noms dans `wisp.api` et `__all__`, un
