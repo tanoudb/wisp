@@ -105,7 +105,7 @@ def verifier_cible(
 
 @dataclass
 class Services:
-    """Ce que la commande peut demander à l'extérieur, une fois la garde passée (les vrais : `cli._demande`)."""
+    """Ce que la commande peut demander à l'extérieur, une fois la garde passée (les vrais : `cli.demande._demande`)."""
 
     http: Callable[[str], Reponse]
     acces: Acces  # déjà sous la garde de robots.txt

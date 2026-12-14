@@ -73,7 +73,7 @@ with tarfile.open(archive) as tar:
 racine = noms[0].split("/")[0] + "/"
 interdits = [n for n in noms if re.search(r"/(\.venv|outputs|tests|notes|deploy|experiences)/", n)]
 assert not interdits, f"l'archive emporte {len(interdits)} fichier(s) interdit(s), dont {interdits[0]}"
-for attendu in ("src/wisp/cli.py", "README.md", "pyproject.toml"):
+for attendu in ("src/wisp/cli/__init__.py", "README.md", "pyproject.toml"):
     assert racine + attendu in noms, f"{attendu} est absent de l'archive source"
 seuils = {Path(n).name for n in noms if n.startswith(racine + "docs/essais/") and n.endswith(".json")}
 attendus = {p.name for p in (depot / "docs" / "essais").glob("*.json")}

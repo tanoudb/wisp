@@ -10,8 +10,9 @@ import pytest
 from site_factice import SiteFactice
 
 from wisp import cli
+from wisp.cli.recolte import lancer
 from wisp.generations import GENERATIONS, conflits
-from wisp.parcours import Parcours
+from wisp.parcours import Parcours, RefusParcours
 
 RACINE = Path(__file__).resolve().parent.parent
 
@@ -58,7 +59,7 @@ def test_les_options_equivalentes_donnent_la_meme_passe(nom, monkeypatch) -> Non
     monkeypatch.setattr("wisp.ia.chargeur.charger_decideur", lambda **_: object())  # un modèle actif quelconque
     moteur, memoire, cerveau, modele, exploration = ATTENDU[nom]
     args = _vide(generation=nom)
-    hasard = cli._appliquer_generation(args)
+    hasard = lancer._appliquer_generation(args)
     assert (args.moteur, not args.sans_memoire, bool(args.cerveau), not args.sans_modele, args.exploration) == (
         moteur, memoire, cerveau, modele, exploration,
     )  # fmt: skip
@@ -73,14 +74,14 @@ def test_les_options_equivalentes_donnent_la_meme_passe(nom, monkeypatch) -> Non
 def test_generation_et_options_separees_se_refusent() -> None:
     assert conflits(_vide(moteur="http")) == ["--moteur"]
     assert conflits(_vide(sans_modele=True, cerveau=True)) == ["--sans-modele", "--cerveau"]
-    with pytest.raises(cli.RefusParcours, match="remplace --moteur"):
-        cli._appliquer_generation(_vide(generation="http", moteur="auto"))
+    with pytest.raises(RefusParcours, match="remplace --moteur"):
+        lancer._appliquer_generation(_vide(generation="http", moteur="auto"))
 
 
 def test_le_bandit_sans_modele_actif_est_refuse(monkeypatch) -> None:
     monkeypatch.setattr("wisp.ia.chargeur.charger_decideur", lambda **_: None)
-    with pytest.raises(cli.RefusParcours, match="modèle actif"):
-        cli._appliquer_generation(_vide(generation="auto-bandit"))
+    with pytest.raises(RefusParcours, match="modèle actif"):
+        lancer._appliquer_generation(_vide(generation="auto-bandit"))
 
 
 def _lancer(tmp_path: Path, texte: str, *options: str) -> int:

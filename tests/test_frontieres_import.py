@@ -12,15 +12,6 @@ from functools import cache
 from pathlib import Path
 
 SOURCES = Path(__file__).resolve().parent.parent / "src" / "wisp"
-MOTEUR = (
-    "wisp.escalade",
-    "wisp.parcours",
-    "wisp.navigateur",
-    "wisp.moteur",
-    "wisp.rapide",
-    "wisp.gestionnaire",
-    "wisp.cli",
-)
 
 
 def _modules() -> dict[str, Path]:
@@ -34,6 +25,17 @@ def _modules() -> dict[str, Path]:
 
 
 MODULES = _modules()
+
+# La commande est un paquet (`wisp/cli/`, un module par groupe) : chacun est un module du moteur.
+MOTEUR = (
+    "wisp.escalade",
+    "wisp.parcours",
+    "wisp.navigateur",
+    "wisp.moteur",
+    "wisp.rapide",
+    "wisp.gestionnaire",
+    *sorted(nom for nom in MODULES if nom == "wisp.cli" or nom.startswith("wisp.cli.")),
+)
 
 
 def _parents(nom: str) -> list[str]:

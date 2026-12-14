@@ -16,6 +16,7 @@ import pytest
 from site_factice import SiteFactice
 
 from wisp import cli
+from wisp.cli import moteurs
 from wisp.reglage_defis import ReglageDefis
 from wisp.reglages import Reglages
 
@@ -197,10 +198,12 @@ def test_le_moteur_navigateur_recoit_l_option_choisie_sans_rien_lancer(tmp_path,
 
     recette = lire_texte(site.recette())
     reglages = Reglages(hotes_autorises=("*",))
-    assert cli.construire_moteur("navigateur", recette, reglages).driver.options["resoudre_defis"] is True
+    assert moteurs.construire_moteur("navigateur", recette, reglages).driver.options["resoudre_defis"] is True
     faux = ReglageDefis(resoudre=False)
-    assert cli.construire_moteur("navigateur", recette, reglages, defis=faux).driver.options["resoudre_defis"] is False
-    auto = cli.construire_moteur("auto", recette, reglages, defis=faux)
+    assert (
+        moteurs.construire_moteur("navigateur", recette, reglages, defis=faux).driver.options["resoudre_defis"] is False
+    )
+    auto = moteurs.construire_moteur("auto", recette, reglages, defis=faux)
     assert auto.creer("navigateur").driver.options["resoudre_defis"] is False
 
 

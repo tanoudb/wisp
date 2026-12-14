@@ -14,6 +14,7 @@ from site_factice import SiteFactice
 from test_escalade import BONNE, TEXTE, Cran, recette
 
 from wisp import cli, gestionnaire
+from wisp.cli.recolte import partagee
 from wisp.memoire import base, chemins
 from wisp.parcours import Options, Parcours, RefusParcours, mode_sensible_de_la_reprise
 from wisp.reglages import Reglages
@@ -130,7 +131,7 @@ def test_gestionnaire_transmet_le_mode_aux_processus(tmp_path):
         Options(sensible="secret"),
     )  # fmt: skip
     args = argparse.Namespace(sortie=None)
-    tache = cli._tache_de(
+    tache = partagee._tache_de(
         modele, gestionnaire.IdentiteDeRecolte("alice", 1), gestionnaire.Rythme(), Reglages(("*",)), args,
         gestionnaire.Politique(),
     )  # fmt: skip

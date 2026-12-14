@@ -14,6 +14,7 @@ import pytest
 from site_factice import ANONYME, SiteFactice
 
 from wisp import DriverWisp, cli
+from wisp.cli.recolte import partagee
 from wisp.lecture import LectureHumaine
 
 CHROME_MAC = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
@@ -35,11 +36,15 @@ pytestmark = [
 def test_une_identite_bannie_est_remplacee_par_une_identite_neuve_dans_un_vrai_chrome(tmp_path, monkeypatch):
     racine = tmp_path / "identites"
     monkeypatch.setenv("WISP_IDENTITES", str(racine))
-    monkeypatch.setattr(cli, "ATTENTE_FILE_S", 0.1)
-    monkeypatch.setattr(cli, "PLAFOND_VISITE_S", 120.0)  # une visite bloquée est coupée avec un message, pas une heure
+    monkeypatch.setattr(partagee, "ATTENTE_FILE_S", 0.1)
+    monkeypatch.setattr(
+        partagee, "PLAFOND_VISITE_S", 120.0
+    )  # une visite bloquée est coupée avec un message, pas une heure
     # pas d'attente de lecture de 1,5 à 30 s par page, ni de retours aléatoires à la liste : le nombre de requêtes d'une
     # visite est celui du test ; le Chrome, lui, est le vrai (interaction légère comprise)
-    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
+    monkeypatch.setattr(
+        partagee, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0)
+    )
     with SiteFactice(annonces=2, par_page=5, bannir_apres=2) as site:
         (tmp_path / "recette.yaml").write_text(site.recette(extra="rythme: libre"), encoding="utf-8")
         code = cli.main(
@@ -75,7 +80,9 @@ def test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes(tmp_path, mon
     import time
 
     monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
-    monkeypatch.setattr(cli, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0))
+    monkeypatch.setattr(
+        partagee, "LECTURE_PARTAGEE", LectureHumaine(duree_s=(0.0, 0.0, 0.0), p_retour=0.0, p_revoir=0.0)
+    )
     with SiteFactice(annonces=12, par_page=5) as site:
         (tmp_path / "recette.yaml").write_text(site.recette(extra="rythme: libre"), encoding="utf-8")
         debut = time.perf_counter()

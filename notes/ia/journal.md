@@ -2758,3 +2758,79 @@ déréférencé, 41 d'argument, 43 imports tierce non résolus (celles-là venai
   `Options.respecter_robots` : à retoucher à la main (`parcours/options.py`).
 - `typeCheckingMode = "strict"` n'est pas tenu (il demanderait d'annoter les 50 000 lignes du moteur) : le mode est
   `basic`, et `docs/types.md` dit ce qu'il vérifie.
+## 2026-12-14 19:50 — agent core (Hermes) — La commande `wisp` découpée : un module par groupe (carte `t_162a97ca`)
+
+**Contexte** : carte `t_162a97ca` (« architecture Wisp : découper `src/wisp/cli.py` (3 000 lignes) en un module par
+groupe de commandes, tests verts »). `cli.py` faisait 3 036 lignes et six groupes de commandes à la fois : la carte veut
+un module par groupe, sans changer la ligne de commande.
+
+**Fait** : `src/wisp/cli.py` devient le paquet `src/wisp/cli/` (21 modules, 3 784 lignes avec les docstrings) ; les
+corps des fonctions et les blocs du parser sont recopiés **tels quels** (mêmes lignes, seuls les imports relatifs
+changent de cran), puis `ruff` retire les imports en trop. La ligne de commande ne change pas : `wisp.cli:main`, même
+aide, mêmes codes de sortie, mêmes journaux (`essai.json`, `resume.json`).
+- `cli/__init__.py` (façade) : `main`, `executer`, `construire_parser`, `construire_parser_demande`, `GROUPES`,
+  `EPILOGUE`, `MOTEURS`, `NOM_SENSIBLE`, `OK`, `ALERTE`, `USAGE`, `charger` ; sa docstring dit les codes de sortie.
+- Un module par groupe, avec ses commandes, ses sorties et son parser (`_ajouter_groupe_*`) : `profiler.py` 199 l.,
+  `recette.py` 193 l., `recolte/` (8 modules), `memoire.py` 299 l., `modele.py` 148 l., `mission.py` 89 l.
+- `recolte/` : un module par action (`lancer.py` 228 l., `reprendre.py` 102 l., `etat.py` 264 l., `essayer.py` 73 l.,
+  `noter.py` 160 l., `veiller.py` 243 l.), plus `etat_de_passe.py` 85 l. (l'état gardé d'une passe) et `partagee.py`
+  467 l. (la récolte partagée : `_lancer_partage`, `_reprendre_partage`, `_faire_vivre`, `_travailleur_identite`,
+  `_retrait_appris`, `EN_FILS`, `ATTENTE_FILE_S`, `PLAFOND_VISITE_S`, `LECTURE_PARTAGEE`).
+- `demande.py` 439 l. (la commande sans groupe, `construire_parser_demande`), `parser.py` 60 l. (`construire_parser`,
+  `GROUPES`, `main`), `executer.py` 51 l. (l'aiguillage, `--cafile` avant tout moteur), `options.py` 181 l.
+  (`EPILOGUE`, `_formatter`, les options partagées), `moteurs.py` 112 l. (`construire_moteur`,
+  `_controler_identite`, `identite_de_la_passe`, `_lecteur_de_la_ligne`), `commun.py` 286 l. (sortie, codes, recette,
+  dossier, état gardé d'une passe, affichage d'un essai) et `__main__.py` (`python -m wisp.cli`, que les scripts de
+  mesure lancent).
+
+**Décisions** (elles se lisent dans les modules)
+- Ce qui touche le réseau va dans `moteurs.py` et s'appelle **par son module** (`moteurs.construire_moteur`) : un test
+  qui remplace le moteur (`monkeypatch.setattr(moteurs, "construire_moteur", …)`) atteint tous les groupes. Même règle
+  pour la récolte partagée (`recolte.partagee`), que les tests remplacent aussi (constantes et `_faire_vivre`).
+- Les tests qui touchaient un nom privé de `cli` lisent désormais **son module** : `wisp.cli.moteurs`,
+  `wisp.cli.recolte.partagee` (`_retrait_appris`, `_tache_de`, `_reveil_de_la_file`), `wisp.cli.recolte.lancer`
+  (`_appliquer_generation`), `wisp.cli.profiler` (`_ecrire_journal_essai`), `wisp.cli.commun` (`_dossier`) ; les
+  re-exports de la façade ne servent jamais à remplacer un nom (le patch n'atteindrait pas le code).
+- `python -m wisp.cli` reste la commande des scripts (`rejouer_essais.py`, `c3_datadome.py`, `recolter_sources.py`) :
+  d'où `cli/__main__.py` (`python -m wisp.cli --version` rend « wisp 0.2.0 »). `banc_sites_reels.forcer_l_empreinte`
+  remplace `wisp.cli.demande.choisir`. `scripts/verifier_embarquement.sh` attend `src/wisp/cli/__init__.py`.
+- `tests/test_frontieres_import.py` compte **chaque** module de `wisp.cli` comme moteur (`MOTEUR` le calcule sur
+  `MODULES`) : la frontière « ni l'IA ni les encodeurs n'importent le moteur » reste tenue après le découpage.
+
+**Vérifié** : suite complète `uv run python -m pytest -q -n 12` **3 712 passés / 7 échoués** en 9 min 15 (3 719 tests,
+le même compte qu'avant) ; sur HEAD, la même suite donne **3 694 passés / 25 échoués** (même poste, autre carte en
+cours : mesures de durée sous charge). Les 7 échecs sont **ceux d'avant** (charges de mesure) :
+`test_blocage.py::test_une_page_hostile_est_jugee_en_moins_d_une_seconde` (3 cas), `test_rejouer_essais.py::
+test_un_essai_qui_depasse_le_delai_est_arrete_et_note` (chemin de poste avec une espace), `test_renouvellement_navigateur.py::
+test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes`, `test_furtivite_injection_locale.py::
+test_les_scripts_changent_le_monde_principal` ; un 7ᵉ, `test_identite.py::test_deux_identites_deux_visiteurs`, passe
+seul et sur tout son fichier (3 fois) : mesure sous charge, il ne touche pas `cli`.
+Le premier lancement avait 7 échecs **neufs**, tous corrigés : `from wisp.cli import _reveil_de_la_file` ×3
+(`test_attente_file_evenement.py`), `python -m wisp.cli` sans `__main__.py` (3 tests de `test_rejouer_essais.py` et
+`test_c3_datadome.py`). `ruff check src tests` : propre (seul l'`I001` de `tests/test_cache_navigateurs.py`, déjà sur
+HEAD) ; `ruff format --check` : mes fichiers sont formatés (3 fichiers non formatés **déjà sur HEAD** : `rapide.py`,
+`tests/test_cache_navigateurs.py`, `tests/test_tls_magasin.py`).
+
+**Après fusion** (14/12, `hermes-dev`, avec le découpage de `parcours.py` en `wisp/parcours/` d'une autre carte) :
+suite complète **3 711 passés / 8 échoués** en 7 min 58 (3 719 tests), les 8 mêmes échecs de charge d'avant
+(aucun échec neuf) ; conflit résolu : `tests/test_hotes_parcours.py` remplace le lecteur de robots.txt de la
+commande dans `cli.moteurs`, l'essai et les gardes du parcours dans leurs modules.
+
+**Reste** : `recolte/partagee.py` (467 l.) est le plus gros module : à découper seulement si une mesure le demande (la
+récolte partagée et ses identités) ; les mesures de durée de la suite restent à faire sur un poste sans autre carte
+(7 échecs de charge aujourd'hui, 25 sur HEAD).
+
+**Après fusion de `hermes-dev`** (le refactor `src/wisp/cli/` en 21 modules, carte `c924100`, et son journal)
+- `src/wisp/cli.py` a disparu (le paquet `cli/` le remplace) : le correctif `nom_moteur` est rejoué dans
+  `cli/recolte/reprendre.py` (même ligne, `nom_garde = str(passe["moteur"]["nom"] or "http")`).
+- **`src/wisp/parcours.py` était revenu** dans `hermes-dev` (`c924100`), 3 807 lignes à côté du paquet `parcours/`
+  que le découpage (`609a42f`) avait supprimé : module mort (le paquet l'emporte à l'import) et 11 erreurs de type
+  dessus. Retiré dans la fusion.
+- Six `_ajouter_*` de `cli/recolte/` annotaient le résultat de `add_subparsers()` en `argparse.ArgumentParser`
+  (six erreurs : `add_parser` n'existe pas dessus) : `Any`, comme les autres `_ajouter_groupe_*` du même paquet.
+- Vérifié après fusion : `uv run pyright` **0 erreur** (178 fichiers), `uv run ruff check src/wisp` et
+  `ruff format --check` propres, suite `-n 12 -m "not integration and not lent"` : **3 645 passés, 1 échec de temps**
+  (`test_sitemap_site`, 13,7 s pour un plafond de 10 s sous 12 ouvriers ; 34 verts passés seuls avec `test_types.py`).
+- `tests/test_cache_navigateurs.py` (import hors ordre) et `tests/test_tls_magasin.py` (deux mises en forme) laissaient
+  `uv run ruff check src tests` rouge alors qu'aucune carte ne les touchait : `ruff check --fix` et `ruff format` sur ces
+  deux fichiers seulement, la suite reste verte.
