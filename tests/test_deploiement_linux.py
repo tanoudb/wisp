@@ -126,13 +126,20 @@ class _SiteLocal:
             b"</body></html>"
         )
 
+        robots = b"User-agent: *\nAllow: /\n"
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                # `/robots.txt` est un fichier (texte) : une page à sa place, même en 200, vaudrait « non lu ».
+                corps = robots if self.path == "/robots.txt" else html
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(html)))
+                self.send_header(
+                    "Content-Type",
+                    "text/plain; charset=utf-8" if self.path == "/robots.txt" else "text/html; charset=utf-8",
+                )
+                self.send_header("Content-Length", str(len(corps)))
                 self.end_headers()
-                self.wfile.write(html)
+                self.wfile.write(corps)
 
             def log_message(self, *_args: object) -> None:
                 return

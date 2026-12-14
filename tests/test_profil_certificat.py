@@ -22,7 +22,7 @@ MESSAGE_CURL = "Failed to perform, curl: (60) SSL certificate problem: unable to
 
 def test_page_a_chaine_incomplete_recommande_l_arret_avec_l_explication():
     with SiteFactice() as site:
-        lecteur = LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True)
+        lecteur = LecteurRobots(["127.0.0.1"], sans_cache=True)
 
         def lire(adresse: str) -> Reponse:
             raise CertificateVerifyError(MESSAGE_CURL)
@@ -63,7 +63,10 @@ def test_une_autre_panne_n_a_pas_l_explication_du_certificat(tmp_path):
     assert "certificat" not in profil.raison
 
 
-def test_la_verification_des_certificats_reste_active_hors_site_local():
-    # la vérification n'est coupée que pour un site local de la recette ; le moteur par défaut la garde
-    assert MoteurRapide(("exemple.test",), ("exemple.test",))._verifier_tls is True
-    assert LecteurRobots(["exemple.test"]).verifier_tls is True
+def test_la_verification_des_certificats_reste_active_avec_le_magasin_du_venv():
+    # le magasin par défaut est celui du venv (`certifi`), un chemin ; la vérification n'est jamais coupée, et un
+    # site local de test nomme un magasin (`cafile`) au lieu de la couper
+    import certifi
+
+    assert MoteurRapide(("exemple.test",), ("exemple.test",))._magasin == certifi.where()
+    assert LecteurRobots(["exemple.test"]).magasin == certifi.where()

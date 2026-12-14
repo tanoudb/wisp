@@ -61,6 +61,7 @@ def scripts_furtivite(
     automation: bool = True,
     workers: bool = True,
     cdp: bool = True,
+    marqueur: bool = False,
 ) -> list[str]:
     """Retourne la liste ordonnée des scripts à injecter.
 
@@ -106,16 +107,32 @@ def scripts_furtivite(
     if automation:
         scripts.append(_charger_script("automation.js"))
 
+    if marqueur:
+        # Diagnostic seulement (`marqueur: true`) : `automation.js` supprime `window.__WISP_PROFIL__` du
+        # monde principal pour qu'aucun script du site ne lise l'empreinte ; la preuve d'injection le
+        # repose après lui. Présent dans le monde principal = tous les scripts ont tourné, dans l'ordre.
+        # Jamais pendant une récolte (un site lirait le nom du moteur).
+        scripts.append(script_profil(profil))
+
     return scripts
 
 
-def injecter(contexte, profil: ProfilNavigateur, *, webgpu_sans_adaptateur: bool = False, **kwargs) -> None:
+def injecter(
+    contexte,
+    profil: ProfilNavigateur,
+    *,
+    webgpu_sans_adaptateur: bool = False,
+    marqueur: bool = False,
+    **kwargs,
+) -> None:
     """Injecte tous les scripts de furtivité dans un contexte Playwright/Patchright.
 
-    Concatène tous les scripts en un seul appel add_init_script pour éviter
-    la limite de taille cumulative de Patchright (~75 KB sur plusieurs appels).
+    Concatène tous les scripts en un seul appel `add_init_script` : l'ordre des fichiers est celui de
+    l'injection, et un seul script est posé par document. Mesuré (`scripts/mesure_injection_furtivite.py`,
+    `docs/essais/injection-furtivite-2026-12-13.md`) : 79 523 o passent sans erreur, il n'y a donc **pas** de
+    limite de 75 Ko par appel ; c'est `automation.js`, le dernier script, qui efface les marqueurs du moteur.
     """
-    scripts = scripts_furtivite(profil, **kwargs)
+    scripts = scripts_furtivite(profil, marqueur=marqueur, **kwargs)
     if webgpu_sans_adaptateur:  # Linux sans carte graphique : `requestAdapter()` → null, comme Chrome
         scripts.append(_charger_script("webgpu.js"))
     contexte.add_init_script("\n".join(scripts))

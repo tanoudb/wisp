@@ -11,10 +11,13 @@ Règles retenues :
   1 000 règles gardées par groupe (un vrai fichier en a quelques dizaines ; au-delà c'est du bourrage) ;
   ce qui est ignoré est compté et rendu par `resume` ;
 - `Crawl-delay` : nombre de secondes positif du groupe retenu (hors RFC, d'usage courant) ;
-- fichier absent (4xx, sauf 429) = tout permis (RFC 9309, § 2.3.1.3) ; erreur serveur (5xx), 429 ou pas de réponse =
-  rien de permis pour cette passe (§ 2.3.1.4 : fichier injoignable). Un 403 ou 503 dû à l'empreinte du lecteur se
-  corrige à la source (le lecteur a l'empreinte Chrome du cran HTTP : `robots_lecteur.py`), jamais en assouplissant
-  la règle.
+- une page (balisage HTML : défi de CDN, page d'erreur) rendue à la place du fichier n'est jamais le fichier : quel que
+  soit son statut (un CDN peut rendre son défi en 200, pas seulement en 403), le fichier n'a pas été lu, donc rien n'est
+  permis (« non lu ») ; un vrai fichier — du texte, même vide — reste « lu » ;
+- fichier absent (4xx, sauf 429) = tout permis (RFC 9309, § 2.3.1.3), sauf si le corps est une page (voir au-dessus) ;
+- erreur serveur (5xx), 429 ou pas de réponse = rien de permis pour cette passe (§ 2.3.1.4 : fichier injoignable). Un
+  403 ou 503 dû à l'empreinte du lecteur se corrige à la source (le lecteur a l'empreinte Chrome du cran HTTP :
+  `robots_lecteur.py`), jamais en assouplissant la règle.
 """
 
 from __future__ import annotations
@@ -25,6 +28,20 @@ from urllib.parse import quote
 
 _NON_RESERVES = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 _RE_POURCENT = re.compile(r"%([0-9A-Fa-f]{2})")
+# Un `robots.txt` est du texte : il peut nommer un chemin, jamais porter une balise. Une page de défi (Cloudflare et
+# ses pareils) ou une page d'erreur arrive avec un statut 4xx : ces marques disent qu'une page a été rendue.
+_MARQUES_PAGE = ("<!doctype html", "<html", "challenges.cloudflare.com")
+_RE_PAGE = re.compile("|".join(re.escape(marque) for marque in _MARQUES_PAGE), re.IGNORECASE)
+
+
+def page_web(texte: str) -> bool:
+    """Le corps est-il une page web (défi, page d'erreur) plutôt que le fichier ? La comparaison ignore la casse."""
+    return bool(_RE_PAGE.search(texte))
+
+
+def phrase_non_lu(statut: int | None) -> str:
+    """La phrase du rapport pour une page rendue à la place du fichier (rien n'est permis, le site n'interdit rien)."""
+    return f"robots.txt non lu (page de vérification, statut {statut}) : rien n'est permis"
 
 
 def _normaliser(texte: str) -> str:
@@ -136,7 +153,8 @@ def _groupes(texte: str, ignore: _Ignore) -> list[_Groupe]:
 
 
 class Robots:
-    """Les permissions d'un robots.txt pour un agent. Construire avec `depuis_reponse` ou `inaccessible`."""
+    """Les permissions d'un robots.txt pour un agent. Construire avec `depuis_reponse`, ou tout de suite pour un cas
+    connu d'avance (`inaccessible`, `non_lu`)."""
 
     def __init__(
         self,
@@ -149,7 +167,9 @@ class Robots:
         ignore: _Ignore | None = None,
     ) -> None:
         self.agent = agent
-        self.etat = etat  # « lu », « absent » (tout permis) ou « inaccessible » (rien de permis)
+        # « lu » ; « absent » (tout permis) ; « non lu » (une page à la place du fichier : rien de permis) ;
+        # « inaccessible » (rien de permis).
+        self.etat = etat
         self.statut = statut
         self._regles = regles
         self.groupe = groupe  # l'agent ou « * » : le groupe retenu, None s'il n'y en a pas
@@ -161,10 +181,19 @@ class Robots:
         return cls(agent, "inaccessible", statut, [], None, None)
 
     @classmethod
+    def non_lu(cls, agent: str = "wisp", statut: int | None = None) -> Robots:
+        return cls(agent, "non lu", statut, [], None, None)
+
+    @classmethod
     def depuis_reponse(cls, statut: int, texte: str, agent: str) -> Robots:
         if statut == 429 or statut >= 500:
             return cls.inaccessible(agent, statut)
-        if 400 <= statut < 500 or not 200 <= statut < 300:
+        if page_web(texte):
+            # Une page (défi de CDN, page d'erreur) a été rendue à la place du fichier : le fichier n'a pas été lu, donc
+            # rien n'est permis. Le statut ne dit rien ici : un CDN peut rendre son défi en 200 comme en 403.
+            return cls.non_lu(agent, statut)
+        if not 200 <= statut < 300:
+            # 4xx (sauf 429) : fichier absent, tout est permis (RFC 9309, § 2.3.1.3).
             return cls(agent, "absent", statut, [], None, None)
         ignore = _Ignore()
         groupes = _groupes(texte, ignore)
@@ -188,7 +217,7 @@ class Robots:
 
     def permis(self, chemin_et_requete: str) -> bool:
         """`chemin_et_requete` : `/chemin?parametres` (sans hôte)."""
-        if self.etat == "inaccessible":
+        if self.etat == "inaccessible" or self.etat == "non lu":  # fichier injoignable, ou page au lieu du fichier
             return False
         cible = _normaliser(chemin_et_requete)
         meilleure: _Regle | None = None
@@ -208,6 +237,8 @@ class Robots:
         ce chemin, le `Crawl-delay`."""
         if self.etat == "inaccessible":
             return f"robots.txt inaccessible (statut {self.statut}) : rien n'est permis"
+        if self.etat == "non lu":
+            return phrase_non_lu(self.statut)
         if self.etat == "absent":
             return f"robots.txt absent (statut {self.statut}) : tout est permis, aucun Crawl-delay"
         correspondantes = self.regles_correspondantes(chemin_et_requete)

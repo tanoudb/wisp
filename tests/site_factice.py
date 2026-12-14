@@ -10,8 +10,9 @@ rendre, et `SiteFactice.recette()` le texte de la recette qui lit ce site. Aucun
         site.requetes               # les chemins demandés, dans l'ordre
 
 Réglages d'essai : `delai_fiche` (secondes d'attente avant de servir une fiche : de quoi couper une récolte en route),
-`robots` (texte de `/robots.txt`), `defi_apres` (à partir de la N-ième fiche demandée, le site sert une page de défi
-au lieu de la fiche).
+`robots` (texte de `/robots.txt`), `robots_defi` (`/robots.txt` rend une vérification : la page du défi, avec le
+statut 403 comme un site derrière un CDN, ou le statut donné — `robots_defi="200"` : un CDN peut rendre son défi en
+200), `defi_apres` (à partir de la N-ième fiche demandée, le site sert une page de défi au lieu de la fiche).
 
 Bannissement (`bannir_apres=K`) : le site reconnaît un visiteur à son cookie `visiteur` (il en donne un au premier
 passage ; une identité de test le présente sous son nom). Au-delà de K pages lues (liste ou fiche) par un même
@@ -110,6 +111,7 @@ class SiteFactice:
         *,
         delai_fiche: float = 0.0,
         robots: str = "User-agent: *\nAllow: /\n",
+        robots_defi: bool | int = False,
         defi_apres: int | None = None,
         bannir_apres: int | None = None,
         port: int = 0,
@@ -144,6 +146,9 @@ class SiteFactice:
         self._nb_visiteurs = 0
         self.annonces, self.par_page = annonces, par_page
         self.delai_fiche, self.robots, self.defi_apres = delai_fiche, robots, defi_apres
+        # `/robots.txt` : une vérification (page) au lieu du fichier ; `True` : 403 (comme Cloudflare),
+        # un nombre ou son texte : ce statut (`"200"` : un défi servi en 200)
+        self.robots_defi = robots_defi
         self.requetes: list[str] = []
         self.entetes_vus: list[dict[str, str]] = []  # les en-têtes (noms en minuscules) de chaque page demandée
         self.posts: list[tuple[str, bytes, str]] = []  # (chemin, corps, Content-Type) de chaque POST reçu
@@ -896,6 +901,9 @@ pages:
             if entetes_requete is not None:
                 self.entetes_vus.append({k.lower(): v for k, v in entetes_requete.items()})
         if morceaux.path == "/robots.txt":
+            if self.robots_defi:  # une vérification à la place du fichier : la page du défi (403 comme Cloudflare)
+                statut = 403 if self.robots_defi is True else int(self.robots_defi)  # `"200"` : ce statut
+                return statut, "text/html; charset=utf-8", DEFI, {"cf-mitigated": "challenge"}
             annonces = "".join(f"Sitemap: {self.racine}{chemin}\n" for chemin in self.sitemaps_annonces)
             return 200, "text/plain; charset=utf-8", self.robots + annonces
         if morceaux.path.startswith("/sm/"):

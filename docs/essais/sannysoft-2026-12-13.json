@@ -1,0 +1,1654 @@
+[
+ {
+  "configuration": "profil-headless",
+  "options": {
+   "headless": true
+  },
+  "titre": "Antibot",
+  "table": [
+   {
+    "libelle": "Test Name",
+    "valeur": "Result",
+    "rouge": false
+   },
+   {
+    "libelle": "User Agent\n(Old)",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver\n(New)",
+    "valeur": "missing (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver Advanced",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Chrome\n(New)",
+    "valeur": "present (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "Permissions\n(New)",
+    "valeur": "prompt",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins Length\n(Old)",
+    "valeur": "4",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins is of type PluginArray",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Languages\n(Old)",
+    "valeur": "en-GB,en",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Vendor",
+    "valeur": "Google Inc. (Apple)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Renderer",
+    "valeur": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+    "rouge": false
+   },
+   {
+    "libelle": "Broken Image Dimensions",
+    "valeur": "16x16",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_PROPERTIES",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_ETSL",
+    "valeur": "ok | {\n     \"etsl\": 33\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_LANGUAGE",
+    "valeur": "ok | {\n     \"languages\": [\n          \"en-GB\",\n          \"en\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WEBSOCKET",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "MQ_SCREEN",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_OVERFLOW",
+    "valeur": "ok | {\n     \"depth\": 8816,\n     \"errorMessage\": \"Maximum call stack size exceeded\",\n     \"errorName\": \"RangeError\",\n     \"errorStacklength\": 846\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WINDOW_HEIGHT",
+    "valeur": "ok | {\n     \"wInnerHeight\": 1080,\n     \"wOuterHeight\": 1108,\n     \"wOuterWidth\": 1920,\n     \"wInnerWidth\": 1920,\n     \"wScreenX\": 64,\n     \"wPageXOffset\": 0,\n     \"wPageYOffset\": 0,\n     \"cWidth\": 1904,\n     \"cHeight\": 1579,\n     \"sWidth\": 2560,\n     \"sHeight\": 1440,\n     \"sAvailWidth\": 2560,\n     \"sAvailHeight\": 1415,\n     \"sColorDepth\": 24,\n     \"sPixelDepth\": 24,\n     \"wDevicePixelRatio\": 2\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_CHROME_OBJ",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PERMISSIONS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PLUGINS",
+    "valeur": "ok | {\n     \"plugins\": [\n          \"PDF Viewer::Portable Document Format::internal-pdf-viewer::__\",\n          \"Chrome PDF Plugin::Portable Document Format::internal-pdf-viewer::__\",\n          \"Chrome PDF Viewer::Portable Document Format::internal-pdf-viewer::__\",\n          \"Chromium PDF Viewer::Portable Document Format::internal-pdf-viewer::__\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_IFRAME",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_DEBUG_TOOLS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "SELENIUM_DRIVER",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_BATTERY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_MEMORY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "TRANSPARENT_PIXEL",
+    "valeur": "ok | {\n     \"0\": 0,\n     \"1\": 0,\n     \"2\": 0,\n     \"3\": 0\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "SEQUENTUM",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "VIDEO_CODECS",
+    "valeur": "ok | {\n     \"h264\": \"probably\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.doNotTrack",
+    "valeur": "null",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.msDoNotTrack",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sendBeacon",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.userAgent",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appName",
+    "valeur": "Netscape",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.vendor",
+    "valeur": "Google Inc.",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appCodeName",
+    "valeur": "Mozilla",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getUserMedia",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sayswho",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.javaEnabled",
+    "valeur": "false",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.plugins",
+    "valeur": "{\"0\":{},\"1\":{},\"2\":{},\"3\":{},\"PDF Viewer\":{},\"Chrome PDF Plugin\":{},\"Chrome PDF Viewer\":{},\"Chromium PDF Viewer\":{}}",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.width",
+    "valeur": "2560",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.height",
+    "valeur": "1440",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.colorDepth",
+    "valeur": "24",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.language",
+    "valeur": "en-GB",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.loadPurpose",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.platform",
+    "valeur": "MacIntel",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.mediaDevices",
+    "valeur": "audioinput: id =\naudiooutput: id =",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getBattery details",
+    "valeur": "Charging: true\nLevel: 1",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas1",
+    "valeur": "Hash: 1623634735",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas2",
+    "valeur": "Hash: 1623634735",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas3 (iframe sandbox)",
+    "valeur": "Hash: 1623634735",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas4 (iframe sandbox)",
+    "valeur": "Hash: 1623634735",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas5 (iframe)",
+    "valeur": "Hash: 1623634735",
+    "rouge": false
+   }
+  ],
+  "client": {
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "ua_data": {
+    "brands": [
+     {
+      "brand": "Not:A-Brand",
+      "version": "8"
+     },
+     {
+      "brand": "Chromium",
+      "version": "156"
+     },
+     {
+      "brand": "Google Chrome",
+      "version": "156"
+     }
+    ],
+    "mobile": false,
+    "platform": "macOS"
+   },
+   "languages": [
+    "en-GB",
+    "en",
+    "en-US"
+   ],
+   "language": "en-GB",
+   "viewport": {
+    "innerWidth": 1920,
+    "innerHeight": 1080,
+    "outerWidth": 1922,
+    "outerHeight": 1160,
+    "devicePixelRatio": 2,
+    "screenWidth": 2560,
+    "screenHeight": 1440,
+    "availWidth": 2560,
+    "availHeight": 1440
+   },
+   "webdriver": false
+  },
+  "navigateur": "156.0.8078.4",
+  "profil": {
+   "nom": "profil-a917ddc6",
+   "os": "macos",
+   "locale": "en-GB",
+   "accept_language": "en-GB,en;q=0.9,en-US;q=0.8",
+   "viewport": {
+    "width": 1920,
+    "height": 1080
+   },
+   "ecran": [
+    2560,
+    1440
+   ],
+   "device_pixel_ratio": 2.0
+  },
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": false,
+   "stockage_tiers_partitionne": true,
+   "headless": true,
+   "locale": "fr-FR",
+   "viewport": "1920x1080",
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "furtivite_canvas": true,
+   "furtivite_webgl": true,
+   "furtivite_audio": true,
+   "furtivite_navigateur": true,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "webrtc_politique": "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+   "canal_sans_interface": "chromium",
+   "profil": "profil-a917ddc6",
+   "profil_os": "macos",
+   "profil_gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+   "profil_digest": "958694ad2a2f28ef"
+  },
+  "entetes_vus": [
+   {
+    "url": "https://bot.sannysoft.com/",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-GB,en;q=0.9,en-US;q=0.8"
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpCollect.min.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-GB,en;q=0.9,en-US;q=0.8"
+   },
+   {
+    "url": "https://bot.sannysoft.com/modernizr.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-GB,en;q=0.9,en-US;q=0.8"
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpScanner.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-GB,en;q=0.9,en-US;q=0.8"
+   }
+  ],
+  "erreurs_page": [],
+  "duree_s": 6.3
+ },
+ {
+  "configuration": "profil-headful",
+  "options": {
+   "headless": false
+  },
+  "titre": "Antibot",
+  "table": [
+   {
+    "libelle": "Test Name",
+    "valeur": "Result",
+    "rouge": false
+   },
+   {
+    "libelle": "User Agent\n(Old)",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver\n(New)",
+    "valeur": "missing (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver Advanced",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Chrome\n(New)",
+    "valeur": "present (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "Permissions\n(New)",
+    "valeur": "prompt",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins Length\n(Old)",
+    "valeur": "4",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins is of type PluginArray",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Languages\n(Old)",
+    "valeur": "en-US,en",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Vendor",
+    "valeur": "Google Inc. (Apple)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Renderer",
+    "valeur": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+    "rouge": false
+   },
+   {
+    "libelle": "Broken Image Dimensions",
+    "valeur": "16x16",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_PROPERTIES",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_ETSL",
+    "valeur": "ok | {\n     \"etsl\": 33\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_LANGUAGE",
+    "valeur": "ok | {\n     \"languages\": [\n          \"en-US\",\n          \"en\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WEBSOCKET",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "MQ_SCREEN",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_OVERFLOW",
+    "valeur": "ok | {\n     \"depth\": 8816,\n     \"errorMessage\": \"Maximum call stack size exceeded\",\n     \"errorName\": \"RangeError\",\n     \"errorStacklength\": 846\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WINDOW_HEIGHT",
+    "valeur": "ok | {\n     \"wInnerHeight\": 940,\n     \"wOuterHeight\": 968,\n     \"wOuterWidth\": 1728,\n     \"wInnerWidth\": 1728,\n     \"wScreenX\": 107,\n     \"wPageXOffset\": 0,\n     \"wPageYOffset\": 0,\n     \"cWidth\": 1697,\n     \"cHeight\": 1579,\n     \"sWidth\": 1728,\n     \"sHeight\": 1117,\n     \"sAvailWidth\": 1728,\n     \"sAvailHeight\": 1092,\n     \"sColorDepth\": 24,\n     \"sPixelDepth\": 24,\n     \"wDevicePixelRatio\": 2\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_CHROME_OBJ",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PERMISSIONS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PLUGINS",
+    "valeur": "ok | {\n     \"plugins\": [\n          \"PDF Viewer::Portable Document Format::internal-pdf-viewer::__\",\n          \"Chrome PDF Plugin::Portable Document Format::internal-pdf-viewer::__\",\n          \"Chrome PDF Viewer::Portable Document Format::internal-pdf-viewer::__\",\n          \"Chromium PDF Viewer::Portable Document Format::internal-pdf-viewer::__\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_IFRAME",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_DEBUG_TOOLS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "SELENIUM_DRIVER",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_BATTERY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_MEMORY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "TRANSPARENT_PIXEL",
+    "valeur": "ok | {\n     \"0\": 0,\n     \"1\": 0,\n     \"2\": 0,\n     \"3\": 0\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "SEQUENTUM",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "VIDEO_CODECS",
+    "valeur": "ok | {\n     \"h264\": \"probably\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.doNotTrack",
+    "valeur": "null",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.msDoNotTrack",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sendBeacon",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.userAgent",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appName",
+    "valeur": "Netscape",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.vendor",
+    "valeur": "Google Inc.",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appCodeName",
+    "valeur": "Mozilla",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getUserMedia",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sayswho",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.javaEnabled",
+    "valeur": "false",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.plugins",
+    "valeur": "{\"0\":{},\"1\":{},\"2\":{},\"3\":{},\"PDF Viewer\":{},\"Chrome PDF Plugin\":{},\"Chrome PDF Viewer\":{},\"Chromium PDF Viewer\":{}}",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.width",
+    "valeur": "1728",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.height",
+    "valeur": "1117",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.colorDepth",
+    "valeur": "24",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.language",
+    "valeur": "en-US",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.loadPurpose",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.platform",
+    "valeur": "MacIntel",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.mediaDevices",
+    "valeur": "audioinput: id =\naudiooutput: id =",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getBattery details",
+    "valeur": "Charging: true\nLevel: 1",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas1",
+    "valeur": "Hash: -1475979647",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas2",
+    "valeur": "Hash: -1475979647",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas3 (iframe sandbox)",
+    "valeur": "Hash: -1475979647",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas4 (iframe sandbox)",
+    "valeur": "Hash: -1475979647",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas5 (iframe)",
+    "valeur": "Hash: -1475979647",
+    "rouge": false
+   }
+  ],
+  "client": {
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "ua_data": {
+    "brands": [
+     {
+      "brand": "Not:A-Brand",
+      "version": "8"
+     },
+     {
+      "brand": "Chromium",
+      "version": "156"
+     },
+     {
+      "brand": "Google Chrome",
+      "version": "156"
+     }
+    ],
+    "mobile": false,
+    "platform": "macOS"
+   },
+   "languages": [
+    "en-US",
+    "en"
+   ],
+   "language": "en-US",
+   "viewport": {
+    "innerWidth": 1728,
+    "innerHeight": 940,
+    "outerWidth": 1730,
+    "outerHeight": 1020,
+    "devicePixelRatio": 2,
+    "screenWidth": 1728,
+    "screenHeight": 1117,
+    "availWidth": 1728,
+    "availHeight": 1117
+   },
+   "webdriver": false
+  },
+  "navigateur": "156.0.8078.4",
+  "profil": {
+   "nom": "profil-b4f230df",
+   "os": "macos",
+   "locale": "en-US",
+   "accept_language": "en-US,en;q=0.9",
+   "viewport": {
+    "width": 1728,
+    "height": 1037
+   },
+   "ecran": [
+    1728,
+    1117
+   ],
+   "device_pixel_ratio": 2.0
+  },
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": false,
+   "stockage_tiers_partitionne": true,
+   "headless": false,
+   "locale": "fr-FR",
+   "viewport": "1920x1080",
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "furtivite_canvas": true,
+   "furtivite_webgl": true,
+   "furtivite_audio": true,
+   "furtivite_navigateur": true,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "webrtc_politique": "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+   "profil": "profil-b4f230df",
+   "profil_os": "macos",
+   "profil_gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+   "profil_digest": "c01ae2112bfb3a4e"
+  },
+  "entetes_vus": [
+   {
+    "url": "https://bot.sannysoft.com/",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-US,en;q=0.9"
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpCollect.min.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-US,en;q=0.9"
+   },
+   {
+    "url": "https://bot.sannysoft.com/modernizr.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-US,en;q=0.9"
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpScanner.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\", \"Google Chrome\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156.0.8078.4\", \"Google Chrome\";v=\"156.0.8078.4\"",
+    "accept-language": "en-US,en;q=0.9"
+   }
+  ],
+  "erreurs_page": [],
+  "duree_s": 7.6
+ },
+ {
+  "configuration": "natif-headless",
+  "options": {
+   "headless": true,
+   "identite_native": true
+  },
+  "titre": "Antibot",
+  "table": [
+   {
+    "libelle": "Test Name",
+    "valeur": "Result",
+    "rouge": false
+   },
+   {
+    "libelle": "User Agent\n(Old)",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver\n(New)",
+    "valeur": "missing (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver Advanced",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Chrome\n(New)",
+    "valeur": "present (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "Permissions\n(New)",
+    "valeur": "prompt",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins Length\n(Old)",
+    "valeur": "5",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins is of type PluginArray",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Languages\n(Old)",
+    "valeur": "fr-FR,fr,en-US,en",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Vendor",
+    "valeur": "Google Inc. (Apple)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Renderer",
+    "valeur": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+    "rouge": false
+   },
+   {
+    "libelle": "Broken Image Dimensions",
+    "valeur": "16x16",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_PROPERTIES",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_ETSL",
+    "valeur": "ok | {\n     \"etsl\": 33\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_LANGUAGE",
+    "valeur": "ok | {\n     \"languages\": [\n          \"fr-FR\",\n          \"fr\",\n          \"en-US\",\n          \"en\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WEBSOCKET",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "MQ_SCREEN",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_OVERFLOW",
+    "valeur": "ok | {\n     \"depth\": 8816,\n     \"errorMessage\": \"Maximum call stack size exceeded\",\n     \"errorName\": \"RangeError\",\n     \"errorStacklength\": 846\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WINDOW_HEIGHT",
+    "valeur": "ok | {\n     \"wInnerHeight\": 469,\n     \"wOuterHeight\": 556,\n     \"wOuterWidth\": 756,\n     \"wInnerWidth\": 756,\n     \"wScreenX\": 22,\n     \"wPageXOffset\": 0,\n     \"wPageYOffset\": 0,\n     \"cWidth\": 740,\n     \"cHeight\": 1615,\n     \"sWidth\": 800,\n     \"sHeight\": 600,\n     \"sAvailWidth\": 800,\n     \"sAvailHeight\": 600,\n     \"sColorDepth\": 24,\n     \"sPixelDepth\": 24,\n     \"wDevicePixelRatio\": 1\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_CHROME_OBJ",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PERMISSIONS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PLUGINS",
+    "valeur": "ok | {\n     \"plugins\": [\n          \"PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"Chrome PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"Chromium PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"Microsoft Edge PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"WebKit built-in PDF::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_IFRAME",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_DEBUG_TOOLS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "SELENIUM_DRIVER",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_BATTERY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_MEMORY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "TRANSPARENT_PIXEL",
+    "valeur": "ok | {\n     \"0\": 0,\n     \"1\": 0,\n     \"2\": 0,\n     \"3\": 0\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "SEQUENTUM",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "VIDEO_CODECS",
+    "valeur": "ok | {\n     \"h264\": \"probably\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.doNotTrack",
+    "valeur": "null",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.msDoNotTrack",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sendBeacon",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.userAgent",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appName",
+    "valeur": "Netscape",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.vendor",
+    "valeur": "Google Inc.",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appCodeName",
+    "valeur": "Mozilla",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getUserMedia",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sayswho",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.javaEnabled",
+    "valeur": "false",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.plugins",
+    "valeur": "{\"0\":{\"0\":{},\"1\":{}},\"1\":{\"0\":{},\"1\":{}},\"2\":{\"0\":{},\"1\":{}},\"3\":{\"0\":{},\"1\":{}},\"4\":{\"0\":{},\"1\":{}}}",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.width",
+    "valeur": "800",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.height",
+    "valeur": "600",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.colorDepth",
+    "valeur": "24",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.language",
+    "valeur": "fr-FR",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.loadPurpose",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.platform",
+    "valeur": "MacIntel",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.mediaDevices",
+    "valeur": "audioinput: id =\naudiooutput: id =",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getBattery details",
+    "valeur": "Charging: true\nLevel: 1",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas1",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas2",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas3 (iframe sandbox)",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas4 (iframe sandbox)",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas5 (iframe)",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   }
+  ],
+  "client": {
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+   "ua_data": {
+    "brands": [
+     {
+      "brand": "Not:A-Brand",
+      "version": "8"
+     },
+     {
+      "brand": "Chromium",
+      "version": "156"
+     }
+    ],
+    "mobile": false,
+    "platform": "macOS"
+   },
+   "languages": [
+    "fr-FR",
+    "fr",
+    "en-US",
+    "en"
+   ],
+   "language": "fr-FR",
+   "viewport": {
+    "innerWidth": 756,
+    "innerHeight": 469,
+    "outerWidth": 756,
+    "outerHeight": 556,
+    "devicePixelRatio": 1,
+    "screenWidth": 800,
+    "screenHeight": 600,
+    "availWidth": 800,
+    "availHeight": 600
+   },
+   "webdriver": false
+  },
+  "navigateur": "156.0.8078.4",
+  "profil": null,
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": true,
+   "stockage_tiers_partitionne": true,
+   "headless": true,
+   "locale": null,
+   "viewport": null,
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "furtivite_canvas": false,
+   "furtivite_webgl": false,
+   "furtivite_audio": false,
+   "furtivite_navigateur": false,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "canal_sans_interface": "chromium"
+  },
+  "entetes_vus": [
+   {
+    "url": "https://bot.sannysoft.com/",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpCollect.min.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   },
+   {
+    "url": "https://bot.sannysoft.com/modernizr.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpScanner.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   }
+  ],
+  "erreurs_page": [],
+  "duree_s": 5.9
+ },
+ {
+  "configuration": "natif-headful",
+  "options": {
+   "headless": false,
+   "identite_native": true,
+   "channel": "chrome"
+  },
+  "titre": "Antibot",
+  "table": [
+   {
+    "libelle": "Test Name",
+    "valeur": "Result",
+    "rouge": false
+   },
+   {
+    "libelle": "User Agent\n(Old)",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver\n(New)",
+    "valeur": "missing (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebDriver Advanced",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Chrome\n(New)",
+    "valeur": "present (passed)",
+    "rouge": false
+   },
+   {
+    "libelle": "Permissions\n(New)",
+    "valeur": "prompt",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins Length\n(Old)",
+    "valeur": "5",
+    "rouge": false
+   },
+   {
+    "libelle": "Plugins is of type PluginArray",
+    "valeur": "passed",
+    "rouge": false
+   },
+   {
+    "libelle": "Languages\n(Old)",
+    "valeur": "fr-FR,fr,en-US,en",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Vendor",
+    "valeur": "Google Inc. (Apple)",
+    "rouge": false
+   },
+   {
+    "libelle": "WebGL Renderer",
+    "valeur": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+    "rouge": false
+   },
+   {
+    "libelle": "Broken Image Dimensions",
+    "valeur": "16x16",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_PROPERTIES",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_ETSL",
+    "valeur": "ok | {\n     \"etsl\": 33\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_LANGUAGE",
+    "valeur": "ok | {\n     \"languages\": [\n          \"fr-FR\",\n          \"fr\",\n          \"en-US\",\n          \"en\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WEBSOCKET",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "MQ_SCREEN",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_OVERFLOW",
+    "valeur": "ok | {\n     \"depth\": 8819,\n     \"errorMessage\": \"Maximum call stack size exceeded\",\n     \"errorName\": \"RangeError\",\n     \"errorStacklength\": 846\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "PHANTOM_WINDOW_HEIGHT",
+    "valeur": "ok | {\n     \"wInnerHeight\": 889,\n     \"wOuterHeight\": 976,\n     \"wOuterWidth\": 1200,\n     \"wInnerWidth\": 1200,\n     \"wScreenX\": 22,\n     \"wPageXOffset\": 0,\n     \"wPageYOffset\": 0,\n     \"cWidth\": 1169,\n     \"cHeight\": 1561,\n     \"sWidth\": 1680,\n     \"sHeight\": 1050,\n     \"sAvailWidth\": 1680,\n     \"sAvailHeight\": 1020,\n     \"sColorDepth\": 24,\n     \"sPixelDepth\": 24,\n     \"wDevicePixelRatio\": 1\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_UA",
+    "valeur": "ok | {\n     \"userAgent\": \"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_CHROME_OBJ",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PERMISSIONS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_PLUGINS",
+    "valeur": "ok | {\n     \"plugins\": [\n          \"PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"Chrome PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"Chromium PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"Microsoft Edge PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\",\n          \"WebKit built-in PDF::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,text/pdf~pdf~Portable Document Format\"\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "HEADCHR_IFRAME",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_DEBUG_TOOLS",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "SELENIUM_DRIVER",
+    "valeur": "ok | {\n     \"attributesFound\": [\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false,\n          false\n     ]\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_BATTERY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "CHR_MEMORY",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "TRANSPARENT_PIXEL",
+    "valeur": "ok | {\n     \"0\": 0,\n     \"1\": 0,\n     \"2\": 0,\n     \"3\": 0\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "SEQUENTUM",
+    "valeur": "ok | {}",
+    "rouge": false
+   },
+   {
+    "libelle": "VIDEO_CODECS",
+    "valeur": "ok | {\n     \"h264\": \"probably\"\n}",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.doNotTrack",
+    "valeur": "null",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.msDoNotTrack",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sendBeacon",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.cookieEnabled",
+    "valeur": "true",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.userAgent",
+    "valeur": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appName",
+    "valeur": "Netscape",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.vendor",
+    "valeur": "Google Inc.",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.appCodeName",
+    "valeur": "Mozilla",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getUserMedia",
+    "valeur": "",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.sayswho",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.javaEnabled",
+    "valeur": "false",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.plugins",
+    "valeur": "{\"0\":{\"0\":{},\"1\":{}},\"1\":{\"0\":{},\"1\":{}},\"2\":{\"0\":{},\"1\":{}},\"3\":{\"0\":{},\"1\":{}},\"4\":{\"0\":{},\"1\":{}}}",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.width",
+    "valeur": "1680",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.height",
+    "valeur": "1050",
+    "rouge": false
+   },
+   {
+    "libelle": "screen.colorDepth",
+    "valeur": "24",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.language",
+    "valeur": "fr-FR",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.loadPurpose",
+    "valeur": "undefined",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.platform",
+    "valeur": "MacIntel",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.mediaDevices",
+    "valeur": "audioinput: id =\naudiooutput: id =",
+    "rouge": false
+   },
+   {
+    "libelle": "navigator.getBattery details",
+    "valeur": "Charging: true\nLevel: 1",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas1",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas2",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas3 (iframe sandbox)",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas4 (iframe sandbox)",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   },
+   {
+    "libelle": "Canvas5 (iframe)",
+    "valeur": "Hash: 1511782963",
+    "rouge": false
+   }
+  ],
+  "client": {
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+   "ua_data": {
+    "brands": [
+     {
+      "brand": "Chromium",
+      "version": "158"
+     },
+     {
+      "brand": "Not.A/Brand",
+      "version": "24"
+     },
+     {
+      "brand": "Google Chrome",
+      "version": "158"
+     }
+    ],
+    "mobile": false,
+    "platform": "macOS"
+   },
+   "languages": [
+    "fr-FR",
+    "fr",
+    "en-US",
+    "en"
+   ],
+   "language": "fr-FR",
+   "viewport": {
+    "innerWidth": 1200,
+    "innerHeight": 889,
+    "outerWidth": 1200,
+    "outerHeight": 976,
+    "devicePixelRatio": 1,
+    "screenWidth": 1680,
+    "screenHeight": 1050,
+    "availWidth": 1680,
+    "availHeight": 1020
+   },
+   "webdriver": false
+  },
+  "navigateur": "158.0.8127.108",
+  "profil": null,
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": "chrome",
+   "identite_native": true,
+   "stockage_tiers_partitionne": true,
+   "headless": false,
+   "locale": null,
+   "viewport": null,
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "furtivite_canvas": false,
+   "furtivite_webgl": false,
+   "furtivite_audio": false,
+   "furtivite_navigateur": false,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false
+  },
+  "entetes_vus": [
+   {
+    "url": "https://bot.sannysoft.com/",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpCollect.min.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   },
+   {
+    "url": "https://bot.sannysoft.com/modernizr.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   },
+   {
+    "url": "https://bot.sannysoft.com/fpScanner.js",
+    "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"",
+    "sec-ch-ua-platform": "\"macOS\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-full-version-list": null,
+    "accept-language": null
+   }
+  ],
+  "erreurs_page": [],
+  "duree_s": 5.8
+ }
+]

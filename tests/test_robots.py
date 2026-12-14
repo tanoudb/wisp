@@ -1,10 +1,18 @@
 """Lecteur de robots.txt : groupes par agent, Allow/Disallow avec `*` et `$`, motif le plus long, Crawl-delay."""
 
 import time
+from os import environ
+from pathlib import Path
 
 import pytest
 
 from wisp.robots import Robots
+
+# La fixture réelle de la Veille : le 403 d'Interenchères, qui porte la page « Just a moment… » (5 004 octets) au lieu
+# du fichier. Chemin absolu (autre dépôt), ou `WISP_FIXTURE_CHALLENGE` ; absente, le cas est passé.
+FIXTURE_CHALLENGE = Path(
+    environ.get("WISP_FIXTURE_CHALLENGE", "/Volumes/ssd 1 to /veille/tests/fixtures/robots-interencheres-challenge.txt")
+)
 
 
 def lire(texte: str, agent: str = "wisp") -> Robots:
@@ -23,6 +31,101 @@ def test_erreur_serveur_rien_n_est_permis():
         robots = Robots.depuis_reponse(statut, "", "wisp")
         assert not robots.permis("/")
         assert robots.etat == "inaccessible"
+
+
+# --- Une page n'est pas le fichier : le fichier n'a pas été lu ---------------------------------
+
+
+def test_la_page_de_defi_reelle_d_interencheres_rien_n_est_permis():
+    """Les octets réels du 403 d'Interenchères : le fichier n'est pas lu, donc rien n'est permis.
+
+    Mesure du 13/12/2026 (`rapports/droits-defi-interencheres-2026-12-13.md`) : ce même corps donnait `absent` et
+    `permis=True` — l'inverse du sûr."""
+    if not FIXTURE_CHALLENGE.is_file():
+        pytest.skip(f"fixture absente : {FIXTURE_CHALLENGE} (dépôt de la Veille)")
+    corps = FIXTURE_CHALLENGE.read_text(encoding="utf-8")
+    robots = Robots.depuis_reponse(403, corps, "veille")
+    assert (robots.etat, robots.statut) == ("non lu", 403)
+    assert not robots.permis("/annonces")
+    assert robots.dire("/annonces") == ("robots.txt non lu (page de vérification, statut 403) : rien n'est permis")
+
+
+def test_la_page_de_defi_reelle_servie_en_200_rien_n_est_permis():
+    """Les mêmes octets réels, servis en 200 (un CDN peut rendre son défi en 200) : le fichier n'est pas lu.
+
+    Mesure du 14/12/2026 : ces octets passés avec `statut=200` donnaient `etat=lu`, `permis=True`, 0 règle.
+    """
+    if not FIXTURE_CHALLENGE.is_file():
+        pytest.skip(f"fixture absente : {FIXTURE_CHALLENGE} (dépôt de la Veille)")
+    corps = FIXTURE_CHALLENGE.read_text(encoding="utf-8")
+    robots = Robots.depuis_reponse(200, corps, "veille")
+    assert (robots.etat, robots.statut) == ("non lu", 200)
+    assert not robots.permis("/annonces")
+    assert robots.dire("/annonces") == ("robots.txt non lu (page de vérification, statut 200) : rien n'est permis")
+    assert robots.resume("x")["etat"] == "non lu"
+
+
+@pytest.mark.parametrize(
+    "corps",
+    [
+        "<!doctype html><html><body>Just a moment...</body></html>",
+        "<!DOCTYPE HTML><HTML lang=fr><BODY>Vérification en cours.</BODY></HTML>",  # casse mêlée, comme un site réel
+        '<html><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></html>',
+    ],
+)
+@pytest.mark.parametrize("statut", [400, 403, 404, 410])
+def test_une_page_dans_un_4xx_n_est_jamais_un_fichier_absent(statut, corps):
+    robots = Robots.depuis_reponse(statut, corps, "wisp")
+    assert (robots.etat, robots.statut) == ("non lu", statut)
+    assert not robots.permis("/n-importe-quoi?x=1")
+    assert "rien n'est permis" in robots.dire("/n-importe-quoi")
+
+
+@pytest.mark.parametrize(
+    "corps",
+    [
+        "<!doctype html><html><body>Just a moment...</body></html>",
+        "<!DOCTYPE HTML><HTML lang=fr><BODY>Vérification en cours.</BODY></HTML>",
+        '<html><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></html>',
+    ],
+)
+@pytest.mark.parametrize("statut", [200, 203, 204])
+def test_une_page_dans_un_2xx_n_est_jamais_un_fichier_lu(statut, corps):
+    """Le statut ne dit rien : un 2xx qui porte une page n'est pas le fichier (un CDN rend son défi en 200)."""
+    robots = Robots.depuis_reponse(statut, corps, "wisp")
+    assert (robots.etat, robots.statut) == ("non lu", statut)
+    assert not robots.permis("/n-importe-quoi?x=1")
+    assert "rien n'est permis" in robots.dire("/n-importe-quoi")
+
+
+def test_un_2xx_en_texte_reste_un_fichier_lu():
+    """Un vrai fichier reste lu : le `Disallow` s'applique, et un fichier vide est un fichier lu."""
+    robots = Robots.depuis_reponse(200, "User-agent: *\nDisallow: /prive\n", "wisp")
+    assert robots.etat == "lu"
+    assert not robots.permis("/prive") and robots.permis("/public")
+    vide = Robots.depuis_reponse(200, "", "wisp")
+    assert (vide.etat, vide.permis("/a")) == ("lu", True)
+    assert vide.dire("/a").startswith("robots.txt respecté : ")
+
+
+def test_un_4xx_en_texte_reste_un_fichier_absent():
+    """Seule une page (balisage HTML) dit que le fichier n'a pas été lu : un 403 en texte reste « absent »."""
+    assert Robots.depuis_reponse(403, "Forbidden\n", "wisp").etat == "absent"
+    assert Robots.depuis_reponse(404, "Not Found\n", "wisp").permis("/a")
+
+
+def test_une_erreur_serveur_avec_une_page_reste_inaccessible():
+    for statut in (429, 500, 503):
+        robots = Robots.depuis_reponse(statut, "<!doctype html><html><body>Erreur</body></html>", "wisp")
+        assert (robots.etat, robots.permis("/")) == ("inaccessible", False)
+
+
+def test_non_lu_se_construit_et_se_dit():
+    robots = Robots.non_lu("veille", 403)
+    assert (robots.etat, robots.statut, robots.permis("/")) == ("non lu", 403, False)
+    assert robots.resume("x")["etat"] == "non lu" and robots.resume("x")["statut"] == 403
+    assert robots.dire("/") == "robots.txt non lu (page de vérification, statut 403) : rien n'est permis"
+    assert robots.regles_correspondantes("/") == []
 
 
 def test_fichier_illisible_ou_sans_reponse_rien_n_est_permis():

@@ -64,7 +64,7 @@ class Faux:
 
 
 def _profil(site: SiteFactice, releve: Releve, **options) -> Profil:
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     faux = Faux(releve)
     try:
@@ -105,7 +105,7 @@ def _chrome(hotes_recette: tuple[str, ...]) -> MoteurNavigateur:
 
 
 def _profil_reel(site: SiteFactice, chemin: str, hotes_recette: tuple[str, ...]) -> Profil:
-    moteur = MoteurRapide(("*",), hotes_recette, verifier_tls=False)
+    moteur = MoteurRapide(("*",), hotes_recette)
     nav = _chrome(hotes_recette)
     moteur.ouvrir()
     nav.ouvrir()

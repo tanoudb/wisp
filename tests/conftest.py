@@ -9,6 +9,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+# Le Chromium de Patchright est installé sur le SSD (le disque interne est presque plein) : la variable est posée
+# pour toute la passe (suite complète, `-m integration`, chaque ouvrier de `pytest-xdist`, et les processus lancés
+# par un test, qui l'héritent). Aucun SSD : rien n'est posé, Patchright garde son cache habituel.
+from outils_navigateurs import poser_cache_navigateurs  # noqa: E402
+
+poser_cache_navigateurs()
+
 
 @pytest.fixture(autouse=True)
 def _jetons_des_relais(monkeypatch):

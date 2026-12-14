@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-from site_factice import SiteFactice
+from site_factice import DEFI, SiteFactice
 
 from wisp.perimetre import DestinationRefusee
 from wisp.proxy_identite import ProxyInvalide
@@ -102,6 +102,30 @@ def test_statuts_rendus_comme_avant(tmp_path):
     ):
         lec, _ = lecteur(tmp_path / str(statut), Serveur({f"{ORIGINE}/robots.txt": (statut, "")}))
         assert lec.lire(ORIGINE).robots("wisp").etat == etat
+
+
+def test_une_page_de_defi_rendue_pour_robots_txt_rien_n_est_permis(tmp_path):
+    """Le site rend 403 et la page du défi (Cloudflare) : le fichier n'est pas lu, donc rien n'est permis."""
+    lec, serveur = lecteur(tmp_path, Serveur({f"{ORIGINE}/robots.txt": (403, DEFI)}))
+    lu = lec.lire(ORIGINE)
+    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]
+    assert lu.statut == 403
+    assert (lu.robots("wisp").etat, lu.robots("wisp").permis("/")) == ("non lu", False)
+
+
+def test_une_page_de_defi_servie_en_200_rien_n_est_permis(tmp_path):
+    """Le même défi servi en 200 (un CDN peut le rendre en 200) : le fichier n'est pas lu, rien n'est permis."""
+    lec, serveur = lecteur(tmp_path, Serveur({f"{ORIGINE}/robots.txt": (200, DEFI)}))
+    lu = lec.lire(ORIGINE)
+    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]
+    assert lu.statut == 200
+    assert (lu.robots("wisp").etat, lu.robots("wisp").permis("/")) == ("non lu", False)
+
+
+def test_un_404_au_corps_vide_reste_un_fichier_absent(tmp_path):
+    lec, _ = lecteur(tmp_path, Serveur({f"{ORIGINE}/robots.txt": (404, "")}))
+    lu = lec.lire(ORIGINE)
+    assert (lu.robots("wisp").etat, lu.robots("wisp").permis("/")) == ("absent", True)
 
 
 def test_origine_hors_perimetre_refusee_sans_requete(tmp_path):
@@ -316,6 +340,22 @@ def test_un_404_est_garde(tmp_path):
     lecteur(tmp_path, serveur)[0].lire(ORIGINE)
     assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "absent"
     assert len(serveur.recues) == 1
+
+
+def test_une_page_de_verification_n_est_pas_gardee(tmp_path):
+    """Une page rendue à la place du fichier n'est pas gardée 24 h : le fichier sera relu à la passe suivante."""
+    serveur = Serveur({f"{ORIGINE}/robots.txt": (403, DEFI)})
+    assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
+    assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
+    assert len(serveur.recues) == 2  # une page ne bloque pas 24 h
+
+
+def test_une_page_servie_en_200_n_est_pas_gardee(tmp_path):
+    """Une page en 200 non plus n'est jamais gardée : le fichier sera relu à la passe suivante, pas cru 24 h."""
+    serveur = Serveur({f"{ORIGINE}/robots.txt": (200, DEFI)})
+    assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
+    assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
+    assert len(serveur.recues) == 2  # une page ne bloque pas 24 h, quel que soit son statut
 
 
 def test_deux_processus_a_la_fois_une_seule_lecture(tmp_path):

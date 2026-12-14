@@ -263,7 +263,7 @@ def test_la_recette_accepte_un_depart_sitemap():
 def test_bombe_annoncee_par_content_encoding_est_coupee_a_la_borne_par_le_moteur(site):
     """Le client décompresse seul un `Content-Encoding` : la lecture bornée du moteur coupe à la borne, au vol, sans
     lire les 2 Go de zéros que la bombe contient."""
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     try:
         avant = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

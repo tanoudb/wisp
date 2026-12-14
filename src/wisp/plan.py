@@ -84,7 +84,7 @@ from .qualite import (
     vides_dans_la_source,
 )
 from .recettes import chemin_et_parametres
-from .reglages import seuils
+from .reglages import message_sans_seuils, seuils
 from .reperage import Repere, corps_de, lignes_de_pages, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
@@ -138,13 +138,14 @@ class Etape:
 
 
 def charger_seuils(chemin: Path | str | None = None) -> dict[str, Any]:
-    """Le fichier donné, sinon le plus récent `seuils-plan-<date>.json` du dossier des seuils
-    (`WISP_SEUILS`, sinon `<paquet>/seuils` d'une roue installée, sinon `<racine de travail>/docs/essais`)."""
+    """Le fichier donné, sinon le plus récent `seuils-plan-<date>.json` du dossier des seuils (`WISP_SEUILS`, sinon
+    les seuils livrés avec le code — `<paquet>/seuils` d'une roue, sinon `<RACINE>/docs/essais` du dépôt ou du
+    sous-module `vendor/wisp` —, sinon `<racine de travail>/docs/essais`)."""
     if chemin is None:
         dossier = seuils()
         fichiers = sorted(dossier.glob("seuils-plan-*.json"))
         if not fichiers:
-            raise FileNotFoundError(f"aucun fichier seuils-plan-<date>.json dans {dossier}")
+            raise FileNotFoundError(message_sans_seuils("seuils-plan-<date>.json"))
         chemin = fichiers[-1]
     return json.loads(Path(chemin).read_text(encoding="utf-8"))
 

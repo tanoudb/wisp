@@ -50,7 +50,7 @@ def commande(dossier, **options):
                 acces=reseau.acces(),
                 rendu=reseau.rendu,
                 observateur=reseau.observateur(),
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
             )
 
         try:
@@ -102,7 +102,7 @@ def commande_sans_reponse(dossier, erreur: Exception):
                 acces=reseau.acces(),
                 rendu=reseau.rendu,
                 observateur=reseau.observateur(),
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
             )
 
         try:

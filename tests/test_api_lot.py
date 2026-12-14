@@ -5,6 +5,11 @@ page celui d'un onglet. Ce que le lot doit faire : une seule fenêtre quel que s
 onglet par adresse, `workers` lectures à la fois et pas plus, un résultat par adresse dans l'ordre (une
 adresse en échec n'emporte pas les autres), et rien laissé ouvert. La pose, elle, se mesure sur une page qui
 se surveille (`evaluate`) et sur une page qui ne le sait pas (le budget entier, l'ancien geste).
+
+Le lot d'une session (`lire_pages(…, session=…)`) est tenu par le même faux moteur, avec un profil
+persistant (`launch_persistent_context`) : un seul Chrome sur le profil, un onglet par adresse, le verrou du
+profil pris une fois pour tout le lot et rendu à la fin, et les refus de `lire_page_detail(session=…)` dits
+avant tout Chrome.
 """
 
 from __future__ import annotations
@@ -12,12 +17,14 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from wisp import api
+from wisp import api, sessions
 from wisp.parcours import Reponse
+from wisp.sessions import SessionRefusee
 
 HTML_OK = "<html><body><p>lue</p></body></html>"
 
@@ -35,11 +42,31 @@ class FausseReponseAsync:
         return self._corps
 
 
+class FauxSiteAsync:
+    """Ce que le faux site répond, adresse par adresse : un défi (un titre), une panne (une exception).
+
+    Le réglage suit l'adresse, pas l'ordre des onglets : l'onglet du profil, repris pour une adresse, la
+    reçoit comme un onglet neuf. Sans adresse réglée, le site répond une fiche.
+    """
+
+    def __init__(self, defis: dict[str, str] | None = None, pannes: dict[str, Exception] | None = None) -> None:
+        self.defis = dict(defis or {})
+        self.pannes = dict(pannes or {})
+
+    def avant(self, page: FaussePageAsync, url: str) -> None:
+        if url in self.pannes:
+            raise self.pannes[url]
+        if url in self.defis:
+            page.titre = self.defis[url]
+
+
 class FaussePageAsync:
     """Un onglet asynchrone : `goto` mène à la réponse, `title()` dit le défi, `evaluate` dit le DOM immobile.
 
     `attente_s` : le temps que la page met à revenir (la mesure du parallélisme) ; `echec` : l'exception que
-    `goto` lève (une panne) ; `immobile` : ce que dit l'observateur de mutations de la pose.
+    `goto` lève (une panne) ; `immobile` : ce que dit l'observateur de mutations de la pose ; `site` : ce
+    que le faux site répond à son adresse (`FauxSiteAsync`) ; `compte` : la page est un onglet de lecture
+    (un onglet du profil, `about:blank`, n'en est pas un).
     """
 
     def __init__(
@@ -53,6 +80,9 @@ class FaussePageAsync:
         immobile: bool = True,
         reseau_au_repos: bool = True,
         selecteur_manquant: bool = False,
+        compte: bool = True,
+        contexte: Any = None,
+        site: Any = None,
     ):
         self.url = url
         self._registre = registre
@@ -62,6 +92,9 @@ class FaussePageAsync:
         self.immobile = immobile
         self.reseau_au_repos = reseau_au_repos
         self.selecteur_manquant = selecteur_manquant
+        self.compte = compte
+        self.contexte = contexte
+        self.site = site
         self.poses: list[int] = []
         self.evaluations: list[tuple[str, Any]] = []
         self.etats: list[tuple[str, int]] = []
@@ -70,6 +103,8 @@ class FaussePageAsync:
     async def goto(self, url: str, timeout: int = 0):
         if self.attente_s:
             await asyncio.sleep(self.attente_s)
+        if self.site is not None:
+            self.site.avant(self, url)  # le défi ou la panne de cette adresse
         if self.echec is not None:
             raise self.echec
         self.url = url
@@ -109,16 +144,25 @@ class FaussePageAsync:
 
     async def close(self) -> None:
         self.ferme = True
-        self._registre.fermer(self)
+        if self.contexte is not None and self in self.contexte.pages:
+            self.contexte.pages.remove(self)
+        if self.compte:
+            self._registre.fermer(self)
 
 
 class Registre:
-    """Ce que le faux moteur a vu : fenêtres lancées, contextes ouverts, onglets ouverts et refermés."""
+    """Ce que le faux moteur a vu : fenêtres lancées, contextes ouverts, onglets ouverts et refermés.
+
+    `persistants` : les lancements sur un profil persistant (`launch_persistent_context`) ; `departs` : les
+    onglets dont Chrome ouvre un profil persistant (un `about:blank`, qui n'est pas un onglet de lecture).
+    """
 
     def __init__(self) -> None:
         self.lancements: list[dict[str, Any]] = []
+        self.persistants: list[dict[str, Any]] = []
         self.contextes = 0
         self.onglets: list[FaussePageAsync] = []
+        self.departs: list[FaussePageAsync] = []
         self.ouvertes = 0
         self.max_ouvertes = 0
         self.reponses: list[dict[str, Any]] = []
@@ -133,14 +177,17 @@ class Registre:
 
 
 class FauxContexte:
-    def __init__(self, registre: Registre, pages: list[dict[str, Any]]):
+    def __init__(self, registre: Registre, pages: list[dict[str, Any]], site: FauxSiteAsync | None = None):
         self._registre = registre
         self._pages = pages
+        self._site = site
+        self.pages: list[FaussePageAsync] = []  # les onglets ouverts, comme `context.pages` de Playwright
         self.ferme = False
 
     async def new_page(self) -> FaussePageAsync:
         reglages = dict(self._pages.pop(0)) if self._pages else {}
-        page = FaussePageAsync(reglages.pop("url", ""), self._registre, **reglages)
+        page = FaussePageAsync(reglages.pop("url", ""), self._registre, contexte=self, site=self._site, **reglages)
+        self.pages.append(page)
         self._registre.ouvrir(page)
         return page
 
@@ -148,16 +195,28 @@ class FauxContexte:
         self.ferme = True
 
 
+class FauxContextePersistant(FauxContexte):
+    """Le contexte d'un profil persistant : Chrome l'ouvre avec un onglet (`about:blank`), qui n'est pas compté
+    comme un onglet de lecture (`Registre.departs`)."""
+
+    def __init__(self, registre: Registre, pages: list[dict[str, Any]], site: FauxSiteAsync | None = None):
+        super().__init__(registre, pages, site)
+        depart = FaussePageAsync("", registre, compte=False, contexte=self, site=site)
+        self.pages.append(depart)
+        registre.departs.append(depart)
+
+
 class FauxNavigateur:
-    def __init__(self, registre: Registre, pages: list[dict[str, Any]]):
+    def __init__(self, registre: Registre, pages: list[dict[str, Any]], site: FauxSiteAsync | None = None):
         self._registre = registre
         self._pages = pages
+        self._site = site
         self.ferme = False
         self.contexte: FauxContexte | None = None
 
     async def new_context(self) -> FauxContexte:
         self._registre.contextes += 1
-        self.contexte = FauxContexte(self._registre, self._pages)
+        self.contexte = FauxContexte(self._registre, self._pages, self._site)
         return self.contexte
 
     async def close(self) -> None:
@@ -165,15 +224,25 @@ class FauxNavigateur:
 
 
 class FauxChrome:
-    def __init__(self, registre: Registre, pages: list[dict[str, Any]]):
+    def __init__(self, registre: Registre, pages: list[dict[str, Any]], site: FauxSiteAsync | None = None):
         self._registre = registre
         self._pages = pages
+        self._site = site
         self.nav: FauxNavigateur | None = None
+        self.contexte: FauxContexte | None = None
 
     async def launch(self, headless: bool = True, channel: str = "", proxy: Any = None) -> FauxNavigateur:
         self._registre.lancements.append({"headless": headless, "channel": channel, "proxy": proxy})
-        self.nav = FauxNavigateur(self._registre, self._pages)
+        self.nav = FauxNavigateur(self._registre, self._pages, self._site)
         return self.nav
+
+    async def launch_persistent_context(
+        self, profil: str, headless: bool = True, channel: str = "", proxy: Any = None
+    ) -> FauxContexte:
+        """Le Chrome d'un profil persistant : un seul pour tout le lot, ouvert avec son propre onglet."""
+        self._registre.persistants.append({"profil": profil, "headless": headless, "channel": channel, "proxy": proxy})
+        self.contexte = FauxContextePersistant(self._registre, self._pages, self._site)
+        return self.contexte
 
 
 class FauxPlaywright:
@@ -182,14 +251,23 @@ class FauxPlaywright:
 
 
 class FauxDemarreur:
-    """La fabrique de Playwright : `async with demarrer() as p` rend le faux moteur."""
+    """La fabrique de Playwright : `async with demarrer() as p` rend le faux moteur.
 
-    def __init__(self, registre: Registre, pages: list[dict[str, Any]] | None = None):
+    `site` : ce que le faux site répond, adresse par adresse (`FauxSiteAsync`) — sans lui, chaque fiche.
+    """
+
+    def __init__(
+        self,
+        registre: Registre,
+        pages: list[dict[str, Any]] | None = None,
+        site: FauxSiteAsync | None = None,
+    ):
         self.registre = registre
         self.pages = pages or []
+        self.site = site
         self.fabrique = self
         self.ouvert = False
-        self.chrome = FauxChrome(registre, self.pages)
+        self.chrome = FauxChrome(registre, self.pages, site)
         self.playwright = FauxPlaywright(self.chrome)
 
     def __call__(self) -> FauxDemarreur:
@@ -252,9 +330,10 @@ def test_la_facade_expose_le_lot_et_ses_bornes() -> None:
     assert {"DELAI_POSE_S_DEFAUT", "TRAVAUX_DEFAUT", "QUIETTE_MS"} <= set(api.__all__)
     signature = inspect.signature(api.lire_pages)
     assert not inspect.iscoroutinefunction(api.lire_pages)  # les projets sont synchrones
-    attendus = set(inspect.signature(api.lire_page_detail).parameters) - {"url", "session"}
+    attendus = set(inspect.signature(api.lire_page_detail).parameters) - {"url"}
     assert set(signature.parameters) == attendus | {"urls", "workers"}
-    assert "session" not in signature.parameters  # une session lit une page de login à la fois (documenté)
+    assert "session" in signature.parameters  # le lot se lit sur le profil d'une session
+    assert signature.parameters["session"].default is None  # sans session, le lot ordinaire
     assert signature.parameters["workers"].default == api.TRAVAUX_DEFAUT == 4
     assert signature.parameters["delai_pose_s"].default == api.DELAI_POSE_S_DEFAUT == 1.5
 
@@ -343,6 +422,247 @@ def test_le_proxy_de_l_environnement_est_passe_au_lancement(monkeypatch) -> None
     monkeypatch.setenv("WISP_PROXY", "http://127.0.0.1:8080")
     registre, _demarreur, _resultats = _lire_en_lot(["https://exemple.fr/a"], workers=1)
     assert registre.lancements[0]["proxy"] == {"server": "http://127.0.0.1:8080"}
+
+
+# ── Le lot sur le profil persistant d'une session ────────────────────────────
+
+
+class FauxPilote:
+    """Le pilote d'une session ouverte : `stop()` n'arrête rien (aucun navigateur ici)."""
+
+    def __init__(self) -> None:
+        self.arrete = False
+
+    def stop(self) -> None:
+        self.arrete = True
+
+
+class FauxPageSync:
+    """L'onglet d'une session ouverte par le code synchrone (`sessions`) : il note l'adresse affichée."""
+
+    def __init__(self) -> None:
+        self.urls: list[str] = []
+
+    def goto(self, url: str, timeout: int = 0) -> None:
+        self.urls.append(url)
+
+
+class FauxContexteSync:
+    """Le contexte d'une session ouverte par `sessions` : il ne sert ici qu'à écrire les notes de la session."""
+
+    def __init__(self) -> None:
+        self.pages: list[FauxPageSync] = []
+        self.ferme = False
+
+    def new_page(self) -> FauxPageSync:
+        page = FauxPageSync()
+        self.pages.append(page)
+        return page
+
+    def close(self) -> None:
+        self.ferme = True
+
+
+@pytest.fixture
+def session_essai(tmp_path, monkeypatch):
+    """Une session d'essai ouverte en vrai (`ouvrir_session`) sur un dossier temporaire (`WISP_SESSIONS`).
+
+    Le Chrome de l'ouverture est un faux : aucun navigateur n'est lancé. Rend la fabrique `ouvrir(proxy=…,
+    url=…)` qui ouvre la session (le site et le proxy sont notés par le code de la session), la ferme, et rend
+    son dossier — le lot n'a plus qu'à la relire.
+    """
+    monkeypatch.setenv("WISP_SESSIONS", str(tmp_path / "sessions"))
+    monkeypatch.delenv("WISP_PROXY", raising=False)
+
+    def faux_lanceur(_profil, _proxy, _channel):
+        return FauxPilote(), FauxContexteSync()
+
+    monkeypatch.setattr(sessions, "_lancer_contexte", faux_lanceur)
+
+    def ouvrir(proxy: str | None = None, url: str | None = None) -> Path:
+        sessions.ouvrir_session("s", proxy=proxy, url=url)
+        sessions.fermer_session("s")
+        return sessions.dossier_session("s")
+
+    yield ouvrir
+    for nom in list(sessions._OUVERTES):
+        sessions.fermer_session(nom)
+
+
+def _lire_le_lot_d_une_session(urls, pages=None, site=None, **options):
+    registre = Registre()
+    demarreur = FauxDemarreur(registre, pages, site)
+    resultats = api._lire_pages_en_session("s", urls, demarrer=demarreur, **options)
+    return registre, demarreur, resultats
+
+
+def test_le_lot_d_une_session_tient_un_seul_chrome_sur_le_profil(session_essai) -> None:
+    dossier = session_essai(url="https://exemple.fr/login")
+    urls = ["https://exemple.fr/a", "https://exemple.fr/b", "https://exemple.fr/c"]
+
+    registre, demarreur, resultats = _lire_le_lot_d_une_session(urls, workers=3)
+
+    assert len(registre.persistants) == 1  # un seul Chrome, celui du profil de la session
+    assert registre.lancements == []  # pas une fenêtre par page
+    assert registre.contextes == 0  # pas un contexte neuf : le profil
+    assert registre.persistants[0]["profil"] == str(dossier / "chrome")
+    assert registre.persistants[0]["headless"] is False  # headful, comme les deux autres gestes
+    assert registre.persistants[0]["proxy"] is None  # la session n'a pas de proxy : direct
+    assert len(registre.departs) == 1  # le profil s'ouvre avec son onglet (`about:blank`)
+    tous = registre.onglets + registre.departs
+    assert len(tous) == 3  # un onglet par adresse, jamais quatre
+    assert sorted(page.url for page in tous) == sorted(urls)
+    assert all(page.ferme for page in tous)  # chaque onglet est refermé
+    assert registre.departs[0].url in urls  # l'onglet du profil a servi à une lecture
+    assert registre.ouvertes == 0  # plus un onglet ouvert à la fin
+    assert demarreur.chrome.contexte is not None and demarreur.chrome.contexte.ferme is True
+    assert demarreur.chrome.contexte.pages == []  # le profil refermé, aucun onglet laissé
+    assert len(resultats) == 3 and all(isinstance(resultat, Reponse) for resultat in resultats)
+    assert [resultat.adresse_finale for resultat in resultats] == urls  # l'ordre de `urls` est gardé
+    assert all(resultat.html == HTML_OK for resultat in resultats)
+
+
+def test_les_onglets_d_une_session_sont_bornes_par_workers(session_essai) -> None:
+    session_essai(url="https://exemple.fr/login")
+    urls = [f"https://exemple.fr/{i}" for i in range(5)]
+
+    registre, _demarreur, resultats = _lire_le_lot_d_une_session(
+        urls, pages=[{"attente_s": 0.02} for _ in urls], workers=2
+    )
+
+    assert len(resultats) == 5
+    assert registre.max_ouvertes == 2  # deux lectures à la fois, jamais trois
+    assert registre.ouvertes == 0
+    assert len(registre.onglets) + len(registre.departs) == 5
+
+
+def test_une_adresse_en_echec_dans_une_session_ne_perd_pas_les_autres(session_essai) -> None:
+    session_essai(url="https://exemple.fr/login")
+    urls = ["https://exemple.fr/ok", "https://exemple.fr/defi", "https://exemple.fr/panne"]
+    site = FauxSiteAsync(
+        defis={"https://exemple.fr/defi": "Just a moment..."},
+        pannes={"https://exemple.fr/panne": ConnectionError("panne réseau")},
+    )
+
+    registre, _demarreur, resultats = _lire_le_lot_d_une_session(urls, site=site, workers=3, delai_defi_s=1)
+
+    assert isinstance(resultats[0], Reponse)  # lue comme les autres
+    assert isinstance(resultats[1], api.DefiNonPasse)  # le défi n'est jamais rendu comme une page lue
+    assert isinstance(resultats[2], ConnectionError)
+    assert len(registre.persistants) == 1  # une seule session ouverte, même avec des échecs
+    assert all(page.ferme for page in registre.onglets)
+    assert registre.ouvertes == 0
+
+
+def test_le_verrou_du_profil_est_pris_une_fois_pour_tout_le_lot(session_essai) -> None:
+    dossier = session_essai(url="https://exemple.fr/login")
+    urls = ["https://exemple.fr/a", "https://exemple.fr/b", "https://exemple.fr/c"]
+    registre = Registre()
+    demarreur = FauxDemarreur(registre)
+    vus: list[bool] = []
+
+    async def lance_et_regarde(profil, headless=True, channel="", proxy=None):
+        """Au lancement : le verrou du profil est tenu, donc un autre ne le prend pas."""
+        try:
+            verrou = sessions.prendre_verrou(dossier)
+        except SessionRefusee:
+            vus.append(True)
+        else:
+            vus.append(False)
+            sessions.liberer_verrou(verrou)
+        return FauxContextePersistant(registre, [])
+
+    demarreur.chrome.launch_persistent_context = lance_et_regarde
+    resultats = api._lire_pages_en_session("s", urls, demarrer=demarreur, workers=3)
+
+    assert vus == [True]  # tenu au lancement du lot, pris une seule fois
+    assert len(resultats) == 3 and all(isinstance(resultat, Reponse) for resultat in resultats)
+    verrou = sessions.prendre_verrou(dossier)  # rendu à la fin du lot
+    sessions.liberer_verrou(verrou)
+
+
+def test_le_verrou_du_profil_est_rendu_quand_le_lot_leve(session_essai) -> None:
+    dossier = session_essai(url="https://exemple.fr/login")
+    demarreur = FauxDemarreur(Registre())
+
+    async def casse(*_a, **_k):
+        raise OSError("Chrome absent")
+
+    demarreur.chrome.launch_persistent_context = casse
+    with pytest.raises(OSError):
+        api._lire_pages_en_session("s", ["https://exemple.fr/a"], demarrer=demarreur, workers=1)
+
+    verrou = sessions.prendre_verrou(dossier)  # le verrou a été rendu malgré l'échec
+    sessions.liberer_verrou(verrou)
+
+
+def test_lire_pages_refuse_une_session_inconnue(session_essai) -> None:
+    with pytest.raises(SessionRefusee):
+        api.lire_pages(["https://exemple.fr/a"], session="jamais-ouverte")
+
+
+def test_une_session_inconnue_est_refusee_avant_tout_chrome(session_essai) -> None:
+    registre = Registre()
+
+    with pytest.raises(SessionRefusee):
+        api._lire_pages_en_session("jamais-ouverte", ["https://exemple.fr/a"], demarrer=FauxDemarreur(registre))
+
+    assert registre.persistants == [] and registre.lancements == []
+
+
+def test_un_autre_proxy_que_celui_de_la_session_est_refuse(session_essai) -> None:
+    session_essai(proxy="http://127.0.0.1:8888", url="https://exemple.fr/login")
+    registre = Registre()
+
+    with pytest.raises(SessionRefusee):
+        api._lire_pages_en_session(
+            "s",
+            ["https://exemple.fr/a"],
+            demarrer=FauxDemarreur(registre),
+            proxy="http://127.0.0.1:9999",
+        )
+
+    assert registre.persistants == []
+
+
+def test_un_autre_site_que_celui_de_la_session_est_refuse(session_essai) -> None:
+    session_essai(url="https://exemple.fr/login")
+    registre = Registre()
+
+    with pytest.raises(SessionRefusee):
+        api._lire_pages_en_session("s", ["https://autre.com/a"], demarrer=FauxDemarreur(registre))
+
+    assert registre.persistants == []
+
+
+def test_un_profil_pris_par_un_autre_processus_est_refuse(session_essai) -> None:
+    dossier = session_essai(url="https://exemple.fr/login")
+    verrou = sessions.prendre_verrou(dossier)
+    registre = Registre()
+    try:
+        with pytest.raises(SessionRefusee):
+            api._lire_pages_en_session("s", ["https://exemple.fr/a"], demarrer=FauxDemarreur(registre))
+        assert registre.persistants == []  # aucun Chrome pour un profil qu'on ne tient pas
+    finally:
+        sessions.liberer_verrou(verrou)
+
+
+def test_une_session_ouverte_ici_est_refusee_puis_le_lot_passe(session_essai) -> None:
+    """Une session ouverte ici (login à la main) tient le verrou : fermée d'abord, le profil garde le login."""
+    sessions.ouvrir_session("s", url="https://exemple.fr/login")
+    registre = Registre()
+    try:
+        with pytest.raises(SessionRefusee) as erreur:
+            api._lire_pages_en_session("s", ["https://exemple.fr/a"], demarrer=FauxDemarreur(registre))
+    finally:
+        sessions.fermer_session("s")
+
+    assert "fermer_session" in str(erreur.value)  # la porte de sortie est dite
+    assert registre.persistants == []  # aucun Chrome ouvert pour rien
+
+    registre, _demarreur, resultats = _lire_le_lot_d_une_session(["https://exemple.fr/a"], workers=1)
+    assert len(resultats) == 1 and isinstance(resultats[0], Reponse)  # le login est gardé
+    assert len(registre.persistants) == 1  # le Chrome du lot, sur le profil de la session
 
 
 def test_la_pose_regarde_le_reseau_avant_le_dom() -> None:

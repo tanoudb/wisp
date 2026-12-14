@@ -1074,7 +1074,6 @@ class Recuperateur:
             hotes,
             charger().hotes_autorises,
             agent=agent,
-            verifier_tls=not all(h in perimetre.BOUCLAGE for h in hotes),
         )
         self.pages_lues = 0
 

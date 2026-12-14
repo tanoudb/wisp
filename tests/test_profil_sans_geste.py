@@ -39,7 +39,7 @@ def site():
 
 
 def profil_de(site: SiteFactice, faux: Faux, chemin: str = "/profil/texte"):
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     try:
         return profiler(f"{site.racine}{chemin}", moteur.lire, faux.lire, observateur=faux)

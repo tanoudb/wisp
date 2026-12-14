@@ -60,6 +60,35 @@ def test_l_horloge_d_hote_espace_les_departs_meme_en_parallele():
     assert all(b - a >= 0.2 - 0.02 for a, b in zip(departs, departs[1:], strict=False)), departs
 
 
+def test_un_reveil_apres_la_place_reservee_ne_rapproche_pas_le_depart_suivant():
+    """Un sommeil plus long que demandé (machine chargée) fait partir le premier fil après sa place réservée : le
+    suivant doit alors attendre un délai après ce départ **réel**, pas après la place de l'autre."""
+    maintenant = [0.0]
+
+    def dormir(secondes: float) -> None:
+        maintenant[0] += secondes + 5.0  # la machine dort 5 s de plus que demandé
+
+    horloge = HorlogeHote(horloge=lambda: maintenant[0], dormir=dormir)
+    horloge.regler_delai("a.test", 1.0)
+    assert horloge.attendre("a.test") == 0.0  # premier départ : rien à attendre, à 0
+    assert horloge.attendre("a.test") == 1.0  # réservé à 1, réveillé à 6 (5 s de retard)
+    assert maintenant[0] == 6.0
+    assert horloge.attendre("a.test") == 1.0  # la place était à 2 : doit attendre 7, pas partir à 6
+    assert maintenant[0] == 12.0, maintenant[0]  # 6 + 1 (attente jusqu'à 7) + 5 (retard)
+
+
+def test_un_faux_sommeil_garde_la_place_reservee_sans_boucler():
+    """Un sommeil qui n'avance pas l'horloge (test, simulation) rend la place réservée telle quelle : la boucle
+    s'arrête au premier réveil."""
+    maintenant = [0.0]
+    dormis: list[float] = []
+    horloge = HorlogeHote(horloge=lambda: maintenant[0], dormir=dormis.append)
+    horloge.regler_delai("a.test", 2.0)
+    assert horloge.attendre("a.test") == 0.0
+    assert horloge.attendre("a.test") == 2.0
+    assert dormis == [2.0]
+
+
 def test_une_lecture_de_chrome_passe_par_la_meme_horloge_que_le_client_http():
     from wisp.rapide import MoteurRapide
 

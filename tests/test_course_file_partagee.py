@@ -32,7 +32,7 @@ class MoteurQuiPlante(MoteurRapide):
     apres_la_chute: list[tuple[str, str]] = []
 
     def __init__(self, nom, hotes_autorises, hotes_recette):
-        super().__init__(hotes_autorises, hotes_recette, verifier_tls=False)
+        super().__init__(hotes_autorises, hotes_recette)
         self._nom = nom
         self.identite = None
         self._pages = 0

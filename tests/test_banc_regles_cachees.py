@@ -43,7 +43,7 @@ def test_la_verite_est_ecrite_pour_les_trois_types():
 def test_verite_du_banc_au_cran_rapide():
     with SiteFactice() as site:
         recette = lire_texte(site.recette_regles_cachees())
-        rapide = MoteurRapide(REGLAGES.hotes_autorises, tuple(recette.hotes), verifier_tls=False)
+        rapide = MoteurRapide(REGLAGES.hotes_autorises, tuple(recette.hotes))
         rapide.ouvrir()
         try:
             liste = rapide.lire(f"{site.racine}/rc/liste?page=1")
@@ -133,7 +133,7 @@ def test_chaque_type_de_chaque_combinaison_reussit_au_cran_rapide_seulement_si_s
     `navigateur` rend une coquille (`vide`), un type qui demande `navigateur-identite` rend 403 à un visiteur neuf."""
     with SiteFactice(rc_structure=structure, rc_regles=regles) as site:
         recette = lire_texte(site.recette_regles_cachees())
-        rapide = MoteurRapide(REGLAGES.hotes_autorises, tuple(recette.hotes), verifier_tls=False)
+        rapide = MoteurRapide(REGLAGES.hotes_autorises, tuple(recette.hotes))
         rapide.ouvrir()
         try:
             assert set(site.verite_crans) == TYPES_PAR_STRUCTURE[structure]

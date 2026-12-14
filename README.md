@@ -25,6 +25,100 @@ Ce que Wisp fait aujourd'hui :
 Ce que Wisp ne fait pas : il n'a aucun solveur de CAPTCHA tiers et ne fabrique aucun jeton de validation ; il n'a jamais
 été essayé sur un site tiers dans ce dépôt (les tests visent un faux site local). Voir « Ce qui n'est pas vérifié ».
 
+## Démarrer en 2 minutes
+
+Le paquet est publié sur le registre privé (`http://pypi.internal/simple/`) : `uv add wisp` suffit, sans clone du dépôt
+(le clone reste la voie pour travailler sur Wisp lui-même, section « Installation »).
+
+```bash
+uv init mon-projet && cd mon-projet
+uv add wisp --index http://pypi.internal/simple/
+uv run python -c "import wisp; print(wisp.__version__)"
+uv run wisp "titre et prix de chaque livre" https://books.toscrape.com/ --oui --autorisation "<en vertu de quoi vous lisez ce site>" --pages-max 1
+```
+
+Comptez environ une minute de plus la **première** fois : `uv add` résout les dépendances et les télécharge de PyPI
+(1,4 s ensuite, avec le cache d'uv chaud ; mesuré le 13/12).
+
+`pip install --index-url http://pypi.internal/simple/ wisp` fait la même chose, et le registre se dit une fois pour
+toutes dans le `pyproject.toml` du projet :
+
+```toml
+[[tool.uv.index]]
+url = "http://pypi.internal/simple/"
+```
+
+Le moteur `navigateur` lance le Google Chrome installé sur la machine ; sans Chrome (serveur, conteneur), il lance le
+Chromium de Patchright : `uv run patchright install chromium`. Le disque interne est presque plein : sur ce poste, le
+Chromium vit sur le SSD, et `PLAYWRIGHT_BROWSERS_PATH` dit où (`<volume>` : `/Volumes/ssd 1 to`, le motif `ssd*` évite
+l'espace finale du nom) :
+
+```bash
+B=$(ls -d /Volumes/ssd*/)
+PLAYWRIGHT_BROWSERS_PATH="${B}ecosysteme-hermes/cache/ms-playwright" uv run patchright install chromium
+```
+
+La suite de tests pose cette variable elle-même (`tests/conftest.py`, dossier du SSD seulement) : `uv run pytest` trouve
+le Chromium du SSD sans variable à poser à la main.
+
+Trois gestes, sans recette :
+
+```python
+from wisp.api import lire_page_detail, lire_pages
+
+# une page, avec son statut : un 404 ne passe plus pour une page lue
+page = lire_page_detail("https://books.toscrape.com/")
+print(page.statut, page.adresse_finale, len(page.html))   # 200 https://books.toscrape.com/ 51004
+
+# un lot d'adresses dans UN Chrome : un onglet par adresse, `workers` lectures de front
+for page in lire_pages(["https://books.toscrape.com/", "https://quotes.toscrape.com/"], workers=2):
+    print(type(page).__name__, page.statut)               # Reponse 200 (deux fois)
+```
+
+Le **même lot sur une session** (`lire_pages(urls, session="compte")`) lit N adresses dans le seul Chrome du profil
+persistant de la session (`ouvrir_session`, où le login se fait à la main) : un onglet par adresse, `workers` lectures de
+front, verrou du profil pris une fois pour tout le lot et rendu à la fin, mêmes refus que `lire_page_detail(session=…)`
+(session inconnue, proxy différent, autre site, profil pris par un autre processus). Une session encore ouverte dans le
+processus est refusée : `fermer_session` d'abord, son profil garde le login et le lot ouvre son Chrome dessus — une page de
+compte se lit alors à la vitesse d'une page ordinaire, sans rouvrir Chrome par adresse.
+
+Deux gestes de plus, hors du moteur, par la même façade :
+
+```python
+from wisp.api import LecteurRobots, outputs, racine, seuils
+
+# le robots.txt d'une origine, lu comme le moteur le lit : jamais le Chrome d'une identité
+lecture = LecteurRobots(["web-scraping.dev"]).lire("https://web-scraping.dev/products")
+print(lecture.statut, lecture.source)                        # 200 réseau
+print(lecture.robots("wisp").permis("/products"))            # True (rien ne l'interdit)
+print(lecture.robots("wisp").permis("/robots-disallowed"))   # False (« Disallow: /robots-disallowed »)
+
+# les dossiers du moteur : les seuils livrés (la roue les emporte), le dossier de travail et ses écritures
+print(seuils(), racine(), outputs())
+```
+
+`LecteurRobots` et `LectureRobots` sont la lecture des `robots.txt` (le seul chemin par lequel Wisp lit un
+`robots.txt`, sans navigateur ni cookies d'identité) ; `racine()`, `racine_d_etat()`, `outputs()`, `seuils()` et
+`est_installe()` sont les dossiers du moteur (les mêmes que `wisp.reglages`, lus à chaque appel : `WISP_RACINE` ou
+`WISP_SEUILS` posé entre deux appels se voit). C'est ce dont un projet qui construit sa propre collecte a besoin
+sans importer l'interne : ces noms faisaient déjà partie de la roue, ils sont désormais du contrat public
+(`__all__` de `wisp.api`).
+
+Une lecture prend ~1,6 s, mais elle prend parfois ~31 s et réussit : la fermeture du navigateur attend alors
+30 s un Chrome qui ne sort pas (mesuré le 14/12/2026, voir
+[`docs/essais/lecture-lente-2026-12-14.md`](docs/essais/lecture-lente-2026-12-14.md)). Chaque étape est donc
+chronométrée : `page.duree_ms` dit **la lecture seule** (il s'arrête avant la fermeture) et
+`page.etapes_ms` dit chaque étape (`lancement`, `onglet`, `goto`, `défi`, `chargement`, `attente`, `pose`,
+`état`, `lecture`, `fermeture`), en millisecondes. Une étape au-delà de 3 s est dite au journal (`wisp.api`)
+avec la pile qui l'a attendue, et la fermeture qui n'en finit pas est annoncée au bout de 3 s. Pour suivre ces
+traces, régler le journal : `logging.basicConfig(level=logging.DEBUG)` (ou `WARNING` seul pour les lenteurs).
+
+Les fichiers écrits suivent `WISP_RACINE` (ou `--sortie`) ; un Wisp installé sans variable écrit dans l'état de
+l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans `site-packages`. Mesures de ces
+commandes (installation, une page, un lot, la commande entière) dans
+[`docs/essais/demarrage-2-minutes-2026-12-13.md`](docs/essais/demarrage-2-minutes-2026-12-13.md) ;
+`bash scripts/verifier_demarrage.sh` les refait dans un dossier temporaire et ne rend 0 que si tout passe.
+
 ## Installation
 
 Prérequis : `git` et [`uv`](https://docs.astral.sh/uv/) (uv trouve ou télécharge Python 3.12 lui-même).
@@ -42,6 +136,10 @@ Le **dossier cloné doit rester en place** : Wisp y lit ses seuils de qualité (
 (`outputs/`), d'où `--editable`. Le premier essai lit une page de `books.toscrape.com` (site publié pour s'entraîner) et
 doit rendre 20 livres, code de sortie 0.
 
+Sur ce poste, le Chromium de Patchright va sur le SSD (le disque interne est presque plein) : remplacez la ligne
+`patchright install` par la commande ci-dessus, avec `PLAYWRIGHT_BROWSERS_PATH`. La suite de tests pose la variable
+elle-même : `.venv/bin/python -m pytest -q` (ou `uv run pytest`) trouve le Chromium du SSD sans rien exporter.
+
 `bash scripts/verifier_installation.sh` fait exactement ces commandes dans un dossier temporaire (clone local, outils uv à
 part, rien du poste touché) et ne rend 0 que si tout passe : `wisp --version` donne un numéro, `wisp --help` parle de
 `recolte`, l'extraction rend au moins 20 lignes. Il ne fait rien d'autre. `--garder` conserve le dossier temporaire.
@@ -55,26 +153,31 @@ Les fichiers écrits (récoltes, identités, mémoire des sites) vont sous `outp
 
 Une application qui **embarque** Wisp (sous-module git, subtree, paquet installé) ne le laisse pas écrire dans son propre
 paquet : elle pose `WISP_RACINE` (son dossier de travail : `outputs/`, `experiences/`, `autorisations.yaml`), ou
-`WISP_OUTPUTS` et `WISP_SEUILS` pour les séparer. Les trois se lisent à chaque commande, jamais à l'import : Wisp seul
-n'en a besoin d'aucune, et sans elles rien ne change (racine du dépôt). Un Wisp **installé** (paquet dans site-packages)
-sans variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans
+`WISP_OUTPUTS` pour séparer les écritures. Les deux se lisent à chaque commande, jamais à l'import : Wisp seul n'en a
+besoin d'aucune, et sans elles rien ne change (racine du dépôt). Un Wisp **installé** (paquet dans site-packages) sans
+variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans
 l'environnement Python. Les autres dossiers ont leur variable
-(`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`) ;
-`docs/essais/` reste la source des seuils livrés, que la roue emporte (section suivante).
+(`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`,
+`WISP_SESSIONS` pour le profil Chrome d'une session, `WISP_CAFILE` pour le magasin de CA de la vérification TLS).
+Les seuils livrés, eux, suivent le **code** : `docs/essais/` du dépôt (ou du sous-module `vendor/wisp`) et la roue les
+emporte sous `wisp/seuils/` ; un projet embarqué les lit donc **sans** `WISP_SEUILS` (section suivante), et un projet
+qui écrit ses propres seuils (calibrage) les donne par `WISP_SEUILS`.
 
 ## Le paquet (roue et archive source)
 
-`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.1.0-py3-none-any.whl`, le paquet installable) et
-l'archive source (`wisp-0.1.0.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
+`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.2.0-py3-none-any.whl`, le paquet installable) et
+l'archive source (`wisp-0.2.0.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
 livrés de `docs/essais/*.json`, rangés sous `wisp/seuils/` : un Wisp installé lit ses seuils dans son propre paquet,
 jamais dans ceux de l'application qui l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` n'a besoin
-d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright).
+d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright). Un projet qui embarque le moteur par un
+sous-module ou une dépendance de chemin (`vendor/wisp`) lit `vendor/wisp/docs/essais` **sans variable** : les seuils
+livrés suivent le code, pas le dossier de travail.
 
 ```bash
 uv build --out-dir /tmp/wisp-dist                                    # la roue et l'archive source, hors du dépôt
 uv venv /tmp/wisp-embarquement --python 3.12                          # l'environnement d'essai, hors du dépôt
 uv pip install --python /tmp/wisp-embarquement/bin/python /tmp/wisp-dist/wisp-*.whl
-/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.1.0
+/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.2.0
 ```
 
 Un Wisp installé écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`) ; `WISP_RACINE` (son dossier de travail)
@@ -451,9 +554,15 @@ uv run ruff check src tests && uv run ruff format --check src tests
 
 Les tests marqués `lent` construisent la roue (`uv build`) et l'installent hors du dépôt
 (`tests/test_embarquement_paquet.py`, environ 5 s, rien du poste touché) : `-m "not integration and not lent"` les
-écarte. Un test de durée (`tests/test_lecture_avance.py`, 12 pages lues en parallèle sous 0,7 × 12 × 0,12 s) échoue
-quand la machine est chargée : mesuré à 1,10 s pour un seuil de 1,01 s, il échoue aussi sur le commit d'avant
-(`git worktree add` sur `HEAD`), et il passe seul au calme — voir la carte des tests de durée.
+écarte. Les tests de durée ne comparent plus à une latence **nominale** en secondes absolues : ils mesurent un
+**aller simple** (une page lue seule sur le même faux site, médiane de 3 lectures, `tests/outils_duree.py`) et les
+**mêmes pages deux fois au même instant** — avec `concurrence: 4`, puis une page à la fois (`concurrence: 1`,
+recette construite dans le test) : la récolte à quatre de front doit coûter moins de 55 % de la série, et l'aller
+simple doit valoir la page de la série à 2 près (`tests/test_lecture_avance.py`, qui prouve aussi que cette borne
+rougit sous un moteur qui relit une page à la fois ; `tests/test_plafond_hote.py` compare de même la passe au
+plafond retenu à sa récolte en série). Une borne en secondes absolues tombait sous charge sans aucun changement de
+code (`time.sleep(0.12)` dure 0,13 à 0,27 s sur ce poste, mesuré le 13/12) ; la borne mesurée suit le poste au lieu
+de le supposer.
 
 Le test de bout en bout de la commande (`tests/test_cli.py`) lit un faux site local, `tests/site_factice.py` (un serveur
 sur 127.0.0.1, une liste paginée puis des fiches, contenu connu d'avance) : il compare l'export à ce contenu, décrit la

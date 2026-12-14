@@ -8,3 +8,15 @@ __pycache__/
 *.egg-info/
 .ruff_cache/
 notes/ia/archives/etat-*
+
+# Notes et réglages internes (agents IA, outils) : gardés sur le poste, jamais publiés.
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.gemini/
+.claude/
+.codex/
+.mcp.json
+notes/
+docs/superpowers/
+docs/regles.md

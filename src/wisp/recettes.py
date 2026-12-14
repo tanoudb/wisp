@@ -1044,6 +1044,10 @@ class Recette(_Modele):
     # Chrome ; `nu` lit par un client HTTP simple, plus rapide, écrit par la commande seulement quand le profil n'a vu
     # aucune protection. Au premier refus le moteur monte à l'empreinte pour toute la passe (`transport.py`).
     transport: Literal["nu", "empreinte"] = "empreinte"
+    # Le magasin de CA de la vérification TLS du cran HTTP (`magasins.py`) : un fichier PEM nommé, sinon
+    # `WISP_CAFILE`, sinon celui du venv (`certifi`). Jamais un moyen de couper la vérification : un site correct
+    # dont la racine manque au magasin de `curl_cffi` se lit quand ce magasin le nomme.
+    cafile: str | None = None
     # Moteur `auto` : une montée due à un contenu vide, sans protection vue, ne vaut que pour le type de page concerné
     # (`escalade.py`). `false` : le cran atteint vaut pour toute la passe, comme avant.
     niveau_par_type: bool = True

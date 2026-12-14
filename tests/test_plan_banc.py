@@ -26,7 +26,7 @@ def jouer_cas(fabrique, defis: bool = True) -> tuple[str, str, Essai, list[str],
                 reseau.http,
                 reseau.rendu if cas.avec_navigateur else None,
                 observateur=reseau.observateur() if cas.avec_navigateur else None,
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
                 champs=NOMS_CHAMPS,
                 resoudre_defis=defis,
             )

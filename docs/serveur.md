@@ -54,14 +54,32 @@ WISP_OUTPUTS=/srv/projet/outputs`). Wisp n'écrit jamais dans son propre paquet 
 variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`) ; sans variable et depuis le
 dépôt, il écrit à la racine du dépôt, comme ci-dessus.
 
-**Les seuils d'un paquet installé.** La roue (`uv build`) emporte les seuils livrés de `docs/essais/*.json`, rangés sous
-`wisp/seuils/` : un Wisp installé les lit **dans son propre paquet**, jamais dans le dossier de l'application qui
-l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` ; seul le moteur, à son premier usage, demande
-Patchright). `WISP_SEUILS` reste prioritaire pour un autre dossier de seuils, et un paquet qui n'a pas ces données
-(installation éditable, vieille roue) retombe sur `<WISP_RACINE>/docs/essais`. C'est ce que vérifie
-`bash scripts/verifier_embarquement.sh` : la roue construite hors du dépôt, installée dans un environnement temporaire, ses
-seuils lus de là, `wisp --version` et les dossiers (`WISP_RACINE`, `XDG_STATE_HOME`, `WISP_SEUILS`), rien dans
-`site-packages`.
+**Le profil Chrome d'une session.** Les sessions persistantes (`wisp.sessions`, un login fait à la main puis relu) suivent le
+même dossier de travail : `racine_sessions()` lit `WISP_SESSIONS`, sinon `<outputs()>/sessions` — donc
+`<projet>/var/wisp/outputs/sessions` pour un projet qui pose `WISP_RACINE`, et `~/.local/state/wisp/outputs/sessions` pour
+un paquet installé sans variable. Un projet embarqué n'écrit donc **jamais** dans `~/.wisp/sessions` : le profil de session
+reste dans le projet (et sous son `WISP_OUTPUTS` s'il l'a séparé).
+
+**Un lot sur le profil d'une session.** `lire_pages(urls, session="nom", workers=N)` lit N adresses dans le **seul
+Chrome du profil persistant** de la session — un onglet par adresse, `workers` lectures de front, verrou du profil
+pris une fois pour tout le lot et rendu à la fin — et rend un résultat par adresse, dans l'ordre. Les refus sont ceux
+de `lire_page_detail(session=…)`, dits avant tout Chrome (session inconnue, proxy différent, autre site, profil tenu
+par un autre processus). Une session **ouverte dans le processus** (`ouvrir_session`, le login à la main) est refusée
+avec sa porte de sortie (`fermer_session`) : son Chrome relève de l'API synchrone de Playwright, qu'un lot asynchrone
+ne peut pas tenir, et le profil garde le login au lot suivant. En conteneur, le profil d'une session vit donc sous
+`WISP_SESSIONS` (le volume monté), comme ses récoltes.
+
+**Les seuils d'un moteur embarqué.** Les seuils livrés suivent le **code**, pas le dossier de travail :
+`reglages.seuils()` lit `WISP_SEUILS`, sinon `<paquet>/seuils` (la roue les emporte), sinon `docs/essais` **à côté du
+code** (le dépôt, ou le sous-module `vendor/wisp` d'un projet), sinon `<racine()>/docs/essais` (le dossier de travail).
+Un projet qui embarque le moteur donne donc `WISP_RACINE` **seul** : ses récoltes lisent
+`<projet>/vendor/wisp/docs/essais` sans `WISP_SEUILS`, et l'en-tête de la passe dit lequel a été lu
+(`Seuils : <dossier> (<origine>)`). Sans aucun seuil, le message dit le dossier lu et les trois dossiers cherchés
+(présent ou absent) : le moteur ne devine aucun seuil. `bash scripts/verifier_embarquement.sh` vérifie la roue
+(construite hors du dépôt, installée dans un environnement temporaire, ses seuils lus de là, `wisp --version` et les
+dossiers — `WISP_RACINE`, `XDG_STATE_HOME`, `WISP_SEUILS` —, rien dans `site-packages`) ; dans le dépôt de
+l'écosystème, `outils/sondes-wisp/sonde_embarquement.py` refait le cas du projet embarqué (`vendor/wisp`, `WISP_RACINE`
+seul) et la mesure est notée dans `ecosysteme-hermes` (`rapports/seuils-embarques-2026-12-14.md`).
 
 **`--shm-size=1g`.** Chromium partage sa mémoire par `/dev/shm` ; les 64 Mo de Docker par défaut le font planter sur une
 page lourde. `--ipc=host` convient aussi.
@@ -69,19 +87,32 @@ page lourde. `--ipc=host` convient aussi.
 ## Le registre privé `pypi.internal`
 
 Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
-s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.1.0`**, la
-première version publiée : la carte des projets de l'écosystème demande `wisp>=0.1.0`. Le registre rend le paquet local
-dès qu'il existe et ne relaie PyPI que sinon (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le
-paquet homonyme `wisp` de PyPI est en `0.0.8b0`, une pré-version plus basse, donc `0.1.0` passe devant même si un
-client lit les deux.
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.0`** : la
+première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` a ajouté au contrat
+public (`wisp.api`) la lecture des `robots.txt` (`LecteurRobots`, `LectureRobots`) et les dossiers du moteur (`racine()`,
+`outputs()`, `seuils()`, `racine_d_etat()`, `est_installe()`), que la migration des projets posera (`wisp>=0.1.1`). La
+roue `0.2.0` ajoute les correctifs des essais réels : la page de vérification d'un `robots.txt` (200 comme 4xx/5xx) se lit
+« non lu, rien n'est permis » au lieu de « absent : tout est permis » ; le client HTTP emploie le magasin de CA du venv
+(`certifi`) au lieu de couper la vérification (racine Certum) ; un proxy injoignable lève `ProxyInjoignable` en le nommant ;
+`lire_pages(…, session=…)` lit le lot sur le seul Chrome d'une session ; les seuils livrés se lisent dans la roue
+(`WISP_SEUILS`, `racine_sessions()` sous `WISP_RACINE`) ; le Chromium de Patchright se lit sur le SSD ; l'agent sans
+interface ne dit plus `HeadlessChrome`. Le registre rend le paquet local dès qu'il existe et ne relaie PyPI que sinon
+(mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le paquet homonyme `wisp` de PyPI est en `0.0.8b0`,
+une pré-version plus basse, donc `0.2.0` passe devant même si un client lit les deux.
 
 ```bash
 uv build                                                              # la roue et l'archive dans dist/
 uv publish --publish-url http://pypi.internal/ --username ethan --password local dist/wisp-*.whl
 curl -fsS http://pypi.internal/simple/wisp/                            # la page d'index : la roue publiée y est
-uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; print(wisp.__version__)"
-uv run --no-project --index http://pypi.internal/simple/ --with wisp wisp --version
+UV_NO_CACHE=1 uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; print(wisp.__version__)"
+UV_NO_CACHE=1 uv run --no-project --index http://pypi.internal/simple/ --with wisp wisp --version
 ```
+
+`UV_NO_CACHE=1` désactive le cache d'`uv` : sans lui, une roue **republiée** sous le même numéro (un correctif de
+dernière minute) n'est jamais vue — `uv` sert l'archive de la première résolution, la page d'index mise en cache avec
+elle. Mesuré le 14/12 : sans lui, 9 seuils lus quand la roue en porte 10 ; avec, 10. `--refresh-package wisp` n'y suffit
+pas (10 une fois, puis 9 : le cache de la page d'index reprend la main), d'où le cache entier désactivé pour ces deux
+commandes seulement.
 
 L'identifiant du registre est `ethan`, son mot de passe `local` (le homelab, jamais un compte public ; le script les lit
 dans `WISP_PYPI_UTILISATEUR` et `WISP_PYPI_MOT_DE_PASSE`, sinon ces valeurs). `--index` est indispensable : sans lui,
@@ -94,6 +125,19 @@ est dans la roue installée, et rien n'est lu dans le dossier du dépôt ; `--ve
 Mesuré le 13/12/2026 : roue `wisp-0.1.0-py3-none-any.whl` (746 Ko) publiée ; la page d'index ne liste qu'elle (le
 registre ne relaie plus PyPI une fois le paquet local publié) ; installation hors du dépôt : version `0.1.0`, `wisp.api`
 importé, les 6 seuils lus sous `site-packages/wisp/seuils`, `wisp --version` = `wisp 0.1.0`.
+
+Mesuré le 14/12/2026 : roue `wisp-0.1.1-py3-none-any.whl` (772 Ko, 9 seuils livrés) publiée ; la page d'index ne
+liste qu'elle ; installation hors du dépôt : version `0.1.1`, `wisp.api` porte `LecteurRobots`, `LectureRobots`,
+`racine`, `outputs`, `seuils`, `racine_d_etat` et `est_installe` (le `robots.txt` de fixture s'y lit, `200` puis
+`/prive` refusé), les 9 seuils lus sous `site-packages/wisp/seuils`, `wisp --version` = `wisp 0.1.1`.
+
+Mesuré le 14/12/2026, roue `0.2.0` : `wisp-0.2.0-py3-none-any.whl` (776,1 Kio, 10 seuils livrés) publiée ; la page
+d'index la liste ; installation dans un **venv vierge** (`uv pip install --index-url http://pypi.internal/simple/`) :
+version `0.2.0`, `wisp.api` porte `LecteurRobots`, `LectureRobots`, `racine`, `outputs`, `seuils`, `racine_d_etat` et
+`est_installe`, les 10 seuils lus sous `site-packages/wisp/seuils` (jamais dans le dossier du dépôt), `wisp --version` =
+`wisp 0.2.0` ; une page de vérification servie en **200 comme en 403** est dite « non lue, rien n'est permis »
+(`permis=False`), un vrai `robots.txt` reste lu, un 404 au corps vide reste « absent » ; `lire_pages(…, session=…)` est
+là, et le magasin de CA lu est celui du venv (`…/site-packages/certifi/cacert.pem`).
 
 ## Limites
 

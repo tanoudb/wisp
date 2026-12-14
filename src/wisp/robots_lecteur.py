@@ -37,10 +37,11 @@ from curl_cffi.requests.exceptions import RequestException as _ErreurCurl
 
 from . import pages_gardees
 from .hotes import correspond, meme_site
+from .magasins import magasin
 from .perimetre import DestinationRefusee, verifier_url
 from .proxy_identite import ProxyInvalide, analyser
 from .reglages import outputs
-from .robots import TAILLE_MAX_OCTETS, Robots
+from .robots import TAILLE_MAX_OCTETS, Robots, page_web
 
 CACHE_H_DEFAUT = 24
 CACHE_H_MIN = 1
@@ -157,7 +158,7 @@ class LecteurRobots:
         cache_h: int = CACHE_H_DEFAUT,
         sans_cache: bool = False,
         dossier: Path | None = None,
-        verifier_tls: bool = True,
+        cafile: str | Path | None = None,
         transport: httpx.BaseTransport | None = None,
         horloge: Callable[[], float] = time.time,
         alerte: Callable[[str], None] | None = None,
@@ -174,11 +175,23 @@ class LecteurRobots:
         self.cache_h = controler_cache_h(cache_h)
         self.sans_cache = sans_cache
         self._dossier = dossier
-        self.verifier_tls = verifier_tls
+        self.magasin = magasin(cafile)  # un chemin, jamais un booléen : la vérification n'est jamais coupée
+        self._contexte: ssl.SSLContext | None = None  # celui de `httpx` (transport injecté), fait une fois
         self._transport = transport
         self._horloge = horloge
         self._alerte = alerte or (lambda message: None)
         self._memoire: dict[str, LectureRobots] = {}
+
+    @property
+    def _contexte_tls(self) -> ssl.SSLContext:
+        """Le contexte TLS de `httpx` : même magasin (`self.magasin`), vérification et nom d'hôte exigés. `httpx`
+        0.29 déprécie `verify=<chemin>` ; un contexte dit la même chose, sans dépréciation."""
+        if self._contexte is None:
+            contexte = ssl.create_default_context(cafile=self.magasin)
+            contexte.check_hostname = True
+            contexte.verify_mode = ssl.CERT_REQUIRED
+            self._contexte = contexte
+        return self._contexte
 
     @property
     def sortie(self) -> str:
@@ -281,8 +294,9 @@ class LecteurRobots:
                     return gardee
             lecture = self._depuis_le_reseau(origine)
             if lecture.statut is not None and lecture.statut != 429 and lecture.statut < 500:
-                if pages_gardees.rejeu() is None:
-                    self._au_cache(lecture)  # une panne ou un 5xx n'est jamais gardé : la prochaine passe relit
+                if pages_gardees.rejeu() is None and not page_web(lecture.texte):
+                    # une panne, un 5xx ou une page de vérification ne sont jamais gardés : la prochaine passe relit
+                    self._au_cache(lecture)
             return lecture
 
     # ── réseau ──────────────────────────────────────────────────────────
@@ -314,7 +328,7 @@ class LecteurRobots:
                 timeout=DELAI_S,
                 follow_redirects=False,
                 trust_env=False,
-                verify=self.verifier_tls,
+                verify=self._contexte_tls,
                 proxy=self.proxy,
                 transport=self._transport,
             ) as client:
@@ -338,7 +352,7 @@ class LecteurRobots:
                     url,
                     headers=entetes_ua,
                     timeout=DELAI_S,
-                    verify=self.verifier_tls,
+                    verify=self.magasin,
                     allow_redirects=False,
                     stream=True,
                 )
@@ -359,7 +373,7 @@ class LecteurRobots:
         def lire_chrome(url: str) -> tuple[int, str | None, str]:
             if self._compteur is not None:
                 self._compteur.envoyee("robots.txt")
-            reponse = session.get(url, timeout=DELAI_S, verify=self.verifier_tls, allow_redirects=False, stream=True)
+            reponse = session.get(url, timeout=DELAI_S, verify=self.magasin, allow_redirects=False, stream=True)
             try:
                 return reponse.status_code, reponse.headers.get("location"), _corps_borne(reponse.iter_content())
             finally:

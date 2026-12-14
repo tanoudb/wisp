@@ -62,7 +62,7 @@ def site():
 
 
 def rapide() -> MoteurRapide:
-    return MoteurRapide(("*",), ("127.0.0.1", "localhost"), verifier_tls=False)
+    return MoteurRapide(("*",), ("127.0.0.1", "localhost"))
 
 
 def test_le_cran_http_renvoie_le_cookie_que_le_site_a_pose(site):

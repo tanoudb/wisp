@@ -354,6 +354,33 @@ WEBGL_EXTENSIONS = [
 ]
 
 
+# Jeton de plateforme d'un UA de Chrome réel : sur Mac, la version de macOS est figée à `10_15_7` (réduction d'UA)
+# quelle que soit la vraie version, qui passe par UA-CH `platformVersion` (`os_version`) ; sous Linux, Chrome écrit
+# l'architecture. Un Windows garde sa version (`Windows NT 10.0; Win64; x64`), lue dans le profil.
+# Windows : la version de `Windows NT` est figée (`10.0`) depuis Chrome 110, comme le jeton du Mac ; le profil
+# y met la sienne (`os_version`), l'identité native sans interface prend celui-ci.
+JETONS_PLATEFORME = {
+    "macos": "Macintosh; Intel Mac OS X 10_15_7",
+    "linux": "X11; Linux x86_64",
+    "windows": "Windows NT 10.0; Win64; x64",
+}
+
+
+# Ce qu'une fenêtre de Chrome prend à l'écran hors de la page (barre de titre, onglets, adresse), par OS :
+# les mêmes marges que Playwright pose autour d'un viewport (`insets` de `setWindowBounds`).
+HAUTEUR_FENETRE_HORS_PAGE = {"macos": 80, "windows": 88, "linux": 85}
+
+
+def jeton_plateforme(os_: str) -> str:
+    """Jeton de plateforme d'un UA de Chrome pour cet OS (voir `JETONS_PLATEFORME` ; Windows dépend du profil)."""
+    return JETONS_PLATEFORME[os_]
+
+
+def ua_plateforme(jeton: str, version: str) -> str:
+    """UA d'un Chrome de bureau : le jeton de plateforme et la version réduite (`<major>.0.0.0`)."""
+    return f"Mozilla/5.0 ({jeton}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version} Safari/537.36"
+
+
 @dataclass
 class ProfilNavigateur:
     """Profil complet et cohérent d'un navigateur simulé."""
@@ -401,22 +428,9 @@ class ProfilNavigateur:
         return f"{self.chrome_major}.0.0.0"
 
     def _construire_ua(self) -> str:
-        version = self.version_ua()
-        if self.os == "macos":
-            # Vrai Chrome sur Mac : plateforme figée à `10_15_7` (réduction d'UA) quelle que soit la version réelle
-            # de macOS ; la vraie version passe par UA-CH `platformVersion` (`os_version`).
-            return (
-                f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                f"AppleWebKit/537.36 (KHTML, like Gecko) "
-                f"Chrome/{version} Safari/537.36"
-            )
         if self.os == "windows":
-            return (
-                f"Mozilla/5.0 (Windows NT {self.os_version}; Win64; x64) "
-                f"AppleWebKit/537.36 (KHTML, like Gecko) "
-                f"Chrome/{version} Safari/537.36"
-            )
-        return f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version} Safari/537.36"
+            return ua_plateforme(f"Windows NT {self.os_version}; Win64; x64", self.version_ua())
+        return ua_plateforme(jeton_plateforme(self.os), self.version_ua())
 
     def reconcilier_chrome(self, chrome_major: str, chrome_full: str) -> None:
         """Aligne la version Chrome annoncée (UA + client hints) sur le Chromium réellement lancé."""
@@ -436,9 +450,15 @@ class ProfilNavigateur:
         return {"macos": '"macOS"', "windows": '"Windows"', "linux": '"Linux"'}[self.os]
 
     def viewport(self) -> dict[str, int]:
+        """La zone d'affichage de la fenêtre : au plus 1920x1080, et sous l'écran du profil.
+
+        Une fenêtre garde ses barres (titre, onglets, adresse) : sa zone d'affichage est plus courte que
+        l'écran de `HAUTEUR_FENETRE_HORS_PAGE` (mesuré : 80 px sous macOS). Sans cette marge, `outerHeight`
+        dépasse `screen.height` — une fenêtre plus haute que l'écran, qu'aucun Chrome réel n'affiche.
+        """
         w = min(self.screen_width, 1920)
-        h = min(self.screen_height, 1080)
-        return {"width": w, "height": h}
+        h = min(self.screen_height - HAUTEUR_FENETRE_HORS_PAGE[self.os], 1080)
+        return {"width": w, "height": max(h, 320)}
 
     def digest(self) -> str:
         cle = f"{self.nom}:{self.canvas_seed}:{self.audio_seed}"

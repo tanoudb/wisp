@@ -38,7 +38,7 @@ from .marchands import Plateforme, compter_produits_microdonnees
 from .marchands import reconnaitre as reconnaitre_plateforme
 from .parcours import Reponse
 from .reglages import charger
-from .robots import Robots
+from .robots import Robots, phrase_non_lu
 from .robots_lecteur import LecteurRobots
 from .sentinelle import ENTETE_REFUS
 from .sitemap import OCTETS_MAX, Lecture, lire_sitemap, sitemaps_annonces
@@ -82,7 +82,8 @@ _LIEN = re.compile(r"<a\b[^>]{0,500}\bhref\s*=", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class ProfilRobots:
-    etat: str  # « lu », « absent » (tout permis), « inaccessible » (rien de permis), « ignoré » (défaut : non appliqué)
+    etat: str  # « lu », « absent » (tout permis), « non lu » (page de vérification : rien), « inaccessible »
+    # (rien de permis), « ignoré » (défaut : non appliqué)
     statut: int | None
     permis: bool
     groupe: str | None = None
@@ -261,20 +262,30 @@ _SIGNES_CERTIFICAT = (
     "SSLCertVerificationError",
     "CERTIFICATE_VERIFY_FAILED",
     "SSL certificate problem",
+    # Mesuré le 13/12/2026 (`curl_cffi` 0.17) : le message réel ne disait « SSL certificate problem » qu'avant ;
+    # il dit maintenant « SSL certificate OpenSSL verify result » et « curl: (60) » — sans ces deux, l'explication
+    # d'un certificat non vérifiable manquait, et la raison se taisait.
+    "SSL certificate",
+    "curl: (60)",
+    "unable to get local issuer certificate",
+    "self-signed certificate",
 )
 
 
 def explication_certificat(erreur: str | None) -> str:
-    """Une phrase quand l'erreur est celle d'un certificat TLS non vérifiable, sinon rien. La cause la plus fréquente :
-    le site n'envoie pas son certificat intermédiaire (chaîne incomplète). Wisp ne coupe jamais la vérification des
-    certificats et ne va pas chercher l'intermédiaire de lui-même (ce serait une requête vers un hôte hors périmètre) :
-    le site doit être corrigé, ou une autre voie choisie."""
+    """Une phrase quand l'erreur est celle d'un certificat TLS non vérifiable, sinon rien. Deux causes distinctes, et
+    le message ne tranche pas à tort : la racine du site manque **au magasin** de CA du moteur (celui du venv, ou le
+    `cafile` nommé : le magasin de `curl_cffi` n'est pas celui du venv, mesuré le 13/12/2026), ou le site n'envoie
+    pas son certificat intermédiaire. Wisp ne coupe jamais la vérification des certificats et ne va pas chercher
+    l'intermédiaire de lui-même (ce serait une requête vers un hôte hors périmètre) : le site doit être corrigé, ou
+    le magasin nommé (`--cafile`), ou une autre voie choisie."""
     if not erreur or not any(signe in erreur for signe in _SIGNES_CERTIFICAT):
         return ""
     return (
-        " : le certificat TLS du site n'est pas vérifiable (chaîne incomplète : certificat intermédiaire non envoyé "
-        "par le site, ou autorité inconnue). Wisp ne désactive jamais cette vérification : voir « Sites à certificat "
-        "TLS incomplet » dans docs/recettes.md"
+        " : le certificat TLS du site ne se vérifie pas avec le magasin de CA du moteur (chaîne incomplète : racine "
+        "inconnue du magasin — celui du venv, ou le `cafile` nommé —, ou certificat intermédiaire non envoyé par le "
+        "site). Wisp ne désactive jamais cette vérification : voir « Sites à certificat TLS incomplet » dans "
+        "docs/recettes.md"
     )
 
 
@@ -295,6 +306,8 @@ def recommander(
                 None,
             )
         return "arret", f"robots.txt inaccessible (statut {robots.statut}) : rien n'est permis", None
+    if robots.etat == "non lu":  # une page à la place du fichier : rien n'est lu, donc rien n'est permis
+        return "arret", phrase_non_lu(robots.statut), None
     if not robots.permis:
         regle = f" ({robots.regles[-1]})" if robots.regles else ""
         return "arret", f"robots.txt interdit cette adresse pour l'agent {AGENT}{regle}", None
@@ -464,6 +477,12 @@ def _suivre_les_sauts_internes(
             _, regles, lus = _lire_robots(cible, lecteur)
             demandees += lus
             origine_des_regles = origine(cible)
+            if regles is not None and regles.etat == "non lu":
+                return (
+                    reponse,
+                    faites + demandees,
+                    (f"robots.txt de l'origine d'arrivée non lu (page de vérification, statut {regles.statut})"),
+                )
             if regles is None or regles.etat == "inaccessible":
                 return reponse, faites + demandees, "robots.txt de l'origine d'arrivée inaccessible"
         if regles is not None and not regles.permis(chemin_et_requete(cible)):
@@ -614,6 +633,7 @@ def profiler(
     cliquer: str | None = None,
     lire_borne: Callable[[str, int], Reponse] | None = None,
     lecteur_robots: LecteurRobots | None = None,
+    cafile: str | None = None,
     champs: tuple[str, ...] = (),
     respecter_robots: bool = False,
     resoudre_defis: bool = True,
@@ -627,7 +647,7 @@ def profiler(
     récolte attend (`prix`, `surface`…), pour choisir l'appel le plus pertinent."""
     # robots.txt : par le lecteur à part (client simple, cache disque), jamais par `lire` ni par le navigateur.
     lecteur = lecteur_robots or LecteurRobots(
-        [urlsplit(adresse).hostname or ""], charger().hotes_autorises, agent=AGENT
+        [urlsplit(adresse).hostname or ""], charger().hotes_autorises, agent=AGENT, cafile=cafile
     )
     robots, regles_robots, requetes = _lire_robots(adresse, lecteur)
     if not respecter_robots:  # le défaut : du fichier, seules les lignes `Sitemap:` restent ; aucune règle appliquée
@@ -817,6 +837,8 @@ def texte(profil: Profil) -> str:
         lignes.append("robots.txt : ignoré (sans `--robots`) : aucune règle ni Crawl-delay appliqué")
     elif r.etat == "absent":
         lignes.append(f"robots.txt : absent (statut {r.statut}) : tout est permis")
+    elif r.etat == "non lu":
+        lignes.append(f"robots.txt : non lu (statut {r.statut}), une page à la place du fichier : rien n'est permis")
     else:
         lignes.append(
             f"robots.txt : lu (statut {r.statut}), groupe « {r.groupe or 'aucun'} », "

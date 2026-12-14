@@ -60,7 +60,7 @@ def parcours(tmp_path: Path, site: SiteFactice, dossier: str = "r", extra: str =
 
     texte = site.recette(extra=extra)
     return Parcours(
-        lire_texte(texte), texte, "essai.yaml", MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False),
+        lire_texte(texte), texte, "essai.yaml", MoteurRapide(("127.0.0.1",), ("127.0.0.1",)),
         tmp_path / dossier, Options(respecter_robots=True, **options),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     )  # fmt: skip

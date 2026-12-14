@@ -31,7 +31,7 @@ def _sans_limite(h: HoteSimule) -> HoteSimule:
 
 
 def _moteur(hote: str) -> MoteurRapide:
-    moteur = MoteurRapide(("*",), (hote,), verifier_tls=False)
+    moteur = MoteurRapide(("*",), (hote,))
     moteur.ouvrir()
     return moteur
 

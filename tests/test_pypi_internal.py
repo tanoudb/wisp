@@ -78,7 +78,10 @@ def test_les_commandes_de_la_publication_y_sont():
     assert "--publish-url http://pypi.internal/" in publication
     assert publication.endswith("dist/wisp-*.whl")
     assert any(c.startswith("curl -fsS http://pypi.internal/simple/wisp/") for c in commandes)
-    assert any(c.startswith("uv run --no-project --index http://pypi.internal/simple/ --with wisp") for c in commandes)
+    assert any(
+        c.startswith("UV_NO_CACHE=1 uv run --no-project --index http://pypi.internal/simple/ --with wisp")
+        for c in commandes
+    )
     assert any(c.endswith("wisp --version") for c in commandes)
 
 
@@ -88,6 +91,9 @@ def test_le_script_publie_la_roue_puis_l_installe_hors_du_depot():
     assert 'INDEX="${WISP_PYPI_INDEX:-http://pypi.internal/simple/}"' in script
     assert 'uv publish --publish-url "$PUBLICATION"' in script
     assert 'uv run --no-project --index "$INDEX" --with wisp' in script
+    # Une roue republiée sous le même numéro n'est vue qu'en désactivant le cache d'uv : deux commandes, chacune dite
+    # deux fois (la ligne `#DOCS:` et la commande lancée).
+    assert script.count("UV_NO_CACHE=1") == 4
     # Jamais le compte public de PyPI, jamais une publication depuis une autre adresse.
     assert "pypi.org" not in script
     assert "git push" not in script

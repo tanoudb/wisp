@@ -79,7 +79,7 @@ def serveur():
 
 
 def moteur(site: Site, **options) -> MoteurRapide:
-    m = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False, **options)
+    m = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), **options)
     m.ouvrir()
     return m
 

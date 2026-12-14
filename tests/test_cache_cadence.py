@@ -76,7 +76,7 @@ pages:
 def test_les_pages_deja_en_memoire_n_attendent_pas_le_crawl_delay(tmp_path: Path):
     site = Site()
     try:
-        http = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False, cache=CachePages(), compteur=Compteur())
+        http = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), cache=CachePages(), compteur=Compteur())
         http.ouvrir()
         for n in (1, 2, 3):  # le profil et l'essai ont lu les trois premières pages
             http.lire(f"{site.racine}/p/{n}")

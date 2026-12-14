@@ -56,7 +56,7 @@ class Faux:
 
 
 def profil_avec(site: SiteFactice, chemin: str, faux: Faux, **options) -> Profil:
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     try:
         return profiler(
@@ -136,7 +136,7 @@ def test_pas_de_navigateur_pas_de_releve_et_robots_qui_interdit_garde_l_arret():
 
 
 def test_le_profil_sans_observateur_reste_celui_d_avant(site):
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     try:
         profil = profiler(
@@ -185,7 +185,7 @@ def chrome() -> MoteurNavigateur:
 
 
 def profil_reel(site: SiteFactice, chemin: str, **options) -> Profil:
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     nav = chrome()
     moteur.ouvrir()
     nav.ouvrir()

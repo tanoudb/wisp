@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 from .export import FORMAT_CSV, neutraliser
 from .hotes import correspond, normaliser
 from .perimetre import ILLIMITE
-from .reglages import seuils
+from .reglages import message_sans_seuils, seuils
 
 if TYPE_CHECKING:
     from .recettes import Recette
@@ -101,12 +101,13 @@ class Controle:
 
 def charger_seuils(chemin: Path | str | None = None) -> dict[str, Any]:
     """Les seuils : le fichier donné, sinon le plus récent `seuils-qualite-<date>.json` du dossier des seuils
-    (`WISP_SEUILS`, sinon `<paquet>/seuils` d'une roue installée, sinon `<racine de travail>/docs/essais`)."""
+    (`WISP_SEUILS`, sinon les seuils livrés avec le code — `<paquet>/seuils` d'une roue, sinon `<RACINE>/docs/essais`
+    du dépôt ou du sous-module `vendor/wisp` —, sinon `<racine de travail>/docs/essais`)."""
     if chemin is None:
         dossier = seuils()
         fichiers = sorted(dossier.glob("seuils-qualite-*.json"))
         if not fichiers:
-            raise FileNotFoundError(f"aucun fichier seuils-qualite-<date>.json dans {dossier}")
+            raise FileNotFoundError(message_sans_seuils("seuils-qualite-<date>.json"))
         chemin = fichiers[-1]
     return json.loads(Path(chemin).read_text(encoding="utf-8"))
 

@@ -83,7 +83,7 @@ def test_le_cran_http_de_auto_se_presente_comme_le_chrome_local(monkeypatch):
 
 def test_le_moteur_http_choisi_a_la_main_ne_change_pas():
     with SiteFactice(annonces=3, par_page=3) as site:
-        moteur = MoteurRapide(("*",), ("127.0.0.1",), verifier_tls=False)
+        moteur = MoteurRapide(("*",), ("127.0.0.1",))
         moteur.ouvrir()
         try:
             moteur.lire(f"{site.racine}/annonces?page=1")

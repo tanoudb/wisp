@@ -62,4 +62,7 @@ def test_aucun_nom_interdit_dans_les_documents(dossier: str) -> None:
 
 def test_aucun_nom_interdit_dans_agents_et_readme() -> None:
     for nom in ("AGENTS.md", "README.md"):
-        assert not INTERDITS.search((RACINE / nom).read_text(encoding="utf-8")), nom
+        chemin = RACINE / nom
+        if not chemin.exists():  # AGENTS.md (notes internes) n'est pas publié : il reste sur le poste.
+            continue
+        assert not INTERDITS.search(chemin.read_text(encoding="utf-8")), nom

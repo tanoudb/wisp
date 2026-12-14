@@ -42,6 +42,7 @@ pages:
 | `rythme` | `libre`, `prudent`, ou un détail (voir plus bas). | `libre` si tous les hôtes sont locaux, `prudent` sinon |
 | `concurrence` | De 1 à 8 : pages lues en parallèle (moteur `http` seulement ; voir « Pages lues en parallèle » plus bas). | `1` |
 | `transport` | `nu` ou `empreinte` : comment le cran rapide parle au site (voir « Transport » plus bas). | `empreinte` |
+| `cafile` | Le magasin de CA de la vérification TLS du cran rapide et du lecteur de `robots.txt` : un fichier PEM nommé (voir « Sites à certificat TLS incomplet »). | celui du venv (`certifi`) |
 | `niveau_par_type` | `true` ou `false` (moteur `auto`) : une montée due à un contenu vide, sans protection vue sur l'hôte, ne vaut que pour le type de page concerné (voir « Niveau par type de page » plus bas). `false` : le cran atteint vaut pour toute la passe. | `true` |
 | `flanerie` | `humaine` ou `reduite` : durée de lecture des pages (voir « Flânerie » plus bas). | `humaine` |
 | `robots` | `{respecter: true, agent: nom, cache_h: N, proxy: http://hote:port}` : `respecter`, **vrai pour appliquer robots.txt** (pages interdites et `Crawl-delay` strict, comme `--robots` ; faux par défaut : robots.txt est ignoré, décision du 05/12) ; `agent`, le nom sous lequel `robots.txt` est lu ; `cache_h`, combien d'heures un `robots.txt` lu est gardé sur disque (de 1 à 168) ; `proxy`, la sortie réseau de cette lecture (HTTP, sans identifiants ; jamais le proxy d'une identité ni `WISP_PROXY` : refus avant toute requête). Voir « `robots.txt` lu à part » plus bas. | `{agent: wisp, cache_h: 24}`, sortie directe |
@@ -747,19 +748,38 @@ renouvellement:
   avant sa première page.
 - `autorisation` reste obligatoire dès qu'un hôte n'est pas local, joker compris.
 
-### Sites à certificat TLS incomplet
+### Sites à certificat TLS incomplet, ou dont la racine manque au magasin
 
-Certains sites n'envoient pas leur certificat **intermédiaire** : un navigateur le retrouve parfois par un autre moyen
-(cache, téléchargement annoncé dans le certificat), pas un client HTTP. Wisp répond alors `CertificateVerifyError` (client
-HTTP) ou `SSLCertVerificationError` (lecteur de `robots.txt`), et `wisp profiler` recommande l'arrêt en le disant
-(« le certificat TLS du site n'est pas vérifiable… »).
+Un certificat TLS ne se vérifie pas pour **deux causes distinctes**, et le message de Wisp ne les confond pas :
 
-- **Wisp ne désactive jamais la vérification des certificats** (seuls les sites locaux de test n'en ont pas).
+- **le site n'envoie pas son certificat intermédiaire** : un navigateur le retrouve parfois par un autre moyen (cache,
+  téléchargement annoncé dans le certificat), pas un client HTTP ;
+- **la racine du site manque au magasin de CA du moteur** : la chaîne est complète côté site, mais le magasin de
+  `curl_cffi` n'est pas celui du venv. Mesuré le 13/12/2026 chez Interenchères : `openssl s_client -showcerts` montrait
+  bien la chaîne entière (feuille ← intermédiaire ← `Certum Trusted Root CA`), le `certifi` du venv portait la racine,
+  et pourtant le client de Wisp levait `CertificateVerifyError` ; `verify=certifi.where()` lisait (le défi Cloudflare
+  répondait alors 403). Ce n'était donc pas une chaîne incomplète, et l'ancien message (« intermédiaire non envoyé »)
+  était faux dans ce cas.
+
+Wisp répond `CertificateVerifyError` (client HTTP) ou `SSLCertVerificationError` (lecteur de `robots.txt`), et
+`wisp profiler` (comme la commande, sur une erreur) recommande l'arrêt en nommant la cause : « le certificat TLS du site
+ne se vérifie pas avec le magasin de CA du moteur (chaîne incomplète : racine inconnue du magasin — celui du venv, ou le
+`cafile` nommé —, ou certificat intermédiaire non envoyé par le site) ».
+
+- **Le cran HTTP et le lecteur de `robots.txt` ne désactivent jamais la vérification** : il n'y a aucun booléen pour la
+  couper, ni dans `MoteurRapide`, ni dans `MoteurStealthplex`, ni dans `LecteurRobots`. (Le Chrome d'un site local de
+  **test** — `127.0.0.1`, `localhost`, `*.localhost`, `*.test` — garde `ignore_https_errors` : un navigateur de test,
+  hors de ce réglage ; aucun site réel n'en profite.)
+- **Le magasin est celui du venv** (`certifi`, dépendance du paquet), **ou un magasin nommé** : `cafile` de la recette,
+  `--cafile` de la commande (qui l'emporte), ou `WISP_CAFILE`. Jamais le magasin implicite de `curl_cffi`, qui ignore une
+  racine que le site sert correctement. Un fichier nommé qui n'existe pas, qui n'est pas un fichier, qui est illisible ou
+  qui ne porte aucun certificat est refusé avant toute requête (code 2 pour `--cafile`).
 - **Wisp ne complète pas la chaîne de lui-même.** Télécharger l'intermédiaire annoncé par le certificat serait une requête
-  vers un hôte que la recette n'a pas déclaré, ce que le périmètre interdit ; et le client HTTP ne lit que ses propres
-  autorités racines, pas celles du système.
-- Que faire : faire corriger la chaîne côté site (son responsable doit servir le certificat intermédiaire), ou choisir une
-  autre source de ces données avec l'accord du client. Le site reste non lu tant que la chaîne n'est pas complète.
+  vers un hôte que la recette n'a pas déclaré, ce que le périmètre interdit.
+- Que faire : si la racine manque **au magasin**, nommer le magasin qui la porte (`--cafile`, `cafile:` de la recette, ou
+  `WISP_CAFILE`) ; si c'est l'**intermédiaire** que le site n'envoie pas, faire corriger la chaîne côté site (son
+  responsable doit le servir), ou choisir une autre source de ces données avec l'accord du client. Le site reste non lu tant
+  que ni le magasin ni la chaîne ne permettent la vérification.
 
 ### `robots.txt` lu à part
 
@@ -785,7 +805,12 @@ compris sans `--robots`), sous-domaine découvert en cours de route, `wisp profi
   Périmètre (`hotes`, `WISP_HOTES_AUTORISES`) vérifié ; jusqu'à 5 redirections, chacune contrôlée (une redirection vers
   un autre hôte : rien n'est permis) ; 500 Kio lus au plus. Statuts, selon la RFC 9309 : 4xx (sauf 429) = fichier
   « indisponible » (§ 2.3.1.3), tout est permis ; 5xx, 429 ou pas de réponse = fichier « injoignable » (§ 2.3.1.4), rien
-  n'est permis pour la passe. Règle choisie : on ne la contourne pas, on corrige la cause (l'empreinte ci-dessus) ; un
+  n'est permis pour la passe. **Une page n'est pas un fichier** : une réponse dont le corps est une page (balisage HTML :
+  `<!doctype html`, `<html`, `challenges.cloudflare.com` — une vérification de CDN, une page d'erreur), **quel que soit
+  son statut** (un CDN peut rendre son défi en 200, pas seulement en 403) dit que le fichier n'a pas été lu : état
+  « non lu », rien n'est permis pour la passe (le rapport dit « robots.txt non lu (page de vérification, statut 200) :
+  rien n'est permis », jamais « le site interdit »). Un vrai fichier — du texte, même vide — reste « lu » ; un vrai 404
+  au corps vide reste « absent ». Règle choisie : on ne la contourne pas, on corrige la cause (l'empreinte ci-dessus) ; un
   5xx n'est jamais gardé en cache, la passe suivante relit.
 - **Sortie** : `robots.proxy` (ou `--proxy-robots`, qui l'emporte) ; un proxy SOCKS5 n'est pas accepté. Sans proxy,
   la lecture sort directement, par la même adresse IP que la récolte : la passe l'écrit une fois dans son journal (« même
@@ -793,8 +818,9 @@ compris sans `--robots`), sous-domaine découvert en cours de route, `wisp profi
   `WISP_PROXY` est refusé (code 2).
 - **Cache** : sur disque, `outputs/robots/` (ignoré par git ; `WISP_CACHE_ROBOTS` pour un autre dossier), un fichier par
   origine (schéma + hôte + port), valable `robots.cache_h` heures (24 par défaut), partagé par toutes les commandes et
-  tous les processus (verrou par origine : N identités = une seule lecture). Une erreur serveur, un 429 ou une panne
-  ne sont jamais gardés. Un fichier de cache illisible est ignoré avec une alerte. `--sans-cache` force une lecture.
+  tous les processus (verrou par origine : N identités = une seule lecture). Une erreur serveur, un 429, une panne ou une
+  page de vérification ne sont jamais gardés (une page n'est pas le fichier : la passe suivante relit). Un fichier de
+  cache illisible est ignoré avec une alerte. `--sans-cache` force une lecture.
 - **Compte rendu** : `resume.json` (`robots`, `robots_origines`) et `wisp recolte etat` (`--json` : `robots`) disent, par
   origine, `lecture` (`réseau` ou `cache`), `lu_le`, `age_s` et `sortie` (`direct` ou `proxy robots`).
 

@@ -81,7 +81,7 @@ def test_le_rapport_dit_les_regles_appliquees_avec_robots(tmp_path, capsys):
 def parcourir(tmp_path, site: SiteFactice, suite_recette: str = "", **options):
     texte = site.recette() + suite_recette
     parcours = Parcours(
-        lire_texte(texte), texte, "essai.yaml", MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False),
+        lire_texte(texte), texte, "essai.yaml", MoteurRapide(("127.0.0.1",), ("127.0.0.1",)),
         tmp_path, Options(pages_max=3, **options),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     )  # fmt: skip
@@ -105,6 +105,22 @@ def test_la_recette_peut_demander_de_respecter_robots(tmp_path):
     with SiteFactice(annonces=6, par_page=3, robots=TOUT_INTERDIT) as site:
         with pytest.raises(RefusParcours, match="robots.txt interdit"):
             parcourir(tmp_path, site, "\nrobots:\n  respecter: true\n")
+
+
+def test_une_page_de_defi_a_la_place_du_fichier_rien_n_est_permis(tmp_path):
+    """Le site rend 403 et la page du défi pour `/robots.txt` : le fichier n'est pas lu, donc rien n'est permis."""
+    with SiteFactice(annonces=6, par_page=3, robots_defi=True) as site:
+        with pytest.raises(RefusParcours, match="robots.txt non lu"):
+            parcourir(tmp_path, site, respecter_robots=True)
+        assert site.requetes == ["/robots.txt"]  # aucune page demandée
+
+
+def test_une_page_de_defi_servie_en_200_rien_n_est_permis(tmp_path):
+    """Le site rend 200 et la page du défi (un CDN peut la rendre en 200) : même refus, avant toute page."""
+    with SiteFactice(annonces=6, par_page=3, robots_defi="200") as site:
+        with pytest.raises(RefusParcours, match=r"robots\.txt non lu \(page de vérification, statut 200\)"):
+            parcourir(tmp_path, site, respecter_robots=True)
+        assert site.requetes == ["/robots.txt"]  # aucune page demandée
 
 
 def test_le_resume_dit_que_robots_est_ignore_par_defaut(tmp_path):

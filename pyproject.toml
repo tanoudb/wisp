@@ -1,6 +1,6 @@
 [project]
 name = "wisp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Moteur d'acquisition de données furtif et adaptatif"
 requires-python = ">=3.12"
 # Tirées des imports réels du cœur : patchright (navigateur, version épinglée pour partager le cache de
@@ -13,6 +13,9 @@ dependencies = [
     "pyyaml>=6.0.3",
     "pydantic>=2.14",
     "curl-cffi>=0.17",
+    # Le magasin de CA du venv (`certifi.where()`), que le client HTTP de Wisp emploie par défaut : celui de
+    # `curl_cffi` n'est pas celui du venv, et une racine servie par un site correct y manque (`magasins.py`).
+    "certifi>=2024",
 ]
 
 [project.scripts]
@@ -20,7 +23,7 @@ wisp = "wisp.cli:main"
 
 [project.optional-dependencies]
 ia = ["numpy>=2"]  # l'entraînement du bandit seulement ; la décision est en Python pur
-dev = ["pytest>=9.2", "ruff>=0.17", "psutil>=7.2", "numpy>=2"]
+dev = ["pytest>=9.2", "pytest-xdist>=3.6", "ruff>=0.17", "psutil>=7.2", "numpy>=2"]
 
 [build-system]
 requires = ["hatchling"]
@@ -40,6 +43,12 @@ packages = ["src/wisp"]
 "docs/essais/lots-lus.json" = "wisp/seuils/lots-lus.json"
 "docs/essais/seuils-plan-2026-12-04.json" = "wisp/seuils/seuils-plan-2026-12-04.json"
 "docs/essais/seuils-qualite-2026-12-04.json" = "wisp/seuils/seuils-qualite-2026-12-04.json"
+# Relevés de mesure (13/12, `scripts/mesure_sannysoft.py` et `scripts/mesure_injection_furtivite.py`) : ce ne sont
+# pas des seuils, mais ce sont les JSON de `docs/essais/`, et la liste ci-dessus les couvre tous.
+"docs/essais/sannysoft-2026-12-13.json" = "wisp/seuils/sannysoft-2026-12-13.json"
+"docs/essais/sannysoft-2026-12-13-apres.json" = "wisp/seuils/sannysoft-2026-12-13-apres.json"
+"docs/essais/sannysoft-2026-12-14.json" = "wisp/seuils/sannysoft-2026-12-14.json"
+"docs/essais/injection-furtivite-2026-12-13.json" = "wisp/seuils/injection-furtivite-2026-12-13.json"
 
 # L'archive source ne liste que le code, le README, `pyproject.toml` et les seuils livrés : sans cette section,
 # elle emportait `.venv/` (lien symbolique absolu vers l'interpréteur), ce qui fait échouer `uv build` en « unsafe

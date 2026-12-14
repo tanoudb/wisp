@@ -24,11 +24,13 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from .blocage import juger
 from .gardes import refus_explicite
+from .magasins import magasin
 from .parcours import Reponse
 from .perimetre import DestinationRefusee, verifier_url
 
@@ -52,7 +54,7 @@ class MoteurStealthplex:
         *,
         sous_moteurs: Iterable[str] = SOUS_MOTEURS_DEFAUT,
         timeout: float = 30.0,
-        verifier_tls: bool = True,
+        cafile: str | Path | None = None,
         entetes: Mapping[str, str] | None = None,
     ) -> None:
         choisis = tuple(sous_moteurs)
@@ -65,7 +67,8 @@ class MoteurStealthplex:
         self.hotes_recette = tuple(hotes_recette)
         self.sous_moteurs = choisis
         self._timeout = timeout
-        self._verifier_tls = verifier_tls
+        # Le magasin de CA de la vérification (chemin nommé, sinon celui du venv) : jamais un booléen.
+        self._magasin = magasin(cafile)
         self._entetes = dict(entetes or {})
         self._clients: dict[str, Any] = {}
         self._cookies: dict[str, str] = {}
@@ -141,7 +144,7 @@ class MoteurStealthplex:
     def _demander(self, nom: str, client: Any, adresse: str) -> Reponse:
         options: dict[str, Any] = {"allow_redirects": False}
         if nom == "curl_cffi":
-            options["verify"] = self._verifier_tls
+            options["verify"] = self._magasin
         debut = time.perf_counter()
         brute = client.request(
             "GET",

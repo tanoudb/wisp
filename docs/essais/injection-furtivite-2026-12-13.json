@@ -1,0 +1,1980 @@
+[
+ {
+  "configuration": "profil-headless",
+  "options": {
+   "headless": true
+  },
+  "pages": {
+   "faux-site": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1512,
+      982
+     ],
+     "fenetre": [
+      1514,
+      982,
+      1512,
+      902
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1512,
+      982
+     ],
+     "fenetre": [
+      1512,
+      930,
+      1512,
+      902
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 244237877,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 139152091,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1512,
+      982
+     ],
+     "fenetre": [
+      1512,
+      930,
+      1512,
+      902
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 244237877,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 139152091,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   },
+   "example.com": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1512,
+      982
+     ],
+     "fenetre": [
+      1514,
+      982,
+      1512,
+      902
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1512,
+      982
+     ],
+     "fenetre": [
+      1512,
+      930,
+      1512,
+      902
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 244237877,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 139152091,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1512,
+      982
+     ],
+     "fenetre": [
+      1512,
+      930,
+      1512,
+      902
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 244237877,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 139152091,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   }
+  },
+  "navigateur": "156.0.8078.4",
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": false,
+   "stockage_tiers_partitionne": true,
+   "headless": true,
+   "locale": "fr-FR",
+   "viewport": "1920x1080",
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "marqueur": false,
+   "furtivite_canvas": true,
+   "furtivite_webgl": true,
+   "furtivite_audio": true,
+   "furtivite_navigateur": true,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "webrtc_politique": "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+   "canal_sans_interface": "chromium",
+   "profil": "profil-4ddc5e74",
+   "profil_os": "macos",
+   "profil_gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+   "profil_digest": "c49650b93ff7ea7d"
+  },
+  "profil": {
+   "nom": "profil-4ddc5e74",
+   "os": "macos",
+   "locale": "es-ES",
+   "accept_language": "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7",
+   "viewport": {
+    "width": 1512,
+    "height": 902
+   },
+   "ecran": [
+    1512,
+    982
+   ],
+   "device_pixel_ratio": 2.0,
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+  },
+  "duree_s": 2.8
+ },
+ {
+  "configuration": "profil-headful",
+  "options": {
+   "headless": false
+  },
+  "pages": {
+   "faux-site": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1730,
+      962,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 920878952,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 780818061,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 920878952,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 780818061,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   },
+   "example.com": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1730,
+      962,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 920878952,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 780818061,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 920878952,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 780818061,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   }
+  },
+  "navigateur": "156.0.8078.4",
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": false,
+   "stockage_tiers_partitionne": true,
+   "headless": false,
+   "locale": "fr-FR",
+   "viewport": "1920x1080",
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "marqueur": false,
+   "furtivite_canvas": true,
+   "furtivite_webgl": true,
+   "furtivite_audio": true,
+   "furtivite_navigateur": true,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "webrtc_politique": "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+   "profil": "profil-0643cd1e",
+   "profil_os": "macos",
+   "profil_gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+   "profil_digest": "9fa71cd0340e760f"
+  },
+  "profil": {
+   "nom": "profil-0643cd1e",
+   "os": "macos",
+   "locale": "fr-FR",
+   "accept_language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+   "viewport": {
+    "width": 1728,
+    "height": 1037
+   },
+   "ecran": [
+    1728,
+    1117
+   ],
+   "device_pixel_ratio": 2.0,
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+  },
+  "duree_s": 2.3
+ },
+ {
+  "configuration": "marqueur-headless",
+  "options": {
+   "headless": true,
+   "marqueur": true
+  },
+  "pages": {
+   "faux-site": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      2560,
+      1440
+     ],
+     "fenetre": [
+      1922,
+      1160,
+      1920,
+      1080
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      2560,
+      1440
+     ],
+     "fenetre": [
+      1920,
+      1108,
+      1920,
+      1080
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 425279044,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 705018604,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      2560,
+      1440
+     ],
+     "fenetre": [
+      1920,
+      1108,
+      1920,
+      1080
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 425279044,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 705018604,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   },
+   "example.com": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      2560,
+      1440
+     ],
+     "fenetre": [
+      1922,
+      1160,
+      1920,
+      1080
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      2560,
+      1440
+     ],
+     "fenetre": [
+      1920,
+      1108,
+      1920,
+      1080
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 425279044,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 705018604,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      2560,
+      1440
+     ],
+     "fenetre": [
+      1920,
+      1108,
+      1920,
+      1080
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 425279044,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 705018604,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   }
+  },
+  "navigateur": "156.0.8078.4",
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": false,
+   "stockage_tiers_partitionne": true,
+   "headless": true,
+   "locale": "fr-FR",
+   "viewport": "1920x1080",
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "marqueur": true,
+   "furtivite_canvas": true,
+   "furtivite_webgl": true,
+   "furtivite_audio": true,
+   "furtivite_navigateur": true,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "webrtc_politique": "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+   "canal_sans_interface": "chromium",
+   "profil": "profil-1f520e36",
+   "profil_os": "macos",
+   "profil_gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+   "profil_digest": "78f62885852870bf"
+  },
+  "profil": {
+   "nom": "profil-1f520e36",
+   "os": "macos",
+   "locale": "en-US",
+   "accept_language": "en-US,en;q=0.9",
+   "viewport": {
+    "width": 1920,
+    "height": 1080
+   },
+   "ecran": [
+    2560,
+    1440
+   ],
+   "device_pixel_ratio": 2.0,
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+  },
+  "duree_s": 3.5
+ },
+ {
+  "configuration": "marqueur-headful",
+  "options": {
+   "headless": false,
+   "marqueur": true
+  },
+  "pages": {
+   "faux-site": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1730,
+      962,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 786749555,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 329726379,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 786749555,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 329726379,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   },
+   "example.com": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1730,
+      962,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 786749555,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 329726379,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "object",
+      "dans": true
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "es-ES",
+      "es"
+     ],
+     "ecran": [
+      1728,
+      1117
+     ],
+     "fenetre": [
+      1728,
+      910,
+      1728,
+      882
+     ],
+     "dpr": 2,
+     "webdriver": false,
+     "plugins": 4,
+     "canvas": 786749555,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 329726379,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": false
+     }
+    }
+   }
+  },
+  "navigateur": "156.0.8078.4",
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": false,
+   "stockage_tiers_partitionne": true,
+   "headless": false,
+   "locale": "fr-FR",
+   "viewport": "1920x1080",
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "marqueur": true,
+   "furtivite_canvas": true,
+   "furtivite_webgl": true,
+   "furtivite_audio": true,
+   "furtivite_navigateur": true,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "webrtc_politique": "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+   "profil": "profil-f73eaa90",
+   "profil_os": "macos",
+   "profil_gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
+   "profil_digest": "bad1070c06bbaf51"
+  },
+  "profil": {
+   "nom": "profil-f73eaa90",
+   "os": "macos",
+   "locale": "es-ES",
+   "accept_language": "es-ES,es;q=0.9,en-US;q=0.8,en;q=0.7",
+   "viewport": {
+    "width": 1728,
+    "height": 1037
+   },
+   "ecran": [
+    1728,
+    1117
+   ],
+   "device_pixel_ratio": 2.0,
+   "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+  },
+  "duree_s": 2.5
+ },
+ {
+  "configuration": "natif-headless",
+  "options": {
+   "headless": true,
+   "identite_native": true
+  },
+  "pages": {
+   "faux-site": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      800,
+      600
+     ],
+     "fenetre": [
+      756,
+      556,
+      756,
+      469
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      800,
+      600
+     ],
+     "fenetre": [
+      756,
+      556,
+      756,
+      469
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      800,
+      600
+     ],
+     "fenetre": [
+      756,
+      556,
+      756,
+      469
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    }
+   },
+   "example.com": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      800,
+      600
+     ],
+     "fenetre": [
+      756,
+      556,
+      756,
+      469
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      800,
+      600
+     ],
+     "fenetre": [
+      756,
+      556,
+      756,
+      469
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      800,
+      600
+     ],
+     "fenetre": [
+      756,
+      556,
+      756,
+      469
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    }
+   }
+  },
+  "navigateur": "156.0.8078.4",
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": null,
+   "identite_native": true,
+   "stockage_tiers_partitionne": true,
+   "headless": true,
+   "locale": null,
+   "viewport": null,
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "marqueur": false,
+   "furtivite_canvas": false,
+   "furtivite_webgl": false,
+   "furtivite_audio": false,
+   "furtivite_navigateur": false,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false,
+   "canal_sans_interface": "chromium"
+  },
+  "profil": null,
+  "duree_s": 2.4
+ },
+ {
+  "configuration": "natif-headful",
+  "options": {
+   "headless": false,
+   "identite_native": true,
+   "channel": "chrome"
+  },
+  "pages": {
+   "faux-site": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1680,
+      1050
+     ],
+     "fenetre": [
+      1200,
+      918,
+      1200,
+      831
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1680,
+      1050
+     ],
+     "fenetre": [
+      1200,
+      918,
+      1200,
+      831
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1680,
+      1050
+     ],
+     "fenetre": [
+      1200,
+      918,
+      1200,
+      831
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    }
+   },
+   "example.com": {
+    "isole": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "undefined",
+      "dans": false
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1680,
+      1050
+     ],
+     "fenetre": [
+      1200,
+      918,
+      1200,
+      831
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "principal": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1680,
+      1050
+     ],
+     "fenetre": [
+      1200,
+      918,
+      1200,
+      831
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    },
+    "cdp": {
+     "profil": {
+      "type": "undefined",
+      "dans": false
+     },
+     "natif": {
+      "type": "undefined",
+      "dans": false
+     },
+     "temoin": {
+      "type": "string",
+      "dans": true
+     },
+     "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+     "langues": [
+      "fr-FR",
+      "fr",
+      "en-US",
+      "en"
+     ],
+     "ecran": [
+      1680,
+      1050
+     ],
+     "fenetre": [
+      1200,
+      918,
+      1200,
+      831
+     ],
+     "dpr": 1,
+     "webdriver": false,
+     "plugins": 5,
+     "canvas": 360232092,
+     "gpu": {
+      "vendor": "WebKit",
+      "renderer": "WebKit WebGL",
+      "revele": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)"
+     },
+     "audio": 670564137,
+     "polices": {
+      "Helvetica": true,
+      "Arial": true,
+      "Monaco": true,
+      "Segoe UI": true
+     }
+    }
+   }
+  },
+  "navigateur": "158.0.8127.108",
+  "configuration_declaree": {
+   "browser": "chromium-patchright",
+   "channel": "chrome",
+   "identite_native": true,
+   "stockage_tiers_partitionne": true,
+   "headless": false,
+   "locale": null,
+   "viewport": null,
+   "simuler_souris": true,
+   "simuler_frappe": true,
+   "simuler_defilement": true,
+   "lecture_humaine": false,
+   "marqueur": false,
+   "furtivite_canvas": false,
+   "furtivite_webgl": false,
+   "furtivite_audio": false,
+   "furtivite_navigateur": false,
+   "eviter_pieges": true,
+   "interaction_post_page": true,
+   "duree_pages_defi": "dispersee",
+   "resoudre_defis": true,
+   "bloquer_ressources": false,
+   "verifier_tls": false
+  },
+  "profil": null,
+  "duree_s": 2.0
+ }
+]

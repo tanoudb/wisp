@@ -244,7 +244,7 @@ def test_base_ancienne_sans_colonnes_de_cache_est_migree(tmp_path):
 
 
 def test_le_moteur_rapide_envoie_les_en_tetes_conditionnels(site):
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     try:
         adresse = f"{site.racine}/annonces/REF-001"
