@@ -3,9 +3,10 @@
 Disposition (`WISP_SESSIONS`, sinon `<outputs()>/sessions` — donc sous `WISP_RACINE` quand un projet embarque le
 moteur —, jamais `~/.wisp/sessions`) :
 
-    <racine>/<nom>/session.json   nom, date de création, site (hôte), proxy (adresse seule, jamais d'identifiants)
-                   chrome/        dossier de profil de Chrome (cookies, stockage) : 0700
-                   verrou         un seul processus à la fois sur une session
+    <racine_sessions()>/<nom>/session.json   nom, date de création, site (hôte), proxy (adresse seule, jamais
+                                             d'identifiants)
+                   chrome/                  dossier de profil de Chrome (cookies, stockage) : 0700
+                   verrou                   un seul processus à la fois sur une session
 
 Garde-fous, tenus ici et non laissés aux appelants :
 - le login est À LA MAIN : ce module n'a ni champ identifiant ni mot de passe, il ouvre la fenêtre et s'efface ;
