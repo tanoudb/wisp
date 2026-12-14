@@ -75,6 +75,13 @@ for page in lire_pages(["https://books.toscrape.com/", "https://quotes.toscrape.
     print(type(page).__name__, page.statut)               # Reponse 200 (deux fois)
 ```
 
+Le **même lot sur une session** (`lire_pages(urls, session="compte")`) lit N adresses dans le seul Chrome du profil
+persistant de la session (`ouvrir_session`, où le login se fait à la main) : un onglet par adresse, `workers` lectures de
+front, verrou du profil pris une fois pour tout le lot et rendu à la fin, mêmes refus que `lire_page_detail(session=…)`
+(session inconnue, proxy différent, autre site, profil pris par un autre processus). Une session encore ouverte dans le
+processus est refusée : `fermer_session` d'abord, son profil garde le login et le lot ouvre son Chrome dessus — une page de
+compte se lit alors à la vitesse d'une page ordinaire, sans rouvrir Chrome par adresse.
+
 Une lecture prend ~1,6 s, mais elle prend parfois ~31 s et réussit : la fermeture du navigateur attend alors
 30 s un Chrome qui ne sort pas (mesuré le 14/12/2026, voir
 [`docs/essais/lecture-lente-2026-12-14.md`](docs/essais/lecture-lente-2026-12-14.md)). Chaque étape est donc

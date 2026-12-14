@@ -14,6 +14,11 @@ un onglet par adresse, `workers` lectures de front) et rend N résultats, dans l
 chaque adresse, ou l'exception qui l'a empêchée. Le parcours d'une recherche et de ses 153 annonces ne paie
 plus 153 lancements de Chrome : une page coûte alors une page, pas un navigateur. Le moteur y est asynchrone
 (l'API synchrone de Playwright ne rend pas la main pendant une lecture, elle ne peut pas tenir deux onglets).
+
+Le même lot sur une session (`lire_pages(urls, session="nom")`) lit N adresses dans le seul Chrome du profil
+persistant de la session (`wisp.sessions`) : un onglet par adresse, `workers` lectures de front, verrou du
+profil pris une fois pour tout le lot et rendu à la fin. C'est le lot d'un login fait à la main : une page
+de compte se lit alors avec la même vitesse qu'une page ordinaire, sans rouvrir Chrome par adresse.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import time
 import traceback
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from . import sessions
@@ -211,7 +217,11 @@ def _fermer(nav, chrono: _Chrono) -> None:
 
 
 async def _fermer_async(nav, chrono: _Chrono) -> None:
-    """`_fermer` en asynchrone : le même geste (veille de la fermeture, durée marquée), le `await` en plus."""
+    """`_fermer` en asynchrone : le même geste (veille de la fermeture, durée marquée), le `await` en plus.
+
+    `nav` : un navigateur lancé (`_fermer`) ou le contexte d'un profil persistant (`_lire_en_lot_en_session`) —
+    les deux n'ont pas de borne de fermeture réglable, et sont donc annoncés de la même façon.
+    """
     fin = threading.Event()
     veille = threading.Thread(target=_surveiller_la_fermeture, args=(SEUIL_ETAPE_S, fin), daemon=True)
     veille.start()
@@ -715,6 +725,24 @@ def _lire(
     ).html
 
 
+def _verifier_la_session(nom: str, urls: Sequence[str], proxy: str | None) -> tuple[Path, dict[str, Any]]:
+    """Les refus d'une lecture en session, dits AVANT tout Chrome : session inconnue (jamais ouverte), proxy
+    différent de celui noté à l'ouverture, autre site que celui de la session. Rend le dossier et les notes.
+
+    Le lot d'une session (`lire_pages(…, session=…)`) passe par ici aussi : les refus sont les mêmes, dits
+    avant le verrou et avant le lancement, jamais un Chrome ouvert pour rien.
+    """
+    dossier = sessions.dossier_session(nom)
+    if not dossier.is_dir():
+        raise sessions.SessionRefusee(f"session {nom!r} inconnue : l'ouvrir d'abord avec ouvrir_session")
+    notes = sessions.lire_notes(dossier)
+    if proxy is not None and sessions.verifier_proxy(proxy) != notes.get("proxy"):
+        raise sessions.SessionRefusee(f"session {nom!r} : son proxy est fixé à l'ouverture, un autre est refusé")
+    for url in urls:
+        sessions.verifier_ou_noter_site(dossier, sessions.hote_de(url))
+    return dossier, notes
+
+
 def _lire_en_session(
     nom: str,
     url: str,
@@ -735,13 +763,7 @@ def _lire_en_session(
     session. `chrono` : celui de la lecture (voir `_lire_detail`), marqué `profil` (le profil ouvert, ou son onglet)
     et `fermeture` (l'onglet, ou le profil, refermé)."""
     chrono = _Chrono() if chrono is None else chrono
-    dossier = sessions.dossier_session(nom)
-    if not dossier.is_dir():
-        raise sessions.SessionRefusee(f"session {nom!r} inconnue : l'ouvrir d'abord avec ouvrir_session")
-    notes = sessions.lire_notes(dossier)
-    if proxy is not None and sessions.verifier_proxy(proxy) != notes.get("proxy"):
-        raise sessions.SessionRefusee(f"session {nom!r} : son proxy est fixé à l'ouverture, un autre est refusé")
-    sessions.verifier_ou_noter_site(dossier, sessions.hote_de(url))
+    dossier, notes = _verifier_la_session(nom, (url,), proxy)
     options: dict[str, Any] = {
         "proxy": notes.get("proxy"),  # l'adresse lancée : nommée si elle ne répond pas
         "sensibilite_defi": sensibilite_defi,
@@ -1162,6 +1184,111 @@ async def _lire_detail_async(
     return _etapes_de(Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps), chrono)
 
 
+async def _lire_une_adresse(
+    contexte,
+    url: str,
+    *,
+    porte: asyncio.Semaphore,
+    libres: list[Any] | None = None,
+    proxy: str | None = None,
+    delai_defi_s: int = 30,
+    rendu: bool = False,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+) -> Reponse | Exception:
+    """Une adresse du lot : un onglet, ouvert et fermé sous la porte (`workers` à la fois).
+
+    `libres` : les onglets déjà ouverts par le contexte, repris d'abord (le Chrome d'un profil persistant
+    s'ouvre avec le sien) — sinon un onglet neuf. Les deux sont refermés ici, jamais gardés. L'échec d'une
+    adresse rend son exception à sa place, sans emporter les autres ; le chronomètre de l'onglet (et de sa
+    fermeture) est marqué, et la lecture qui dépasse un seuil est dite au journal.
+    """
+    async with porte:
+        chrono = _Chrono()
+        page = libres.pop(0) if libres else await contexte.new_page()
+        chrono.marquer("onglet")
+        try:
+            resultat: Reponse | Exception = await _lire_detail_async(
+                page,
+                url,
+                delai_defi_s,
+                rendu,
+                proxy=proxy,
+                sensibilite_defi=sensibilite_defi,
+                selecteur_attendu=selecteur_attendu,
+                texte_attendu=texte_attendu,
+                reseau_au_repos=reseau_au_repos,
+                delai_attente_s=delai_attente_s,
+                delai_pose_s=delai_pose_s,
+                chrono=chrono,
+            )
+        except Exception as erreur:  # noqa: BLE001 — l'échec d'une adresse ne perd pas les autres
+            resultat = erreur
+        finally:
+            await page.close()
+            chrono.marquer("fermeture de l'onglet")
+        if isinstance(resultat, Reponse):
+            _journaliser_lecture(url, chrono)
+            return _etapes_de(resultat, chrono)
+        return resultat
+
+
+async def _lire_dans_le_contexte(
+    urls: Sequence[str],
+    *,
+    contexte,
+    workers: int = TRAVAUX_DEFAUT,
+    libres: Sequence[Any] = (),
+    proxy: str | None = None,
+    delai_defi_s: int = 30,
+    rendu: bool = False,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+) -> list[Reponse | Exception]:
+    """Le lot dans un contexte donné : un onglet par adresse, `workers` lectures de front, l'ordre de `urls`.
+
+    Les onglets sont ouverts et fermés ici ; le contexte, lui, ne l'est pas : c'est celui d'une fenêtre
+    lancée par `_lire_en_lot`, ou celui du profil persistant d'une session (`_lire_en_lot_en_session`).
+    `libres` : les onglets déjà ouverts par ce contexte, repris d'abord.
+    """
+    liste = [str(url) for url in urls]
+    if not liste:
+        return []
+    porte = asyncio.Semaphore(_travaux(workers))
+    attente = list(libres)  # repris un à un par les lectures, sous la porte
+    resultats: list[Reponse | Exception] = list(
+        await asyncio.gather(
+            *(
+                _lire_une_adresse(
+                    contexte,
+                    url,
+                    porte=porte,
+                    libres=attente,
+                    proxy=proxy,
+                    delai_defi_s=delai_defi_s,
+                    rendu=rendu,
+                    sensibilite_defi=sensibilite_defi,
+                    selecteur_attendu=selecteur_attendu,
+                    texte_attendu=texte_attendu,
+                    reseau_au_repos=reseau_au_repos,
+                    delai_attente_s=delai_attente_s,
+                    delai_pose_s=delai_pose_s,
+                )
+                for url in liste
+            )
+        )
+    )
+    return resultats
+
+
 async def _lire_en_lot(
     urls: Sequence[str],
     *,
@@ -1189,10 +1316,8 @@ async def _lire_en_lot(
     liste = [str(url) for url in urls]
     if not liste:
         return []
-    porte = asyncio.Semaphore(_travaux(workers))
     serveur = proxy or os.environ.get("WISP_PROXY")
     options = {"server": serveur} if serveur else None
-    resultats: list[Reponse | Exception] = []
     lancement = _Chrono()  # le lancement et le contexte sont chronométrés une fois, pas une fois par adresse
     async with demarrer() as p:
         nav = await p.chromium.launch(headless=False, channel=canal_de_lancement(channel), proxy=options)
@@ -1201,44 +1326,148 @@ async def _lire_en_lot(
             contexte = await nav.new_context()
             lancement.marquer("contexte")
             try:
-
-                async def lire(url: str) -> Reponse | Exception:
-                    """Une adresse : un onglet, ouvert et fermé sous la porte (`workers` à la fois)."""
-                    async with porte:
-                        chrono = _Chrono()
-                        page = await contexte.new_page()
-                        chrono.marquer("onglet")
-                        try:
-                            resultat: Reponse | Exception = await _lire_detail_async(
-                                page,
-                                url,
-                                delai_defi_s,
-                                rendu,
-                                proxy=serveur,
-                                sensibilite_defi=sensibilite_defi,
-                                selecteur_attendu=selecteur_attendu,
-                                texte_attendu=texte_attendu,
-                                reseau_au_repos=reseau_au_repos,
-                                delai_attente_s=delai_attente_s,
-                                delai_pose_s=delai_pose_s,
-                                chrono=chrono,
-                            )
-                        except Exception as erreur:  # noqa: BLE001 — l'échec d'une adresse ne perd pas les autres
-                            resultat = erreur
-                        finally:
-                            await page.close()
-                            chrono.marquer("fermeture de l'onglet")
-                        if isinstance(resultat, Reponse):
-                            _journaliser_lecture(url, chrono)
-                            return _etapes_de(resultat, chrono)
-                        return resultat
-
-                resultats = list(await asyncio.gather(*(lire(url) for url in liste)))
+                return await _lire_dans_le_contexte(
+                    liste,
+                    contexte=contexte,
+                    workers=workers,
+                    proxy=serveur,
+                    delai_defi_s=delai_defi_s,
+                    rendu=rendu,
+                    sensibilite_defi=sensibilite_defi,
+                    selecteur_attendu=selecteur_attendu,
+                    texte_attendu=texte_attendu,
+                    reseau_au_repos=reseau_au_repos,
+                    delai_attente_s=delai_attente_s,
+                    delai_pose_s=delai_pose_s,
+                )
             finally:
                 await contexte.close()
         finally:
             await _fermer_async(nav, lancement)
-    return resultats
+
+
+async def _lire_en_lot_en_session(
+    urls: Sequence[str],
+    *,
+    demarrer,
+    profil: Path,
+    workers: int = TRAVAUX_DEFAUT,
+    proxy: str | None = None,
+    channel: str | None = "chrome",
+    delai_defi_s: int = 30,
+    rendu: bool = False,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+) -> list[Reponse | Exception]:
+    """`_lire_en_lot` sur le profil persistant `profil` : UN Chrome sur le profil, un onglet par adresse.
+
+    `demarrer` : la fabrique de Playwright, comme `_lire_en_lot`. Le profil s'ouvre en 0700
+    (`sessions.dossier_session`) : le Chrome qui le tient est lancé une fois pour tout le lot, refermé à la
+    fin (même si une lecture lève). Le verrou du profil, lui, n'est ni pris ni rendu ici : c'est l'appelant
+    qui le tient pour tout le lot (`_lire_pages_en_session`) ; le Chrome du profil s'ouvre avec son premier
+    onglet, qui est repris pour la première adresse. `proxy` : celui noté par la session, nommé s'il ne
+    répond pas (`ProxyInjoignable`).
+    """
+    liste = [str(url) for url in urls]
+    if not liste:
+        return []
+    lancement = _Chrono()
+    async with demarrer() as p:
+        contexte = await p.chromium.launch_persistent_context(
+            str(profil),
+            headless=False,
+            channel=canal_de_lancement(channel),
+            proxy=sessions.options_proxy(proxy),
+        )
+        lancement.marquer("lancement")
+        try:
+            return await _lire_dans_le_contexte(
+                liste,
+                contexte=contexte,
+                workers=workers,
+                libres=list(getattr(contexte, "pages", ())),  # l'onglet du profil, qui n'a rien lu
+                proxy=proxy,
+                delai_defi_s=delai_defi_s,
+                rendu=rendu,
+                sensibilite_defi=sensibilite_defi,
+                selecteur_attendu=selecteur_attendu,
+                texte_attendu=texte_attendu,
+                reseau_au_repos=reseau_au_repos,
+                delai_attente_s=delai_attente_s,
+                delai_pose_s=delai_pose_s,
+            )
+        finally:
+            await _fermer_async(contexte, lancement)
+
+
+def _lire_pages_en_session(
+    nom: str,
+    liste: Sequence[str],
+    *,
+    demarrer=None,
+    workers: int = TRAVAUX_DEFAUT,
+    proxy: str | None = None,
+    channel: str | None = "chrome",
+    delai_defi_s: int = 30,
+    rendu: bool = False,
+    sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
+    selecteur_attendu: str | None = None,
+    texte_attendu: str | None = None,
+    reseau_au_repos: bool = False,
+    delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
+    delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+) -> list[Reponse | Exception]:
+    """`lire_pages` sur le profil persistant de la session `nom` — les refus d'abord, puis le verrou.
+
+    Les refus de `lire_page_detail(session=…)` sont dits ici, avec la même fonction
+    (`_verifier_la_session`) : session inconnue, proxy différent de celui noté, autre site — le verrou
+    n'est pas pris, aucun Chrome n'est lancé pour rien. Ensuite le verrou du profil est pris UNE fois
+    pour tout le lot et rendu à la fin, même si une lecture lève (`finally`) ; un autre processus qui le
+    tient est refusé (`SessionRefusee`), comme une page. Une session ouverte dans ce processus tient,
+    elle, ce verrou : elle est refusée avec sa porte de sortie (`fermer_session` — le profil garde le
+    login), parce que son Chrome est celui de l'API synchrone, qu'un lot asynchrone ne peut pas tenir ;
+    le Chrome du lot est ouvert sur le même profil, avec les mêmes cookies.
+
+    `demarrer` : la fabrique de Playwright, pour que les tests tiennent un faux moteur —
+    `lire_pages` passe la vraie. `workers` : les lectures de front (au moins 1), déjà validé par
+    `lire_pages` (un faux lot le valide ici par `_lire_dans_le_contexte`).
+    """
+    dossier, notes = _verifier_la_session(nom, liste, proxy)
+    if sessions.session_ouverte(nom) is not None:
+        raise sessions.SessionRefusee(
+            f"session {nom!r} ouverte dans ce processus : le lot ouvre son propre Chrome sur le profil —"
+            " la fermer d'abord avec fermer_session (son profil garde le login)"
+        )
+    if demarrer is None:
+        from patchright.async_api import async_playwright
+
+        demarrer = async_playwright
+    verrou = sessions.prendre_verrou(dossier)
+    try:
+        return asyncio.run(
+            _lire_en_lot_en_session(
+                liste,
+                demarrer=demarrer,
+                profil=dossier / "chrome",
+                workers=workers,
+                proxy=notes.get("proxy"),
+                channel=channel,
+                delai_defi_s=delai_defi_s,
+                rendu=rendu,
+                sensibilite_defi=sensibilite_defi,
+                selecteur_attendu=selecteur_attendu,
+                texte_attendu=texte_attendu,
+                reseau_au_repos=reseau_au_repos,
+                delai_attente_s=delai_attente_s,
+                delai_pose_s=delai_pose_s,
+            )
+        )
+    finally:
+        sessions.liberer_verrou(verrou)
 
 
 def lire_pages(
@@ -1249,6 +1478,7 @@ def lire_pages(
     channel: str | None = "chrome",
     delai_defi_s: int = 30,
     rendu: bool = False,
+    session: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
     texte_attendu: str | None = None,
@@ -1272,10 +1502,20 @@ def lire_pages(
     appliquées à chaque adresse. Les onglets, le contexte et la fenêtre sont fermés à la fin, même si une
     lecture lève ; une liste vide ne lance aucun Chrome.
 
+    `session` : le lot se lit sur le profil persistant de cette session (`ouvrir_session`) — UN Chrome sur son
+    profil, un onglet par adresse, `workers` lectures de front, verrou du profil pris une fois pour tout le
+    lot et rendu à la fin (même si une lecture lève). C'est le lot d'un login fait à la main : une page de
+    compte se lit à la vitesse d'une page ordinaire, avec les mêmes cookies, sans rouvrir Chrome par adresse.
+    Les refus sont ceux de `lire_page_detail(session=…)` — session inconnue, proxy différent de celui noté à
+    l'ouverture, autre site, profil tenu par un autre processus — dits avant tout Chrome, et une session
+    déjà ouverte dans ce processus (`ouvrir_session`) est refusée : son Chrome relève de l'API synchrone, que
+    le lot ne peut pas tenir, et la fermer (`fermer_session`) laisse le login au profil. Le `proxy` de
+    l'appelant n'est qu'une vérification quand `session` est donné : celui de la session est celui du
+    lancement.
+
     `lire_pages` est synchrone, comme les projets qui l'appellent (le moteur interne est asynchrone pour
     tenir plusieurs onglets) : il ne s'appelle pas depuis une boucle `asyncio` déjà lancée (l'appelant y
-    passe par `asyncio.to_thread`). `session` n'est pas pris ici : une session lit une page de login à la
-    fois, profil persistant oblige. `channel` : celui de `lire_page_detail` — `chrome` (défaut) retombe sur
+    passe par `asyncio.to_thread`). `channel` : celui de `lire_page_detail` — `chrome` (défaut) retombe sur
     le Chromium de Patchright sous Linux sans Google Chrome, `None` lance le Chromium embarqué (voir
     `canal_de_lancement`) : le lot ne s'arrête plus faute de Google Chrome là où le moteur tourne.
     """
@@ -1283,6 +1523,22 @@ def lire_pages(
     travaux = _travaux(workers)
     if not liste:
         return []
+    if session is not None:
+        return _lire_pages_en_session(
+            session,
+            liste,
+            workers=travaux,
+            proxy=proxy,
+            channel=channel,
+            delai_defi_s=delai_defi_s,
+            rendu=rendu,
+            sensibilite_defi=sensibilite_defi,
+            selecteur_attendu=selecteur_attendu,
+            texte_attendu=texte_attendu,
+            reseau_au_repos=reseau_au_repos,
+            delai_attente_s=delai_attente_s,
+            delai_pose_s=delai_pose_s,
+        )
     from patchright.async_api import async_playwright
 
     return asyncio.run(

@@ -3,17 +3,24 @@
 Le faux moteur de `tests/test_api_lot.py` prouve l'ordonnancement ; ce test-ci prouve la chaîne asynchrone
 devant un vrai Chrome : une fenêtre, un onglet par adresse, un résultat par adresse dans l'ordre, un 404
 visible, un défi rendu par son exception — et un coût par page qui n'est plus celui d'un lancement.
+
+Le lot d'une session (`lire_pages(…, session=…)`) est essayé sur le profil persistant d'un profil d'essai
+(`WISP_SESSIONS` sur le SSD : un profil Chrome pèse des dizaines de mégaoctets, et le disque interne est
+presque plein), devant le même site local : deux fiches, un seul Chrome, le verrou rendu et le profil gardé.
 """
 
 from __future__ import annotations
 
+import os
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
-from wisp import api
+from wisp import api, sessions
 from wisp.parcours import Reponse
 
 PAGE_OK = "<!doctype html><html><head><title>Fiche</title></head><body><p>lue</p></body></html>"
@@ -135,3 +142,55 @@ def test_une_page_statique_ne_paie_plus_la_pose_entiere(site) -> None:
     assert isinstance(detail, Reponse) and detail.statut == 200
     assert detail.duree_ms < 1_900  # la pose aveugle de 1,5 s l'aurait déjà dépassé (une machine chargée peut tarder)
     assert duree_ms < 2_500  # et la lecture entière reste sous l'ancien coût d'une page seule
+
+
+def _dossier_d_essai() -> Path:
+    """Le dossier des sessions de l'essai : sur le SSD quand il y en a un (un profil Chrome pèse des dizaines
+    de mégaoctets, et le disque interne est presque plein), sinon dans le dossier temporaire de la passe."""
+    from outils_navigateurs import cache_navigateurs_ssd
+
+    cache = cache_navigateurs_ssd()
+    if cache is None:
+        return Path(os.environ.get("TMPDIR", "/tmp")) / f"wisp-sessions-{os.getpid()}"
+    return cache.parent / "sessions-essai" / str(os.getpid())
+
+
+@pytest.mark.integration
+def test_le_lot_d_une_session_lit_deux_fiches_dans_un_seul_chrome(site, monkeypatch) -> None:
+    """Le lot d'une session devant un vrai Chrome : deux fiches, un seul Chrome sur le profil, verrou rendu.
+
+    Le profil d'essai est ouvert sans login (`dossier_session(creer=True)`) : ses notes se remplissent du site
+    lu, comme le ferait `ouvrir_session`. Le lot paie un lancement pour deux fiches, là où deux lectures en
+    session en paieraient deux : le profil garde le login, et le verrou est rendu à la fin.
+    """
+    racine = _dossier_d_essai()
+    monkeypatch.setenv("WISP_SESSIONS", str(racine))
+    monkeypatch.delenv("WISP_PROXY", raising=False)
+    dossier = sessions.dossier_session("essai", creer=True)
+    urls = [site.adresse("/fiche/1"), site.adresse("/fiche/2")]
+    try:
+        debut = time.perf_counter()
+        seule = api.lire_page_detail(urls[0], session="essai", delai_defi_s=2)
+        cout_seul_ms = (time.perf_counter() - debut) * 1000
+        assert isinstance(seule, Reponse) and seule.statut == 200
+
+        debut = time.perf_counter()
+        resultats = api.lire_pages(urls, session="essai", workers=2, delai_defi_s=2)
+        cout_lot_ms = (time.perf_counter() - debut) * 1000
+
+        assert len(resultats) == 2
+        reponses = [resultat for resultat in resultats if isinstance(resultat, Reponse)]
+        assert len(reponses) == 2  # aucune adresse n'a rendu d'exception
+        assert [reponse.statut for reponse in reponses] == [200, 200]
+        assert [reponse.adresse_finale for reponse in reponses] == urls  # l'ordre de `urls` est gardé
+        assert "fiche 1" in reponses[0].html and "fiche 2" in reponses[1].html
+        assert cout_lot_ms < 2 * cout_seul_ms  # un seul Chrome sur le profil : pas un par fiche
+
+        assert (dossier / "chrome").is_dir()  # le profil est resté (le login y est)
+        notes = sessions.lire_notes(dossier)
+        assert notes["site"] == "127.0.0.1"  # le site de la 1re adresse est noté, comme en session
+        assert notes.get("proxy") is None  # la session n'a pas de proxy : connexion directe
+        verrou = sessions.prendre_verrou(dossier)  # rendu à la fin du lot
+        sessions.liberer_verrou(verrou)
+    finally:
+        shutil.rmtree(racine, ignore_errors=True)

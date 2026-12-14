@@ -2305,3 +2305,43 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
   suite pose la variable elle-même) ; le `Dockerfile` garde le sien (`/opt/navigateurs`, un `ENV` que `setdefault`
   ne touche pas).
 - **Commit** : Wisp `4b00911` ; rien de publié.
+
+## 2026-12-14 — Le lot d'une session : `lire_pages` prend `session` (core, carte `t_49e0ac40`)
+
+- **Ce qui manquait** : `lire_pages(urls, workers=N)` lisait N adresses dans une fenêtre (`t_373aea4f`), mais une
+  page derrière un login fait à la main (`ouvrir_session`) restait **page par page** : `lire_page_detail(session=…)`
+  ouvrait un Chrome par page sur le profil et prenait le verrou à chaque page.
+- **Ce qui change** : `src/wisp/api.py` — `lire_pages(urls, session="nom", workers=N)` lit le lot sur le **seul
+  Chrome du profil persistant** (`launch_persistent_context`), un onglet par adresse, `workers` lectures de front,
+  **verrou pris une fois** pour tout le lot et rendu à la fin (même si une lecture lève), un résultat par adresse
+  dans l'ordre. Les refus sont ceux de `lire_page_detail(session=…)`, dits **avant** tout Chrome par
+  `_verifier_la_session` (partagée avec `_lire_en_session`, donc pas recopiée) : session inconnue, proxy différent,
+  autre site, profil pris. `lire_page` et `lire_page_detail(session=…)` gardent un onglet.
+- **Découpage (aucune lecture recopiée)** : `_lire_une_adresse` (un onglet, l'échec à sa place, étapes
+  chronométrées), `_lire_dans_le_contexte` (`workers` de front dans un contexte donné, onglets ouverts/fermés, le
+  contexte non), `_lire_en_lot` (un Chrome lancé), `_lire_en_lot_en_session` (un Chrome sur le profil, refermé à la
+  fin, l'onglet dont Chrome ouvre un profil persistant repris pour la 1re adresse), `_lire_pages_en_session` (refus,
+  verrou, lot). `_fermer_async` annonce aussi la fermeture du contexte persistant (aucune borne réglable, comme
+  `nav.close()`).
+- **Décision mesurée** : une session **ouverte dans le processus** est **refusée** avec sa porte de sortie
+  (`fermer_session`) — son Chrome est celui de l'API **synchrone** de Playwright (lié à son fil), un lot
+  **asynchrone** ne peut pas s'en servir (le `await` d'un objet synchrone lève) et `workers` de front n'y tient pas ;
+  refuser tôt en nommant la sortie vaut mieux qu'un partage qui casse à la 2ᵉ lecture. Le profil garde le login, le
+  lot suivant se fait sans se reconnecter.
+- **Mesuré** (serveur local, profil d'essai sur le SSD, sonde `outils/sondes-wisp/sonde_lot_session.py`) : une fiche
+  en session **1 581–1 657 ms** (un Chrome par fiche, même profil), **6 fiches en lot 2 427–2 437 ms** (404–406 ms
+  la fiche) au lieu de 9 714–9 740 ms pour 6 lectures seules (**facteur 0,25**), profil gardé avec ses notes
+  (`site`), verrou rendu, 11 requêtes pour 6 fiches.
+- **Tests** : `tests/test_api_lot.py` **27** (16 avant, **+11** : un seul Chrome sur le profil (`new_context`
+  jamais), l'onglet `about:blank` du profil repris et non compté, un onglet par adresse, tout refermé, `workers`
+  borné, une adresse en échec sans perdre les autres, verrou tenu au lancement et rendu, verrou rendu quand le lot
+  lève, refus avant tout Chrome — session inconnue, proxy différent, autre site, profil pris, session ouverte —,
+  signature `session` comme `lire_page_detail`) ; `tests/test_api_lot_reel.py` **5** (+1 : deux fiches devant un vrai
+  Chrome) ; `tests/test_sessions.py` **26 verts** ; suite Wisp sans interface **3 588 passés / 71 désélectionnés /
+  0 échec** (13 min 10, machine chargée), `-m integration` sur le lot **5 verts** ; ruff propre (l'`I001` de
+  `test_cache_navigateurs.py` est déjà sur HEAD).
+- **Projets** : ils lisent `wisp>=0.1.0` **publié** (leur `.venv` porte 0.1.0) — passes de non-régression : Stok
+  **355**, Veille **117**, eWRC **137**, 0 échec. Publier une roue (0.1.1) et avancer les trois `.venv` reste à
+  faire (carte « Cap produit Wisp 0.2.0 » `t_9e7c6eb9` pour la version) ; rien n'est publié ici.
+- **Docs** : README (« Le même lot sur une session »), sonde `sonde_lot_session.py` + son README (ligne, cas,
+  mesures), rapport `rapports/lot-session-2026-12-14.md` (écosystème).
