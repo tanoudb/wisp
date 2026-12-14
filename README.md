@@ -82,10 +82,10 @@ front, verrou du profil pris une fois pour tout le lot et rendu à la fin, même
 processus est refusée : `fermer_session` d'abord, son profil garde le login et le lot ouvre son Chrome dessus — une page de
 compte se lit alors à la vitesse d'une page ordinaire, sans rouvrir Chrome par adresse.
 
-Deux gestes de plus, hors du moteur, par la même façade :
+Trois gestes de plus, hors du moteur, par la même façade :
 
 ```python
-from wisp.api import LecteurRobots, outputs, racine, seuils
+from wisp.api import Entree, Fichier, LecteurRobots, Resultat, decompresser, lire_sitemap, outputs, racine, seuils
 
 # le robots.txt d'une origine, lu comme le moteur le lit : jamais le Chrome d'une identité
 lecture = LecteurRobots(["web-scraping.dev"]).lire("https://web-scraping.dev/products")
@@ -95,14 +95,21 @@ print(lecture.robots("wisp").permis("/robots-disallowed"))   # False (« Disallo
 
 # les dossiers du moteur : les seuils livrés (la roue les emporte), le dossier de travail et ses écritures
 print(seuils(), racine(), outputs())
+
+# le moisson d'un sitemap, réseau injecté : le même que `wisp.sitemap`, le même que la CLI
+resultat: Resultat = lire_sitemap("https://exemple.test/sitemap.xml", lire, {"exemple.test"})
+print([entree.adresse for entree in resultat.entrees], resultat.motifs)
+print(decompresser(b"\x1f\x8b..."))                          # (octets, motif) : gzip ou non, borné à 50 Mo
 ```
 
 `LecteurRobots` et `LectureRobots` sont la lecture des `robots.txt` (le seul chemin par lequel Wisp lit un
 `robots.txt`, sans navigateur ni cookies d'identité) ; `racine()`, `racine_d_etat()`, `outputs()`, `seuils()` et
 `est_installe()` sont les dossiers du moteur (les mêmes que `wisp.reglages`, lus à chaque appel : `WISP_RACINE` ou
-`WISP_SEUILS` posé entre deux appels se voit). C'est ce dont un projet qui construit sa propre collecte a besoin
-sans importer l'interne : ces noms faisaient déjà partie de la roue, ils sont désormais du contrat public
-(`__all__` de `wisp.api`).
+`WISP_SEUILS` posé entre deux appels se voit) ; `lire_sitemap`, `Resultat`, `Entree`, `Fichier` et `decompresser`
+sont la lecture des sitemaps (le même moisson que la CLI et que `wisp.sitemap`, le réseau restant celui de
+l'appelant : `lire(adresse)` rend la `Lecture` du fichier, `decompresser` les octets d'un gzip lu par le projet
+lui-même). C'est ce dont un projet qui construit sa propre collecte a besoin sans importer l'interne : ces noms
+faisaient déjà partie de la roue, ils sont désormais du contrat public (`__all__` de `wisp.api`).
 
 Une lecture prend ~1,6 s, mais elle prend parfois ~31 s et réussit : la fermeture du navigateur attend alors
 30 s un Chrome qui ne sort pas (mesuré le 14/12/2026, voir
@@ -170,8 +177,8 @@ qui écrit ses propres seuils (calibrage) les donne par `WISP_SEUILS`.
 
 ## Le paquet (roue et archive source)
 
-`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.2.0-py3-none-any.whl`, le paquet installable) et
-l'archive source (`wisp-0.2.0.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
+`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.2.1-py3-none-any.whl`, le paquet installable) et
+l'archive source (`wisp-0.2.1.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
 livrés de `docs/essais/*.json`, rangés sous `wisp/seuils/` : un Wisp installé lit ses seuils dans son propre paquet,
 jamais dans ceux de l'application qui l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` n'a besoin
 d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright). Un projet qui embarque le moteur par un
@@ -182,7 +189,7 @@ livrés suivent le code, pas le dossier de travail.
 uv build --out-dir /tmp/wisp-dist                                    # la roue et l'archive source, hors du dépôt
 uv venv /tmp/wisp-embarquement --python 3.12                          # l'environnement d'essai, hors du dépôt
 uv pip install --python /tmp/wisp-embarquement/bin/python /tmp/wisp-dist/wisp-*.whl
-/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.2.0
+/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.2.1
 ```
 
 Un Wisp installé écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`) ; `WISP_RACINE` (son dossier de travail)
@@ -359,7 +366,9 @@ sitemaps imbriqués, compressé ou non : lu **sans analyseur XML** (aucune entit
 décompressés par fichier, 3 niveaux d'index, 50 fichiers au plus par défaut) ; une adresse d'un autre hôte est écartée et
 comptée. Chaque fichier est une requête comptée comme une page pour le rythme, le débit et `robots.txt`, mais ce n'est pas
 une page de récolte. Moteurs `http` et `auto` (les fichiers sont lus par le cran HTTP, sans jamais monter au navigateur) ;
-le moteur `navigateur` est refusé. Exemple réel,
+le moteur `navigateur` est refusé. Le même moisson se lit par la façade de bibliothèque, réseau injecté
+(`lire_sitemap`, voir plus haut) : une recette et un projet qui construit sa collecte lisent les mêmes fichiers, avec
+les mêmes bornes. Exemple réel,
 [`exemples/web-scraping-dev-sitemap.yaml`](exemples/web-scraping-dev-sitemap.yaml) : 25 fiches de `web-scraping.dev` (28 au
 sitemap) en 52 s, puis une seconde passe sans relire aucune fiche (25 « inchangées »). Voir
 [`docs/recettes.md`](docs/recettes.md) et [`docs/essais/sitemap-2026-12-01.md`](docs/essais/sitemap-2026-12-01.md).

@@ -22,10 +22,12 @@ de compte se lit alors avec la même vitesse qu'une page ordinaire, sans rouvrir
 
 Deux gestes de plus, hors du moteur, promis ici comme le reste : la lecture des `robots.txt`
 (`LecteurRobots`, `LectureRobots` — le seul chemin par lequel Wisp lit un `robots.txt`, jamais le Chrome
-d'une identité) et les dossiers du moteur (`racine()`, `outputs()`, `seuils()`, `racine_d_etat()`,
-`est_installe()` — les mêmes que `wisp.reglages`, lus à chaque appel). Un projet qui construit sa collecte
-lit ainsi un `robots.txt` et vérifie que `WISP_RACINE`/`WISP_SEUILS` atteignent le moteur par `wisp.api`
-seul : ces noms faisaient déjà partie de la roue, ils sont désormais du contrat.
+d'une identité), les dossiers du moteur (`racine()`, `outputs()`, `seuils()`, `racine_d_etat()`,
+`est_installe()` — les mêmes que `wisp.reglages`, lus à chaque appel) et la lecture des sitemaps
+(`lire_sitemap`, `Resultat`, `Entree`, `Fichier`, `decompresser` — la même brique que `wisp.sitemap` et le
+même moisson que la Veille). Un projet qui construit sa collecte lit ainsi un `robots.txt`, moissonne un
+sitemap et vérifie que `WISP_RACINE`/`WISP_SEUILS` atteignent le moteur par `wisp.api` seul : ces noms
+faisaient déjà partie de la roue, ils sont désormais du contrat.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from . import reglages, sessions
 from .parcours import Reponse
 from .robots_lecteur import LecteurRobots, LectureRobots
 from .sentinelle import detecter_defi
+from .sitemap import Entree, Fichier, Resultat, decompresser, lire_sitemap
 
 if TYPE_CHECKING:  # le type du proxy de Patchright : lui s'importe à la lecture
     from patchright.sync_api import ProxySettings
@@ -993,14 +996,18 @@ def fermer_session(nom: str) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------------
-# La lecture des robots.txt et les dossiers du moteur : le contrat d'un projet qui construit sa collecte.
+# La lecture des robots.txt, des dossiers du moteur et des sitemaps : le contrat d'un projet qui construit sa
+# collecte.
 #
 # Les projets de l'écosystème n'importent que `wisp.api` (le contrat public) : celui qui lit un `robots.txt`
-# dans ses propres tests prenait `wisp.robots_lecteur`, et celui qui vérifie que `WISP_RACINE`/`WISP_SEUILS`
-# atteignent le moteur prenait `wisp.reglages` — deux imports hors contrat, qui marchaient (la roue porte tout
-# le paquet) sans être promis. Ces noms sont donc promis ici, et rien de plus : les classes restent celles du
-# module (une seule définition, aucun emballage), et les fonctions lisent les dossiers à chaque appel, comme
-# `reglages` (`WISP_RACINE` changé entre deux appels se voit).
+# dans ses propres tests prenait `wisp.robots_lecteur`, celui qui vérifie que `WISP_RACINE`/`WISP_SEUILS`
+# atteignent le moteur prenait `wisp.reglages`, et celui qui moissonne les `sitemap.items-*.xml` d'un site
+# prenait `wisp.sitemap` (la Veille, `sitemap_interencheres.py`) — trois imports hors contrat, qui marchaient
+# (la roue porte tout le paquet) sans être promis. Ces noms sont donc promis ici, et rien de plus : les classes
+# et `lire_sitemap` restent celles du module (une seule définition, aucun emballage, aucun changement de
+# comportement), et les fonctions lisent les dossiers à chaque appel, comme `reglages` (`WISP_RACINE` changé
+# entre deux appels se voit). Aucun moisson n'est fait ici : le réseau d'un sitemap est celui de l'appelant
+# (`lire_sitemap(adresse, lire, hotes, …)`).
 # ---------------------------------------------------------------------------------------------------
 
 
@@ -1641,8 +1648,11 @@ __all__ = [
     "DELAI_ATTENTE_S_DEFAUT",
     "DELAI_DEFI_S_DEFAUT",
     "DELAI_POSE_S_DEFAUT",
+    "Entree",
+    "Fichier",
     "ProxyInjoignable",
     "QUIETTE_MS",
+    "Resultat",
     "SENSIBILITES_DEFI",
     "SEUIL_ETAPE_S",
     "SEUIL_LECTURE_S",
@@ -1651,11 +1661,13 @@ __all__ = [
     "LecteurRobots",
     "Reponse",
     "canal_de_lancement",
+    "decompresser",
     "est_installe",
     "fermer_session",
     "lire_page",
     "lire_page_detail",
     "lire_pages",
+    "lire_sitemap",
     "outputs",
     "ouvrir_session",
     "racine",
