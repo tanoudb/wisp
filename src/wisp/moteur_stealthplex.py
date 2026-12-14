@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from .blocage import juger
 from .gardes import refus_explicite
 from .magasins import magasin
+from .moteur import Chrono, _en_fermant
 from .parcours import Reponse
 from .perimetre import DestinationRefusee, verifier_url
 
@@ -100,16 +101,21 @@ class MoteurStealthplex:
             raise RuntimeError(f"stealthplex : aucun sous-moteur installé parmi {', '.join(self.sous_moteurs)}")
 
     def fermer(self) -> None:
-        for client in self._clients.values():
+        chrono = Chrono()
+        for nom, client in self._clients.items():
             session = getattr(client, "_session", None) or getattr(client, "_client", None)
             fermer = getattr(session, "close", None)
             if callable(fermer):
                 try:
-                    fermer()
+                    # Une fermeture de session HTTP n'a, elle non plus, aucune borne : elle est annoncée à
+                    # `SEUIL_ETAPE_S` comme celle du navigateur, et notée sous le nom du sous-moteur.
+                    _en_fermant(f"la session de {nom}", fermer, chrono, f"fermeture_{nom}")
                 except Exception:  # noqa: BLE001 — fermer ne doit jamais masquer l'erreur d'origine
                     log.debug("stealthplex : fermeture de %s en erreur", client, exc_info=True)
         self._clients.clear()
         self._cookies.clear()
+        if chrono.etapes_ms and log.isEnabledFor(logging.DEBUG):
+            log.debug("stealthplex : fermeture en %.0f ms (%s)", chrono.total_ms, chrono.detail())
 
     # ── Lecture ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -170,6 +176,7 @@ class MoteurStealthplex:
             duree_ms,
             entetes.get("location"),
             entetes,
+            etapes_ms={nom: duree_ms},
         )
 
     def relire(self) -> Reponse | None:

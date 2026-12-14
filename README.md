@@ -113,6 +113,13 @@ chronométrée : `page.duree_ms` dit **la lecture seule** (il s'arrête avant la
 avec la pile qui l'a attendue, et la fermeture qui n'en finit pas est annoncée au bout de 3 s. Pour suivre ces
 traces, régler le journal : `logging.basicConfig(level=logging.DEBUG)` (ou `WARNING` seul pour les lenteurs).
 
+Le moteur ferme ses Chrome de la même façon, et le dit de même : `DriverWisp` chronomètre ses étapes (lecture,
+session, fermeture), une étape au-delà de 3 s est dite au journal (`wisp.moteur`) avec la pile, une fermeture qui
+n'en finit pas y est annoncée au bout de 3 s, et les durées sont rendues avec la navigation
+(`ResultatNavigation.etapes_ms`, donc `Reponse.etapes_ms` du parcours) et avec les mesures de la session
+(`fermetures_ms`). Mesures du 14/12/2026 (fermeture du contexte à 30,07 s une fois sur deux à vide, 115–258 ms le
+reste) : [`docs/essais/fermeture-moteur-2026-12-14.md`](docs/essais/fermeture-moteur-2026-12-14.md).
+
 Le délai du défi (`delai_defi_s`) reste **30 s** (`DELAI_DEFI_S_DEFAUT`) : mesuré le 14/12/2026, une page de
 blocage `403` « Attention Required! » ne cesse pas de l'être à 45 s (47,3 s) ni à 60 s (62,2 s), et le ~31 s
 d'une lecture est la fermeture, pas le défi — relever le délai n'y lit aucune page et coûte 15 s de plus par

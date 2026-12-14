@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 from urllib.parse import urldefrag, urljoin, urlsplit
 
@@ -105,6 +105,9 @@ class ProfilPage:
     fournisseur_verdict: str | None = None
     location: str | None = None  # redirection non suivie
     erreur: str | None = None
+    # Durée de chaque étape de la lecture, en millisecondes (`goto`, `interaction`, `defis`… du moteur) : dit où
+    # passe une lecture lente, sans relancer la page. Vide pour un lecteur qui ne mesure pas (HTTP, rejeu).
+    etapes_ms: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -443,6 +446,7 @@ def _profil_page(reponse: Reponse) -> ProfilPage:
         motif=verdict.motif,
         fournisseur_verdict=verdict.fournisseur,
         location=reponse.location,
+        etapes_ms=dict(getattr(reponse, "etapes_ms", {}) or {}),
     )
 
 

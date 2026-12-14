@@ -62,6 +62,10 @@ class ResultatNavigation:
     status: int | None
     url: str
     duration_ms: float
+    # Durée de chaque étape de la navigation, en millisecondes, dans l'ordre mesuré (`goto`, `interaction`,
+    # `defis`, `statut` pour le moteur `wisp`) : dit où passe une navigation lente. Vide pour un moteur qui ne
+    # mesure pas (`rapide`, `stealthplex`, rejeu), ou pour un `ResultatNavigation` construit à la main.
+    etapes_ms: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass

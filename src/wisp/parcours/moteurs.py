@@ -60,6 +60,7 @@ class MoteurDriver:
             entetes,
             ressources_demandees=demandees,
             ressources_refusees=refusees,
+            etapes_ms=dict(getattr(navigation, "etapes_ms", {}) or {}),
         )
 
     def _apres_navigation(self, adresse: str, navigation: Any) -> None:
