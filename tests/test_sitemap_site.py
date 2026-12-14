@@ -280,9 +280,9 @@ def test_bombe_annoncee_par_content_encoding_est_coupee_a_la_borne_par_le_moteur
 
 
 def test_le_budget_d_adresses_est_partage_par_tous_les_sitemaps_annonces(tmp_path, site, monkeypatch):
-    from wisp import parcours
+    from wisp.parcours import sitemaps
 
-    monkeypatch.setattr(parcours, "ADRESSES_TOTAL_MAX", 8)
+    monkeypatch.setattr(sitemaps, "ADRESSES_TOTAL_MAX", 8)
     site.sitemaps_annonces = ["/sm/a.xml", "/sm/tout.xml", "/sm/ce.xml"]  # 6 + 13 + 13 adresses
     texte = f"sitemap: robots, site: '{site.racine}', type: fiche, {FILTRE}"
     assert lancer(tmp_path, site, texte) == 0
