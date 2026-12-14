@@ -2602,7 +2602,10 @@ par la mesure (`outputs/` est ignoré).
 deux JSON ; `git status` avant commit (aucun fichier de furtivité touché : `furtivite/entetes.py`, `moteur.py`,
 `profils/generateur.py` inchangés ; `src/` inchangé).
 
-**Reste** : les plafonds 2 (M9 4 → 8, banc `api.lire_pages`), 4 (lecture d'avance 4 → 8) et 5 (sitemap 10 → 20)
-— ces deux derniers demandent un jeu où la suite se devine (liste `suivante`) et un sitemap, donc un **protocole
-v7** qui écrit d'avance la latence par page du faux site (le banc v6 ne résout rien sous ~1 s de passes) ; les
-plafonds 3, 6 et 7 par une carte à part (page de navigateur : 12 à 23 s d'interaction humaine par page).
+**Reste** : les plafonds 2 (M9 4 → 8, banc `api.lire_pages` : carte `t_37567ca4`), 4 (lecture d'avance 4 → 8) et
+5 (sitemap 10 → 20) — ces deux derniers demandent un jeu où la suite se devine (liste `suivante`) et un sitemap,
+donc un **protocole v7** qui écrit d'avance la latence par page du faux site (le banc v6 ne résout rien sous ~1 s
+de passes : carte `t_0642a4f8`) ; les plafonds 3, 6 et 7 par une carte à part (page de navigateur : 12 à 23 s
+d'interaction humaine par page : carte `t_7469a82a`). **Le volume `/Volumes/ssd 1 to` n'est pas monté** : la ligne
+de `PROGRESSION.md` n'a pas pu être écrite (à faire au prochain passage où il l'est). Mesures gardées :
+`outputs/regime-rapide/2026-12-14/{temoin,plafond-1}.json` (bases d'état des passes effacées, 56 → 24 Mo).
