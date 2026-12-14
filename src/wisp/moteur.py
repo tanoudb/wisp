@@ -102,15 +102,16 @@ CALME_RESEAU_MS = 600  # silence qui vaut « le réseau est calme » (aucune req
 # Le moteur ferme ses navigateurs comme la façade : `nav.close()` attend **30 s** un Chrome qui ne sort pas
 # (borne interne de Playwright, la page étant déjà lue), et `contexte.close()` prend la même borne (mesuré
 # 30 073 ms en mode `identite`, mais pas à chaque visite : 115–258 ms les autres fois). Mesuré le 14/12/2026 par
-# `core` (carte `t_876a0710`) : 15 pages sur 3 Chrome paient ~68 s alors que leur borne est 60 s. Chaque étape d'une
-# lecture (`goto`, `interaction`, `défis`, `statut`) et d'une fermeture (`fermeture_navigateur`, `fermeture_contexte`,
-# `fermeture_pilote`) est donc chronométrée (`Chrono`) : une étape au-delà de `SEUIL_ETAPE_S` est dite au journal
-# (`wisp.moteur`) avec la pile qui l'a attendue, une fermeture qui n'en finit pas est annoncée à `SEUIL_ETAPE_S`
-# pendant qu'elle attend, et les durées sont rendues au `ResultatNavigation` (`etapes_ms`), à la `Reponse` du
-# parcours et aux mesures de la session (`fermetures_ms`). Un chronomètre ne mesure que le temps (aucune requête,
-# aucune écriture hors journal). Une étape qui attend exprès (`interaction` 7,2 s, `défis`, `statut`) est notée
-# sans être annoncée : une lecture du moteur dure ~7–9 s par nature, c'est la lecture entière au-delà de
-# `SEUIL_LECTURE_S` qui est dite.
+# `core` (carte `t_876a0710`) : 15 pages sur 3 Chrome paient 68–102 s pour une borne de 60 s, sans aucune
+# fermeture de 30 s (toutes à 115–258 ms) : le temps est l'interaction et le nombre de lectures, pas la
+# fermeture. Chaque étape d'une lecture (`goto`, `interaction`, `défis`, `statut`) et d'une fermeture
+# (`fermeture_navigateur`, `fermeture_contexte`, `fermeture_pilote`) est donc chronométrée (`Chrono`) : une étape
+# au-delà de `SEUIL_ETAPE_S` est dite au journal (`wisp.moteur`) avec la pile qui l'a attendue, une fermeture qui
+# n'en finit pas est annoncée à `SEUIL_ETAPE_S` pendant qu'elle attend, et les durées sont rendues au
+# `ResultatNavigation` (`etapes_ms`), à la `Reponse` du parcours et aux mesures de la session (`fermetures_ms`). Un
+# chronomètre ne mesure que le temps (aucune requête, aucune écriture hors journal). Une étape qui attend exprès
+# (`interaction` 7,2 s, `défis`, `statut`) est notée sans être annoncée : une lecture du moteur dure ~7–9 s par
+# nature, c'est la lecture entière au-delà de `SEUIL_LECTURE_S` qui est dite.
 SEUIL_ETAPE_S = 3.0
 SEUIL_LECTURE_S = 12.0
 

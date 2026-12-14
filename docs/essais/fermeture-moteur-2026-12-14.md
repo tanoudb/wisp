@@ -14,8 +14,9 @@ nommait aucune étape. Chaque étape d'une lecture, d'une session et d'une ferme
 
 | Passe | Durée | Fermetures de 30 s | Ce qui reste |
 | --- | --- | --- | --- |
-| 1 (journal des étapes) | **68,2 s** | aucune | lectures 3,5–14,3 s, une `contexte` de 9,3 s |
+| 1 (journal des étapes) | **68,2 s** | aucune | 20 lectures à 3,5–14,3 s, une `contexte` de 9,3 s |
 | 2 (journal des étapes) | **68,6 s** | aucune | idem, fermetures 115–258 ms |
+| 3 (journal des étapes) | **101,8 s** | aucune | **27 lectures** à 3,8–11,0 s, fermetures 130–197 ms |
 | borne du test | **60 s** | — | à expliquer (voir plus bas) |
 
 Le journal du moteur (une identité par processus, `wisp.moteur` en `debug`) donne, pour la passe 2 : **20 lectures**
@@ -23,7 +24,9 @@ pour 15 pages (les retours à la liste et les relectures du plan sont de vraies 
 lecture à **3,5–14,3 s**, dont **tout** le temps en `interaction` (la lecture elle-même, `goto`, prend 8–25 ms) ;
 les sessions `nouvelle session` à 0,9–1,1 s (`contexte` 0,6–0,9 s, `simulateurs` 7–15 ms), dont **une à 9,3 s**
 (`contexte` 9 313 ms) ; les fermetures `fermeture_contexte` à **115–258 ms** et `fermeture_pilote` à **5 ms**. Le
-processus le plus chargé (une identité renouvelée, 10 lectures) fait 67,1 s à lui seul.
+processus le plus chargé (une identité renouvelée, 10 lectures) fait 67,1 s à lui seul. La passe 3 le montre encore
+plus net : **27 lectures** réparties sur trois visites par identité, **toutes** les fermetures à 130–197 ms, et
+**101,8 s** de bout en bout — le nombre de lectures, et non la fermeture, fait la durée.
 
 ### La fermeture lente, reproduite à vide
 
@@ -96,13 +99,14 @@ pas lancé ». La passe de typage (`a604ad9`, pyright) a introduit ce garde dans
 ## La borne du test des quinze pages, expliquée
 
 La borne **60 s** de `test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes` n'est pas atteignable en
-bornant la fermeture : mesuré **68,2 s** et **68,6 s** sans **aucune** fermeture de 30 s (toutes à 115–258 ms), le
-temps étant les lectures elles-mêmes (20 lectures à 3,5–14,3 s, dont 2,8 s d'interaction légère au moins par page), la
-session (0,9–1,1 s, une `contexte` à 9,3 s sous charge) et l'attente progressive de la file (0,5 à 5 s). Une
-fermeture de 30 s y ajoute 30 s : c'est la mesure des 98–113,9 s. La borne est donc expliquée et mesurée ; la
-raccourcir demanderait de changer le comportement de lecture (l'interaction humaine), pas la fermeture, et c'est une
-décision de produit, pas un correctif silencieux. Les projets qui s'appuient sur le moteur (Veille, Stok, eWRC) ne
-paient que des appels à `time.perf_counter` par étape, et restent sous leurs bornes.
+bornant la fermeture : mesuré **68,2 s**, **68,6 s** et **101,8 s** sans **aucune** fermeture de 30 s (toutes à
+115–258 ms), le temps étant les lectures elles-mêmes (20 à 27 lectures à 3,5–14,3 s, dont 2,8 s d'interaction légère
+au moins par page), la session (0,9–1,1 s, une `contexte` à 9,3 s sous charge) et l'attente progressive de la file
+(0,5 à 5 s). Une fermeture de 30 s y ajoute 30 s : c'est la mesure des 98–113,9 s. La borne est donc expliquée et
+mesurée ; la raccourcir demanderait de changer le comportement de lecture (l'interaction humaine, et le nombre de
+relectures du plan — de vraies requêtes), pas la fermeture, et c'est une décision de produit, pas un correctif
+silencieux. Les projets qui s'appuient sur le moteur (Veille, Stok, eWRC) ne paient que des appels à
+`time.perf_counter` par étape, et restent sous leurs bornes.
 
 ## Sonde rejouable
 
