@@ -2384,3 +2384,38 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
   distinctes, ce que fait le moteur quand la racine manque **au magasin**, `--cafile`/`cafile:`/`WISP_CAFILE`, le
   Chrome d'un site local de test hors de ce réglage), tableau des champs (`cafile`), README (variables d'environnement),
   `certifi` déclaré dans `pyproject.toml` et `uv.lock`.
+
+## 2026-12-14 — Une page de vérification n'est pas un `robots.txt` absent (core, carte `t_928900c5`)
+
+- **Ce qui manquait** : `Robots.depuis_reponse` traitait tout 4xx (sauf 429) comme un fichier absent — tout permis
+  (RFC 9309 § 2.3.1.3) — et ne regardait jamais le corps. Mesuré chez Interenchères le 13/12 : `robots.txt` rend un
+  **403 de 5 004 o** (`<title>Just a moment...</title>`, `cf-mitigated: challenge`, `server: cloudflare`) et le moteur
+  en concluait `etat=absent`, `permis=True` — **l'inverse du sûr** : le fichier n'était pas lu, donc le site n'avait
+  rien dit, et la passe partait quand même. Le même lecteur sans magasin de CA ne levait même pas le TLS
+  (`CertificateVerifyError`, carte `t_64faa2d6`) : le cas se voyait dès qu'on lui donnait le `certifi` du venv.
+- **Ce qui change** : `robots.py` — `page_web(texte)` (marques `<!doctype html`, `<html`, `challenges.cloudflare.com`,
+  sans casse), `phrase_non_lu(statut)` (« robots.txt non lu (page de vérification, statut 403) : rien n'est permis »),
+  `Robots.non_lu(agent, statut)`, et `depuis_reponse` : tout non-2xx (sauf 429 et 5xx) rend **« non lu »** si le corps
+  est une page, « absent » sinon ; `permis()` rend faux pour « non lu » (comme « inaccessible ») et `dire()` dit la
+  phrase ; un vrai 404 au corps vide reste « absent », un 5xx reste « inaccessible ». `robots_lecteur.py` — une page de
+  vérification **n'est jamais gardée au cache** (comme une panne ou un 5xx : sinon un défi serait rejoué 24 h).
+  `parcours.py`, `profil.py`, `cli.py` : le refus est nommé avant toute page (`_verifier_le_depart`, `essai`,
+  `recommander`, le saut de redirection vers une autre origine, `recette proposer`), la ligne du rapport dit « non lu,
+  page de vérification (rien n'est permis) » et `_dire_robots` « non lu (page de vérification), … ».
+- **Mesuré** : la fixture réelle de la Veille (`robots-interencheres-challenge.txt`, 5 004 o, SHA-256 `920d7b32…`) →
+  `etat=non lu`, `permis=False`, phrase exacte. Sonde `outils/sondes-wisp/sonde_droits_defi.py` rejouée le 14/12 à
+  11:51 avec le moteur du dépôt (`PYTHONPATH=…/wisp/src` ; la sonde dit maintenant la source du moteur) : section 2
+  `etat=non lu permis=False` ; section 1 lit le TLS et reçoit **403 (4 552 o de page)** ; section 3, les droits
+  refusent (« illisible », même avec l'accord écrit). La roue `0.1.0` de `pypi.internal` porte encore l'ancien code :
+  sans `PYTHONPATH`, la sonde dit encore `absent` — la roue `0.2.0` (`t_9e7c6eb9`) portera le correctif, et la Veille
+  garde son propre refus `droits.page_web` en seconde barrière (elle le retirera elle-même).
+- **Tests** : `test_robots.py` **35 → 51** (+16 : fixture réelle, 3 pages × 4 statuts, un 4xx en texte qui reste
+  « absent », un 5xx avec page qui reste « inaccessible », `Robots.non_lu`), `test_robots_lecteur.py` +3 (page du défi,
+  404 vide, page non gardée au cache), `test_robots_option.py` +1 (`SiteFactice(robots_defi=True)` : `--robots` →
+  `RefusParcours` « robots.txt non lu », `/robots.txt` seule requête), `test_profil.py` +1 (`profiler` + `texte`) —
+  **143 verts** sur les quatre fichiers, suite sans interface **3 623 passés / 0 échec** (`-n 2`, 6 min 30 ; 3 603
+  avant, +20). La suite complète (`-n auto`) laisse 4 échecs **déjà sur HEAD** ou dus à la charge : `test_blocage`
+  « une page hostile jugée en moins d'une seconde » (13/13 verts seul) et `test_renouvellement_navigateur` (86,5 s
+  **sur HEAD**, plafond 60 s).
+- **Docs** : `docs/recettes.md` § « `robots.txt` lu à part » — « Une page n'est pas un fichier » et le cache (une page
+  de vérification n'est jamais gardée). Rapport `ecosysteme-hermes/rapports/robots-defi-non-lu-2026-12-14.md`.
