@@ -2645,3 +2645,58 @@ déjà sur HEAD).
 **Reste** : la façade brûle le budget entier sur un **blocage** (`403` « Attention Required! ») sans jamais lire — carte
 de suite `t_92d7d4dc` pour `core` (`parents=[t_9fe9cfa0]`) : un blocage se dit tout de suite, seul un vrai défi attend.
 Volume `/Volumes/ssd 1 to ` monté : la ligne de `PROGRESSION.md` est écrite.
+## 2026-12-14 19:45 — agent core (Hermes) — Architecture : `parcours.py` devient le paquet `parcours/` (16 modules, aucun au-dessus de 323 lignes)
+
+**Contexte** : carte `t_06f8a631`. `src/wisp/parcours.py` faisait 3 807 lignes, dont une seule classe `Parcours`
+de 3 137 lignes et une centaine de méthodes : illisible, et chaque carte qui y touchait se disputait le même
+fichier.
+
+**Fait**
+- `src/wisp/parcours.py` remplacé par le paquet `src/wisp/parcours/` : le corps de chaque méthode est recopié
+  **tel quel** (aucune ligne de logique réécrite ; vérifié méthode par méthode contre le fichier d'avant : seul
+  l'import tardif `from .identite` → `from ..identite` change, les méthodes étant un cran plus bas).
+  `parcours/__init__.py` (107 l.) garde la surface publique (`Parcours`, assemblé de ses mixins, `Options`, `Bilan`,
+  `Reponse`, `Moteur`, `MoteurDriver`, `Verrou`, `RefusParcours`, `Essai`, `essayer`, `type_de_page`,
+  `lecteur_de_recette`, `canonique`, les constantes et les fonctions d'avant, `__all__` à jour) : aucun appelant ne
+  change (`cli`, `escalade`, `navigateur`, `boucle`, `api`, `fabrique`, `rapide`, `plan`, `profil`, `reparation`,
+  `pages_lues`, `gestionnaire`, `moteur_stealthplex`, `scripts/mesure_regime_rapide.py`).
+- Modules : `_base` (153 l. : constantes, exceptions, `Verrou`, `Reponse`, `Moteur`), `moteurs` (135 : `MoteurDriver`),
+  `options` (253 : `Options`, `Bilan`, fonctions de la commande), puis les mixins du parcours — `demarrage` (270 :
+  `lancer`, `reprendre`, `visiter`), `partage` (319 : récolte partagée, identités tombées), `gardes` (292 : refus sans
+  requête, périmètre, proxys, `_lecteur_robots`), `sitemaps` (187), `lancement` (299 : moteur, identité, mémoire,
+  rythme), `boucle` (210), `lot` (320), `pages` (275), `traitement` (321), `portes` (198), `repassages` (158),
+  `http` (267), `bilan` (323), `essai` (116 : `essayer`, `Essai`, `type_de_page`, `lecteur_de_recette`).
+  **Le plus gros fait 323 lignes** (le critère de 400 est tenu avec de la marge).
+- Les imports tardifs à l'intérieur des méthodes (`from .identite import lire_etat`, `from .memoire…`,
+  `from .ia…`, `from .gestionnaire import …`) sont avancés d'un point : ils visent le paquet `wisp`, pas
+  `wisp.parcours` (c'est ce qui cassait 121 tests au premier essai, dont « No module named 'wisp.parcours.identite' »).
+- Trois tests ajustent leur **cible de `monkeypatch`** seulement (même intention, assertions inchangées), le nom
+  n'étant plus lu dans le module `wisp.parcours` : `test_hotes_parcours.py` (le lecteur de robots.txt :
+  `parcours.essai` et `parcours.gardes`, en plus de `cli`), `test_sitemap_site.py` (le budget d'adresses :
+  `parcours.sitemaps.ADRESSES_TOTAL_MAX`), `test_json_nombres_hostiles.py` (`parcours.repassages.extraire`).
+- Le découpage est écrit une fois par un script jetable (`decouper_parcours.py`, hors dépôt) : imports du fichier
+  d'origine recopiés puis les noms du fichier lui-même réimportés depuis leur module (les manquants trouvés par
+  `ruff --select F821`), et `ruff check --fix` retire les imports qui ne servent pas.
+
+**Vérifié** (sur le SSD, 18 cœurs ; le worktree est sous `/Volumes/ssd 1 to`, une espace dans le chemin)
+- `uv run ruff check src/wisp/parcours` et `ruff format --check` : propres ; `src tests` n'a que les 1 + 4
+  avertissements d'avant, dans des fichiers que cette carte ne touche pas.
+- `uv run python -m pytest -q -n 4` : **3 714 passés, 3 échoués** — `test_rejouer_essais` (le chemin du venv
+  avec une espace : `subprocess` prend `/Volumes/ssd` pour l'exécutable), `test_renouvellement_navigateur` (67,9 s
+  pour un plafond de 60 s) : **les deux échouent à l'identique sur le socle** (mesuré dans ce worktree, 72,3 s et
+  même erreur `executable b'/Volumes/ssd'`) — et `test_ia_criteres` (passé seul ensuite : 31 verts, machine chargée).
+- `-n 8` : 5 échoués, tous des **tests de temps** (`< 1 s`, `< 10 s`, `< 60 s`) ; le socle, mesuré de même dans ce
+  worktree, en échoue 6 à 7 (dont `test_api_etapes`, `test_api_lot_reel`, `test_json_inventaire`,
+  `test_proxy_identite[socks5]`), plus les 6 erreurs des trois tests ajustés (ils patchent des noms qui n'existent
+  pas dans l'ancien module : artefact de la mesure, pas du code).
+- `-n auto` (18 ouvriers) : 23 échoués, **tous** des budgets de temps (2 ms à 60 s) — un budget de 5 ms ne tient pas
+  avec 18 Chrome et une autre suite qui tourne sur la même machine. Aucun échec de logique.
+
+**Reste**
+- La ligne de `AGENTS.md` (« Carte du code : politesse stricte… ») écrit encore `(parcours.py ;` pour
+  `Options.respecter_robots` : le fichier est protégé en écriture pour un agent, la retouche est à faire à la main
+  (`parcours/options.py`).
+- `PROGRESSION.md` : une ligne ajoutée (le volume SSD était monté cette fois).
+- Les budgets de temps de la suite (2 ms, 5 ms, 1 s, 2 s, 10 s, 60 s) restent à traiter à part : ils dépendent de
+  la charge de la machine (`-n auto` = 18 ouvriers), pas du découpage ; le critère « tests verts » tient à `-n 4`,
+  hors les deux échecs d'environnement ci-dessus (chemin avec espace, Chrome lent).

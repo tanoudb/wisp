@@ -289,8 +289,11 @@ def commande(tmp_path, monkeypatch):
     def faux_lecteur(recette, **_):
         return lecteur_factice(recette.hotes, MoteurMultiHotes().robots, tmp_path)
 
-    monkeypatch.setattr(module_parcours, "lecteur_de_recette", faux_lecteur)
+    # le lecteur de robots.txt de la commande (`cli`), de l'essai d'une page (`parcours.essai`) et du parcours
+    # lui-même (`parcours.gardes`, `_lecteur_robots`) : chaque module lit le nom de son propre global
     monkeypatch.setattr(cli, "lecteur_de_recette", faux_lecteur)
+    monkeypatch.setattr(module_parcours.essai, "lecteur_de_recette", faux_lecteur)
+    monkeypatch.setattr(module_parcours.gardes, "lecteur_de_recette", faux_lecteur)
     chemin = tmp_path / "recette.yaml"
     chemin.write_text(texte_recette("[exemple.fr]"), encoding="utf-8")
 

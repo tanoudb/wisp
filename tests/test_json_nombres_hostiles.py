@@ -116,7 +116,7 @@ def test_une_exception_inattendue_d_extraction_met_la_page_en_echec_et_la_passe_
     def casse(*_a, **_k):
         raise RuntimeError("extraction cassée")
 
-    monkeypatch.setattr("wisp.parcours.extraire", casse)
+    monkeypatch.setattr("wisp.parcours.repassages.extraire", casse)
     assert recolter(tmp_path, "1", "nombre") == 0
     resume = json.loads((tmp_path / "sortie" / "passe-001" / "resume.json").read_text(encoding="utf-8"))
     assert resume["pages"]["echecs"] == 1
@@ -128,7 +128,7 @@ def test_un_refus_voulu_pendant_l_extraction_n_est_pas_masque(tmp_path, monkeypa
     def refuse(*_a, **_k):
         raise RefusParcours("refus voulu")
 
-    monkeypatch.setattr("wisp.parcours.extraire", refuse)
+    monkeypatch.setattr("wisp.parcours.repassages.extraire", refuse)
     assert recolter(tmp_path, "1", "nombre") != 0
 
 
