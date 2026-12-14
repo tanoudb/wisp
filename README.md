@@ -88,9 +88,10 @@ Deux gestes de plus, hors du moteur, par la même façade :
 from wisp.api import LecteurRobots, outputs, racine, seuils
 
 # le robots.txt d'une origine, lu comme le moteur le lit : jamais le Chrome d'une identité
-lecture = LecteurRobots(["books.toscrape.com"]).lire("https://books.toscrape.com/catalogue/")
-print(lecture.statut, lecture.source)                 # 200 réseau
-print(lecture.robots("wisp").permis("/catalogue/"))   # True (rien ne l'interdit)
+lecture = LecteurRobots(["web-scraping.dev"]).lire("https://web-scraping.dev/products")
+print(lecture.statut, lecture.source)                        # 200 réseau
+print(lecture.robots("wisp").permis("/products"))            # True (rien ne l'interdit)
+print(lecture.robots("wisp").permis("/robots-disallowed"))   # False (« Disallow: /robots-disallowed »)
 
 # les dossiers du moteur : les seuils livrés (la roue les emporte), le dossier de travail et ses écritures
 print(seuils(), racine(), outputs())
