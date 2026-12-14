@@ -15,9 +15,10 @@ from ..rythme import Cadence, rythme_de
 from ..sentinelle import FENETRE, Sentinelle
 from ._base import PAS_AFFICHAGE
 from .options import SANS_ROBOTS, _adresse_du_depart, _origine
+from .socle import Socle
 
 
-class _Boucle:
+class _Boucle(Socle):
     def _boucle_gardee(self) -> tuple[str, dict[str, Any] | None]:
         """La boucle ; un Ctrl-C rend la page en route à la file (« interrompue »)."""
         try:

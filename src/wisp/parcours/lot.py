@@ -19,9 +19,10 @@ from ..recettes import (
 from ..sentinelle import Alerte
 from ._base import LECTURE_AVANCE_MAX, RefusParcours, Reponse
 from .options import SIGNE_REFUS_EXPLICITE, Bilan, _chemin_et_requete, _hote, pages_faites
+from .socle import Socle
 
 
-class _Lot:
+class _Lot(Socle):
     def _prochaine_du_lot(self) -> Page:
         """La page du lot dont la lecture est finie (la plus ancienne d'abord) ; si aucune ne l'est, on attend
         la première qui finit. Une lecture lente (une page qui traîne, une connexion à refaire) ne retient donc jamais
@@ -77,7 +78,7 @@ class _Lot:
             except Exception:  # noqa: BLE001 — une mémoire illisible ne retient rien
                 continue
             try:
-                for hote in {_hote(d.url) for d in self.recette.depart}:
+                for hote in {_hote(d.url) for d in self.recette.depart if d.url is not None}:
                     plafond = plafonds.lire(con, hote, self._partition_memoire(hote), self.empreinte, self._murale())
                     if plafond is not None:
                         trouves.append(plafond)
@@ -200,7 +201,9 @@ class _Lot:
         la barrière dès qu'une réponse est un refus, sans attendre que le fil principal l'examine."""
         if self._refus_recu.is_set():
             return None
-        reponse = self.moteur.lire(adresse, entetes=entetes) if entetes else self.moteur.lire(adresse)
+        # Les en-têtes ne sont pas au protocole `Moteur` : le moteur `auto` et le cran `rapide` les reçoivent.
+        moteur: Any = self.moteur
+        reponse = moteur.lire(adresse, entetes=entetes) if entetes else moteur.lire(adresse)
         if self._refus_en_avance(reponse):
             self._refus_recu.set()
         return reponse

@@ -1376,8 +1376,8 @@ def lire_les_fiches(
                 lire(f"{urlsplit(adresse).scheme}://{hote}/robots.txt")
             except BorneAtteinte:
                 raise
-            except Exception as erreur:  # noqa: BLE001 — refus, périmètre, réseau, page absente du rejeu : dit dans le motif
-                refuses[hote] = f"robots.txt de {hote} non lu ({type(erreur).__name__}: {str(erreur)[:300]})"
+            except Exception as souci:  # noqa: BLE001 — refus, périmètre, réseau, page absente du rejeu : dit dans le motif
+                refuses[hote] = f"robots.txt de {hote} non lu ({type(souci).__name__}: {str(souci)[:300]})"
                 continue
             admis.append(hote)
         essayees.add(adresse)

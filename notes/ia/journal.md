@@ -2700,3 +2700,61 @@ fichier.
 - Les budgets de temps de la suite (2 ms, 5 ms, 1 s, 2 s, 10 s, 60 s) restent à traiter à part : ils dépendent de
   la charge de la machine (`-n auto` = 18 ouvriers), pas du découpage ; le critère « tests verts » tient à `-n 4`,
   hors les deux échecs d'environnement ci-dessus (chemin avec espace, Chrome lent).
+
+## 2026-12-14 21:2x — agent core (Hermes) — Types : `pyright` sur `src/wisp`, 879 erreurs → 0 (carte `t_6c8768c7`)
+
+**Mesure d'abord** (le venv du worktree, `[tool.pyright]` posé avec `venvPath`/`venv`, sinon chaque `import` tiers
+est une erreur) : **879 erreurs** en mode `basic`, 156 fichiers — 748 d'accès à un attribut, 70 de `None`
+déréférencé, 41 d'argument, 43 imports tierce non résolus (celles-là venaient du venv absent).
+
+**Ce que les 879 disaient, et la vraie cause**
+- 742 venaient du parcours assemblé (`parcours/`) : treize modules en une classe, où aucun module ne voit les
+  attributs ni les méthodes des autres (567 accès d'attribut, 178 appels de méthode). Rien n'était faux : le type de
+  ce qui est partagé ne pouvait simplement pas se déduire.
+- 64 venaient de `moteur.py` : `self._pw`, `self._navigateur`, `self._contexte`, `self._page` étaient posés à `None`
+  sans type, donc tout accès ultérieur était « attribut de `None` ».
+- Le reste (73) était la vraie queue : `None` franchi, argument d'un autre type, `except … as` qui masque un nom.
+
+**Ce qui est fait**
+- `parcours/socle.py` (nouveau, 279 lignes) : le contrat commun des treize modules — 57 attributs annotés (ce que
+  `_Demarrage.__init__` et `_Boucle._preparer` posent) et 77 méthodes (signatures recopiées, valeurs par défaut
+  gardées). Chaque module hérite de `Socle` ; sa propre définition l'emporte, et `reportIncompatibleMethodOverride`
+  refuse une signature qui change d'un côté sans l'autre : le contrat ne peut pas se périmer en silence.
+- `moteur.py` : les quatre attributs typés (`Playwright | None`, `Browser | None`, `BrowserContext | None`,
+  `Page | None`) et deux accès vérifiés, `_pilote` et `_onglet` (`RuntimeError` dit si rien n'est ouvert, comme
+  `RelaisProxy.demarrer`). `AttenteGoto = Literal["commit", "domcontentloaded", "load", "networkidle"]` pour le
+  `wait_until` du `goto` ; `cast("ProxySettings | None")`, `cast("ViewportSize")`, `cast("Any", cookies)` pour les
+  `TypedDict` de Playwright, qui décrivent moins que leurs fonctions n'acceptent.
+- `sejour.py` : `Alea` (Protocol) au lieu de `random.Random` : le module `random` a exactement ces cinq fonctions,
+  et `moteur._sejour_humain` lui passe le module (mesuré : c'était 1 erreur, pas un défaut du code).
+- Queue : protocole `Moteur` volontairement partiel (`lire_borne`, `corps_post`, en-têtes, `derniere_penalite`) →
+  variable locale `Any` avec sa raison (bilan, lot, escalade) ; `exploration is not None` explicite là où `permise`
+  le disait déjà (5 sites) ; `assert` pour un état que l'appelant garantit (`etape.adresse`, `champ.chemin_json`,
+  `regles_robots`, `adresse_simulee`) ; `cast("DriverWisp", DriverRejeu)` (`MoteurNavigateur` reçoit les deux, même
+  surface, le rejeu hors ligne n'a pas de Chrome) et `navigateur._pilote` pour les trois méthodes propres au pilote.
+- **Trois vrais défauts trouvés par les types** : `reperage._affiner` réécrivait son paramètre `rang` en
+  dictionnaire (`rang[id(e)]`) → `positions` ; `ia/bandit._lois` déclarait deux `def tirage` dans la même portée (la
+  seconde masquait la première) → `tirage_cran`/`tirage_valeur` avec `tirage: Callable[[random.Random], float]` ;
+  `plan.lire_les_fiches` liait `except Exception as erreur`, qui masquait le motif texte `erreur` (les trois appels à
+  `Fiches(…, erreur)` recevaient `Exception | str`) → `souci`.
+- Outil : `pyright` dans l'extra `dev` (`uv run pyright`, 5,5 s, `node` installé dans le venv par le paquet, rien du
+  poste touché) ; `[tool.pyright]` (`include = ["src/wisp"]`, `typeCheckingMode = "basic"`, `pythonVersion = "3.12"`,
+  `venvPath`/`venv`) ; `tests/test_types.py` (aucune erreur, **chaque** fichier de `src/wisp` lu, et le périmètre comme
+  le mode épinglés) ; `docs/types.md` (le contrat, ce qu'un `cast` ou un `assert` a le droit de dire, ce qui n'est pas
+  fait) ; ligne dans le bloc « Tests » du README et dans « Commandes vérifiées » d'`AGENTS.md`.
+
+**Vérifié** (sur le SSD, 18 cœurs ; le worktree est sous `/Volumes/ssd 1 to`, une espace dans le chemin)
+- `uv run pyright` : **0 erreur, 0 avertissement** (157 fichiers, 5,5 s) ; `uv run ruff check src/wisp` et
+  `ruff format --check` : propres.
+- `uv run python -m pytest -q -n 12 -m "not integration and not lent"` : **3 646 passés, 0 échoué** (115,7 s), le
+  test des types compris.
+- Une première passe `-n 12` donnait 14 échoués : 13 **budgets de temps** (`< 1 s`, `2 ms`, « page hostile ») sous la
+  charge de 12 ouvriers, tous verts passés seuls (366 passés) ; et `test_rejouer_essais` échouait à cause du chemin du
+  venv avec une espace (`--commande` prend `/Volumes/ssd` pour l'exécutable) → le test cite l'interpréteur
+  (`shlex.quote`), le code de `rejouer_essais.py` était déjà juste (`shlex.split`).
+
+**Reste**
+- La ligne d'`AGENTS.md` (« Carte du code : politesse stricte… ») écrit encore `(parcours.py ;` pour
+  `Options.respecter_robots` : à retoucher à la main (`parcours/options.py`).
+- `typeCheckingMode = "strict"` n'est pas tenu (il demanderait d'annoter les 50 000 lignes du moteur) : le mode est
+  `basic`, et `docs/types.md` dit ce qu'il vérifie.

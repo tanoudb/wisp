@@ -20,9 +20,10 @@ from ..recettes import (
 )
 from ._base import ATTENTE_APRES_ALERTE_S, NOUVEAUX_ESSAIS, STATUTS_A_RETENTER, RefusParcours, Reponse
 from .options import Bilan, _hote, _secondes, lignes_alertes, pages_faites
+from .socle import Socle
 
 
-class _Bilan:
+class _Bilan(Socle):
     def _lire_une(
         self,
         adresse: str,
@@ -35,6 +36,10 @@ class _Bilan:
         ou 503 qui porte `Retry-After` (attente : `max(Retry-After, base × 2^n)`, jamais avant l'échéance)."""
         essai = limites = 0
         hote = _hote(adresse)
+        # Le protocole `Moteur` ne dit que ce que tout moteur a ; la recette et le parcours demandent en plus une
+        # lecture bornée (`lire_borne`), un POST, des en-têtes, la pénalité du débit (`derniere_penalite`) : le moteur
+        # `auto` et le cran `rapide` les ont, et c'est à eux que ces appels vont (voir `_base.Moteur`).
+        moteur: Any = self.moteur
         # Mémoire des sites : le moteur `auto` note lui-même chaque cran essayé ; pour les autres, le parcours note
         # chaque requête ici. Ses appels ne lèvent jamais ; ils sont HORS du `try` des nouveaux essais (une panne de la
         # mémoire n'est jamais prise pour une panne réseau).
@@ -51,15 +56,15 @@ class _Bilan:
                 if reponse is not None:
                     pass  # seule sa première tentative ; une lecture qui n'est pas partie (None) se fait ci-dessous
                 elif corps_post is not None:
-                    reponse = self.moteur.lire(adresse, corps_post=corps_post)
+                    reponse = moteur.lire(adresse, corps_post=corps_post)
                 elif borne is not None:
-                    reponse = self.moteur.lire_borne(adresse, borne)
+                    reponse = moteur.lire_borne(adresse, borne)
                 elif entetes:
-                    reponse = self.moteur.lire(adresse, conditionnel, entetes=entetes)
+                    reponse = moteur.lire(adresse, conditionnel, entetes=entetes)
                 elif conditionnel:
-                    reponse = self.moteur.lire(adresse, conditionnel)
+                    reponse = moteur.lire(adresse, conditionnel)
                 else:
-                    reponse = self.moteur.lire(adresse)
+                    reponse = moteur.lire(adresse)
             except (DestinationRefusee, IdentiteRefusee, RefusParcours):
                 raise  # un refus (adresse, identité, moteur absent) n'est pas une panne réseau : on ne le rejoue pas
             except Exception:
@@ -73,7 +78,7 @@ class _Bilan:
                 raise
             else:
                 if getattr(self.moteur, "note_son_debit", False):
-                    penalite = self.moteur.derniere_penalite  # le moteur `auto` a déjà noté chacune de ses requêtes
+                    penalite = moteur.derniere_penalite  # le moteur `auto` a déjà noté chacune de ses requêtes
                 else:
                     penalite = self._noter_debit(hote, reponse, memoire, avant)
                 if self._refus_recu.is_set() and self._refus_en_avance(reponse):

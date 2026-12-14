@@ -656,6 +656,7 @@ def profiler(
     if robots.etat == "inaccessible" or not robots.permis:
         recommandation, raison, _ = recommander(robots, None, ProfilJson(), None)
         return Profil(adresse, robots, None, ProfilJson(), None, None, recommandation, raison, requetes=requetes)
+    assert regles_robots is not None  # un robots.txt lu (`inaccessible` a rendu plus haut)
 
     page: ProfilPage | None = None
     reponse: Reponse | None = None
@@ -731,12 +732,12 @@ def profiler(
             and not page.fournisseurs
         )
         try:
-            if sans_geste:
+            if sans_geste and regler is not None:
                 regler(True)
             try:
                 rendu = lire_navigateur(adresse)
             finally:
-                if sans_geste:
+                if sans_geste and regler is not None:
                     regler(False)
             html_rendu = rendu.html
             comparaison = comparer(reponse, rendu)

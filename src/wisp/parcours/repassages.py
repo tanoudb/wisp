@@ -17,9 +17,10 @@ from ..recettes import (
 )
 from ._base import RAFALE_PORTE_MAX, RAFALE_PORTE_S, RefusParcours, Reponse
 from .options import _hote, _secondes, _valider
+from .socle import Socle
 
 
-class _Repassages:
+class _Repassages(Socle):
     def _juger_le_retour(self, vu: str) -> tuple[bool, float | None, tuple[str, str] | None]:
         """Le jugement d'un défi revenu à `vu` en cours de passe, SANS rien demander ni attendre (commun à une page,
         `_porte_en_cours`, et à une ressource, `_defi_de_porte_sur_ressource`). Rend (en rafale ; durée depuis le

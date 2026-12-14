@@ -180,7 +180,7 @@ def jouer_passe(
             possibles_r = ACTIONS_RETRAIT
             regle = "retirer" if pages_identite >= USURE_PAGES else "garder"
             d = _proposer(decideur, "retrait", ctx, possibles_r, faits_type, permise_base)
-            if permise_base:
+            if permise_base and exploration is not None:
                 if d is None:
                     d = decision_deterministe(
                         "retrait", regle, possibles_r, ctx, politique="regles-fixes", version_politique="1"
@@ -209,7 +209,7 @@ def jouer_passe(
                 "cran", oracle(hote, type_page, jour, possibles), possibles, ctx, politique="oracle",
                 version_politique="1",
             )  # fmt: skip
-        elif permise:
+        elif permise and exploration is not None:
             if d is None:
                 d = decision_deterministe(
                     "cran", possibles[0], possibles, ctx, politique="regles-fixes", version_politique="1"
@@ -320,7 +320,7 @@ def jouer_passe(
             ctx = contexte_de(type_page, faits_type)
             permise = exploration is not None and exploration.permise(hote.nom)
             d = _proposer(decideur, "rythme", ctx, ACTIONS_RYTHME, faits_type, permise)
-            if permise:
+            if permise and exploration is not None:
                 if d is None:
                     d = decision_deterministe(
                         "rythme", 1.0, ACTIONS_RYTHME, ctx, politique="regles-fixes", version_politique="1"

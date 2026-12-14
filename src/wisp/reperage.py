@@ -315,8 +315,8 @@ def _affiner(notes: list[tuple[float, float, list[Any]]], rang: int, racine: Any
                 meilleur, total, changement = autre, total_b, True
                 break
     voulus = set(map(id, meilleur))  # le rang dans le document est relevé en un seul parcours, pas bloc par bloc
-    rang = {id(x): i for i, x in enumerate(racine.iter()) if id(x) in voulus}
-    return sorted(meilleur, key=lambda e: rang[id(e)])
+    positions = {id(x): i for i, x in enumerate(racine.iter()) if id(x) in voulus}
+    return sorted(meilleur, key=lambda e: positions[id(e)])
 
 
 Signature = tuple[str, str]  # (balise, attribut class) du premier bloc d'un groupe

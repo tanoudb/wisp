@@ -31,7 +31,7 @@ import selectors
 import socket
 import threading
 import time
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from .hotes import correspond
@@ -103,10 +103,10 @@ def _autorite(hote: str, port: int) -> str:
 
 
 def analyser(
-    serveur: str,
-    utilisateur: str | None = None,
-    mot_de_passe: str | None = None,
-    adresse_simulee: str | None = None,
+    serveur: Any,
+    utilisateur: Any = None,
+    mot_de_passe: Any = None,
+    adresse_simulee: Any = None,
 ) -> ProxyIdentite:
     """Valide l'adresse (`http://hote:port`, `socks5://hote:port` ou `local://127.0.0.1:port`) et les identifiants,
     donnés à part. `adresse_simulee` va avec le seul schéma `local`, qui l'exige ; elle ne part jamais vers un
@@ -463,10 +463,11 @@ class RelaisProxy:
             raise
         ecoute.settimeout(0.2)  # fermer une socket d'écoute depuis un autre fil ne réveille pas `accept` partout
         self._ecoute = ecoute
-        self._port = ecoute.getsockname()[1]
+        port = ecoute.getsockname()[1]
+        self._port = port
         self._boucle = threading.Thread(target=self._accepter, args=(ecoute,), name="relais-accept", daemon=True)
         self._boucle.start()
-        return self._port
+        return port
 
     def arreter(self) -> None:
         """Ferme l'écoute et toutes les connexions ouvertes (tunnels compris), puis attend les fils. Sans effet si le
@@ -670,7 +671,9 @@ class RelaisProxy:
 
     def _entete_proxy(self) -> bytes:
         """L'en-tête PROXY v1 de l'adresse simulée, pour le frontal local (port source 0 : rien à simuler)."""
-        adresse = ipaddress.ip_address(self._amont.adresse_simulee)
+        simulee = self._amont.adresse_simulee
+        assert simulee is not None  # le schéma `local` l'exige (`analyser` le contrôle)
+        adresse = ipaddress.ip_address(simulee)
         famille, destination = ("TCP4", "127.0.0.1") if adresse.version == 4 else ("TCP6", "::1")
         return f"PROXY {famille} {adresse} {destination} 0 {self._amont.port}\r\n".encode("ascii")
 

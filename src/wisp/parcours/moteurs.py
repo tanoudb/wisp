@@ -84,13 +84,15 @@ class MoteurDriver:
         """Dit au pilote comment lire la prochaine page : vite (interaction légère) ou en entier. Sans effet pour un
         pilote qui n'a pas ce réglage (`lecture_legere`)."""
         if hasattr(self.driver, "lecture_legere"):
-            self.driver.lecture_legere = legere
+            pilote: Any = self.driver  # le réglage est propre au pilote (`moteur.DriverWisp`)
+            pilote.lecture_legere = legere
 
     def regler_sans_geste(self, sans: bool) -> None:
         """Dit au pilote de ne jouer aucun geste de visiteur (souris, défilement, pauses) pour la page qu'il lit :
         la lecture d'un profil sur un site sans protection. Sans effet pour un pilote qui n'a pas ce réglage."""
         if hasattr(self.driver, "lecture_sans_geste"):
-            self.driver.lecture_sans_geste = sans
+            pilote: Any = self.driver
+            pilote.lecture_sans_geste = sans
 
     def lire_fiche(self, adresse: str, *, legere: bool = True) -> Reponse:
         """Lit une page avec le même pilote (mêmes cookies, même contexte) : la fiche d'une liste lue derrière un

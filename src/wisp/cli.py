@@ -304,9 +304,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette = _recette_de_profil(adresse)
     lecteur = _lecteur_de_la_ligne(args, recette)
-    http = MoteurRapide(
-        reglages.hotes_autorises, tuple(recette.hotes), cafile=reglages.cafile or recette.cafile
-    )
+    http = MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), cafile=reglages.cafile or recette.cafile)
     navigateur = (
         MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False)  # jamais de clic sur un défi
         if args.navigateur
@@ -1528,7 +1526,8 @@ def _reprendre(args: argparse.Namespace, reglages: Reglages) -> int:
         reglages = reglages_ouverts(reglages)
     nouveaux = _hotes_de_la_ligne(args)
     recette, texte = _recette_de_la_passe(passe, en_plus=nouveaux, dire=True)
-    nom_moteur = {"rapide": "http"}.get(passe["moteur"]["nom"], passe["moteur"]["nom"])
+    nom_garde = str(passe["moteur"]["nom"] or "http")  # un état d'avant ne nomme pas son moteur
+    nom_moteur = {"rapide": "http"}.get(nom_garde, nom_garde)
     defis = _defis_de_la_passe(passe, recette)
     moteur = construire_moteur(nom_moteur, recette, reglages, identite_de_la_passe(passe), defis)  # même identité
     parcours = Parcours(

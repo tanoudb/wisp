@@ -31,7 +31,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from . import pages_gardees
@@ -160,6 +160,12 @@ class MoteurNavigateur(MoteurDriver):
         self._veille: subprocess.Popen[bytes] | None = None
         driver.hotes_navigation = tuple(h.lower() for h in hotes_recette)
 
+    @property
+    def _pilote(self) -> DriverWisp:
+        """Le pilote du navigateur : `DriverWisp` (Chrome), ou le `DriverRejeu` du rejeu hors ligne, qui a la même
+        surface (`compter`, `releve_json`, `cliquer_une_fois`, `navigate`, `dom`…)."""
+        return cast("DriverWisp", self.driver)
+
     @classmethod
     def depuis(
         cls,
@@ -176,8 +182,10 @@ class MoteurNavigateur(MoteurDriver):
             resoudre_defis = recette.resoudre_defis
         options = options_navigateur(recette, identite, resoudre_defis=resoudre_defis)
         if pages_gardees.rejeu() is not None:  # rejeu hors ligne : aucun Chrome, le HTML rendu gardé tient lieu de page
-            return cls(DriverRejeu(reglages.hotes_autorises, options), tuple(recette.hotes), empecher_veille=False,
-                       recette=recette)  # fmt: skip
+            # Le rejeu hors ligne n'a pas de Chrome : `DriverRejeu` a la même surface (`navigate`, `compter`,
+            # `releve_json`, `cliquer_une_fois`…).
+            rejeu = cast("DriverWisp", DriverRejeu(reglages.hotes_autorises, options))
+            return cls(rejeu, tuple(recette.hotes), empecher_veille=False, recette=recette)
         pilote = DriverWisp(reglages.hotes_autorises, options)
         return cls(pilote, tuple(recette.hotes), empecher_veille=empecher_veille, recette=recette)
 
@@ -258,9 +266,9 @@ class MoteurNavigateur(MoteurDriver):
             element = (regle.element or page.requis) if regle is not None else None
         if regle is None or element is None:
             return
-        if self.driver.compter(element) == 0:
+        if self._pilote.compter(element) == 0:
             return
-        bilan = charger_la_suite(self.driver, regle, element)
+        bilan = charger_la_suite(self._pilote, regle, element)
         self.chargements.append(
             {
                 "adresse": adresse,
@@ -276,11 +284,11 @@ class MoteurNavigateur(MoteurDriver):
     # ── Pour le profil d'un site (`profil.Observateur`) ────────────────
     def releve_json(self, hote: str) -> Releve:
         """Les réponses JSON que la page a reçues depuis le dernier relevé (voir `DriverWisp.releve_json`)."""
-        return self.driver.releve_json(hote)
+        return self._pilote.releve_json(hote)
 
     def cliquer_une_fois(self, selecteur: str) -> None:
         """UN clic sur un élément de la page elle-même (voir `DriverWisp.cliquer_une_fois`) ; `ValueError` si refusé."""
-        self.driver.cliquer_une_fois(selecteur)
+        self._pilote.cliquer_une_fois(selecteur)
 
     def description(self) -> dict[str, Any]:
         description = super().description()

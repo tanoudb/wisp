@@ -11,9 +11,10 @@ from ..etat import Page
 from ..sentinelle import STATUTS_ALERTE, Alerte, detecter_defi
 from ._base import PAS_ATTENTE_PORTE_S, TOLERANCE_PORTE_S, Reponse
 from .options import _page_ordinaire, _secondes
+from .socle import Socle
 
 
-class _Portes:
+class _Portes(Socle):
     def _porte_d_entree(self, page: Page, reponse: Reponse) -> tuple[Reponse, Alerte | None]:
         """Première page de la passe, `porte_entree` déclarée : un défi qui se valide seul est attendu SANS AUCUNE
         action (ni clic, ni rechargement, ni résolution), `attendre_s` secondes au plus. Il passe : la page lue est

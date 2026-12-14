@@ -35,9 +35,10 @@ from .options import (
     nettoyer,
     robots_respecte_dans,
 )
+from .socle import Socle
 
 
-class _Demarrage:
+class _Demarrage(Socle):
     def __init__(
         self,
         recette: Recette,

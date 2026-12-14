@@ -30,7 +30,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qsl, urlsplit
 
 import yaml
@@ -183,7 +183,8 @@ class Souvenir:
             raise ValueError("champs texte manquants")
         if not isinstance(brut.get("champs"), list) or not isinstance(brut.get("signatures"), dict):
             raise ValueError("champs ou signatures manquants")
-        cout = brut.get("cout") if isinstance(brut.get("cout"), dict) else {}
+        cout_brut = brut.get("cout")
+        cout: dict[str, float] = cast("dict[str, float]", cout_brut) if isinstance(cout_brut, dict) else {}
         return cls(
             *(
                 brut[k]

@@ -26,11 +26,14 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from .proxy_identite import ProxyInvalide, analyser
 from .reglages import outputs
+
+if TYPE_CHECKING:  # le type du proxy de Patchright : lui s'importe au lancement du navigateur
+    from patchright.sync_api import ProxySettings
 
 NOM_VALIDE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 FICHIER_SESSION = "session.json"
@@ -237,7 +240,7 @@ def _lancer_contexte(profil: Path, proxy: str | None, channel: str | None):
             str(profil),
             headless=False,
             channel=canal_pour_la_machine(channel),
-            proxy=options_proxy(proxy),
+            proxy=cast("ProxySettings | None", options_proxy(proxy)),
         )
     except BaseException:
         pilote.stop()

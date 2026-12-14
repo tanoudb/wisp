@@ -21,9 +21,10 @@ from ..sentinelle import STATUTS_ALERTE, Alerte, detecter_defi
 from ..sitemap import ADRESSES_TOTAL_MAX, OCTETS_MAX, Lecture, filtrer, lire_sitemap, sitemaps_annonces
 from ._base import SITEMAP_FACTEUR_PAGES, SITEMAP_PLANCHER, RefusParcours, _SautRefuse
 from .options import SANS_ROBOTS, _adresse_du_depart, _chemin_et_requete, _hote, _origine
+from .socle import Socle
 
 
-class _Sitemaps:
+class _Sitemaps(Socle):
     # ── Départs par sitemap ─────────────────────────────────────────────
     def _empiler_sitemaps(self, etat: Etat, passe: int) -> Alerte | None:
         """Lit le sitemap de chaque départ `sitemap` et met ses adresses en file, avec leur `lastmod`. Un départ lu est

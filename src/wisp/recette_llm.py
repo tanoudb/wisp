@@ -683,15 +683,22 @@ def _controler(
                     else "aucun enregistrement lu"
                 )
                 raise _Defaut(f"page {type_page} : {cause} ({'; '.join(resultat.alertes[:3]) or 'aucune alerte'}).")
-            inutiles = [n for n in regle.champs if n != SONDE and all(_vide(e.donnees.get(n)) for e in lus)]
+            inutiles = [
+                n
+                for n in regle.champs
+                if n != SONDE and regle.champs[n].css is not None and all(_vide(e.donnees.get(n)) for e in lus)
+            ]
             if inutiles:
-                reparables = {
-                    nom: corrige
-                    for nom in inutiles
-                    if regle.similaires
-                    and _conteneur_du_bloc(html, regle.similaires, regle.champs[nom].css)
-                    and (corrige := _sans_premier_conteneur(regle.champs[nom].css))
-                }
+                reparables: dict[str, str] = {}
+                for nom in inutiles:
+                    css = regle.champs[nom].css
+                    if not regle.similaires or css is None:
+                        continue
+                    if not _conteneur_du_bloc(html, regle.similaires, css):
+                        continue
+                    corrige = _sans_premier_conteneur(css)
+                    if corrige is not None:
+                        reparables[nom] = corrige
                 if reparables:  # le modèle a répété le conteneur dans le champ : on le retire avant de renoncer
                     for nom, corrige in reparables.items():
                         choix.css_corriges[(type_page, nom)] = corrige

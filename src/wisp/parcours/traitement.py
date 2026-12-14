@@ -22,9 +22,10 @@ from ..reglage_defis import MOTIF_OPTION_DESACTIVEE
 from ..sentinelle import Alerte, detecter_defi
 from ._base import PAS_ATTENTE_HUMAIN_S, RefusParcours, Reponse, _SautRefuse
 from .options import _alerte_refus_explicite, _chemin_et_requete, _hote, _page_ordinaire
+from .socle import Socle
 
 
-class _Traitement:
+class _Traitement(Socle):
     def _traiter(self, page: Page) -> tuple[Alerte | None, int]:
         """Lit une page. Rend (alerte éventuelle, 1 si une requête a été faite et la page notée)."""
         etat, recette = self._etat, self.recette
@@ -313,6 +314,8 @@ class _Traitement:
         if derniere is None:
             return True
         regle = self.recette.pages[page.type].revisiter
+        if regle is None:  # ce type ne demande pas de revenir sur ses pages
+            return False
         if regle == "toujours":
             return True
         if regle == "jamais":

@@ -14,9 +14,10 @@ from ..memoire.producteur import Producteur
 from ._base import RefusParcours
 from .essai import type_de_page
 from .options import Bilan, _hote
+from .socle import Socle
 
 
-class _Lancement:
+class _Lancement(Socle):
     # ── Boucle ──────────────────────────────────────────────────────────
     def _executer(self, etat: Etat, passe: int, reprise: bool) -> Bilan:
         self._ouvrir_memoire()
@@ -246,7 +247,7 @@ class _Lancement:
                 d = self._decideur.decider("rythme", contexte, ACTIONS_RYTHME, faits, exploration_permise=permise)
             except Exception:  # noqa: BLE001 — un modèle qui plante : les règles
                 d = None
-        if permise:
+        if permise and exploration is not None:
             if d is None:
                 base = next((a for a in ACTIONS_RYTHME if a >= regle), ACTIONS_RYTHME[-1])
                 d = decision_deterministe(
