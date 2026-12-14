@@ -20,7 +20,7 @@ wisp = "wisp.cli:main"
 
 [project.optional-dependencies]
 ia = ["numpy>=2"]  # l'entraînement du bandit seulement ; la décision est en Python pur
-dev = ["pytest>=9.2", "ruff>=0.17", "psutil>=7.2", "numpy>=2"]
+dev = ["pytest>=9.2", "pytest-xdist>=3.6", "ruff>=0.17", "psutil>=7.2", "numpy>=2"]
 
 [build-system]
 requires = ["hatchling"]
