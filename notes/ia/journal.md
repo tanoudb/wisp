@@ -2268,3 +2268,40 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
 `test_renouvellement_navigateur.py::test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes` prend 99,9 s
 (borne 60 s) — la même fermeture de 30 s, cette fois dans le moteur ; le corriger demande d'instrumenter
 `DriverWisp` aussi (carte `t_876a0710` créée pour ça).
+
+## 2026-12-14 — Chromium de Patchright : la suite le trouve sur le SSD, jamais dans le cache de la maison (core, carte `t_e5a152e3`)
+
+- **Mesuré d'abord** : le Chromium demandé (révision 1248, Patchright 1.64.4) **était déjà sur le SSD** depuis le
+  13/12 04:23 — `ls` donne `chromium-1248` + `chromium_headless_shell-1248` : aucun téléchargement n'était donc
+  nécessaire, il manquait le chemin (le commentaire de la carte du 13/12 14:20 le disait déjà). Sans variable, la
+  suite donnait 33 échecs « Executable doesn't exist at ~/Library/Caches/ms-playwright/chromium-1248/… » ; avec la
+  variable, 3564 passés / 1.
+- **Ce qui change** : `tests/outils_navigateurs.py` — `cache_navigateurs_ssd()` cherche
+  `<volume>/ecosysteme-hermes/cache/ms-playwright` par le motif `ssd*` (le volume se nomme « /Volumes/ssd 1 to »,
+  **avec une espace finale** : une chaîne écrite à la main la perdrait) et `poser_cache_navigateurs()` pose
+  `PLAYWRIGHT_BROWSERS_PATH` par `setdefault` (une variable déjà posée — image Docker, appelant — n'est jamais
+  écrasée) ; `tests/conftest.py` l'appelle **à l'import**, donc la passe entière l'a (suite complète,
+  `-m integration`, chaque ouvrier de `pytest-xdist`, et les sous-processus des tests, qui héritent). Aucun SSD
+  (autre poste, conteneur) : rien n'est posé, Patchright garde son cache.
+- **Mesuré** : le chemin résolu est celui du SSD — `p.chromium.executable_path` rend
+  `/Volumes/ssd 1 to /ecosysteme-hermes/cache/ms-playwright/chromium-1248/chrome-mac-arm64/…` avec `conftest`
+  importé et sans variable héritée ; preuve négative : `PLAYWRIGHT_BROWSERS_PATH=/tmp/wisp-cache-vide` →
+  `Executable doesn't exist at /tmp/wisp-cache-vide/…` (le test lit bien la variable que `conftest` pose).
+- **Suite complète** (`cd /Users/ethan/dev/wisp && .venv/bin/python -m pytest -q`) : **3644 passés, 3 échecs en
+  38:59**, **0** « Executable doesn't exist » ; les trois échecs sont ceux déjà connus **sur HEAD** :
+  `test_crawl_delay_strict` (sous charge, vert seul — rejoué avec `test_furtivite_injection_locale` : 11 verts),
+  `test_furtivite_injection_locale` (Chrome 158 : le monde isolé ne donne plus 4 langues ; il échoue à l'identique
+  avec le cache de la maison, binaire de même `sha256`) et `test_renouvellement_navigateur` (72,0 s contre 60 s ;
+  99,9 s mesurés sur HEAD le 14/12 — carte `t_876a0710` pour la fermeture de 30 s du moteur).
+- **`pytest -m integration -q`** : **68 passés, 2 échecs en 25:34** — les deux mêmes (furtivité,
+  renouvellement), **aucun** échec de lancement.
+- **Cache de la maison** : `ls ~/Library/Caches/ms-playwright` identique avant/après (diff vide) ; aucun
+  téléchargement, aucune écriture. Constat en passant, non corrigé : `chromium-1248` +
+  `chromium_headless_shell-1248` y ont été installés le 14/12 à 02:02 (**avant** cette passe, par une autre) —
+  Wisp ne s'en sert plus, la suite lit le dossier du SSD ; `chromium-1243`/`1259` viennent d'autres venv.
+- **Projets** : Stok **352** (9,2 s), Veille **117** (43,1 s), eWRC **137** (10,5 s), 0 échec — ils ne lancent
+  que `channel="chrome"` et gardent leur `git status` propre.
+- **Docs** : README (la commande `PLAYWRIGHT_BROWSERS_PATH` avec `B=$(ls -d /Volumes/ssd*/)`, et le fait que la
+  suite pose la variable elle-même) ; le `Dockerfile` garde le sien (`/opt/navigateurs`, un `ENV` que `setdefault`
+  ne touche pas).
+- **Commit** : Wisp `4b00911` ; rien de publié.
