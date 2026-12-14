@@ -115,6 +115,14 @@ def test_une_page_de_defi_a_la_place_du_fichier_rien_n_est_permis(tmp_path):
         assert site.requetes == ["/robots.txt"]  # aucune page demandée
 
 
+def test_une_page_de_defi_servie_en_200_rien_n_est_permis(tmp_path):
+    """Le site rend 200 et la page du défi (un CDN peut la rendre en 200) : même refus, avant toute page."""
+    with SiteFactice(annonces=6, par_page=3, robots_defi="200") as site:
+        with pytest.raises(RefusParcours, match=r"robots\.txt non lu \(page de vérification, statut 200\)"):
+            parcourir(tmp_path, site, respecter_robots=True)
+        assert site.requetes == ["/robots.txt"]  # aucune page demandée
+
+
 def test_le_resume_dit_que_robots_est_ignore_par_defaut(tmp_path):
     with SiteFactice(annonces=6, par_page=3) as site:
         bilan = parcourir(tmp_path, site)

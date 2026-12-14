@@ -113,6 +113,15 @@ def test_une_page_de_defi_rendue_pour_robots_txt_rien_n_est_permis(tmp_path):
     assert (lu.robots("wisp").etat, lu.robots("wisp").permis("/")) == ("non lu", False)
 
 
+def test_une_page_de_defi_servie_en_200_rien_n_est_permis(tmp_path):
+    """Le même défi servi en 200 (un CDN peut le rendre en 200) : le fichier n'est pas lu, rien n'est permis."""
+    lec, serveur = lecteur(tmp_path, Serveur({f"{ORIGINE}/robots.txt": (200, DEFI)}))
+    lu = lec.lire(ORIGINE)
+    assert [str(r.url) for r in serveur.recues] == [f"{ORIGINE}/robots.txt"]
+    assert lu.statut == 200
+    assert (lu.robots("wisp").etat, lu.robots("wisp").permis("/")) == ("non lu", False)
+
+
 def test_un_404_au_corps_vide_reste_un_fichier_absent(tmp_path):
     lec, _ = lecteur(tmp_path, Serveur({f"{ORIGINE}/robots.txt": (404, "")}))
     lu = lec.lire(ORIGINE)
@@ -339,6 +348,14 @@ def test_une_page_de_verification_n_est_pas_gardee(tmp_path):
     assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
     assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
     assert len(serveur.recues) == 2  # une page ne bloque pas 24 h
+
+
+def test_une_page_servie_en_200_n_est_pas_gardee(tmp_path):
+    """Une page en 200 non plus n'est jamais gardée : le fichier sera relu à la passe suivante, pas cru 24 h."""
+    serveur = Serveur({f"{ORIGINE}/robots.txt": (200, DEFI)})
+    assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
+    assert lecteur(tmp_path, serveur)[0].lire(ORIGINE).robots("wisp").etat == "non lu"
+    assert len(serveur.recues) == 2  # une page ne bloque pas 24 h, quel que soit son statut
 
 
 def test_deux_processus_a_la_fois_une_seule_lecture(tmp_path):

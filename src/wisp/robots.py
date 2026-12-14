@@ -11,8 +11,10 @@ Règles retenues :
   1 000 règles gardées par groupe (un vrai fichier en a quelques dizaines ; au-delà c'est du bourrage) ;
   ce qui est ignoré est compté et rendu par `resume` ;
 - `Crawl-delay` : nombre de secondes positif du groupe retenu (hors RFC, d'usage courant) ;
-- fichier absent (4xx, sauf 429) = tout permis (RFC 9309, § 2.3.1.3) — sauf si le corps est une page web (balisage
-  HTML : défi, page d'erreur) : le fichier n'est alors pas lu, donc rien n'est permis (« non lu ») ;
+- une page (balisage HTML : défi de CDN, page d'erreur) rendue à la place du fichier n'est jamais le fichier : quel que
+  soit son statut (un CDN peut rendre son défi en 200, pas seulement en 403), le fichier n'a pas été lu, donc rien n'est
+  permis (« non lu ») ; un vrai fichier — du texte, même vide — reste « lu » ;
+- fichier absent (4xx, sauf 429) = tout permis (RFC 9309, § 2.3.1.3), sauf si le corps est une page (voir au-dessus) ;
 - erreur serveur (5xx), 429 ou pas de réponse = rien de permis pour cette passe (§ 2.3.1.4 : fichier injoignable). Un
   403 ou 503 dû à l'empreinte du lecteur se corrige à la source (le lecteur a l'empreinte Chrome du cran HTTP :
   `robots_lecteur.py`), jamais en assouplissant la règle.
@@ -186,10 +188,13 @@ class Robots:
     def depuis_reponse(cls, statut: int, texte: str, agent: str) -> Robots:
         if statut == 429 or statut >= 500:
             return cls.inaccessible(agent, statut)
+        if page_web(texte):
+            # Une page (défi de CDN, page d'erreur) a été rendue à la place du fichier : le fichier n'a pas été lu, donc
+            # rien n'est permis. Le statut ne dit rien ici : un CDN peut rendre son défi en 200 comme en 403.
+            return cls.non_lu(agent, statut)
         if not 200 <= statut < 300:
-            # 4xx (sauf 429) : fichier absent, tout est permis (RFC 9309, § 2.3.1.3) — sauf si une page a été rendue
-            # à sa place (défi, page d'erreur) : le fichier n'est alors pas lu, donc rien n'est permis.
-            return cls.non_lu(agent, statut) if page_web(texte) else cls(agent, "absent", statut, [], None, None)
+            # 4xx (sauf 429) : fichier absent, tout est permis (RFC 9309, § 2.3.1.3).
+            return cls(agent, "absent", statut, [], None, None)
         ignore = _Ignore()
         groupes = _groupes(texte, ignore)
         nom = agent.lower()

@@ -2419,3 +2419,41 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
   **sur HEAD**, plafond 60 s).
 - **Docs** : `docs/recettes.md` § « `robots.txt` lu à part » — « Une page n'est pas un fichier » et le cache (une page
   de vérification n'est jamais gardée). Rapport `ecosysteme-hermes/rapports/robots-defi-non-lu-2026-12-14.md`.
+
+## 2026-12-14 — Un `robots.txt` servi en 200 qui porte une page n'est pas un fichier lu (core, carte `t_4d9ea1ed`)
+
+- **Ce qui manquait** : `Robots.depuis_reponse` ne regardait `page_web` que dans la branche « pas 2xx » (carte
+  `t_928900c5`) : une page de vérification servie **en 200** passait donc pour un fichier lu. Mesuré le 14/12 : les
+  octets réels de la fixture d'Interenchères (5 004 o, « Just a moment… ») avec `statut=200` donnaient
+  `etat=lu`, `permis=True`, 0 règle et la phrase « robots.txt respecté : groupe « aucun » ; 0 règle(s) ; … » — la passe
+  partait quand même. C'est la même classe d'erreur que `t_928900c5`, de l'autre côté du statut (un CDN peut rendre son
+  défi en 200, pas seulement en 403).
+- **Ce qui change** : `robots.py` — `depuis_reponse` regarde `page_web(texte)` **avant** la branche de statut (après
+  429/5xx, qui restent « inaccessible ») : tout statut qui porte une page rend `non_lu` (`permis=False`, phrase
+  « robots.txt non lu (page de vérification, statut N) : rien n'est permis ») ; 2xx en texte (même vide) reste « lu »,
+  4xx au corps vide reste « absent ». La docstring du module dit la règle (2xx comprise). `docs/recettes.md` §
+  « `robots.txt` lu à part » : « une page n'est pas un fichier » **quel que soit le statut**, un vrai fichier — texte,
+  même vide — reste « lu ». Rien d'autre ne change : le cache refusait déjà de garder une page (`page_web` dans
+  `robots_lecteur._lire_origine`), quel que soit le statut.
+- **Mesuré** : la fixture réelle de la Veille rejouée le 14/12 à 12:27 avec le moteur du dépôt (`PYTHONPATH=…/wisp/src`) :
+  `statut=403` → `etat=non lu permis=False` ; **`statut=200` → `etat=non lu permis=False`** (« statut 200 ») ; la roue
+  `0.1.0` de pypi.internal (le venv, sans `PYTHONPATH`) dit encore `absent` en 403 et `lu, permis=True, 0 règle` en 200.
+  Les quatre fixtures de la Veille mesurées avec le moteur du dépôt : `robots-leboncoin.txt` (5 716 o) et
+  `robots-interencheres.txt` (385 o, 6 règles) restent **`lu`** en 200 (aucune régression) ; les deux pages
+  (`…-challenge.txt` 5 004 o, `…-challenge-entetes.txt` 2 179 o) sont **`non lu`** en 200 comme en 403. Sonde
+  `outils/sondes-wisp/sonde_droits_defi.py` : section 2 bis neuve (les mêmes octets servis en 200), sortie ajoutée à
+  `derniere-sortie-droits-defi.log` ; `README.md` des sondes dit la mesure.
+- **Tests** : `test_robots.py` **51 → 62** (+11 : fixture réelle en 200, 3 pages × 3 statuts 2xx, un 2xx en texte qui
+  reste « lu »), `test_robots_lecteur.py` **40 → 42** (page du défi servie en 200, page en 200 jamais gardée),
+  `test_robots_option.py` **14 → 15** (`SiteFactice(robots_defi="200")` : `--robots` → `RefusParcours`, `/robots.txt`
+  seule requête) — **157 verts** sur les quatre fichiers ; `tests/site_factice.py` : `robots_defi` accepte un statut.
+  `tests/test_deploiement_linux.py` : **vraie régression trouvée** par la suite — le site local du lanceur rendait la
+  même page HTML pour **tous** les chemins, `/robots.txt` compris (200 + page → « non lu ») ; il sert maintenant un vrai
+  `robots.txt` (texte) pour ce chemin. `test_api_etapes.py::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` a
+  flanché une fois sous charge : **mesure de durée** (seuil 5 ms), reproduit **sur HEAD** aussi (`git archive` du HEAD
+  sous 8 processus `pytest`), vert seul. Suite sans interface **3 638 passés / 0 échec** (`-n 2`, 6 min 27 ; 3 624
+  avant, +14) ; ruff `check` propre (l'`I001` de `test_cache_navigateurs.py` et les écarts de format de `cli.py:307`,
+  `rapide.py:543`, `test_tls_magasin.py` sont **déjà sur HEAD**).
+- **Docs** : `docs/recettes.md` § « `robots.txt` lu à part ». Rapport
+  `ecosysteme-hermes/rapports/robots-defi-200-non-lu-2026-12-14.md`. La roue `0.2.0` (`t_9e7c6eb9`) portera les deux
+  règles ; la Veille retirera sa rustine `droits.page_web` elle-même, après.

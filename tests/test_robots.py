@@ -50,6 +50,21 @@ def test_la_page_de_defi_reelle_d_interencheres_rien_n_est_permis():
     assert robots.dire("/annonces") == ("robots.txt non lu (page de vérification, statut 403) : rien n'est permis")
 
 
+def test_la_page_de_defi_reelle_servie_en_200_rien_n_est_permis():
+    """Les mêmes octets réels, servis en 200 (un CDN peut rendre son défi en 200) : le fichier n'est pas lu.
+
+    Mesure du 14/12/2026 : ces octets passés avec `statut=200` donnaient `etat=lu`, `permis=True`, 0 règle.
+    """
+    if not FIXTURE_CHALLENGE.is_file():
+        pytest.skip(f"fixture absente : {FIXTURE_CHALLENGE} (dépôt de la Veille)")
+    corps = FIXTURE_CHALLENGE.read_text(encoding="utf-8")
+    robots = Robots.depuis_reponse(200, corps, "veille")
+    assert (robots.etat, robots.statut) == ("non lu", 200)
+    assert not robots.permis("/annonces")
+    assert robots.dire("/annonces") == ("robots.txt non lu (page de vérification, statut 200) : rien n'est permis")
+    assert robots.resume("x")["etat"] == "non lu"
+
+
 @pytest.mark.parametrize(
     "corps",
     [
@@ -64,6 +79,33 @@ def test_une_page_dans_un_4xx_n_est_jamais_un_fichier_absent(statut, corps):
     assert (robots.etat, robots.statut) == ("non lu", statut)
     assert not robots.permis("/n-importe-quoi?x=1")
     assert "rien n'est permis" in robots.dire("/n-importe-quoi")
+
+
+@pytest.mark.parametrize(
+    "corps",
+    [
+        "<!doctype html><html><body>Just a moment...</body></html>",
+        "<!DOCTYPE HTML><HTML lang=fr><BODY>Vérification en cours.</BODY></HTML>",
+        '<html><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></html>',
+    ],
+)
+@pytest.mark.parametrize("statut", [200, 203, 204])
+def test_une_page_dans_un_2xx_n_est_jamais_un_fichier_lu(statut, corps):
+    """Le statut ne dit rien : un 2xx qui porte une page n'est pas le fichier (un CDN rend son défi en 200)."""
+    robots = Robots.depuis_reponse(statut, corps, "wisp")
+    assert (robots.etat, robots.statut) == ("non lu", statut)
+    assert not robots.permis("/n-importe-quoi?x=1")
+    assert "rien n'est permis" in robots.dire("/n-importe-quoi")
+
+
+def test_un_2xx_en_texte_reste_un_fichier_lu():
+    """Un vrai fichier reste lu : le `Disallow` s'applique, et un fichier vide est un fichier lu."""
+    robots = Robots.depuis_reponse(200, "User-agent: *\nDisallow: /prive\n", "wisp")
+    assert robots.etat == "lu"
+    assert not robots.permis("/prive") and robots.permis("/public")
+    vide = Robots.depuis_reponse(200, "", "wisp")
+    assert (vide.etat, vide.permis("/a")) == ("lu", True)
+    assert vide.dire("/a").startswith("robots.txt respecté : ")
 
 
 def test_un_4xx_en_texte_reste_un_fichier_absent():
