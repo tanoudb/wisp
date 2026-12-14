@@ -95,6 +95,39 @@ def test_racine_suit_wisp_sessions(tmp_path) -> None:
     assert sessions.dossier_profil("compte-1") == tmp_path / "sessions" / "compte-1" / "chrome"
 
 
+def test_racine_suit_le_dossier_de_travail_sans_wisp_sessions(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("WISP_SESSIONS", raising=False)
+    monkeypatch.delenv("WISP_OUTPUTS", raising=False)
+    travail = tmp_path / "projet" / "var" / "wisp"
+    monkeypatch.setenv("WISP_RACINE", str(travail))
+    monkeypatch.setenv("HOME", str(tmp_path / "maison"))
+    assert sessions.racine_sessions() == travail / "outputs" / "sessions"
+    dossier = sessions.dossier_session("s", creer=True)  # le profil s'écrit dans le projet
+    assert dossier == travail / "outputs" / "sessions" / "s"
+    assert dossier.is_dir() and not (tmp_path / "maison" / ".wisp").exists()  # rien dans le HOME
+
+
+def test_racine_suit_wisp_outputs(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("WISP_SESSIONS", raising=False)
+    monkeypatch.setenv("WISP_RACINE", str(tmp_path / "projet" / "var" / "wisp"))
+    monkeypatch.setenv("WISP_OUTPUTS", str(tmp_path / "ecritures"))
+    assert sessions.racine_sessions() == tmp_path / "ecritures" / "sessions"
+
+
+def test_installe_sans_variable_ecrit_dans_l_etat_de_l_utilisateur(tmp_path, monkeypatch) -> None:
+    from wisp import reglages  # noqa: PLC0415 — le faux paquet installé se pose ensuite
+
+    monkeypatch.delenv("WISP_SESSIONS", raising=False)
+    monkeypatch.delenv("WISP_RACINE", raising=False)
+    monkeypatch.delenv("WISP_OUTPUTS", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "etat"))
+    monkeypatch.setenv("HOME", str(tmp_path / "maison"))
+    monkeypatch.setattr(reglages, "PAQUET", tmp_path / "env" / "lib" / "python3.14" / "site-packages" / "wisp")
+    assert reglages.est_installe()
+    assert sessions.racine_sessions() == tmp_path / "etat" / "wisp" / "outputs" / "sessions"
+    assert not (tmp_path / "maison" / ".wisp").exists()  # jamais ~/.wisp/sessions
+
+
 def test_dossier_cree_en_0700_et_resserre(tmp_path) -> None:
     ancien = tmp_path / "sessions" / "s1"
     ancien.mkdir(parents=True, mode=0o755)

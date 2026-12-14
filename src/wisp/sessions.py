@@ -1,6 +1,7 @@
 """Sessions persistantes (P4) : un profil Chrome qui dure, pour se connecter UNE fois à la main puis relire.
 
-Disposition (hors dépôt, racine `WISP_SESSIONS`, sinon `~/.wisp/sessions`) :
+Disposition (`WISP_SESSIONS`, sinon `<outputs()>/sessions` — donc sous `WISP_RACINE` quand un projet embarque le
+moteur —, jamais `~/.wisp/sessions`) :
 
     <racine>/<nom>/session.json   nom, date de création, site (hôte), proxy (adresse seule, jamais d'identifiants)
                    chrome/        dossier de profil de Chrome (cookies, stockage) : 0700
@@ -28,6 +29,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .proxy_identite import ProxyInvalide, analyser
+from .reglages import outputs
 
 NOM_VALIDE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 FICHIER_SESSION = "session.json"
@@ -47,8 +49,13 @@ def verifier_nom(nom: str) -> str:
 
 
 def racine_sessions() -> Path:
-    valeur = os.environ.get("WISP_SESSIONS")
-    return Path(valeur) if valeur else Path.home() / ".wisp" / "sessions"
+    """Le dossier des sessions : `WISP_SESSIONS`, sinon `<outputs()>/sessions` — donc `<racine()>/outputs/sessions`, et
+    sous `WISP_RACINE` (`<projet>/var/wisp/outputs/sessions`) quand un projet embarque le moteur. Jamais
+    `~/.wisp/sessions` : un projet embarqué n'écrit pas dans le HOME de l'utilisateur. Un Wisp installé sans variable
+    écrit dans l'état de l'utilisateur (`~/.local/state/wisp/outputs/sessions`), comme le reste de ses fichiers.
+    """
+    valeur = os.environ.get("WISP_SESSIONS", "").strip()
+    return Path(valeur).expanduser() if valeur else outputs() / "sessions"
 
 
 def dossier_session(nom: str, *, creer: bool = False) -> Path:

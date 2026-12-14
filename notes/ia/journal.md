@@ -2185,3 +2185,26 @@ interface **3546 passés, 0 échec** (70 désélectionnés, 13 min 09) ; intégr
 sans ce changement** (worktree du HEAD : 89,0 s) sur une machine chargée ; Chromium 1248 (Patchright 1.64.4)
 manquait et a été installé pour la mesure. Projets : Stok **321**, Veille **95**, eWRC **126**, 0 échec (les chiffres
 du 13/12, 195/45/82, dataient d'avant leur migration sur la roue de l'index privé).
+
+## 2026-12-14 — Session d'un moteur embarqué : le profil suit le dossier de travail, jamais le HOME (core, carte `t_8bf197b7`)
+
+`sessions.racine_sessions()` rendait `WISP_SESSIONS`, sinon `~/.wisp/sessions` (le **HOME** de l'utilisateur), pas le
+dossier de travail : un projet qui embarque le moteur et ouvre une session écrivait son profil Chrome chez
+l'utilisateur, hors du projet et hors de `outputs()` (`<projet>/var/wisp` vide ; mesuré le 13/12 à 06:43). L'ordre est
+maintenant : `WISP_SESSIONS`, sinon `<outputs()>/sessions` — `<projet>/var/wisp/outputs/sessions` sous `WISP_RACINE`,
+`~/.local/state/wisp/outputs/sessions` pour un paquet installé —, jamais `~/.wisp/sessions`. La variable reste posée
+pour un déploiement qui veut un autre dossier.
+
+Mesure (serveur local, vrai projet `<tmp>/projet/vendor/wisp`, `WISP_RACINE` seul, **vraie session Chrome headful**
+sans login) : `racine_sessions()` sous `var/wisp/outputs/sessions`, profil `essai-embarque/chrome` créé et **gardé**
+après `fermer`, rien écrit dans le HOME de la sonde, `~/.wisp/sessions` vide ; la Veille (moteur du dépôt sur
+`PYTHONPATH`, `poser()`) donne `…/veille/var/wisp/outputs/sessions`. Sonde rejouable :
+`ecosysteme-hermes/outils/sondes-wisp/sonde_embarquement.py` (section `### session`, sortie brute
+`derniere-sortie-embarquement.log`), rapport `rapports/sessions-embarquees-2026-12-14.md`.
+
+Tests : `test_sessions.py` **26 verts** (+4 : `WISP_RACINE` seul et HOME intact, `WISP_OUTPUTS`, `WISP_SESSIONS` qui
+gagne, paquet installé) ; suite sans interface **3548 passés, 1 échec** au premier passage
+(`test_crawl_delay_strict.py::test_l_horloge_d_hote_espace_les_departs_meme_en_parallele`, marges de 0,02 s sur 0,2 s,
+lancée pendant que les trois suites des projets tournaient), **0 échec** repassée seule ; ruff propre sur les fichiers
+touchés. Projets (roue `wisp 0.1.0`, aucun test de session chez eux) : Stok **325**, Veille **113**, eWRC **133**,
+0 échec. Les trois projets n'ont pas encore ce correctif : publier une roue 0.1.1 et la poser chez eux est la suite.

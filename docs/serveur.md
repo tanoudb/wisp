@@ -54,6 +54,12 @@ WISP_OUTPUTS=/srv/projet/outputs`). Wisp n'écrit jamais dans son propre paquet 
 variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`) ; sans variable et depuis le
 dépôt, il écrit à la racine du dépôt, comme ci-dessus.
 
+**Le profil Chrome d'une session.** Les sessions persistantes (`wisp.sessions`, un login fait à la main puis relu) suivent le
+même dossier de travail : `racine_sessions()` lit `WISP_SESSIONS`, sinon `<outputs()>/sessions` — donc
+`<projet>/var/wisp/outputs/sessions` pour un projet qui pose `WISP_RACINE`, et `~/.local/state/wisp/outputs/sessions` pour
+un paquet installé sans variable. Un projet embarqué n'écrit donc **jamais** dans `~/.wisp/sessions` : le profil de session
+reste dans le projet (et sous son `WISP_OUTPUTS` s'il l'a séparé).
+
 **Les seuils d'un moteur embarqué.** Les seuils livrés suivent le **code**, pas le dossier de travail :
 `reglages.seuils()` lit `WISP_SEUILS`, sinon `<paquet>/seuils` (la roue les emporte), sinon `docs/essais` **à côté du
 code** (le dépôt, ou le sous-module `vendor/wisp` d'un projet), sinon `<racine()>/docs/essais` (le dossier de travail).

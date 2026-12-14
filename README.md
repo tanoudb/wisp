@@ -106,7 +106,8 @@ paquet : elle pose `WISP_RACINE` (son dossier de travail : `outputs/`, `experien
 besoin d'aucune, et sans elles rien ne change (racine du dépôt). Un Wisp **installé** (paquet dans site-packages) sans
 variable écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans
 l'environnement Python. Les autres dossiers ont leur variable
-(`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`).
+(`WISP_MEMOIRE`, `WISP_MODELES`, `WISP_IDENTITES`, `WISP_CACHE_ROBOTS`, `WISP_AUTORISATIONS`, `WISP_EXPERIENCES`,
+`WISP_SESSIONS` pour le profil Chrome d'une session).
 Les seuils livrés, eux, suivent le **code** : `docs/essais/` du dépôt (ou du sous-module `vendor/wisp`) et la roue les
 emporte sous `wisp/seuils/` ; un projet embarqué les lit donc **sans** `WISP_SEUILS` (section suivante), et un projet
 qui écrit ses propres seuils (calibrage) les donne par `WISP_SEUILS`.
