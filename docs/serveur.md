@@ -60,6 +60,15 @@ même dossier de travail : `racine_sessions()` lit `WISP_SESSIONS`, sinon `<outp
 un paquet installé sans variable. Un projet embarqué n'écrit donc **jamais** dans `~/.wisp/sessions` : le profil de session
 reste dans le projet (et sous son `WISP_OUTPUTS` s'il l'a séparé).
 
+**Un lot sur le profil d'une session.** `lire_pages(urls, session="nom", workers=N)` lit N adresses dans le **seul
+Chrome du profil persistant** de la session — un onglet par adresse, `workers` lectures de front, verrou du profil
+pris une fois pour tout le lot et rendu à la fin — et rend un résultat par adresse, dans l'ordre. Les refus sont ceux
+de `lire_page_detail(session=…)`, dits avant tout Chrome (session inconnue, proxy différent, autre site, profil tenu
+par un autre processus). Une session **ouverte dans le processus** (`ouvrir_session`, le login à la main) est refusée
+avec sa porte de sortie (`fermer_session`) : son Chrome relève de l'API synchrone de Playwright, qu'un lot asynchrone
+ne peut pas tenir, et le profil garde le login au lot suivant. En conteneur, le profil d'une session vit donc sous
+`WISP_SESSIONS` (le volume monté), comme ses récoltes.
+
 **Les seuils d'un moteur embarqué.** Les seuils livrés suivent le **code**, pas le dossier de travail :
 `reglages.seuils()` lit `WISP_SEUILS`, sinon `<paquet>/seuils` (la roue les emporte), sinon `docs/essais` **à côté du
 code** (le dépôt, ou le sous-module `vendor/wisp` d'un projet), sinon `<racine()>/docs/essais` (le dossier de travail).

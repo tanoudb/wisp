@@ -2343,5 +2343,6 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
 - **Projets** : ils lisent `wisp>=0.1.0` **publié** (leur `.venv` porte 0.1.0) — passes de non-régression : Stok
   **355**, Veille **117**, eWRC **137**, 0 échec. Publier une roue (0.1.1) et avancer les trois `.venv` reste à
   faire (carte « Cap produit Wisp 0.2.0 » `t_9e7c6eb9` pour la version) ; rien n'est publié ici.
-- **Docs** : README (« Le même lot sur une session »), sonde `sonde_lot_session.py` + son README (ligne, cas,
-  mesures), rapport `rapports/lot-session-2026-12-14.md` (écosystème).
+- **Docs** : README (« Le même lot sur une session »), `docs/serveur.md` (« Un lot sur le profil d'une
+  session », le refus de la session ouverte dit), sonde `sonde_lot_session.py` + son README (ligne, cas, mesures),
+  rapport `rapports/lot-session-2026-12-14.md` (écosystème).
