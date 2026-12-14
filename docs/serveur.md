@@ -87,22 +87,32 @@ page lourde. `--ipc=host` convient aussi.
 ## Le registre privé `pypi.internal`
 
 Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
-s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.1.1`** : la
-première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` ajoute au contrat
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.0`** : la
+première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` a ajouté au contrat
 public (`wisp.api`) la lecture des `robots.txt` (`LecteurRobots`, `LectureRobots`) et les dossiers du moteur (`racine()`,
 `outputs()`, `seuils()`, `racine_d_etat()`, `est_installe()`), que la migration des projets posera (`wisp>=0.1.1`). La
-carte des projets de l'écosystème demande `wisp>=0.1.0`. Le registre rend le paquet local
-dès qu'il existe et ne relaie PyPI que sinon (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le
-paquet homonyme `wisp` de PyPI est en `0.0.8b0`, une pré-version plus basse, donc `0.1.0` passe devant même si un
-client lit les deux.
+roue `0.2.0` ajoute les correctifs des essais réels : la page de vérification d'un `robots.txt` (200 comme 4xx/5xx) se lit
+« non lu, rien n'est permis » au lieu de « absent : tout est permis » ; le client HTTP emploie le magasin de CA du venv
+(`certifi`) au lieu de couper la vérification (racine Certum) ; un proxy injoignable lève `ProxyInjoignable` en le nommant ;
+`lire_pages(…, session=…)` lit le lot sur le seul Chrome d'une session ; les seuils livrés se lisent dans la roue
+(`WISP_SEUILS`, `racine_sessions()` sous `WISP_RACINE`) ; le Chromium de Patchright se lit sur le SSD ; l'agent sans
+interface ne dit plus `HeadlessChrome`. Le registre rend le paquet local dès qu'il existe et ne relaie PyPI que sinon
+(mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le paquet homonyme `wisp` de PyPI est en `0.0.8b0`,
+une pré-version plus basse, donc `0.2.0` passe devant même si un client lit les deux.
 
 ```bash
 uv build                                                              # la roue et l'archive dans dist/
 uv publish --publish-url http://pypi.internal/ --username ethan --password local dist/wisp-*.whl
 curl -fsS http://pypi.internal/simple/wisp/                            # la page d'index : la roue publiée y est
-uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; print(wisp.__version__)"
-uv run --no-project --index http://pypi.internal/simple/ --with wisp wisp --version
+UV_NO_CACHE=1 uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; print(wisp.__version__)"
+UV_NO_CACHE=1 uv run --no-project --index http://pypi.internal/simple/ --with wisp wisp --version
 ```
+
+`UV_NO_CACHE=1` désactive le cache d'`uv` : sans lui, une roue **republiée** sous le même numéro (un correctif de
+dernière minute) n'est jamais vue — `uv` sert l'archive de la première résolution, la page d'index mise en cache avec
+elle. Mesuré le 14/12 : sans lui, 9 seuils lus quand la roue en porte 10 ; avec, 10. `--refresh-package wisp` n'y suffit
+pas (10 une fois, puis 9 : le cache de la page d'index reprend la main), d'où le cache entier désactivé pour ces deux
+commandes seulement.
 
 L'identifiant du registre est `ethan`, son mot de passe `local` (le homelab, jamais un compte public ; le script les lit
 dans `WISP_PYPI_UTILISATEUR` et `WISP_PYPI_MOT_DE_PASSE`, sinon ces valeurs). `--index` est indispensable : sans lui,
@@ -120,6 +130,14 @@ Mesuré le 14/12/2026 : roue `wisp-0.1.1-py3-none-any.whl` (772 Ko, 9 seuils liv
 liste qu'elle ; installation hors du dépôt : version `0.1.1`, `wisp.api` porte `LecteurRobots`, `LectureRobots`,
 `racine`, `outputs`, `seuils`, `racine_d_etat` et `est_installe` (le `robots.txt` de fixture s'y lit, `200` puis
 `/prive` refusé), les 9 seuils lus sous `site-packages/wisp/seuils`, `wisp --version` = `wisp 0.1.1`.
+
+Mesuré le 14/12/2026, roue `0.2.0` : `wisp-0.2.0-py3-none-any.whl` (776,1 Kio, 10 seuils livrés) publiée ; la page
+d'index la liste ; installation dans un **venv vierge** (`uv pip install --index-url http://pypi.internal/simple/`) :
+version `0.2.0`, `wisp.api` porte `LecteurRobots`, `LectureRobots`, `racine`, `outputs`, `seuils`, `racine_d_etat` et
+`est_installe`, les 10 seuils lus sous `site-packages/wisp/seuils` (jamais dans le dossier du dépôt), `wisp --version` =
+`wisp 0.2.0` ; une page de vérification servie en **200 comme en 403** est dite « non lue, rien n'est permis »
+(`permis=False`), un vrai `robots.txt` reste lu, un 404 au corps vide reste « absent » ; `lire_pages(…, session=…)` est
+là, et le magasin de CA lu est celui du venv (`…/site-packages/certifi/cacert.pem`).
 
 ## Limites
 

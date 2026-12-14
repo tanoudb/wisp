@@ -2488,3 +2488,51 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
   +6), le test du registre relancé après publication (`7 passés`) ; ruff `check` et `format --check` propres sur les
   fichiers touchés. Stok importe encore `wisp.recettes` dans `core/wisp/tests/test_connecteur.py` : hors de cette carte,
   c'est la migration `produit` (`t_9333c7b4`) qui s'en occupe, avec `wisp>=0.1.1`.
+
+## 2026-12-14 — Cap produit `0.2.0` : la roue publiée sur `pypi.internal` (core, carte `t_9e7c6eb9`)
+
+- **Ce que la carte demandait** : les neuf cartes préalables fermées (magasin de CA du venv, page de vérification sur
+  `robots.txt` non lue en 403 **et** en 200, proxy injoignable nommé, `lire_pages(session=)`, seuils livrés lus sans le
+  dépôt, sessions sous `WISP_RACINE`, Chromium de Patchright sur le SSD, contrat public `0.1.1`, UA sans `Headless`), la
+  version `0.2.0`, `uv build` + `uv publish` sur `http://pypi.internal/`, l'installation hors du dépôt et la suite verte.
+- **Version `0.2.0`** : `pyproject.toml`, `src/wisp/__init__.py`, `uv.lock` ; `docs/serveur.md` § « Le registre privé »
+  dit ce que la roue ajoute (les deux règles de `robots.py`, le magasin de CA, `ProxyInjoignable`, `session=`, les seuils
+  lus dans la roue, `racine_sessions()` sous `WISP_RACINE`, le Chromium sur le SSD, l'agent sans interface) ; README
+  § « Le paquet » cite `wisp-0.2.0-py3-none-any.whl` et `# wisp 0.2.0`.
+- **Correctif trouvé en publiant — l'horloge du `Crawl-delay`** : `tests/test_crawl_delay_strict.py::test_l_horloge_d_hote…`
+  flanchait **1 fois sur 8 seul** (mesuré, avant tout changement de cette carte) : quatre fils réservent leur place, un
+  réveil en retard (50–150 ms sous charge) fait partir le fil **après** sa place, et le suivant part 0,10 s après lui pour
+  un délai de 0,20 s — la promesse « aucun écart sous le `Crawl-delay` » n'était donc pas tenue. `HorlogeHote` retient le
+  dernier départ **réel** (`_derniers`) et reprend l'attente après le réveil si ce départ est plus proche que le délai ; un
+  faux sommeil (test, simulation) qui n'avance pas l'horloge garde la place réservée, donc aucune boucle. Deux tests
+  déterministes ajoutés (réveil 5 s en retard → 1,0 s d'attente ; faux sommeil → une seule attente) : **15/15 verts**
+  après, contre 7/8 avant ; la logique d'avant, rejouée à la main, rend `0.0` là où le test attend `1.0`.
+- **Piège d'outil trouvé en publiant** : `uv run --no-project --with wisp` servait l'**archive en cache** de la première
+  résolution — une roue republiée sous le même numéro (correctif de dernière minute, puis le 10ᵉ seuil) n'était jamais vue
+  (« 9 seuils, pas 10 », deux fois). `--refresh-package wisp` n'y suffit pas (10 une fois, puis 9 : le cache de la page
+  d'index reprend la main) ; `UV_NO_CACHE=1` donne 10 à chaque fois. Le script, `docs/serveur.md` et
+  `tests/test_pypi_internal.py` le disent (le test compte les quatre occurrences) ; l'étape 7 lit la ligne `wisp …` de la
+  sortie d'erreur, que les téléchargements d'`uv` occupent sans cache.
+- **Seuils livrés** : `docs/essais/sannysoft-2026-12-14.json` (la mesure de la carte) entre dans la roue comme les
+  autres (`pyproject.toml`, `force-include`) — la liste est tenue d'accord avec `docs/essais/*.json` par
+  `tests/test_embarquement_paquet.py` : sans la ligne, la roue emportait 9 seuils pour 10.
+- **Mesuré** : `bash scripts/publier_pypi_internal.sh` → roue `wisp-0.2.0-py3-none-any.whl` (794 729 o, 776,1 Kio, 10
+  seuils livrés, sha256 `f4e2e4e1d…`) publiée sur `http://pypi.internal/` (republiée deux fois sous le même numéro : le
+  registre accepte, la page d'index suit la dernière), la page d'index ne liste qu'elle ; `--verifier` : installation hors
+  du dépôt (`UV_NO_CACHE=1 uv run --no-project --index … --with wisp`), version `0.2.0`, 10 seuils sous
+  `site-packages/wisp/seuils`, `est_installe()` vrai, `wisp --version` = `wisp 0.2.0`.
+- **Venv vierge** (`uv venv`, `uv pip install --index-url http://pypi.internal/simple/ wisp`) : version `0.2.0`, les sept
+  noms dans `wisp.api` (`racine`, `outputs`, `seuils`, `est_installe`, `racine_d_etat`, `LecteurRobots`,
+  `LectureRobots`), 10 seuils sous `site-packages/wisp/seuils`, paquet lu dans `site-packages` ; `Robots.depuis_reponse` :
+  page en **403** et page en **200** → `non lu`, `permis=False` (la roue `0.1.0` disait `absent`/`lu`), vrai `robots.txt` →
+  `lu` (`/prive` refusé, `/public` permis), 404 vide → `absent`, 503 → `inaccessible` ; `session=` dans `lire_pages` et
+  `lire_page_detail` ; magasin de CA = `…/site-packages/certifi/cacert.pem` ; `racine_sessions()` =
+  `~/.local/state/wisp/outputs/sessions` (paquet installé).
+- **Mesure Sannysoft** (`scripts/mesure_sannysoft.py`, 14/12) : quatre lancements, **0 ligne rouge** partout (profil et
+  identité native, sans interface puis avec), aucun `HeadlessChrome` (UA, `sec-ch-ua`, en-têtes), langues de l'en-tête =
+  langues de la page, `navigator.webdriver` faux ; `docs/essais/sannysoft-2026-12-14.{json,md}`.
+- **Tests** : suite sans interface **3 646 passés / 0 échec** (`-n 2`, 6 min 36 ; un passage `-n 4` avait laissé tomber
+  `test_lecture_avance` — mesure de durée, vert 10/10 seul — avant le correctif de l'horloge) ; `bash
+  scripts/verifier_embarquement.sh` 9 étapes vertes ; `tests/test_pypi_internal.py` 7 et `test_installation.py` 18 verts ;
+  ruff `check` propre (l'`I001` de `test_cache_navigateurs.py` et les écarts de format de `cli.py:307`, `rapide.py:543`,
+  `test_tls_magasin.py` sont **déjà sur HEAD**).

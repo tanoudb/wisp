@@ -92,8 +92,8 @@ etape "installation hors du dépôt, seuils embarqués lus de là"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/wisp-pypi.XXXXXX")" || echec "dossier temporaire impossible à créer"
 echo "dossier temporaire : $TMP"
 cd "$TMP" || echec "le dossier temporaire est introuvable"
-#DOCS: uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; print(wisp.__version__)"
-SORTIE="$(uv run --no-project --index "$INDEX" --with wisp python -c '
+#DOCS: UV_NO_CACHE=1 uv run --no-project --index http://pypi.internal/simple/ --with wisp python -c "import wisp, wisp.api; print(wisp.__version__)"
+SORTIE="$(UV_NO_CACHE=1 uv run --no-project --index "$INDEX" --with wisp python -c '
 import wisp
 import wisp.api
 from wisp import reglages
@@ -127,9 +127,11 @@ case "$RACINE_LUE" in
 esac
 
 etape "commande wisp --version"
-#DOCS: uv run --no-project --index http://pypi.internal/simple/ --with wisp wisp --version
-VERSION_LUE="$(uv run --no-project --index "$INDEX" --with wisp wisp --version 2>&1)" \
-  || echec "wisp --version a échoué : $VERSION_LUE"
+#DOCS: UV_NO_CACHE=1 uv run --no-project --index http://pypi.internal/simple/ --with wisp wisp --version
+SORTIE_VERSION="$(UV_NO_CACHE=1 uv run --no-project --index "$INDEX" --with wisp wisp --version 2>&1)" \
+  || echec "wisp --version a échoué : $SORTIE_VERSION"
+# Sans cache, uv télécharge et dit ses progrès sur la sortie d'erreur : la réponse est la ligne `wisp …`.
+VERSION_LUE="$(printf '%s\n' "$SORTIE_VERSION" | grep -E '^wisp ' | tail -n 1)"
 echo "wisp --version : $VERSION_LUE"
 [ "$VERSION_LUE" = "wisp $VERSION" ] || echec "wisp --version dit « $VERSION_LUE », pas « wisp $VERSION »"
 

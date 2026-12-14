@@ -1,6 +1,6 @@
 [project]
 name = "wisp"
-version = "0.1.1"
+version = "0.2.0"
 description = "Moteur d'acquisition de données furtif et adaptatif"
 requires-python = ">=3.12"
 # Tirées des imports réels du cœur : patchright (navigateur, version épinglée pour partager le cache de
@@ -47,6 +47,7 @@ packages = ["src/wisp"]
 # pas des seuils, mais ce sont les JSON de `docs/essais/`, et la liste ci-dessus les couvre tous.
 "docs/essais/sannysoft-2026-12-13.json" = "wisp/seuils/sannysoft-2026-12-13.json"
 "docs/essais/sannysoft-2026-12-13-apres.json" = "wisp/seuils/sannysoft-2026-12-13-apres.json"
+"docs/essais/sannysoft-2026-12-14.json" = "wisp/seuils/sannysoft-2026-12-14.json"
 "docs/essais/injection-furtivite-2026-12-13.json" = "wisp/seuils/injection-furtivite-2026-12-13.json"
 
 # L'archive source ne liste que le code, le README, `pyproject.toml` et les seuils livrés : sans cette section,
