@@ -543,7 +543,17 @@ reste en `0` (Stok décide de relancer sur le code, et un 404 n'est pas à rées
 - **Un refus explicite d'accès arrête l'hôte** (`401`, `451`, `403` au motif `bannissement`) : aucune montée de cran,
   aucune identité neuve dans la passe, quelles que soient les règles de mémoire (`src/wisp/gardes.py`).
 - **Périmètre** : `WISP_HOTES_AUTORISES` (liste d'hôtes séparés par des virgules) restreint les destinations
-  joignables ; par défaut `*` (illimité), à durcir pour la production.
+  joignables ; par défaut `*` (illimité), à durcir pour la production. En périmètre strict, un hôte est résolu ici
+  avant sa première requête : un hôte que seul le proxy de sortie résout y est refusé (voir ci-dessous).
+- **Le transport rapide passe par le proxy de l'environnement** (`moteur: http`, ses deux transports `nu` et
+  `empreinte`, décision du 14/12) : `WISP_PROXY` (la variable de Wisp, la même que le Chrome du moteur) d'abord,
+  sinon `HTTP_PROXY`/`http_proxy` pour http et `HTTPS_PROXY`/`https_proxy` pour https (les deux casses), sinon
+  `ALL_PROXY`/`all_proxy` ; `NO_PROXY`/`no_proxy` dit ce qui reste direct (`*`, un nom et ses sous-domaines,
+  `.exemple.fr`, `*.exemple.fr`, `hôte:port`, une IP). Un `socks5://…` n'est pas lu : l'avis le dit
+  (`moteur.proxy.avis`, dans `resume.json`), jamais un proxy ignoré en silence. Le rapport garde la sortie,
+  **masquée** (`moteur.proxy`, `http://***@hote:port`). Ne passent pas par là : `robots.txt` (son proxy est
+  `robots: {proxy}` ou `--proxy-robots`, jamais `WISP_PROXY`), `wisp.api.lire_page_detail(..., proxy=…)` et le Chrome
+  du moteur (`WISP_PROXY`). Détail et limites : `docs/recettes.md` (« Proxy de sortie »).
 - **Position de la fenêtre** : `WISP_FENETRE_POSITION="x,y"` (entiers, négatifs permis, ex. `-1680,0` pour un écran
   à gauche) ajoute `--window-position=x,y`, en dernier, à chaque Chrome à fenêtre ; absent : rien ; invalide : erreur ;
   sans interface : ignoré.

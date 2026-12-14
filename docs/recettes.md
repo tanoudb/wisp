@@ -667,6 +667,36 @@ l'empreinte pour toute la passe : la page est relue à ce cran, rien n'est perdu
 statut, raison). Les 429 et 503 relèvent du rythme, pas du transport. Un statut de `statuts_de_fin` ne fait jamais monter.
 Revenir au nu après une montée est refusé.
 
+### Proxy de sortie (`WISP_PROXY`, `HTTP(S)_PROXY`, `NO_PROXY`)
+
+Le cran rapide **honore** le proxy de l'environnement du poste (décision du 14/12, carte `t_b716dff0`), pour ses
+deux transports (`nu` et `empreinte`). Avant, chaque transport lisait l'environnement à sa façon — `curl_cffi` avec les
+règles de libcurl (`http_proxy` en minuscules seulement, `HTTPS_PROXY` en majuscules seulement, jamais `WISP_PROXY`),
+`httpx` avec celles d'`urllib` et les réglages de proxy de macOS — donc un `HTTP_PROXY` posé en majuscules ne voyait
+rien du défaut, et `WISP_PROXY` ne voyait rien des deux.
+
+| Variable (les deux casses) | Ce qu'elle règle |
+|---|---|
+| `WISP_PROXY` | la sortie des deux schémas, avant tout : la même variable que le Chrome du moteur |
+| `HTTP_PROXY` / `http_proxy` | la sortie de http |
+| `HTTPS_PROXY` / `https_proxy` | la sortie de https |
+| `ALL_PROXY` / `all_proxy` | le repli des deux, quand aucune des deux n'est posée |
+| `NO_PROXY` / `no_proxy` | ce qui reste **direct** : `*`, un nom et ses sous-domaines (`exemple.fr` couvre `www.exemple.fr`), `.exemple.fr`, `*.exemple.fr`, un `hôte:port`, une IP (`127.0.0.1`, `::1`) |
+
+Un `hôte:port` sans schéma vaut `http://hôte:port`. Un `socks5` (ou une adresse abîmée) n'est **pas** lu : les deux
+transports ne savent pas faire la même chose (le `nu` n'a pas de client SOCKS sans `socksio`), et l'avis est dit
+(`moteur.proxy.avis`) plutôt que le proxy ignoré en silence. Un réseau de `NO_PROXY` (`10.0.0.0/8`) n'est pas lu non
+plus, pour la même raison : le nommer un par un.
+
+`resume.json` garde la sortie (`moteur.proxy`, masqué : `http://***@hote:port`, jamais un mot de passe) et ce qui
+reste direct (`moteur.proxy.direct`). Sans proxy dans l'environnement, la description ne change pas.
+
+Ce qui reste **hors de ce chemin** : `robots.txt` (son proxy est `robots: {proxy}` ou `--proxy-robots`, jamais celui
+d'une identité ni `WISP_PROXY`, voir « `robots.txt` lu à part »), `wisp.api.lire_page_detail(..., proxy=…)` et le
+Chrome du moteur (`WISP_PROXY` seulement). Le périmètre **strict** résout l'hôte ici avant la requête
+(`perimetre.verifier_url`) : un hôte que seul le proxy résout y est refusé (« hôte introuvable »), donc une commande
+derrière un proxy qui ne résout rien en local se lance en périmètre illimité (sans `WISP_HOTES_AUTORISES`).
+
 ### Flânerie (`flanerie`)
 
 Dans une récolte lancée par `wisp recolte`, chaque page est lue à la façon d'un visiteur : 1,5 à 30 s par page (médiane

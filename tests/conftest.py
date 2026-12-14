@@ -87,6 +87,25 @@ def _missions_isolees(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _proxy_isole(monkeypatch):
+    """Le transport rapide honore le proxy de l'environnement (`proxy_environnement`) : chaque test part **sans**
+    proxy, sinon le proxy du poste (ou d'un `HTTP_PROXY` resté d'un autre essai) changerait la sortie d'un test.
+    Un test qui éprouve le proxy les pose lui-même (`monkeypatch.setenv`)."""
+    for variable in (
+        "WISP_PROXY",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ):
+        monkeypatch.delenv(variable, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _cache_machine_isole(monkeypatch, tmp_path_factory):
     """La version de Chrome et la langue de la machine sont gardées sur disque (`entetes_locaux`) : chaque test a son
     cache, vide. Jamais d'écriture dans `outputs/cache/` du dépôt."""
