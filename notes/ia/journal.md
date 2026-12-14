@@ -2904,3 +2904,43 @@ garder le refus — demande une mesure et une décision à part ; une commande d
 se lance aujourd'hui en périmètre illimité (sans `WISP_HOTES_AUTORISES`). `robots.txt` garde son propre proxy
 (`robots: {proxy}` ou `--proxy-robots`, jamais `WISP_PROXY`) : un client qui n'a le réseau que par le proxy garde donc
 `robots.txt` ignoré (le défaut), sinon la lecture de `robots.txt` se fait en direct.
+
+## 2026-12-14 22:45 — agent core (Hermes) — Les sitemaps entrent au contrat public (`wisp.api`), roue `0.2.1` publiée (carte `t_2c980e74`)
+
+**Mesure de départ** (côté produit, 14/12, carte `t_9333c7b4`) : les trois projets n'importent plus que `wisp.api`,
+sauf **un** cas — la Veille lit `wisp.sitemap` pour moissonner (`sitemap_interencheres.py`, 66/67 fichiers,
+271 726 adresses). `wisp.api.__all__` (roues `0.1.1` et `0.2.0`) portait 25 noms, **aucun** de sitemap ; le module
+exposait `lire_sitemap`, `sitemaps_annonces`, `decompresser`, `filtrer`, `Lecture`, `Entree`, `Fichier`, `Resultat`.
+
+**Changement** (un contrat déplacé, aucun comportement changé) : `src/wisp/api.py` ré-exporte `lire_sitemap`,
+`Resultat`, `Entree`, `Fichier` et `decompresser` (les mêmes objets que `wisp.sitemap`, une seule définition, aucun
+emballage), les ajoute à `__all__` (30 noms), à sa docstring et à la section « robots.txt, dossiers et sitemaps » du
+fichier ; `README.md` (§ façade, avec le moisson d'un exemple, et § « Partir du sitemap d'un site ») et
+`docs/serveur.md` le disent ; `pyproject.toml`, `src/wisp/__init__.py` et `uv.lock` passent à **`0.2.1`**.
+Tests : `tests/test_api_sitemaps.py` (8 tests) et trois fixtures `tests/corpus_robots/sitemap.xml`,
+`sitemap.items-1.xml`, `sitemap.items-2.xml` — les six cas de la Veille (index, `items-*`, gzip, dédoublement, borne
+de profondeur, adresse d'un autre hôte écartée) par la façade seule, réseau injecté (le `Vue` de la Veille, pas notre
+`Lecture`).
+
+**Vérifié**
+- `tests/test_api_sitemaps.py` et `tests/test_api_robots_et_dossiers.py` : 14 passés ; `pyright` : 0 erreur ;
+  `ruff check src tests` et `format --check` propres.
+- Suite complète `uv run python -m pytest -q -n 12` : **3 752 passés / 14 échoués** en 8 min 39. Aucun échec neuf :
+  `test_identite` ×2, `test_banc_regles_cachees`, `test_ua_coherence_workers`, `test_stockage_tiers_partitionne` et
+  `test_furtivite_injection_locale` (celui-là vert seul) rejoués **dans le dossier principal à `634be6e`** : les cinq
+  premiers y échouent de même (`navigateur pas lancé`, sync API dans une boucle) ; `test_blocage` ×4 (1,0 s de budget
+  sous 12 ouvriers), `test_renouvellement_navigateur` ×2 (122 s sur 60 s) et `test_api_lot_reel` (vert seul) sont les
+  échecs de charge déjà notés.
+- **Publication** : `wisp-0.2.1-py3-none-any.whl` (848 637 o, 828,7 Kio, 10 seuils livrés,
+  `sha256=80b61a61c27d1241…`) publiée sur `http://pypi.internal/` ; la page d'index la liste après `0.1.0`, `0.1.1`,
+  `0.2.0` ; `bash scripts/publier_pypi_internal.sh --verifier` passe (version, 10 seuils sous `site-packages`, `wisp --
+  version` = `wisp 0.2.1`, racine `~/.local/state/wisp`).
+- **Sonde hors du dépôt** (`/Volumes/ssd 1 to /caches/tmp/sonde-sitemaps-wisp-0.2.1/sonde.py`, hors du dépôt, pas de
+  `python -c`) : 15 vérifications vertes — `wisp.__file__` sous `site-packages`, les cinq noms dans `wisp.api` et
+  `__all__`, les mêmes objets que `wisp.sitemap`, l'index de trois sitemaps lu (4 adresses, 2 d'un autre hôte
+  écartées, `lastmod` lus), un fichier gzip lu, `decompresser` rendant les octets.
+
+**Reste** : côté produit (carte à créer) — la Veille importe `wisp.api` pour les sitemaps aussi
+(`sitemap_interencheres.py` et `tests/test_sitemap_interencheres.py`, plus `from wisp import sitemap`), et le README
+retire la phrase « encore hors du contrat ». Les trois projets épinglent `wisp>=0.1.1,<0.2` : la roue `0.2.1` ne
+s'installe chez eux qu'avec la borne relevée (carte `core` `t_78c9ee19` pour la mesure du moteur seul).

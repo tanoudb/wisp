@@ -87,7 +87,7 @@ page lourde. `--ipc=host` convient aussi.
 ## Le registre privé `pypi.internal`
 
 Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
-s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.0`** : la
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.1`** : la
 première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` a ajouté au contrat
 public (`wisp.api`) la lecture des `robots.txt` (`LecteurRobots`, `LectureRobots`) et les dossiers du moteur (`racine()`,
 `outputs()`, `seuils()`, `racine_d_etat()`, `est_installe()`), que la migration des projets posera (`wisp>=0.1.1`). La
@@ -96,9 +96,12 @@ roue `0.2.0` ajoute les correctifs des essais réels : la page de vérification 
 (`certifi`) au lieu de couper la vérification (racine Certum) ; un proxy injoignable lève `ProxyInjoignable` en le nommant ;
 `lire_pages(…, session=…)` lit le lot sur le seul Chrome d'une session ; les seuils livrés se lisent dans la roue
 (`WISP_SEUILS`, `racine_sessions()` sous `WISP_RACINE`) ; le Chromium de Patchright se lit sur le SSD ; l'agent sans
-interface ne dit plus `HeadlessChrome`. Le registre rend le paquet local dès qu'il existe et ne relaie PyPI que sinon
+interface ne dit plus `HeadlessChrome`. La roue `0.2.1` ajoute au contrat public la lecture des sitemaps
+(`lire_sitemap`, `Resultat`, `Entree`, `Fichier`, `decompresser`) : la Veille la lisait par `wisp.sitemap`, hors
+contrat de la façade, et les trois projets n'importent plus que `wisp.api`. Le registre rend le paquet local dès qu'il
+existe et ne relaie PyPI que sinon
 (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le paquet homonyme `wisp` de PyPI est en `0.0.8b0`,
-une pré-version plus basse, donc `0.2.0` passe devant même si un client lit les deux.
+une pré-version plus basse, donc `0.2.1` passe devant même si un client lit les deux.
 
 ```bash
 uv build                                                              # la roue et l'archive dans dist/
@@ -138,6 +141,15 @@ version `0.2.0`, `wisp.api` porte `LecteurRobots`, `LectureRobots`, `racine`, `o
 `wisp 0.2.0` ; une page de vérification servie en **200 comme en 403** est dite « non lue, rien n'est permis »
 (`permis=False`), un vrai `robots.txt` reste lu, un 404 au corps vide reste « absent » ; `lire_pages(…, session=…)` est
 là, et le magasin de CA lu est celui du venv (`…/site-packages/certifi/cacert.pem`).
+
+Mesuré le 14/12/2026, roue `0.2.1` : `wisp-0.2.1-py3-none-any.whl` (828,7 Kio, 10 seuils livrés) publiée
+(`sha256=80b61a61…`) ; la page d'index la liste, après `0.1.0`, `0.1.1` et `0.2.0` ; installation **hors du dépôt**
+(`uv run --no-project --index http://pypi.internal/simple/ --with wisp`) : version `0.2.1`, `wisp.api` porte les noms
+des sitemaps (`lire_sitemap`, `Resultat`, `Entree`, `Fichier`, `decompresser`, les mêmes objets que
+`wisp.sitemap`), les 10 seuils lus sous `site-packages/wisp/seuils`, `est_installe()` vrai (la racine lue est
+`~/.local/state/wisp`), `wisp --version` = `wisp 0.2.1` ; sonde hors du dépôt : `lire_sitemap` lit un index de trois
+sitemaps (4 adresses, 2 adresses d'un autre hôte écartées, les `lastmod` lus), un fichier gzip se lit, et
+`decompresser` rend les octets du fichier. Le script `bash scripts/publier_pypi_internal.sh --verifier` dit tout cela.
 
 ## Limites
 
