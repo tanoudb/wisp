@@ -175,6 +175,11 @@ class Reponse:
     # navigateur n'en charge aucune : 0 est alors exact. Seul le navigateur les compte (`ressources_de_la_page`).
     ressources_demandees: int = 0
     ressources_refusees: int = 0
+    # Durée de chaque étape d'une lecture de la façade (`wisp.api`), en millisecondes, dans l'ordre où elle a été
+    # mesurée : `lancement`, `onglet`, `goto`, `défi`, `chargement`, `attente`, `pose`, `état`, `lecture`,
+    # `fermeture`. Dit où passe une lecture lente (~31 s au lieu de 1,6 s, mesurée le 14/12/2026) ; vide pour une
+    # `Reponse` qui ne vient pas de la façade (moteur, recette, projet qui la construit à la main).
+    etapes_ms: dict[str, float] = field(default_factory=dict)
 
 
 class Moteur(Protocol):

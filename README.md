@@ -66,6 +66,15 @@ for page in lire_pages(["https://books.toscrape.com/", "https://quotes.toscrape.
     print(type(page).__name__, page.statut)               # Reponse 200 (deux fois)
 ```
 
+Une lecture prend ~1,6 s, mais elle prend parfois ~31 s et réussit : la fermeture du navigateur attend alors
+30 s un Chrome qui ne sort pas (mesuré le 14/12/2026, voir
+[`docs/essais/lecture-lente-2026-12-14.md`](docs/essais/lecture-lente-2026-12-14.md)). Chaque étape est donc
+chronométrée : `page.duree_ms` dit **la lecture seule** (il s'arrête avant la fermeture) et
+`page.etapes_ms` dit chaque étape (`lancement`, `onglet`, `goto`, `défi`, `chargement`, `attente`, `pose`,
+`état`, `lecture`, `fermeture`), en millisecondes. Une étape au-delà de 3 s est dite au journal (`wisp.api`)
+avec la pile qui l'a attendue, et la fermeture qui n'en finit pas est annoncée au bout de 3 s. Pour suivre ces
+traces, régler le journal : `logging.basicConfig(level=logging.DEBUG)` (ou `WARNING` seul pour les lenteurs).
+
 Les fichiers écrits suivent `WISP_RACINE` (ou `--sortie`) ; un Wisp installé sans variable écrit dans l'état de
 l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans `site-packages`. Mesures de ces
 commandes (installation, une page, un lot, la commande entière) dans

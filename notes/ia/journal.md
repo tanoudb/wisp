@@ -2237,5 +2237,34 @@ fois sous charge (marges de 0,02 s), **vert seul** ; ruff propre. Projets (roue 
 correctif) : Stok **325**, Veille **113**, eWRC **133**, 0 échec. La roue 0.1.1 de `t_e675f382` portera le
 correctif, `t_9333c7b4` la posera chez les trois. La sonde de la Veille citée par la carte
 (`sondes_embarquement.py`) n'existe plus depuis le retrait de `vendor/wisp` (`t_875f5a8d`) : la sonde rejouable est
-celle de l'écosystème. `PROGRESSION.md` n'est pas touché : une ligne du profil `produit` (D-022) y est encore non
-commitée, elle ne m'appartient pas.
+celle de l'écosystème. `PROGRESSION.md` n'est pas touché : une ligne du profil `produit` (sa décision du
+14/12 sur les trois suites menées en même temps) y est encore non commitée, elle ne m'appartient pas.
+
+## 2026-12-14 — Lecture lente : les 30 s sont la fermeture du navigateur, nommée et mesurée (core, carte `t_c4449a8c`)
+
+`produit` a mesuré une lecture Chrome de `wisp.api` qui prend parfois **~31 s au lieu de 1,6 s** et réussit : aucune
+trace ne disait où passaient les 30 s. La façade chronomètre maintenant chaque étape d'une lecture (`_Chrono`) :
+`Reponse.etapes_ms` les porte (`lancement`, `onglet`, `goto`, `défi`, `chargement`, `attente`, `pose`, `état`,
+`lecture`, `fermeture`, en millisecondes), une étape au-delà de `SEUIL_ETAPE_S` (3 s) et une lecture au-delà de
+`SEUIL_LECTURE_S` (5 s) sont dites au journal `wisp.api` avec la pile, et une fermeture qui n'en finit pas est
+annoncée à 3 s (`_surveiller_la_fermeture`, fil démon) : plus 30 s muettes. `Reponse.duree_ms` ne change pas : il
+ne compte que la lecture, la fermeture n'y entre pas.
+
+La lenteur est trouvée : c'est **`nav.close()`**, la fermeture du navigateur, après la page déjà lue. Mesures : sous
+charge (suite de Wisp `-n 4` + 3 processus de la sonde, 15 lectures chacun) **6/45 lectures lentes**, toutes à
+**30 026–30 055 ms** dans `fermeture` (les autres 1,8–2,2 s, aucune autre étape au-delà de 0,72 s) ; navigateur gelé
+(`SIGSTOP`) `nav.close()` **30,03 s**, `sync_playwright()` sans `nav.close()` **30,04 s**, `contexte.close()`
+**> 120 s** : c'est la borne interne de Playwright (30 s) pour un Chrome qui ne sort pas, qu'aucun paramètre ne règle
+et qu'aucun fil ne peut couper (l'API synchrone refuse un autre fil, mesuré). Fermer d'abord l'onglet a été essayé :
+1/45 lente sous une charge comparable — gain non établi, annulé.
+
+Sonde rejouable (dans le dépôt, aucun réseau) : `scripts/sonde_lecture_etapes.py lectures 30` et
+`processus 3 --tours 15` (3 Chrome en même temps, la charge qui fait la série). Doc :
+`docs/essais/lecture-lente-2026-12-14.md`, README (durée et étapes). Tests : `tests/test_api_etapes.py` **15
+verts**, façade et documents **101 verts**, suite **3638 passés, 3 échecs** (4 ouvriers, 11 min 26, sonde en
+même temps) — `test_crawl_delay_strict` (connu sous charge, vert seul), `test_furtivite_injection_locale`
+(le moteur seul, Chrome 158, rouge seul aussi) et `test_renouvellement_navigateur` (99,9 s mesurés sur HEAD,
+ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : sur HEAD,
+`test_renouvellement_navigateur.py::test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes` prend 99,9 s
+(borne 60 s) — la même fermeture de 30 s, cette fois dans le moteur ; le corriger demande d'instrumenter
+`DriverWisp` aussi (carte `t_876a0710` créée pour ça).

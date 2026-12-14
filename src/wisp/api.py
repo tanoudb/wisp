@@ -19,9 +19,13 @@ plus 153 lancements de Chrome : une page coûte alors une page, pas un navigateu
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
+import sys
+import threading
 import time
+import traceback
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -77,6 +81,165 @@ QUIETTE_MS = 150  # le DOM est immobile quand rien n'a bougé depuis 150 ms
 PAS_POSE_MS = 100  # ce que la pose attend entre deux regards sur le DOM
 # Les lectures menées à la fois par `lire_pages` (une par onglet) : borné, et documenté plutôt que subi.
 TRAVAUX_DEFAUT = 4
+
+# Une lecture de la façade dure 1,6 s (mesuré le 14/12/2026) ; elle dure parfois ~31 s et réussit, sans qu'aucune
+# trace ne dise où sont passées les 30 s : ni le lancement, ni la pose, ni un délai. Chaque étape d'une lecture est
+# donc chronométrée (`_Chrono`) : ses durées sont rendues avec la `Reponse` (`Reponse.etapes_ms`), une étape au-delà
+# de `SEUIL_ETAPE_S` est dite au journal (`wisp.api`) avec la pile qui l'a attendue, et une lecture entière au-delà
+# de `SEUIL_LECTURE_S` y est dite avec le détail de ses étapes. Un chronomètre ne mesure que le temps (aucune
+# requête, aucune écriture hors journal) : une lecture de 1,6 s ne paie que des appels à `time.perf_counter`.
+SEUIL_ETAPE_S = 3.0
+SEUIL_LECTURE_S = 5.0
+_JOURNAL = logging.getLogger("wisp.api")
+
+
+def _pile_de_la_lecture() -> str:
+    """La pile d'appels de la lecture : dit OÙ une étape a attendu, cadre par cadre (« File … », ligne).
+
+    La lecture de la façade tient dans un seul fil (l'API synchrone de Playwright) : la pile du fil courant dit
+    donc l'appel qui attend. Le cadre de `_pile_de_la_lecture` en est retiré : la première ligne utile est celle de
+    `_Chrono.marquer`, puis la lecture.
+    """
+    return "".join(traceback.format_stack()[:-1])
+
+
+class _Chrono:
+    """Les durées des étapes d'une lecture, en millisecondes ; `marquer` ferme l'étape ouverte.
+
+    `marquer(nom)` note, sous ce nom, le temps écoulé depuis le marque précédent, et le rend. Une étape au-delà de
+    `SEUIL_ETAPE_S` est dite au journal (`warning`) avec la pile : une lecture de 30 s muettes laisse désormais
+    une trace nommée (`lancement`, `goto`, `pose`, `fermeture`…), au lieu de « une lecture a pris 31 s ».
+    `total_ms` dit le temps jusqu'au dernier marque, `detail()` le détail (« lancement 350 ms, goto 480 ms »).
+    """
+
+    def __init__(self) -> None:
+        self.debut = self.dernier = time.perf_counter()
+        self.etapes_ms: dict[str, float] = {}
+
+    def marquer(self, nom: str, *, annoncer: bool = True) -> float:
+        """Ferme l'étape ouverte sous `nom`, la note dans `etapes_ms` et rend sa durée en millisecondes.
+
+        `annoncer` : une étape déjà annoncée pendant qu'elle attend (`_surveiller_la_fermeture`) n'est pas dite deux
+        fois — sa durée reste notée.
+        """
+        maintenant = time.perf_counter()
+        duree_ms = (maintenant - self.dernier) * 1000
+        self.dernier = maintenant
+        self.etapes_ms[nom] = duree_ms
+        if annoncer and duree_ms > SEUIL_ETAPE_S * 1000:
+            _JOURNAL.warning(
+                "lecture lente : étape %s de %.0f ms (seuil %.0f ms), pile :\n%s",
+                nom,
+                duree_ms,
+                SEUIL_ETAPE_S * 1000,
+                _pile_de_la_lecture(),
+            )
+        return duree_ms
+
+    @property
+    def total_ms(self) -> float:
+        """Le temps écoulé jusqu'au dernier marque, en millisecondes (fermeture comprise si elle est marquée)."""
+        return (self.dernier - self.debut) * 1000
+
+    def detail(self) -> str:
+        """Les étapes et leurs durées, dans l'ordre mesuré : « lancement 350 ms, goto 480 ms, … »."""
+        return ", ".join(f"{nom} {duree:.0f} ms" for nom, duree in self.etapes_ms.items())
+
+
+def _etapes_de(reponse: Reponse, chrono: _Chrono) -> Reponse:
+    """La `Reponse` avec les durées mesurées (`etapes_ms`, fermeture comprise) : la même réponse, jamais une copie
+    qui perd ses octets ni ses en-têtes."""
+    reponse.etapes_ms = dict(chrono.etapes_ms)
+    return reponse
+
+
+def _journaliser_lecture(url: str, chrono: _Chrono) -> None:
+    """Dit une lecture au journal : son détail toujours (`debug`), l'ensemble (`warning`) quand elle est lente.
+
+    Une lecture au-delà de `SEUIL_LECTURE_S` est dite même quand le journal n'est pas en `debug` : c'est la trace
+    que la prochaine occurrence de ~31 s laisse (l'étape qui a attendu y est nommée), et `Reponse.etapes_ms` la
+    porte aussi, pour les projets qui lisent la réponse.
+    """
+    total_ms = chrono.total_ms
+    if _JOURNAL.isEnabledFor(logging.DEBUG):
+        _JOURNAL.debug("lecture de %s : %.0f ms (%s)", url, total_ms, chrono.detail())
+    if total_ms > SEUIL_LECTURE_S * 1000:
+        _JOURNAL.warning("lecture lente de %s : %.0f ms (%s)", url, total_ms, chrono.detail())
+
+
+def _pile_du_fil_principal() -> str:
+    """La pile du fil principal, lue depuis un autre fil : la lecture qui attend, même pendant son attente."""
+    cadre = sys._current_frames().get(threading.main_thread().ident)
+    return "".join(traceback.format_stack(cadre)) if cadre is not None else ""
+
+
+def _surveiller_la_fermeture(attente_s: float, fin: threading.Event) -> None:
+    """Dit la fermeture qui n'en finit pas : au bout de `attente_s`, l'étape `fermeture` continue encore.
+
+    Mesuré le 14/12/2026 : `nav.close()` attend **30 022–30 025 ms** quand le navigateur ne sort pas (gelé), puis
+    rend la main — la lecture, elle, était déjà faite. La borne de 30 s est celle de Playwright, qu'aucun paramètre
+    ne règle : cette veille dit donc, à `SEUIL_ETAPE_S`, où la lecture attend, au lieu de 30 s muettes.
+    """
+    if fin.wait(attente_s):
+        return
+    _JOURNAL.warning(
+        "lecture lente : étape fermeture toujours en cours après %.0f ms (Playwright attend 30 s de son côté), "
+        "pile :\n%s",
+        attente_s * 1000,
+        _pile_du_fil_principal(),
+    )
+
+
+def _fermer(nav, chrono: _Chrono) -> None:
+    """Ferme le navigateur, en disant au journal la fermeture qui n'en finit pas (`fermeture`).
+
+    `nav.close()` n'a pas de borne réglable : Playwright y attend 30 s un navigateur qui ne sort pas (mesuré le
+    14/12/2026, 30 022–30 025 ms, la page déjà lue). La fermeture n'est donc pas coupée par la façade : elle est
+    annoncée à `SEUIL_ETAPE_S` par `_surveiller_la_fermeture`, et sa durée est marquée (`fermeture`) dans le
+    chronomètre, donc rendue avec la `Reponse` (`etapes_ms`). Une fermeture qui n'attend pas ne coûte qu'un fil
+    endormi puis réveillé, et un marque.
+    """
+    fin = threading.Event()
+    veille = threading.Thread(target=_surveiller_la_fermeture, args=(SEUIL_ETAPE_S, fin), daemon=True)
+    veille.start()
+    try:
+        nav.close()
+    finally:
+        fin.set()
+        veille.join(timeout=1.0)
+        chrono.marquer("fermeture", annoncer=False)
+
+
+async def _fermer_async(nav, chrono: _Chrono) -> None:
+    """`_fermer` en asynchrone : le même geste (veille de la fermeture, durée marquée), le `await` en plus."""
+    fin = threading.Event()
+    veille = threading.Thread(target=_surveiller_la_fermeture, args=(SEUIL_ETAPE_S, fin), daemon=True)
+    veille.start()
+    try:
+        await nav.close()
+    finally:
+        fin.set()
+        veille.join(timeout=1.0)
+        chrono.marquer("fermeture", annoncer=False)
+
+
+def _fermer_contexte(contexte, pilote, chrono: _Chrono) -> None:
+    """Ferme le contexte et le pilote d'une session, en annonçant la fermeture qui n'en finit pas.
+
+    Mesuré le 14/12/2026 (navigateur gelé) : `contexte.close()` attend **plus de 120 s** — la fermeture d'un
+    contexte n'a, elle, aucune borne connue, contrairement à `nav.close()` (30 s). Elle est donc annoncée à
+    `SEUIL_ETAPE_S` et notée (`fermeture`), comme celle du navigateur (`_fermer`).
+    """
+    fin = threading.Event()
+    veille = threading.Thread(target=_surveiller_la_fermeture, args=(SEUIL_ETAPE_S, fin), daemon=True)
+    veille.start()
+    try:
+        contexte.close()
+        pilote.stop()
+    finally:
+        fin.set()
+        veille.join(timeout=1.0)
+        chrono.marquer("fermeture", annoncer=False)
 
 
 def canal_de_lancement(channel: str | None) -> str | None:
@@ -450,6 +613,7 @@ def _lire_detail(
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
     delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+    chrono: _Chrono | None = None,
 ) -> Reponse:
     """Charge `url` dans `page`, attend la fin du défi, rend la `Reponse` complète (jamais un `str`).
 
@@ -465,10 +629,17 @@ def _lire_detail(
     `attente` avant le rendu, dans `delai_attente_s` (défaut 30 s) : `selecteur_attendu` (CSS à voir apparaître,
     `wait_for_selector`), `texte_attendu` (texte visible à voir apparaître, une page React qui remplit son
     conteneur), `reseau_au_repos` (`networkidle`). Un dépassement lève `AttenteDepassee` (un `RuntimeError`).
+
+    `chrono` : le chronomètre de la lecture (`_Chrono`), celui de la façade quand elle appelle — ses étapes y sont
+    marquées (`goto`, `défi`, `chargement`, `attente`, `pose`, `état`, `lecture`) et rendues avec la `Reponse`
+    (`etapes_ms`). Sans lui, un chronomètre neuf : un appel direct (test, recette) mesure ses étapes, sans
+    `lancement` ni `fermeture`, que seul l'appelant qui lance le navigateur connaît.
     """
     controle = _controle_defi(sensibilite_defi)
+    chrono = _Chrono() if chrono is None else chrono
     debut = time.perf_counter()
     demandes = _demandes_de(page)  # branché AVANT la navigation : la sous-ressource s'y voit
+    chrono.marquer("préparation")
     try:
         reponse = page.goto(url, timeout=45000)
     except Exception as erreur:  # noqa: BLE001 — le proxy en échec est nommé, les autres échecs remontent tels quels
@@ -476,6 +647,7 @@ def _lire_detail(
         if traduction is None:
             raise
         raise traduction from erreur
+    chrono.marquer("goto")
     entetes_reponse = getattr(reponse, "headers", None) or {}
     passe, nature = _attendre_fin_du_defi(
         page,
@@ -484,11 +656,13 @@ def _lire_detail(
         demandes=demandes,
         controle=controle,
     )
+    chrono.marquer("défi")
     if passe:
         try:
             page.wait_for_load_state("domcontentloaded", timeout=10000)
         except Exception:
             pass  # un long-polling ne doit pas casser la lecture
+        chrono.marquer("chargement")
         _attendre_le_contenu(
             page,
             url,
@@ -497,16 +671,20 @@ def _lire_detail(
             reseau_au_repos=reseau_au_repos,
             delai_attente_s=delai_attente_s,
         )
+        chrono.marquer("attente")
         _poser_la_page(page, delai_pose_s)  # laisse la page (React) finir de se poser
+        chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
     statut, adresse, entetes, location, corps = _etat_de(reponse, page, url)
+    chrono.marquer("état")
     contenu = (page.inner_text("body") if rendu else page.content()) if passe else ""
+    chrono.marquer("lecture")
     if not passe:
         raise DefiNonPasse(
             f"Défi non passé pour {url} (après {delai_defi_s} s) : {nature}"
             " — la page de vérification n'est jamais rendue comme lue"
         )
-    return Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps)
+    return _etapes_de(Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps), chrono)
 
 
 def _lire(
@@ -551,9 +729,12 @@ def _lire_en_session(
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
     delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+    chrono: _Chrono | None = None,
 ) -> Reponse:
     """`lire_page_detail` sur le profil persistant `nom` (mêmes cookies). Le site et le proxy sont ceux de la
-    session."""
+    session. `chrono` : celui de la lecture (voir `_lire_detail`), marqué `profil` (le profil ouvert, ou son onglet)
+    et `fermeture` (l'onglet, ou le profil, refermé)."""
+    chrono = _Chrono() if chrono is None else chrono
     dossier = sessions.dossier_session(nom)
     if not dossier.is_dir():
         raise sessions.SessionRefusee(f"session {nom!r} inconnue : l'ouvrir d'abord avec ouvrir_session")
@@ -569,23 +750,27 @@ def _lire_en_session(
         "reseau_au_repos": reseau_au_repos,
         "delai_attente_s": delai_attente_s,
         "delai_pose_s": delai_pose_s,
+        "chrono": chrono,
     }
     ouverte = sessions.session_ouverte(nom)
     if ouverte is not None:  # navigateur déjà ouvert ici (login fait) : un nouvel onglet, le même profil
         page = ouverte.contexte.new_page()
+        chrono.marquer("profil")
         try:
             return _lire_detail(page, url, delai_defi_s, rendu, **options)
         finally:
             page.close()
+            chrono.marquer("fermeture")
     verrou = sessions.prendre_verrou(dossier)
     try:
         pilote, contexte = sessions._lancer_contexte(dossier / "chrome", notes.get("proxy"), channel)
+        chrono.marquer("lancement")
         try:
             page = contexte.pages[0] if contexte.pages else contexte.new_page()
+            chrono.marquer("onglet")
             return _lire_detail(page, url, delai_defi_s, rendu, **options)
         finally:
-            contexte.close()
-            pilote.stop()
+            _fermer_contexte(contexte, pilote, chrono)
     finally:
         sessions.liberer_verrou(verrou)
 
@@ -642,7 +827,8 @@ def lire_page_detail(
     ~0,65 s, une page qui charge encore garde le délai entier. Voir `_poser_la_page`.
     """
     if session is not None:
-        return _lire_en_session(
+        chrono = _Chrono()
+        reponse = _lire_en_session(
             session,
             url,
             proxy,
@@ -655,16 +841,23 @@ def lire_page_detail(
             reseau_au_repos=reseau_au_repos,
             delai_attente_s=delai_attente_s,
             delai_pose_s=delai_pose_s,
+            chrono=chrono,
         )
+        _journaliser_lecture(url, chrono)
+        return _etapes_de(reponse, chrono)
     from patchright.sync_api import sync_playwright
 
     serveur = proxy or os.environ.get("WISP_PROXY")
     options = {"server": serveur} if serveur else None
+    chrono = _Chrono()  # le lancement et la fermeture sont chronométrés aussi : 30 s peuvent s'y passer
     with sync_playwright() as p:
         nav = p.chromium.launch(headless=False, channel=canal_de_lancement(channel), proxy=options)
+        chrono.marquer("lancement")
         try:
-            return _lire_detail(
-                nav.new_page(),
+            page = nav.new_page()
+            chrono.marquer("onglet")
+            reponse = _lire_detail(
+                page,
                 url,
                 delai_defi_s,
                 rendu,
@@ -675,9 +868,12 @@ def lire_page_detail(
                 reseau_au_repos=reseau_au_repos,
                 delai_attente_s=delai_attente_s,
                 delai_pose_s=delai_pose_s,
+                chrono=chrono,
             )
         finally:
-            nav.close()
+            _fermer(nav, chrono)
+        _journaliser_lecture(url, chrono)
+        return _etapes_de(reponse, chrono)
 
 
 def lire_page(
@@ -906,14 +1102,19 @@ async def _lire_detail_async(
     reseau_au_repos: bool = False,
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
     delai_pose_s: float = DELAI_POSE_S_DEFAUT,
+    chrono: _Chrono | None = None,
 ) -> Reponse:
     """`_lire_detail` en asynchrone : même geste, même `Reponse`, même `DefiNonPasse`/`AttenteDepassee`.
 
-    Un proxy qui ne répond pas lève `ProxyInjoignable`, comme la version synchrone (le proxy est nommé).
+    Un proxy qui ne répond pas lève `ProxyInjoignable`, comme la version synchrone (le proxy est nommé). `chrono` :
+    le chronomètre de la lecture, marqué comme dans `_lire_detail` (`goto`, `défi`, `chargement`, `attente`, `pose`,
+    `état`, `lecture`), et rendu avec la `Reponse` (`etapes_ms`).
     """
     controle = _controle_defi(sensibilite_defi)
+    chrono = _Chrono() if chrono is None else chrono
     debut = time.perf_counter()
     demandes = _demandes_de(page)  # branché AVANT la navigation : la sous-ressource s'y voit
+    chrono.marquer("préparation")
     try:
         reponse = await page.goto(url, timeout=45000)
     except Exception as erreur:  # noqa: BLE001 — le proxy en échec est nommé, les autres échecs remontent tels quels
@@ -921,6 +1122,7 @@ async def _lire_detail_async(
         if traduction is None:
             raise
         raise traduction from erreur
+    chrono.marquer("goto")
     entetes_reponse = getattr(reponse, "headers", None) or {}
     passe, nature = await _attendre_fin_du_defi_async(
         page,
@@ -929,11 +1131,13 @@ async def _lire_detail_async(
         demandes=demandes,
         controle=controle,
     )
+    chrono.marquer("défi")
     if passe:
         try:
             await page.wait_for_load_state("domcontentloaded", timeout=10000)
         except Exception:
             pass  # un long-polling ne doit pas casser la lecture
+        chrono.marquer("chargement")
         await _attendre_le_contenu_async(
             page,
             url,
@@ -942,16 +1146,20 @@ async def _lire_detail_async(
             reseau_au_repos=reseau_au_repos,
             delai_attente_s=delai_attente_s,
         )
+        chrono.marquer("attente")
         await _poser_la_page_async(page, delai_pose_s)  # laisse la page (React) finir de se poser
+        chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
     statut, adresse, entetes, location, corps = await _etat_de_async(reponse, page, url)
+    chrono.marquer("état")
     contenu = (await page.inner_text("body") if rendu else await page.content()) if passe else ""
+    chrono.marquer("lecture")
     if not passe:
         raise DefiNonPasse(
             f"Défi non passé pour {url} (après {delai_defi_s} s) : {nature}"
             " — la page de vérification n'est jamais rendue comme lue"
         )
-    return Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps)
+    return _etapes_de(Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps), chrono)
 
 
 async def _lire_en_lot(
@@ -985,18 +1193,23 @@ async def _lire_en_lot(
     serveur = proxy or os.environ.get("WISP_PROXY")
     options = {"server": serveur} if serveur else None
     resultats: list[Reponse | Exception] = []
+    lancement = _Chrono()  # le lancement et le contexte sont chronométrés une fois, pas une fois par adresse
     async with demarrer() as p:
         nav = await p.chromium.launch(headless=False, channel=canal_de_lancement(channel), proxy=options)
+        lancement.marquer("lancement")
         try:
             contexte = await nav.new_context()
+            lancement.marquer("contexte")
             try:
 
                 async def lire(url: str) -> Reponse | Exception:
                     """Une adresse : un onglet, ouvert et fermé sous la porte (`workers` à la fois)."""
                     async with porte:
+                        chrono = _Chrono()
                         page = await contexte.new_page()
+                        chrono.marquer("onglet")
                         try:
-                            return await _lire_detail_async(
+                            resultat: Reponse | Exception = await _lire_detail_async(
                                 page,
                                 url,
                                 delai_defi_s,
@@ -1008,17 +1221,23 @@ async def _lire_en_lot(
                                 reseau_au_repos=reseau_au_repos,
                                 delai_attente_s=delai_attente_s,
                                 delai_pose_s=delai_pose_s,
+                                chrono=chrono,
                             )
                         except Exception as erreur:  # noqa: BLE001 — l'échec d'une adresse ne perd pas les autres
-                            return erreur
+                            resultat = erreur
                         finally:
                             await page.close()
+                            chrono.marquer("fermeture de l'onglet")
+                        if isinstance(resultat, Reponse):
+                            _journaliser_lecture(url, chrono)
+                            return _etapes_de(resultat, chrono)
+                        return resultat
 
                 resultats = list(await asyncio.gather(*(lire(url) for url in liste)))
             finally:
                 await contexte.close()
         finally:
-            await nav.close()
+            await _fermer_async(nav, lancement)
     return resultats
 
 
@@ -1093,6 +1312,8 @@ __all__ = [
     "ProxyInjoignable",
     "QUIETTE_MS",
     "SENSIBILITES_DEFI",
+    "SEUIL_ETAPE_S",
+    "SEUIL_LECTURE_S",
     "TRAVAUX_DEFAUT",
     "Reponse",
     "canal_de_lancement",
