@@ -113,6 +113,11 @@ chronométrée : `page.duree_ms` dit **la lecture seule** (il s'arrête avant la
 avec la pile qui l'a attendue, et la fermeture qui n'en finit pas est annoncée au bout de 3 s. Pour suivre ces
 traces, régler le journal : `logging.basicConfig(level=logging.DEBUG)` (ou `WARNING` seul pour les lenteurs).
 
+Le délai du défi (`delai_defi_s`) reste **30 s** (`DELAI_DEFI_S_DEFAUT`) : mesuré le 14/12/2026, une page de
+blocage `403` « Attention Required! » ne cesse pas de l'être à 45 s (47,3 s) ni à 60 s (62,2 s), et le ~31 s
+d'une lecture est la fermeture, pas le défi — relever le délai n'y lit aucune page et coûte 15 s de plus par
+page bloquée (voir [`docs/essais/defi-par-defaut-2026-12-14.md`](docs/essais/defi-par-defaut-2026-12-14.md)).
+
 Les fichiers écrits suivent `WISP_RACINE` (ou `--sortie`) ; un Wisp installé sans variable écrit dans l'état de
 l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans `site-packages`. Mesures de ces
 commandes (installation, une page, un lot, la commande entière) dans

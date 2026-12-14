@@ -273,6 +273,35 @@ def test_la_facade_expose_le_defi_et_sa_sensibilite() -> None:
     assert inspect.signature(api.lire_page_detail).parameters["sensibilite_defi"].default == "fort"
 
 
+def test_le_delai_de_defi_par_defaut_reste_30_s() -> None:
+    """La mesure du 14/12/2026 garde 30 s : 45 s ne débloque aucune page et coûte 15 s de plus.
+
+    Le 32,1 s d'une lecture (13/12) est la fermeture du navigateur (30 s), pas le défi
+    (`docs/essais/lecture-lente-2026-12-14.md`) ; la page `403` « Attention Required! | Cloudflare » du même
+    sitemap n'a pas cessé de l'être à 45 s (47,3 s) ni à 60 s (62,2 s)
+    (`docs/essais/defi-par-defaut-2026-12-14.md`). Un relèvement demande une mesure : ce test garde la valeur
+    mesurée, il ne se change pas sans elle.
+    """
+    assert "DELAI_DEFI_S_DEFAUT" in api.__all__
+    assert api.DELAI_DEFI_S_DEFAUT == 30
+    for geste in (api.lire_page, api.lire_page_detail, api.lire_pages):
+        assert inspect.signature(geste).parameters["delai_defi_s"].default == api.DELAI_DEFI_S_DEFAUT
+
+
+def test_le_delai_de_defi_est_ce_qu_on_attend_vraiment() -> None:
+    """Le budget est la seconde attendue, une par regard : 30 s coûtent 30 attentes d'une seconde.
+
+    Une page de vérification qui ne cesse pas de l'être fait donc attendre tout le budget avant
+    `DefiNonPasse` : relever le défaut de 30 à 45 s ajoute 15 attentes par page bloquée, il ne lit aucune page
+    de plus (mesuré le 14/12/2026, voir `docs/essais/defi-par-defaut-2026-12-14.md`).
+    """
+    page = FaussePage(FausseReponse(), titre="Just a moment...")
+    with pytest.raises(api.DefiNonPasse):
+        api._lire_detail(page, "https://exemple.fr/fiche", 3, False)
+    assert page.attendus == [1000, 1000, 1000]  # trois secondes, pas une de plus, pas une de moins
+    assert not page.lu  # une page de vérification n'est jamais lue
+
+
 def test_lire_page_transmet_la_sensibilite(monkeypatch) -> None:
     vus: list[dict] = []
 

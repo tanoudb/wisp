@@ -82,8 +82,15 @@ _SOUS_RESSOURCE_DEFI = re.compile(r"challenges\.cloudflare\.com/", re.IGNORECASE
 # n'est jamais éteinte : une page dont le titre est un défi n'est jamais rendue comme lue.
 SENSIBILITES_DEFI = ("fort", "titre")
 SENSIBILITE_DEFI_DEFAUT = "fort"
+# Le délai du défi (`delai_defi_s`) : combien de temps la façade attend qu'une page de vérification cesse de
+# l'être. Il reste **30 s**, mesuré le 14/12/2026 : le 32,1 s d'une lecture (13/12) n'était pas le défi — la
+# fermeture du navigateur, elle, attend 30 s un Chrome qui ne sort pas (`docs/essais/lecture-lente-2026-12-14.md`) —
+# et la page `403` « Attention Required! | Cloudflare » servie pour le même sitemap n'a pas cessé de l'être à 45 s
+# (47,3 s) ni à 60 s (62,2 s) : relever le délai n'y lit aucune page et coûte 15 s de plus par page bloquée
+# (`docs/essais/defi-par-defaut-2026-12-14.md`). Un relèvement demande une mesure, jamais une impression.
+DELAI_DEFI_S_DEFAUT = 30
 # Attente avant le rendu (`delai_attente_s`) : le délai maximal commun au sélecteur, au texte et au réseau au
-# repos. Il ne remplace pas `delai_defi_s` (le défi) : les deux attentes sont indépendantes.
+# repos. Il ne remplace pas `delai_defi_s` (le défi, 30 s par défaut) : les deux attentes sont indépendantes.
 DELAI_ATTENTE_S_DEFAUT = 30.0
 # La pose d'après-chargement (`delai_pose_s`) : le temps laissé à la page pour finir de se poser avant d'être
 # lue. Elle se juge en deux temps et ne coupe jamais une requête en cours : d'abord le réseau au repos
@@ -810,7 +817,7 @@ def lire_page_detail(
     *,
     proxy: str | None = None,
     channel: str | None = "chrome",
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     session: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
@@ -844,6 +851,12 @@ def lire_page_detail(
     `challenges.cloudflare.com` demandée) ; `titre` ne regarde que le titre (`_TITRES_DEFI`) — l'ancien geste,
     pour un site dont une vraie page porte un libellé de vérification. La sensibilité se règle, elle ne
     s'éteint pas : une page dont le titre est un défi n'est jamais rendue comme lue.
+
+    Le `défi` lui-même, borné par `delai_defi_s` (défaut 30 s, `DELAI_DEFI_S_DEFAUT`) : le temps laissé à une
+    page de vérification pour cesser de l'être. Il reste **30 s**, mesuré : une page `403` « Attention
+    Required! » n'a pas cessé de l'être à 45 s ni à 60 s (voir `docs/essais/defi-par-defaut-2026-12-14.md`), et
+    le ~31 s d'une lecture est la fermeture du navigateur, pas le défi. Un défi plus long lève `DefiNonPasse`
+    (un `RuntimeError`), jamais une vérification rendue comme lue.
 
     `attente` avant le rendu, commune aux trois gestes et bornée par `delai_attente_s` (défaut 30 s) :
     `selecteur_attendu` — un sélecteur CSS à voir apparaître (`wait_for_selector`), quand le conteneur est monté
@@ -911,7 +924,7 @@ def lire_page(
     *,
     proxy: str | None = None,
     channel: str | None = "chrome",
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     session: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
@@ -1246,7 +1259,7 @@ async def _lire_une_adresse(
     porte: asyncio.Semaphore,
     libres: list[Any] | None = None,
     proxy: str | None = None,
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
@@ -1299,7 +1312,7 @@ async def _lire_dans_le_contexte(
     workers: int = TRAVAUX_DEFAUT,
     libres: Sequence[Any] = (),
     proxy: str | None = None,
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
@@ -1351,7 +1364,7 @@ async def _lire_en_lot(
     workers: int = TRAVAUX_DEFAUT,
     proxy: str | None = None,
     channel: str | None = "chrome",
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
@@ -1409,7 +1422,7 @@ async def _lire_en_lot_en_session(
     workers: int = TRAVAUX_DEFAUT,
     proxy: str | None = None,
     channel: str | None = "chrome",
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
@@ -1467,7 +1480,7 @@ def _lire_pages_en_session(
     workers: int = TRAVAUX_DEFAUT,
     proxy: str | None = None,
     channel: str | None = "chrome",
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
@@ -1531,7 +1544,7 @@ def lire_pages(
     workers: int = TRAVAUX_DEFAUT,
     proxy: str | None = None,
     channel: str | None = "chrome",
-    delai_defi_s: int = 30,
+    delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
     rendu: bool = False,
     session: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
@@ -1619,6 +1632,7 @@ __all__ = [
     "AttenteDepassee",
     "DefiNonPasse",
     "DELAI_ATTENTE_S_DEFAUT",
+    "DELAI_DEFI_S_DEFAUT",
     "DELAI_POSE_S_DEFAUT",
     "ProxyInjoignable",
     "QUIETTE_MS",

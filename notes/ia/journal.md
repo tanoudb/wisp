@@ -2609,3 +2609,39 @@ de passes : carte `t_0642a4f8`) ; les plafonds 3, 6 et 7 par une carte à part (
 d'interaction humaine par page : carte `t_7469a82a`). **Le volume `/Volumes/ssd 1 to` n'est pas monté** : la ligne
 de `PROGRESSION.md` n'a pas pu être écrite (à faire au prochain passage où il l'est). Mesures gardées :
 `outputs/regime-rapide/2026-12-14/{temoin,plafond-1}.json` (bases d'état des passes effacées, 56 → 24 Mo).
+
+## 2026-12-14 18:19 — agent core (Hermes) — Délai de défi de la façade : 30 s gardés, parce que mesurés (carte `t_9fe9cfa0`)
+
+**Contexte** : carte `t_9fe9cfa0` (« relever le délai de défi par défaut de `wisp.api.lire_page_detail`, 30 s → 45 s,
+mesuré 32,1 s sur `sitemap.sales.xml` »). Mesurer avant de changer le seuil, comme la carte `t_603b1cca` l'a fait pour
+les plafonds du régime rapide.
+
+**Mesuré** (14/12, la même adresse publique, le seul budget changé) : `delai_defi_s=30` → `DefiNonPasse` en **35,2 s**
+(étape `défi` 30 000 ms) ; **45** → **47,3 s** (45 000 ms) ; **60** → **62,2 s** (60 000 ms). Le serveur rend **403**
+« Attention Required! | Cloudflare » (5 583 o, `server: cloudflare`, sans `cf-mitigated`, texte de 694 o) : un **blocage**,
+jamais une vérification qui passe — attendre ne lit rien. Les 30 s du 32,1 s du 13/12 sont la **fermeture** du navigateur
+(Playwright, 30 s quand Chrome ne sort pas), mesurées le 14/12 par `t_c4449a8c`
+(`docs/essais/lecture-lente-2026-12-14.md` : 30,03 s déterministe, 6 lectures sur 45 sous charge) — pas le défi.
+
+**Verdict : le relèvement est annulé** (aucune page lue de plus, 15 s de plus par page bloquée, ~10 min sur un lot de 153
+adresses bloquées à `workers=4`). La valeur reste 30 s, désormais **nommée** : un relèvement demande une mesure.
+
+**Fait**
+- `src/wisp/api.py` : `DELAI_DEFI_S_DEFAUT = 30` (commentaire qui dit la mesure), porté par les huit signatures qui
+  l'écrivaient en clair (`lire_page_detail`, `lire_page`, `lire_pages` et les cinq gestes du lot), dans `__all__`, et dit
+  dans la docstring de `lire_page_detail` (30 s, la page 403 qui ne passe ni à 45 ni à 60 s, la fermeture du ~31 s).
+- `README.md` § façade : le délai du défi reste 30 s (mesuré), avec le lien du rapport.
+- `docs/essais/defi-par-defaut-2026-12-14.md` (neuf) : le tableau des trois budgets, la fermeture du 32,1 s, le coût du
+  relèvement, la sonde rejouable (les deux sondes lisent une adresse publique, sans compte ni clic).
+- `tests/test_api_detail.py` : `test_le_delai_de_defi_par_defaut_reste_30_s` (constante, `__all__`, trois signatures) et
+  `test_le_delai_de_defi_est_ce_qu_on_attend_vraiment` (3 s = exactement trois attentes d'une seconde, page jamais lue).
+
+**Vérifié** : `tests/test_api_detail.py` **22 passés** ; suite sans interface (`-n 2`, 7 min 30) **3 647 passés / 1 échec**
+— `test_blocage.py::test_une_page_hostile_est_jugee_en_moins_d_une_seconde[title_sans_fin]`, mesure de durée sous charge
+(« 1,096 s » pour un plafond de 1 s), **13/13 vert seul** (échec de charge déjà sur HEAD, voir l'entrée du 14/12) ;
+`ruff check` et `ruff format --check` propres sur les fichiers touchés (l'`I001` de `tests/test_cache_navigateurs.py` est
+déjà sur HEAD).
+
+**Reste** : la façade brûle le budget entier sur un **blocage** (`403` « Attention Required! ») sans jamais lire — carte
+de suite `t_92d7d4dc` pour `core` (`parents=[t_9fe9cfa0]`) : un blocage se dit tout de suite, seul un vrai défi attend.
+Volume `/Volumes/ssd 1 to ` monté : la ligne de `PROGRESSION.md` est écrite.
