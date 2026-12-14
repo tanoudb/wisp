@@ -2839,3 +2839,68 @@ récolte partagée et ses identités) ; les mesures de durée de la suite resten
 `(`parcours.py` ;` pour `Options.respecter_robots`, alors que l'option vit dans `parcours/options.py` depuis le
 découpage (`609a42f`) : corrigée (le fichier est modifiable pour cet agent aujourd'hui, il ne l'était pas pour la carte
 `t_06f8a631`).
+
+## 2026-12-14 — Le transport rapide passe par le proxy de l'environnement (core, carte `t_b716dff0`)
+
+**Mesure (côté produit, 14/12)** : `HTTP_PROXY` et `WISP_PROXY` posés sur un proxy d'essai, la recette locale
+(`moteur: http`, site sur `127.0.0.1`) lisait ses 2 pages **directement** (le proxy ne servait rien, aucun refus) et la
+recette vers `exemple.invalid` échouait à la résolution (`echecs.jsonl` écrit, code 0, 0 page). Reproduit ici : un
+`httpx` seul honorait `HTTP_PROXY`, le moteur non.
+
+**Cause trouvée** : les deux transports du cran rapide lisaient l'environnement **chacun à sa façon**. `empreinte` (le
+défaut, `curl_cffi`) avec les règles de libcurl, qui ne lit `http_proxy` qu'en **minuscules**, `HTTPS_PROXY` qu'en
+majuscules, et ne connaît pas `WISP_PROXY` ; `nu` (`httpx`) avec celles d'`urllib` (les deux casses, plus les réglages
+de proxy de macOS). La variable que le poste pose d'habitude (`HTTP_PROXY`, majuscules) était donc ignorée par le défaut.
+`curl_cffi` et `httpx` savent tous deux lire un proxy **explicite** : ce sont leurs règles d'environnement qui
+divergeaient.
+
+**Décision** : une seule règle, `src/wisp/proxy_environnement.py`, pour les deux transports. `WISP_PROXY` (la variable
+de Wisp, celle du Chrome du moteur) d'abord, sinon `HTTP_PROXY`/`http_proxy` pour http et `HTTPS_PROXY`/`https_proxy`
+pour https (les deux casses), sinon `ALL_PROXY`/`all_proxy` (le repli) ; `NO_PROXY`/`no_proxy` dit ce qui reste direct
+(`*`, un nom et ses sous-domaines, `.exemple.fr`, `*.exemple.fr`, `hôte:port`, une IP, IPv6 comprise). Un `socks5` ou une
+adresse abîmée n'est pas lu : l'avis est **dit** (`description()["proxy"]["avis"]`), jamais un proxy ignoré en silence ;
+un réseau de `NO_PROXY` (`10.0.0.0/8`) non plus, parce que les deux transports ne savent pas l'exprimer de la même
+façon. Jamais les réglages de proxy de macOS : la même règle vaut sur Linux et dans un conteneur.
+
+**Ce qui a changé**
+- `src/wisp/proxy_environnement.py` : `reglages()` → `Proxys` (`http`, `https`, `tout_direct`, `directes`, `avis`),
+  `Proxys.pour` (le proxy d'une adresse), `Direct` (une entrée de `NO_PROXY`, `couvre` et `motif`), `masquer`,
+  `montages_httpx`. Un seul parseur pour un seul comportement : un test lit que les motifs de montage `httpx` couvrent
+  exactement ce que `direct()` couvre.
+- `src/wisp/rapide.py` : `MoteurRapide` lit la règle une fois (`proxys=`), le client `nu` est créé avec
+  `trust_env=False` et les montages de la règle, les sessions `empreinte` avec `trust_env=False` et `proxy=` par requête
+  (`_proxy_de`) ; un hôte qui passe par le proxy n'est pas épinglé (`CURLOPT_RESOLVE` ne concerne que la connexion
+  directe) ; `recuperer()` aussi, sur une session `trust_env=False` ; `description()` dit le proxy **masqué**
+  (`moteur.proxy`) quand il y en a un.
+- `src/wisp/sans_recette.py` : `Recuperateur` prend la même règle (client `httpx`, `trust_env=False`, montages).
+- `tests/conftest.py` : une fixture `_proxy_isole` met les 9 variables à vide pour chaque test : le proxy du poste (ou
+  d'un essai d'avant) ne change jamais la sortie d'un test.
+- `tests/outils_proxy_sortie.py` : le proxy d'essai (sert la boucle locale en recopiant, refuse `403` le reste et le
+  note, comme le proxy d'essai des trois projets).
+- `tests/test_proxy_environnement.py` (22 tests) et `tests/test_transport_proxy.py` (15 tests) : les deux casses,
+  `WISP_PROXY` d'abord, `ALL_PROXY`, `NO_PROXY` sous ses formes, l'avis pour un réseau et pour un `socks5`, le masquage,
+  et, pour **les deux transports**, `HTTP_PROXY` / `WISP_PROXY` / `NO_PROXY` / `lire_borne`, un hôte d'Internet refusé
+  par le proxy, `recuperer`, le rapport masqué.
+- `README.md` (garde-fous) et `docs/recettes.md` (« Proxy de sortie ») : ce que Wisp lit, ce qui reste direct, ce qui
+  n'y passe pas.
+
+**Vérifié**
+- Sonde du produit (recette locale puis `exemple.invalid`, moteur `http` du `.venv`) : avant, `HTTP_PROXY` → 2 pages
+  vues directement, `servies` 0 ; `exemple.invalid` → échec de résolution, code 0, 0 page. Après, `HTTP_PROXY` → `servies`
+  `127.0.0.1/liste` et `127.0.0.1/fiche-un`, code 0 ; `WISP_PROXY` → les deux aussi ; `exemple.invalid` → **refus noté**
+  (`GET exemple.invalid/liste`), code 1, passe `arretee`. `resume.json` garde `moteur.proxy` (masqué).
+- Suite complète `uv run python -m pytest -q -n 12` : **3 747 passés / 9 échoués** en 8 min 00 (3 756 tests). Les 9
+  échecs sont ceux d'avant, aucun neuf : `test_blocage` ×5 (1,01 à 1,97 s sur un budget de 1,0 s : charge de la
+  mesure), `test_reperage_lourd` (2,02 s sur 2,0 s ; passe seul), `test_renouvellement_navigateur` (122 s sur 60 s ;
+  seul : 101 s, pré-existant), `test_rejouer_essais` (chemin `/Volumes/ssd 1 to ` coupé en `/Volumes/ssd`),
+  `test_api_etapes` (un `WARNING` d'`execnet` capté en plus sous `-n` ; passe seul). `tests/test_blocage.py -k
+  page_hostile` 13 passés seul, `tests/test_reperage_lourd.py` + les deux fichiers neufs 41 passés (14,3 s).
+- `ruff check src tests` : 1 `I001` sur `tests/test_cache_navigateurs.py` (déjà sur HEAD) ; `ruff format --check` : les
+  deux fichiers non formatés d'avant (`tests/test_cache_navigateurs.py`, `tests/test_tls_magasin.py`).
+
+**Reste** : le périmètre **strict** résout l'hôte ici avant la requête (`perimetre.verifier_url`) : un hôte que seul le
+proxy résout y est refusé (« hôte introuvable »). Le choix — résoudre à travers le proxy, donc sans vérifier l'IP, ou
+garder le refus — demande une mesure et une décision à part ; une commande derrière un proxy qui ne résout rien en local
+se lance aujourd'hui en périmètre illimité (sans `WISP_HOTES_AUTORISES`). `robots.txt` garde son propre proxy
+(`robots: {proxy}` ou `--proxy-robots`, jamais `WISP_PROXY`) : un client qui n'a le réseau que par le proxy garde donc
+`robots.txt` ignoré (le défaut), sinon la lecture de `robots.txt` se fait en direct.

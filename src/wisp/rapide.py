@@ -27,6 +27,8 @@ from .extraction import Signatures
 from .magasins import magasin
 from .parcours import Reponse
 from .perimetre import verifier_url
+from .proxy_environnement import Proxys, montages_httpx
+from .proxy_environnement import reglages as reglages_proxy
 from .reglages import charger
 from .requetes import CachePages, Compteur, HorlogeHote
 from .rythme import STATUTS_LIMITE, DebitHote
@@ -91,6 +93,7 @@ def recuperer(
     debit: DebitHote | None = None,
     essais_limite: int = 2,
     dormir: Callable[[float], None] = time.sleep,
+    proxys: Proxys | None = None,
 ) -> Analyseur:
     """Récupère `url` en HTTP furtif (TLS d'un vrai navigateur, sans JS) et rend un `Analyseur`.
 
@@ -102,6 +105,8 @@ def recuperer(
     la config. `cafile` : le magasin de CA de la vérification TLS (sinon `WISP_CAFILE`, sinon celui du
     venv) ; la vérification reste exigée, seul le magasin se nomme (`magasins.py`), jamais celui de
     `curl_cffi` qui ignore la racine d'un site correct.
+    `proxys` : les proxys du poste (sinon ceux de l'environnement, `proxy_environnement.reglages()`) :
+    la requête passe par le proxy de son schéma, sauf ce que `NO_PROXY` laisse direct.
 
     `debit` (facultatif) : l'état de débit par hôte. Avant chaque requête on attend ce qu'il impose ; un 429 ou 503 est
     noté et la requête est refaite, au plus `essais_limite` fois, après `max(Retry-After, base × 2^n)` — sauf si le
@@ -110,48 +115,57 @@ def recuperer(
     """
     if hotes is None:
         hotes = charger().hotes_autorises
+    proxys = reglages_proxy() if proxys is None else proxys
     from curl_cffi import requests
 
     verif = magasin(cafile)  # un chemin, jamais un booléen : la vérification n'est jamais coupée
-    finale, reprises, sauts = url, 0, 0
-    while True:
-        verifier_url(finale, hotes)
-        hote = urlsplit(finale).hostname or ""
-        if debit is not None:
-            debit.attendre(hote, dormir)
-        debut = time.perf_counter()
-        reponse = requests.get(
-            finale,
-            impersonate=impersonate,
-            timeout=timeout,
-            verify=verif,  # type: ignore[invalid-argument-type] — un magasin nommé, que la signature dit booléen
-            allow_redirects=False,
-        )
-        if debit is not None:
-            penalite = debit.noter(hote, reponse.status_code, dict(reponse.headers), time.perf_counter() - debut)
-            if (
-                reponse.status_code in STATUTS_LIMITE
-                and penalite is not None
-                and not penalite.trop_longue
-                and reprises < essais_limite
-            ):
-                reprises += 1
-                continue  # l'attente de l'échéance se fait en tête de boucle
-        cible = reponse.headers.get("location")
-        if reponse.status_code in (301, 302, 303, 307, 308) and cible:
-            sauts += 1
-            if sauts > REDIRECTIONS_MAX:
-                raise RuntimeError(f"trop de redirections ({finale})")
-            finale = urljoin(finale, cible)
-            continue
-        break
+    # Une session pour la lecture : `trust_env=False`, donc libcurl ne lit **aucune** variable de proxy de son
+    # côté (ni `http_proxy` en minuscules, ni `no_proxy`) ; seule `proxy_environnement` décide, plus bas.
+    with requests.Session(impersonate=impersonate, trust_env=False) as session:
+        finale, reprises, sauts = url, 0, 0
+        while True:
+            verifier_url(finale, hotes)
+            hote = urlsplit(finale).hostname or ""
+            if debit is not None:
+                debit.attendre(hote, dormir)
+            proxy = proxys.pour(finale)
+            debut = time.perf_counter()
+            reponse = session.get(
+                finale,
+                timeout=timeout,
+                verify=verif,  # type: ignore[invalid-argument-type] — un magasin nommé, que la signature dit booléen
+                allow_redirects=False,
+                **({"proxy": proxy} if proxy is not None else {}),
+            )
+            if debit is not None:
+                penalite = debit.noter(hote, reponse.status_code, dict(reponse.headers), time.perf_counter() - debut)
+                if (
+                    reponse.status_code in STATUTS_LIMITE
+                    and penalite is not None
+                    and not penalite.trop_longue
+                    and reprises < essais_limite
+                ):
+                    reprises += 1
+                    continue  # l'attente de l'échéance se fait en tête de boucle
+            cible = reponse.headers.get("location")
+            if reponse.status_code in (301, 302, 303, 307, 308) and cible:
+                sauts += 1
+                if sauts > REDIRECTIONS_MAX:
+                    raise RuntimeError(f"trop de redirections ({finale})")
+                finale = urljoin(finale, cible)
+                continue
+            break
     return Analyseur(reponse.text, url=finale, signatures=signatures)
 
 
 class MoteurRapide:
     """Le client HTTP rapide derrière l'interface `Moteur` du parcours : une requête par adresse, redirections NON
     suivies (le parcours les suit une à une et contrôle chacune), cookies gardés d'une page à l'autre, périmètre vérifié
-    avant chaque requête. Ne reprend jamais seul sur 429 ou 503 : le parcours (`_lire_une`) possède cette reprise."""
+    avant chaque requête. Ne reprend jamais seul sur 429 ou 503 : le parcours (`_lire_une`) possède cette reprise.
+
+    La sortie passe par le proxy de l'environnement (`proxy_environnement` : `WISP_PROXY`, `HTTP(S)_PROXY` dans les
+    deux casses, `NO_PROXY` pour ce qui reste direct), pour les deux transports du cran : c'est le même choix que
+    celui du Chrome du moteur, jamais une variable lue par libcurl seul."""
 
     nom = "rapide"
     reessaie_les_limites = False
@@ -174,9 +188,14 @@ class MoteurRapide:
         horloge: HorlogeHote | None = None,
         transport: str = EMPREINTE,
         resoudre: Callable[[str, int], list[str]] = resolution_systeme,
+        proxys: Proxys | None = None,
     ) -> None:
         if transport not in TRANSPORTS:
             raise ValueError(f"transport inconnu : « {transport} » (disponibles : {', '.join(TRANSPORTS)})")
+        # Le proxy de sortie, lu **une fois** (par moteur) dans l'environnement : `HTTP(S)_PROXY` (les deux
+        # casses), `NO_PROXY` et `WISP_PROXY` (voir `proxy_environnement`). Les deux transports du cran
+        # rapide s'en servent : la même règle, jamais celle de libcurl ni celle d'`httpx` seules.
+        self._proxys = reglages_proxy() if proxys is None else proxys
         # Hôtes résolus une fois pour toute la commande (`_epingler`) : (hôte, port) → (valable jusqu'à, entrée libcurl)
         self._resoudre = resoudre
         self._epingles: dict[tuple[str, int], tuple[float, bytes | None]] = {}
@@ -255,18 +274,26 @@ class MoteurRapide:
         return self._contexte
 
     def _client(self) -> Any:
-        """Le client nu (httpx) : un seul pour tous les fils, qui partage ses connexions gardées."""
+        """Le client nu (httpx) : un seul pour tous les fils, qui partage ses connexions gardées.
+
+        Il ne lit **jamais** l'environnement (`trust_env=False`) : les proxys et ce qui reste direct viennent des
+        montages de `proxy_environnement` (la même règle que le transport `empreinte`), jamais d'`urllib` ni des
+        réglages de proxy de macOS.
+        """
         if self._client_nu is None:
             import httpx
 
             with self._verrou_transport:
                 if self._client_nu is None:
+                    limites = httpx.Limits(max_connections=64, max_keepalive_connections=64)
                     self._client_nu = httpx.Client(
                         headers={"User-Agent": agent_du_client_nu(), "Accept": "*/*"},
                         timeout=self._timeout,
                         verify=self._contexte_tls,
                         follow_redirects=False,
-                        limits=httpx.Limits(max_connections=64, max_keepalive_connections=64),
+                        limits=limites,
+                        trust_env=False,  # seule `proxy_environnement` décide de la sortie
+                        mounts=montages_httpx(self._proxys, verify=self._contexte_tls, limits=limites),
                     )
         return self._client_nu
 
@@ -314,8 +341,13 @@ class MoteurRapide:
             return  # déjà ouverte : la connexion gardée est réutilisée
         from curl_cffi import requests
 
+        # `trust_env=False` : libcurl ne lit aucune variable de proxy de son côté (`http_proxy` en minuscules,
+        # `no_proxy`) ; seule `proxy_environnement` décide, requête par requête (`_proxy_de`).
         self._session = requests.Session(
-            impersonate=self._impersonate, headers=self._entetes or None, curl_options=options_de_connexion()
+            impersonate=self._impersonate,
+            headers=self._entetes or None,
+            curl_options=options_de_connexion(),
+            trust_env=False,
         )
         self._fil_principal = threading.get_ident()
 
@@ -335,7 +367,10 @@ class MoteurRapide:
             from curl_cffi import requests
 
             session = requests.Session(
-                impersonate=self._impersonate, headers=self._entetes or None, curl_options=options_de_connexion()
+                impersonate=self._impersonate,
+                headers=self._entetes or None,
+                curl_options=options_de_connexion(),
+                trust_env=False,
             )
             for cookie in principale.cookies.jar:
                 session.cookies.jar.set_cookie(cookie)
@@ -381,10 +416,26 @@ class MoteurRapide:
         else:
             session.curl_options[CurlOpt.RESOLVE] = [entree]
 
+    def _proxy_de(self, adresse: str) -> dict[str, Any]:
+        """Les options de proxy d'une requête : le proxy de son schéma, sauf ce que `NO_PROXY` laisse direct.
+
+        Le proxy vient de `proxy_environnement` (le même choix pour les deux transports) : un hôte que seul le
+        proxy résout n'est jamais résolu ici, et une adresse directe ne passe jamais par le proxy.
+        """
+        proxy = self._proxys.pour(adresse)
+        return {} if proxy is None else {"proxy": proxy}
+
     def _session_pour(self, adresse: str) -> Any:
-        """La session du fil, prête à lire cette adresse."""
+        """La session du fil, prête à lire cette adresse. Une adresse qui passe par un proxy n'est **pas** épinglée
+        (`CURLOPT_RESOLVE` ne concerne que la connexion directe : c'est le proxy qui résout), et l'épingle de la
+        lecture d'avant est retirée (l'hôte a pu changer d'un fil à l'autre)."""
         session = self._session_du_fil()
-        self._epingler(session, adresse)
+        if self._proxys.pour(adresse) is None:
+            self._epingler(session, adresse)
+        else:
+            from curl_cffi import CurlOpt
+
+            session.curl_options.pop(CurlOpt.RESOLVE, None)
         return session
 
     def fermer(self) -> None:
@@ -425,6 +476,7 @@ class MoteurRapide:
     def _lire_empreinte(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
+        proxy = self._proxy_de(adresse)
         if corps_post is not None:
             reponse = session.post(
                 adresse,
@@ -432,6 +484,7 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
+                **proxy,
             )
         else:
             reponse = session.get(
@@ -439,7 +492,7 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
-                **({"headers": dict(conditionnel)} if conditionnel else {}),
+                **(proxy | ({"headers": dict(conditionnel)} if conditionnel else {})),
             )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
@@ -543,7 +596,14 @@ class MoteurRapide:
     def _flux_empreinte(self, adresse: str, octets: int) -> tuple[int, dict[str, str], float, list[bytes], bool]:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
-        reponse = session.get(adresse, timeout=self._timeout, verify=self._magasin, allow_redirects=False, stream=True)
+        reponse = session.get(
+            adresse,
+            timeout=self._timeout,
+            verify=self._magasin,
+            allow_redirects=False,
+            stream=True,
+            **self._proxy_de(adresse),
+        )
         morceaux: list[bytes] = []
         tronque = False
         try:
@@ -616,12 +676,18 @@ class MoteurRapide:
         return None  # pas de JavaScript : la page ne change pas seule
 
     def description(self) -> dict[str, Any]:
-        return {
+        """La description du moteur (le rapport la garde). Le proxy de sortie n'y est écrit que s'il y en a un :
+        masqué (`proxy_environnement.masquer`), jamais avec son identifiant."""
+        rendu: dict[str, Any] = {
             "nom": self.nom,
             "impersonate": self._impersonate,
             "perimetre": list(self.hotes_autorises),
             "hotes_recette": list(self.hotes_recette),
         }
+        proxy = self._proxys.dire()
+        if proxy is not None:
+            rendu["proxy"] = proxy
+        return rendu
 
 
 class MoteurPrete:

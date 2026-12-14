@@ -43,6 +43,8 @@ from parsel import Selector
 
 from . import perimetre
 from .hotes import hotes_du_site
+from .proxy_environnement import Proxys, montages_httpx
+from .proxy_environnement import reglages as reglages_proxy
 from .reglages import charger
 from .robots import Robots
 from .robots_lecteur import LecteurRobots
@@ -1061,14 +1063,29 @@ def _accord(a: Colonne, b: Colonne) -> float | None:
 # Récupération : périmètre et robots.txt respectés, jamais de site tiers sans autorisation explicite.
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 class Recuperateur:
+    """Le client HTTP de la voie sans recette : périmètre et robots.txt vérifiés avant chaque page.
+
+    Sa sortie passe par le proxy de l'environnement (`proxy_environnement` : `WISP_PROXY`, `HTTP(S)_PROXY` dans les
+    deux casses, `NO_PROXY` pour ce qui reste direct), et le client ne lit **jamais** l'environnement pour son
+    compte (`trust_env=False`) : la même règle que le transport rapide du cran `http`.
+    """
+
     def __init__(
         self,
         hotes: tuple[str, ...] = ("127.0.0.1", "localhost"),
         agent: str = AGENT,
         lecteur_robots: LecteurRobots | None = None,
+        proxys: Proxys | None = None,
     ) -> None:
         self.hotes, self.agent = hotes, agent
-        self._http = httpx.Client(timeout=30.0, follow_redirects=False, headers={"User-Agent": agent})
+        self._proxys = reglages_proxy() if proxys is None else proxys
+        self._http = httpx.Client(
+            timeout=30.0,
+            follow_redirects=False,
+            headers={"User-Agent": agent},
+            trust_env=False,  # seule `proxy_environnement` décide de la sortie
+            mounts=montages_httpx(self._proxys, verify=True, limits=httpx.Limits()),
+        )
         self._robots: dict[str, Robots] = {}
         self._lecteur = lecteur_robots or LecteurRobots(
             hotes,
