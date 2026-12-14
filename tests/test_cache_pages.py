@@ -84,7 +84,7 @@ def serveur():
 
 
 def moteur_de(compteur):
-    m = MoteurRapide(("*",), ("127.0.0.1",), verifier_tls=False, cache=CachePages(), compteur=compteur)
+    m = MoteurRapide(("*",), ("127.0.0.1",), cache=CachePages(), compteur=compteur)
     m.ouvrir()
     return m
 

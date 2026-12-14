@@ -43,7 +43,7 @@ from .navigateur import MoteurNavigateur
 from .parcours import Moteur, RefusParcours, Reponse, type_de_page
 from .perimetre import DestinationRefusee
 from .rapide import MoteurRapide
-from .recettes import Recette, _est_local, contenu_json
+from .recettes import Recette, contenu_json
 from .reglage_defis import ReglageDefis, defis_effectifs
 from .reglages import Reglages
 from .rythme import DebitHote, Penalite
@@ -746,7 +746,6 @@ def moteur_auto_de(
     Les crans navigateur suivent l'option des défis (`defis`, sinon celle de la recette : vraie par défaut).
     `rapide_prete` : le moteur rapide de la commande (connexion et pages lues partagées), pris pour le cran rapide."""
     defis = defis or defis_effectifs(recette)
-    local = all(_est_local(h) for h in recette.hotes)
 
     def attendu(adresse: str) -> list[str] | None:
         try:
@@ -786,7 +785,7 @@ def moteur_auto_de(
         return MoteurRapide(
             reglages.hotes_autorises,
             tuple(recette.hotes),
-            verifier_tls=not local,
+            cafile=reglages.cafile or recette.cafile,
             entetes=entetes_du_chrome_local(),
             transport=recette.transport,
         )
@@ -795,7 +794,7 @@ def moteur_auto_de(
         return MoteurStealthplex(
             reglages.hotes_autorises,
             tuple(recette.hotes),
-            verifier_tls=not local,
+            cafile=reglages.cafile or recette.cafile,
             entetes=entetes_du_chrome_local(),
         )
 

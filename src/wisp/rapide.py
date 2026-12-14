@@ -13,15 +13,18 @@ from __future__ import annotations
 import functools
 import ipaddress
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from . import pages_gardees
 from .analyseur import Analyseur
 from .extraction import Signatures
+from .magasins import magasin
 from .parcours import Reponse
 from .perimetre import verifier_url
 from .reglages import charger
@@ -84,7 +87,7 @@ def recuperer(
     signatures: Signatures | None = None,
     hotes: tuple[str, ...] | None = None,
     timeout: float = 30.0,
-    verifier_tls: bool = True,
+    cafile: str | Path | None = None,
     debit: DebitHote | None = None,
     essais_limite: int = 2,
     dormir: Callable[[float], None] = time.sleep,
@@ -96,8 +99,9 @@ def recuperer(
     destination sort du périmètre, `RuntimeError` au-delà de `REDIRECTIONS_MAX` sauts.
 
     `hotes` par défaut = le périmètre **configuré** (`WISP_HOTES_AUTORISES`), pour se durcir avec
-    la config. `verifier_tls` est vrai par défaut (sécurisé) ; ne le passer à faux que pour un cert
-    auto-signé connu, comme l'Arena locale.
+    la config. `cafile` : le magasin de CA de la vérification TLS (sinon `WISP_CAFILE`, sinon celui du
+    venv) ; la vérification reste exigée, seul le magasin se nomme (`magasins.py`), jamais celui de
+    `curl_cffi` qui ignore la racine d'un site correct.
 
     `debit` (facultatif) : l'état de débit par hôte. Avant chaque requête on attend ce qu'il impose ; un 429 ou 503 est
     noté et la requête est refaite, au plus `essais_limite` fois, après `max(Retry-After, base × 2^n)` — sauf si le
@@ -108,6 +112,7 @@ def recuperer(
         hotes = charger().hotes_autorises
     from curl_cffi import requests
 
+    verif = magasin(cafile)  # un chemin, jamais un booléen : la vérification n'est jamais coupée
     finale, reprises, sauts = url, 0, 0
     while True:
         verifier_url(finale, hotes)
@@ -116,7 +121,11 @@ def recuperer(
             debit.attendre(hote, dormir)
         debut = time.perf_counter()
         reponse = requests.get(
-            finale, impersonate=impersonate, timeout=timeout, verify=verifier_tls, allow_redirects=False
+            finale,
+            impersonate=impersonate,
+            timeout=timeout,
+            verify=verif,  # type: ignore[invalid-argument-type] — un magasin nommé, que la signature dit booléen
+            allow_redirects=False,
         )
         if debit is not None:
             penalite = debit.noter(hote, reponse.status_code, dict(reponse.headers), time.perf_counter() - debut)
@@ -158,7 +167,7 @@ class MoteurRapide:
         *,
         impersonate: str = IMPERSONATE_DEFAUT,
         timeout: float = 30.0,
-        verifier_tls: bool = True,
+        cafile: str | Path | None = None,
         entetes: Mapping[str, str] | None = None,
         cache: CachePages | None = None,
         compteur: Compteur | None = None,
@@ -182,7 +191,11 @@ class MoteurRapide:
         self._verrou_transport = threading.Lock()
         self.hotes_autorises = tuple(hotes_autorises)
         self.hotes_recette = tuple(hotes_recette)
-        self._impersonate, self._timeout, self._verifier_tls = impersonate, timeout, verifier_tls
+        self._impersonate, self._timeout = impersonate, timeout
+        # Le magasin de CA de la vérification TLS : un chemin nommé (sinon `WISP_CAFILE`, sinon celui du venv).
+        # Jamais un booléen : la vérification n'est jamais coupée, et jamais le magasin implicite de `curl_cffi`.
+        self._magasin = magasin(cafile)
+        self._contexte: ssl.SSLContext | None = None  # celui de `httpx` (transport nu), fait une fois
         self._entetes = dict(entetes or {})  # l'identité à présenter à la place de celle du client (moteur `auto`)
         self._session: Any = None
         self._fil_principal: int | None = None  # le fil qui a ouvert la session : il garde `_session`
@@ -230,6 +243,17 @@ class MoteurRapide:
                 return
             self._transport = transport
 
+    @property
+    def _contexte_tls(self) -> ssl.SSLContext:
+        """Le contexte TLS du client nu (`httpx`) : même magasin (`self._magasin`), vérification et nom d'hôte
+        exigés. `httpx` 0.29 déprécie `verify=<chemin>` ; un contexte dit la même chose, sans dépréciation."""
+        if self._contexte is None:
+            contexte = ssl.create_default_context(cafile=self._magasin)
+            contexte.check_hostname = True
+            contexte.verify_mode = ssl.CERT_REQUIRED
+            self._contexte = contexte
+        return self._contexte
+
     def _client(self) -> Any:
         """Le client nu (httpx) : un seul pour tous les fils, qui partage ses connexions gardées."""
         if self._client_nu is None:
@@ -240,7 +264,7 @@ class MoteurRapide:
                     self._client_nu = httpx.Client(
                         headers={"User-Agent": agent_du_client_nu(), "Accept": "*/*"},
                         timeout=self._timeout,
-                        verify=self._verifier_tls,
+                        verify=self._contexte_tls,
                         follow_redirects=False,
                         limits=httpx.Limits(max_connections=64, max_keepalive_connections=64),
                     )
@@ -403,14 +427,14 @@ class MoteurRapide:
                 adresse,
                 json=corps_post,
                 timeout=self._timeout,
-                verify=self._verifier_tls,
+                verify=self._magasin,
                 allow_redirects=False,
             )
         else:
             reponse = session.get(
                 adresse,
                 timeout=self._timeout,
-                verify=self._verifier_tls,
+                verify=self._magasin,
                 allow_redirects=False,
                 **({"headers": dict(conditionnel)} if conditionnel else {}),
             )
@@ -517,7 +541,7 @@ class MoteurRapide:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
         reponse = session.get(
-            adresse, timeout=self._timeout, verify=self._verifier_tls, allow_redirects=False, stream=True
+            adresse, timeout=self._timeout, verify=self._magasin, allow_redirects=False, stream=True
         )
         morceaux: list[bytes] = []
         tronque = False

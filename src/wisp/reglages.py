@@ -120,9 +120,15 @@ def message_sans_seuils(motif: str) -> str:
 
 @dataclass(frozen=True)
 class Reglages:
-    """Ce que le moteur lit de l'extérieur : le périmètre des destinations joignables."""
+    """Ce que le moteur lit de l'extérieur : le périmètre des destinations joignables et le magasin de CA.
+
+    `cafile` : le magasin de CA de la vérification TLS nommé par la commande (`--cafile`), ou `None` : le moteur
+    prend alors `WISP_CAFILE`, sinon celui du venv (`certifi`). La vérification n'est jamais coupée (voir
+    `magasins.py`) : un site correct dont la racine manque au magasin de `curl_cffi` se lit quand le magasin est
+    nommé."""
 
     hotes_autorises: tuple[str, ...]
+    cafile: str | None = None
 
 
 def argument_position_fenetre() -> list[str]:

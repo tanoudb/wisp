@@ -25,7 +25,7 @@ class Enregistreur(MoteurRapide):
     """Le client HTTP du faux site, qui note chaque adresse demandée (et se fait passer pour le moteur de `nom`)."""
 
     def __init__(self, nom: str = "rapide") -> None:
-        super().__init__(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+        super().__init__(("127.0.0.1",), ("127.0.0.1",))
         self.nom_moteur = nom
         self.demandees: list[str] = []
 

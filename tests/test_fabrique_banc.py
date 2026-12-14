@@ -34,7 +34,7 @@ def jouer(fabrique, dossier, champs=CHAMPS):
                 reseau.http,
                 reseau.rendu if cas.avec_navigateur else None,
                 observateur=reseau.observateur() if cas.avec_navigateur else None,
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
                 champs=noms,
             )
             plan = dresser_plan(profil, noms)

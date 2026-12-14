@@ -30,7 +30,7 @@ class MoteurIdentiteFactice(MoteurRapide):
     bannie ou retirée est refusée), se présente au site sous son nom, note les pages lues et libère l'identité."""
 
     def __init__(self, nom, hotes_autorises, hotes_recette):
-        super().__init__(hotes_autorises, hotes_recette, verifier_tls=False)
+        super().__init__(hotes_autorises, hotes_recette)
         self._nom = nom
         self.identite = None
         self._pages = 0

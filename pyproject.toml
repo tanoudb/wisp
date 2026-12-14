@@ -13,6 +13,9 @@ dependencies = [
     "pyyaml>=6.0.3",
     "pydantic>=2.14",
     "curl-cffi>=0.17",
+    # Le magasin de CA du venv (`certifi.where()`), que le client HTTP de Wisp emploie par défaut : celui de
+    # `curl_cffi` n'est pas celui du venv, et une racine servie par un site correct y manque (`magasins.py`).
+    "certifi>=2024",
 ]
 
 [project.scripts]

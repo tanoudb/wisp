@@ -81,7 +81,7 @@ def test_le_rapport_dit_les_regles_appliquees_avec_robots(tmp_path, capsys):
 def parcourir(tmp_path, site: SiteFactice, suite_recette: str = "", **options):
     texte = site.recette() + suite_recette
     parcours = Parcours(
-        lire_texte(texte), texte, "essai.yaml", MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False),
+        lire_texte(texte), texte, "essai.yaml", MoteurRapide(("127.0.0.1",), ("127.0.0.1",)),
         tmp_path, Options(pages_max=3, **options),
         ecran=lambda _m: None, dormir=lambda _s: None, alea=random.Random(1),
     )  # fmt: skip

@@ -35,7 +35,7 @@ def _jouer(tmp_path, *, resoudre_defis: bool, avec_chrome_de_defi: bool = True):
             yield Services(
                 http=reseau.http,
                 acces=sans_chrome,
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
                 acces_de_defi=acces_de_defi if avec_chrome_de_defi else None,
             )
 

@@ -31,7 +31,7 @@ import shlex
 import sys
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -49,6 +49,7 @@ from .ia import commandes as commandes_modele
 from .identite import IdentiteRefusee, lire_etat
 from .identite import verifier_nom as verifier_nom_identite
 from .lecture import LectureHumaine
+from .magasins import controler_cafile
 from .memoire import commandes as commandes_memoire
 from .memoire.schema import SOURCES as SOURCES_MEMOIRE
 from .navigateur import MoteurNavigateur
@@ -73,7 +74,7 @@ from .parcours import (
 from .plan import Acces, Methode, dresser_plan, lire_champs, sous_garde, texte_du_plan
 from .plan import essayer as essayer_plan
 from .profil import AGENT as AGENT_PROFIL
-from .profil import chemin_et_requete, profiler, signes_js
+from .profil import chemin_et_requete, explication_certificat, profiler, signes_js
 from .profil import texte as profil_texte
 from .proxy_identite import ProxyInvalide
 from .rapide import MoteurPrete, MoteurRapide
@@ -173,9 +174,11 @@ def construire_moteur(
     if rapide_prete is not None:
         rapide_prete.regler_transport(recette.transport)
         return rapide_prete
-    local = all(_est_local(h) for h in recette.hotes)
     return MoteurRapide(
-        reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local, transport=recette.transport
+        reglages.hotes_autorises,
+        tuple(recette.hotes),
+        cafile=reglages.cafile or recette.cafile,
+        transport=recette.transport,
     )
 
 
@@ -301,8 +304,9 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
     _dire_sensible(_identifiant_sensible(args), ecrit=False)
     recette = _recette_de_profil(adresse)
     lecteur = _lecteur_de_la_ligne(args, recette)
-    local = _est_local(recette.hotes[0])
-    http = MoteurRapide(reglages.hotes_autorises, tuple(recette.hotes), verifier_tls=not local)
+    http = MoteurRapide(
+        reglages.hotes_autorises, tuple(recette.hotes), cafile=reglages.cafile or recette.cafile
+    )
     navigateur = (
         MoteurNavigateur.depuis(recette, reglages, resoudre_defis=False)  # jamais de clic sur un défi
         if args.navigateur
@@ -482,7 +486,7 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
     http = MoteurRapide(
         reglages.hotes_autorises,
         tuple(recette.hotes),
-        verifier_tls=not _est_local(recette.hotes[0]),
+        cafile=reglages.cafile or recette.cafile,
         entetes=entetes_du_chrome_local(),  # le même visiteur que `auto`
         cache=CachePages(),
         compteur=compteur,
@@ -595,6 +599,8 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
             ligne += ["--tout-refaire"]
         if args.robots:
             ligne += ["--robots"]
+        if getattr(args, "cafile", None):
+            ligne += ["--cafile", args.cafile]
         # L'échantillon d'un `--essai` lu par Chrome derrière un défi : il rend les pages que l'essai a lues et ne
         # rouvre rien (ni second Chrome, ni second défi), comme en HTTP où seul robots.txt est relu.
         prete: Any = MoteurPrete(http)
@@ -640,7 +646,15 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
 
 def executer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | None = None) -> int:
     """`moteur_prete` : le moteur rapide d'une commande `wisp "<demande>"`, que sa récolte réutilise (connexion, mémoire
-    des pages) au lieu d'en ouvrir un neuf."""
+    des pages) au lieu d'en ouvrir un neuf. `--cafile` : le magasin de CA de la vérification TLS, contrôlé avant tout
+    moteur (refusé : code 2)."""
+    cafile = getattr(args, "cafile", None)
+    if cafile:
+        try:
+            reglages = replace(reglages, cafile=controler_cafile(cafile))
+        except ValueError as erreur:
+            _err(f"Refus : {erreur}")
+            return USAGE
     if args.groupe == "profiler":
         return _executer_protege(lambda: _profiler(args, reglages))
     if args.groupe == "recette":
@@ -931,7 +945,9 @@ def _executer_protege(faire: Callable[[], int]) -> int:
         _fermer_la_sortie()
         return OK
     except Exception as erreur:  # noqa: BLE001 — la commande rend un code, jamais une trace
-        _err(f"Erreur : {nettoyer(str(erreur))}")
+        # Un certificat TLS non vérifiable : la cause est nommée (le magasin de CA, jamais « intermédiaire non
+        # envoyé » à tort), comme le profil le fait (`profil.explication_certificat`).
+        _err(f"Erreur : {nettoyer(str(erreur))}{explication_certificat(str(erreur))}")
         return ALERTE
 
 
@@ -2197,6 +2213,16 @@ def _ajouter_proxy_robots(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _ajouter_magasin_ca(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--cafile",
+        metavar="FICHIER",
+        help="le magasin de CA de la vérification TLS du cran HTTP et du lecteur de robots.txt (fichier PEM) ; sans "
+        "lui, `WISP_CAFILE`, sinon celui du venv (`certifi`). La vérification n'est jamais coupée : un fichier absent, "
+        "illisible ou sans certificat est refusé avant toute requête. L'emporte sur `cafile` de la recette",
+    )
+
+
 def _ajouter_lecture_robots(parser: argparse.ArgumentParser) -> None:
     """Le lecteur de robots.txt à part (profil, essai, brouillon) : sa sortie et son cache."""
     _ajouter_proxy_robots(parser)
@@ -2221,6 +2247,7 @@ def _lecteur_de_la_ligne(
         refuser_proxy_d_identite(proxy or recette.robots.proxy, [os.environ.get("WISP_PROXY")])
         return lecteur_de_recette(
             recette,
+            cafile=getattr(args, "cafile", None),
             proxy=proxy,
             user_agent=getattr(args, "user_agent_robots", None),
             sans_cache=getattr(args, "sans_cache", False),
@@ -2365,6 +2392,7 @@ def construire_parser() -> argparse.ArgumentParser:
     profil.add_argument("adresse", metavar="URL", help="l'adresse à profiler")
     profil.add_argument("--json", action="store_true", help="écrire le profil en JSON")
     _ajouter_robots(profil)
+    _ajouter_magasin_ca(profil)
     profil.add_argument(
         "--navigateur",
         action="store_true",
@@ -2437,6 +2465,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "--moteur", choices=MOTEURS, default="http", help="moteur qui lit les pages (http par défaut)"
     )
     _ajouter_robots(proposition)
+    _ajouter_magasin_ca(proposition)
     _ajouter_lecture_robots(proposition)
     _ajouter_sensible(proposition)
     recolte = groupes.add_parser(
@@ -2483,6 +2512,7 @@ def construire_parser() -> argparse.ArgumentParser:
         "--tout-refaire", action="store_true", help="repartir de zéro : efface les enregistrements connus"
     )
     _ajouter_robots(lancer)
+    _ajouter_magasin_ca(lancer)
     lancer.add_argument(
         "--godmode",
         action="store_true",
@@ -2567,6 +2597,7 @@ def construire_parser() -> argparse.ArgumentParser:
     )
     essai.add_argument("--tranche", action="append", default=[], metavar="NOM=VALEUR")
     _ajouter_robots(essai)
+    _ajouter_magasin_ca(essai)
     _ajouter_lecture_robots(essai)
     _ajouter_hote(essai)
     _ajouter_defis(essai, humain=False)
@@ -2641,6 +2672,7 @@ def construire_parser() -> argparse.ArgumentParser:
     veille.add_argument("--moteur", choices=MOTEURS, help="forcer le moteur (http, navigateur, auto)")
     veille.add_argument("--pages-max", type=int, metavar="N", help="limiter chaque passe à N pages")
     _ajouter_robots(veille)
+    _ajouter_magasin_ca(veille)
     veille.add_argument(
         "--sans-cache",
         action="store_true",
@@ -2917,6 +2949,7 @@ def construire_parser_demande() -> argparse.ArgumentParser:
         "d'API qu'il déclenche ; une API lisible évite alors de cliquer à chaque lot (jamais un défi ni un autre site)",
     )
     _ajouter_robots(parser)
+    _ajouter_magasin_ca(parser)
     _ajouter_defis(parser, humain=False)
     parser.add_argument(
         "--identite",

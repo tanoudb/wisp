@@ -2346,3 +2346,41 @@ ci-dessous) : aucun n'est de ce changement. Constat en passant, non corrigé : s
 - **Docs** : README (« Le même lot sur une session »), `docs/serveur.md` (« Un lot sur le profil d'une
   session », le refus de la session ouverte dit), sonde `sonde_lot_session.py` + son README (ligne, cas, mesures),
   rapport `rapports/lot-session-2026-12-14.md` (écosystème).
+
+## 2026-12-14 — Le magasin de CA du client HTTP : nommé, jamais coupé (core, carte `t_64faa2d6`)
+
+- **Ce qui manquait** : `robots_lecteur.LecteurRobots` et le cran HTTP `rapide.MoteurRapide` n'avaient qu'un
+  booléen `verifier_tls` : il ne savait que couper la vérification, jamais nommer un magasin. Mesuré le 13/12/2026 chez
+  Interenchères (`rapports/droits-defi-interencheres-2026-12-13.md`) : le site sert sa chaîne entière (feuille ←
+  `Certum DV TLS G2 R39 CA` ← `Certum Trusted Root CA`, `openssl s_client -showcerts`), le `certifi` du venv (113
+  certificats) porte la racine, le magasin macOS (123) ne la porte pas, et pourtant le client de Wisp levait
+  `CertificateVerifyError` (« unable to get local issuer certificate », curl 60) : c'était le magasin de `curl_cffi`,
+  pas une chaîne incomplète côté site — l'ancien message (« intermédiaire non envoyé ») était faux dans ce cas.
+- **Ce qui change** : nouveau `src/wisp/magasins.py` — `magasin(cafile)` rend **toujours un chemin** (`cafile` nommé,
+  sinon `WISP_CAFILE`, sinon `certifi.where()` du venv) et `controler_cafile` refuse (avant toute requête) un fichier
+  absent, un dossier, un fichier illisible ou sans certificat PEM. `MoteurRapide`, `MoteurStealthplex` (`verify` du
+  sous-moteur `curl_cffi`) et `LecteurRobots` prennent `cafile` au lieu du booléen : plus aucun moyen de couper la
+  vérification. Le réglage se nomme aussi par `cafile:` de la recette, `--cafile` (`profiler`, `recette proposer`,
+  `recolte lancer/essayer`, `veille`, demande) qui l'emporte, et `WISP_CAFILE` ; `--cafile` est contrôlé au début de
+  la commande (refus : code 2). `httpx` 0.29 dépréciait `verify=<chemin>` : ses deux clients prennent un
+  `ssl.SSLContext` (vérification et nom d'hôte exigés), le même magasin.
+- **Message** : `profil.explication_certificat` ne dit plus « intermédiaire non envoyé » ; il nomme le **magasin**
+  (« racine inconnue du magasin — celui du venv, ou le `cafile` nommé —, ou certificat intermédiaire non envoyé par le
+  site »), et la commande l'ajoute à une erreur de certificat (`_executer_protege`). Les signes de `curl_cffi` 0.17
+  (`SSL certificate`, `curl: (60)`, `unable to get local issuer certificate`) sont reconnus : sans eux, l'explication
+  manquait dans le cas réel.
+- **Mesuré** (`tests/test_tls_magasin.py`, serveur HTTPS local signé par une CA de test seulement dans un `cafile`) :
+  `cafile` → **HTTP 200** ; `certifi` du venv ou magasin implicite de `curl_cffi` → `CertificateVerifyError` ;
+  magasins comptés : `certifi` du venv **113** certificats, racine présente, magasin macOS **123**, absente,
+  trousseau vide (sonde `outils/sondes-wisp/sonde_magasins_certificats.py`).
+- **Tests** : `tests/test_tls_magasin.py` **15** (magasin du venv, nommé, `WISP_CAFILE`, fichier refusé ×3, lecture
+  HTTPS locale avec/sans le magasin, `recuperer`, `LecteurRobots`, aucun booléen accepté, commande `--cafile` +
+  `cafile:` de recette + refus code 2) ; `test_profil_certificat` suit le magasin ; les 30 sites de test qui passaient
+  `verifier_tls=False` n'en ont plus besoin (serveurs HTTP locaux) ; suite Wisp sans interface **3 603 passés / 71
+  désélectionnés / 0 échec** (`-n 2`, 6 min 18 ; sous `-n 6`, `test_crawl_delay_strict.py::test_l_horloge_d_hote…`
+  flanche sur le bruit d'ordonnancement, hors diff, et passe seul) ; ruff propre (l'`I001` de
+  `test_cache_navigateurs.py` est déjà sur HEAD).
+- **Docs** : `docs/recettes.md` § « Sites à certificat TLS incomplet, ou dont la racine manque au magasin » (deux causes
+  distinctes, ce que fait le moteur quand la racine manque **au magasin**, `--cafile`/`cafile:`/`WISP_CAFILE`, le
+  Chrome d'un site local de test hors de ce réglage), tableau des champs (`cafile`), README (variables d'environnement),
+  `certifi` déclaré dans `pyproject.toml` et `uv.lock`.

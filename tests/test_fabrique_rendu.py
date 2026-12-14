@@ -31,7 +31,7 @@ def fabriquer_le_cas(fabrique, dossier):
                 reseau.http,
                 reseau.rendu,
                 observateur=reseau.observateur(),
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
                 champs=NOMS,
             )
             plan = dresser_plan(profil, NOMS)
@@ -89,7 +89,7 @@ def test_un_vrai_chrome_recolte_la_recette_fabriquee_comme_la_recette_humaine(tm
                 reseau.http,
                 reseau.rendu,
                 observateur=reseau.observateur(),
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
                 champs=NOMS,
             )
             plan = dresser_plan(profil, NOMS)

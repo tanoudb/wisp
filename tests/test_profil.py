@@ -34,11 +34,11 @@ def lire_sans_robots(moteur: MoteurRapide):
 
 def lecteur_neuf() -> LecteurRobots:
     """Un lecteur sans cache : chaque profil relit le robots.txt du faux site (il change d'un appel à l'autre)."""
-    return LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True)
+    return LecteurRobots(["127.0.0.1"], sans_cache=True)
 
 
 def profil_de(site: SiteFactice, chemin: str, **options) -> Profil:
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     try:
         return profiler(
@@ -192,7 +192,7 @@ def test_sitemap_annonce_est_compte_sans_etre_parcouru(site):
 
 def profil_borne(site: SiteFactice, chemin: str) -> Profil:
     """Comme la commande : le sitemap est lu en octets bruts (`lire_borne`), compressé ou non."""
-    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",), verifier_tls=False)
+    moteur = MoteurRapide(("127.0.0.1",), ("127.0.0.1",))
     moteur.ouvrir()
     try:
         return profiler(

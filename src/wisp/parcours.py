@@ -3715,6 +3715,7 @@ def type_de_page(recette: Recette, adresse: str) -> str:
 def lecteur_de_recette(
     recette: Recette,
     *,
+    cafile: str | Path | None = None,
     proxy: str | None = None,
     user_agent: str | None = None,
     sans_cache: bool = False,
@@ -3725,7 +3726,9 @@ def lecteur_de_recette(
     """Le lecteur de robots.txt d'une recette : ses hôtes, son en-tête `User-Agent` (`user_agent`, sinon
     `robots.user_agent`, sinon celui de httpx), son cache (`robots.cache_h`) et sa sortie (`proxy`, sinon
     `robots.proxy`, sinon direct). Le seul moyen de lire un robots.txt hors du parcours. `session` : la session de la
-    commande, pour lire sur la même connexion que les pages (sans proxy)."""
+    commande, pour lire sur la même connexion que les pages (sans proxy). `cafile` : le magasin de CA de la
+    vérification TLS (sinon `cafile` de la recette, sinon `WISP_CAFILE`, sinon celui du venv) ; la vérification
+    n'est jamais coupée (voir `magasins.py`)."""
     r = recette.robots
     return LecteurRobots(
         recette.hotes,
@@ -3735,7 +3738,7 @@ def lecteur_de_recette(
         proxy=proxy or r.proxy,
         cache_h=r.cache_h,
         sans_cache=sans_cache,
-        verifier_tls=not all(_est_local(h) for h in recette.hotes),
+        cafile=cafile or recette.cafile,
         alerte=alerte,
         session=session,
         compteur=compteur,

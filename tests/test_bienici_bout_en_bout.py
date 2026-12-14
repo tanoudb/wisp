@@ -45,7 +45,7 @@ def commande(dossier, *, essai=False, site=faux_bienici):
                 acces=reseau.acces(),
                 rendu=reseau.rendu,
                 observateur=reseau.observateur(),
-                lecteur_robots=LecteurRobots(["127.0.0.1"], verifier_tls=False, sans_cache=True),
+                lecteur_robots=LecteurRobots(["127.0.0.1"], sans_cache=True),
             )
 
         def recolter(recette, sortie, pages_max):
