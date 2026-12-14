@@ -244,7 +244,7 @@ commande ne change pas (`wisp.cli:main`, même aide, mêmes codes de sortie, mê
 
 ## Carte du code : politesse stricte et plateformes marchandes (branche `marchands`, 05/12/2026)
 - **`robots.txt` ignoré par défaut, respecté sur option** (05/12, révise le point 1 de « marchands ») : `Options.respecter_robots`
-  (`parcours.py` ; la propriété `ignorer_robots` en est le contraire, lue par le code existant), `--robots` (`cli.options._ajouter_robots`,
+  (`parcours/options.py` ; la propriété `ignorer_robots` en est le contraire, lue par le code existant), `--robots` (`cli.options._ajouter_robots`,
   sur la commande, `profiler`, `recette proposer`, `recolte lancer|essayer`), `robots: {respecter: true}` (`recettes.Robots`),
   `boucle.Options.respecter_robots` et `robots_dit` (la ligne « Cible » du rapport : `Robots.dire`), `profil.profiler(respecter_robots=)`
   (état « ignoré », seules les lignes `Sitemap:` gardées). Sans l'option : ni `Disallow`, ni `Crawl-delay` (`cli.demande`, `permis`

@@ -2834,3 +2834,8 @@ récolte partagée et ses identités) ; les mesures de durée de la suite resten
 - `tests/test_cache_navigateurs.py` (import hors ordre) et `tests/test_tls_magasin.py` (deux mises en forme) laissaient
   `uv run ruff check src tests` rouge alors qu'aucune carte ne les touchait : `ruff check --fix` et `ruff format` sur ces
   deux fichiers seulement, la suite reste verte.
+
+**Reste fermé** : la ligne d'`AGENTS.md` (« `robots.txt` ignoré par défaut, respecté sur option ») écrivait encore
+`(`parcours.py` ;` pour `Options.respecter_robots`, alors que l'option vit dans `parcours/options.py` depuis le
+découpage (`609a42f`) : corrigée (le fichier est modifiable pour cet agent aujourd'hui, il ne l'était pas pour la carte
+`t_06f8a631`).
