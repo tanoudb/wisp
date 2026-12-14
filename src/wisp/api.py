@@ -24,6 +24,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 from . import sessions
 from .parcours import Reponse
@@ -121,6 +122,27 @@ class AttenteDepassee(RuntimeError):
     """
 
 
+class ProxyInjoignable(RuntimeError):
+    """Le proxy demandé n'a pas répondu (port fermé, tunnel refusé) : la page n'est jamais lue.
+
+    `RuntimeError`, comme `DefiNonPasse` : un projet qui attrapait déjà `RuntimeError` continue de le faire ;
+    celui qui veut nommer le cas attrape `ProxyInjoignable`. Le message nomme le proxy et le code de Chrome
+    (`proxy http://127.0.0.1:1 joint impossible (net::ERR_PROXY_CONNECTION_FAILED)`) : ni l'adresse de la page
+    ni le « Call log » de Playwright n'y entrent, et l'appelant sait que la lecture a échoué à cause du proxy,
+    pas à cause de la page ni de son propre code.
+    """
+
+
+# Les codes de Chrome qui disent le proxy en échec (port fermé, tunnel refusé, authentification refusée) :
+# une page qui ne répond pas, elle, porte un autre code (`net::ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_REFUSED`).
+_CODES_PROXY = (
+    "net::ERR_PROXY_CONNECTION_FAILED",
+    "net::ERR_TUNNEL_CONNECTION_FAILED",
+    "net::ERR_PROXY_AUTH_UNSUPPORTED",
+    "net::ERR_MANDATORY_PROXY_CONFIGURATION_FAILED",
+)
+
+
 def _sans_accent(texte: str) -> str:
     """Le texte en minuscules, sans accents, espaces réduits : un libellé de défi se cherche ainsi (ni la casse ni un
     accent ne font un autre libellé)."""
@@ -139,6 +161,20 @@ def _controle_defi(sensibilite_defi: str) -> bool:
         f"sensibilite_defi : « {sensibilite_defi} » (valeurs : {', '.join(SENSIBILITES_DEFI)} ;"
         " « fort » contrôle le titre et le contenu, « titre » le titre seul)"
     )
+
+
+def _proxy_en_echec(erreur: BaseException, proxy: str | None) -> ProxyInjoignable | None:
+    """L'erreur Playwright d'un proxy injoignable, traduite ; None si l'échec n'est pas celui du proxy.
+
+    Une page qui ne répond pas (`ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_REFUSED`) n'est pas traduite : l'appelant
+    voit l'erreur d'origine, jamais un faux « proxy injoignable ».
+    """
+    texte = str(erreur)
+    for code in _CODES_PROXY:
+        if code in texte:
+            adresse = f"proxy {proxy}" if proxy else "proxy"
+            return ProxyInjoignable(f"{adresse} joint impossible ({code})")
+    return None
 
 
 def _demandes_de(page, avant: Iterable[str] = ()) -> list[str]:
@@ -407,6 +443,7 @@ def _lire_detail(
     delai_defi_s: int,
     rendu: bool,
     *,
+    proxy: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
     texte_attendu: str | None = None,
@@ -421,6 +458,10 @@ def _lire_detail(
     `titre` — par son titre seul. Lève `DefiNonPasse` (un `RuntimeError`) plutôt que de rendre une vérification
     comme le contenu demandé.
 
+    `proxy` : l'adresse qui a servi au lancement (`http://hote:port`), nommée dans `ProxyInjoignable` quand elle
+    ne répond pas — sans elle, l'erreur Playwright brute (`net::ERR_PROXY_CONNECTION_FAILED`, « Call log ») ne
+    dit pas que la lecture a échoué à cause du proxy.
+
     `attente` avant le rendu, dans `delai_attente_s` (défaut 30 s) : `selecteur_attendu` (CSS à voir apparaître,
     `wait_for_selector`), `texte_attendu` (texte visible à voir apparaître, une page React qui remplit son
     conteneur), `reseau_au_repos` (`networkidle`). Un dépassement lève `AttenteDepassee` (un `RuntimeError`).
@@ -428,7 +469,13 @@ def _lire_detail(
     controle = _controle_defi(sensibilite_defi)
     debut = time.perf_counter()
     demandes = _demandes_de(page)  # branché AVANT la navigation : la sous-ressource s'y voit
-    reponse = page.goto(url, timeout=45000)
+    try:
+        reponse = page.goto(url, timeout=45000)
+    except Exception as erreur:  # noqa: BLE001 — le proxy en échec est nommé, les autres échecs remontent tels quels
+        traduction = _proxy_en_echec(erreur, proxy)
+        if traduction is None:
+            raise
+        raise traduction from erreur
     entetes_reponse = getattr(reponse, "headers", None) or {}
     passe, nature = _attendre_fin_du_defi(
         page,
@@ -514,7 +561,8 @@ def _lire_en_session(
     if proxy is not None and sessions.verifier_proxy(proxy) != notes.get("proxy"):
         raise sessions.SessionRefusee(f"session {nom!r} : son proxy est fixé à l'ouverture, un autre est refusé")
     sessions.verifier_ou_noter_site(dossier, sessions.hote_de(url))
-    options = {
+    options: dict[str, Any] = {
+        "proxy": notes.get("proxy"),  # l'adresse lancée : nommée si elle ne répond pas
         "sensibilite_defi": sensibilite_defi,
         "selecteur_attendu": selecteur_attendu,
         "texte_attendu": texte_attendu,
@@ -566,7 +614,9 @@ def lire_page_detail(
 
     Le headless est détecté (Cloudflare, DataDome) : on lance toujours en headful, comme le mode `--identite`
     de Wisp. `proxy` : `http://hote:port`, sinon `WISP_PROXY` s'il est défini, sinon connexion directe. Lève
-    `DefiNonPasse` (un `RuntimeError`) si le défi ne passe pas : jamais une page rendue à moitié.
+    `DefiNonPasse` (un `RuntimeError`) si le défi ne passe pas : jamais une page rendue à moitié. Un proxy qui
+    ne répond pas lève `ProxyInjoignable` (un `RuntimeError`), qui nomme le proxy et le code de Chrome : jamais
+    l'erreur Playwright brute avec son « Call log », que l'appelant devrait décoder.
 
     `channel` : le navigateur lancé, calculé comme le moteur (`moteur.canal_disponible`, avec l'hôte réel et la
     présence réelle de Google Chrome). `chrome` (défaut) : Google Chrome ; sous Linux sans Chrome (image Docker,
@@ -618,6 +668,7 @@ def lire_page_detail(
                 url,
                 delai_defi_s,
                 rendu,
+                proxy=serveur,
                 sensibilite_defi=sensibilite_defi,
                 selecteur_attendu=selecteur_attendu,
                 texte_attendu=texte_attendu,
@@ -653,7 +704,8 @@ def lire_page(
     Linux sans Google Chrome, `None` lance le Chromium embarqué.
     `rendu` : rend le texte visible (`inner_text`) au lieu du HTML brut — utile quand le champ cherché est
     rendu côté client (React) et absent du HTML initial. Lève `DefiNonPasse` (un `RuntimeError`) si le défi ne
-    passe pas : jamais la page de vérification rendue comme le contenu demandé.
+    passe pas : jamais la page de vérification rendue comme le contenu demandé. Lève `ProxyInjoignable` (un
+    `RuntimeError`) si le proxy ne répond pas : le message le nomme, au lieu de l'erreur Playwright brute.
 
     `sensibilite_defi` : `fort` (défaut) reconnaît une page de vérification par son titre ET son contenu ;
     `titre` ne regarde que le titre (voir `lire_page_detail`). Un site dont une vraie page porte un libellé de
@@ -847,6 +899,7 @@ async def _lire_detail_async(
     delai_defi_s: int,
     rendu: bool,
     *,
+    proxy: str | None = None,
     sensibilite_defi: str = SENSIBILITE_DEFI_DEFAUT,
     selecteur_attendu: str | None = None,
     texte_attendu: str | None = None,
@@ -854,11 +907,20 @@ async def _lire_detail_async(
     delai_attente_s: float = DELAI_ATTENTE_S_DEFAUT,
     delai_pose_s: float = DELAI_POSE_S_DEFAUT,
 ) -> Reponse:
-    """`_lire_detail` en asynchrone : même geste, même `Reponse`, même `DefiNonPasse`/`AttenteDepassee`."""
+    """`_lire_detail` en asynchrone : même geste, même `Reponse`, même `DefiNonPasse`/`AttenteDepassee`.
+
+    Un proxy qui ne répond pas lève `ProxyInjoignable`, comme la version synchrone (le proxy est nommé).
+    """
     controle = _controle_defi(sensibilite_defi)
     debut = time.perf_counter()
     demandes = _demandes_de(page)  # branché AVANT la navigation : la sous-ressource s'y voit
-    reponse = await page.goto(url, timeout=45000)
+    try:
+        reponse = await page.goto(url, timeout=45000)
+    except Exception as erreur:  # noqa: BLE001 — le proxy en échec est nommé, les autres échecs remontent tels quels
+        traduction = _proxy_en_echec(erreur, proxy)
+        if traduction is None:
+            raise
+        raise traduction from erreur
     entetes_reponse = getattr(reponse, "headers", None) or {}
     passe, nature = await _attendre_fin_du_defi_async(
         page,
@@ -939,6 +1001,7 @@ async def _lire_en_lot(
                                 url,
                                 delai_defi_s,
                                 rendu,
+                                proxy=serveur,
                                 sensibilite_defi=sensibilite_defi,
                                 selecteur_attendu=selecteur_attendu,
                                 texte_attendu=texte_attendu,
@@ -1027,6 +1090,7 @@ __all__ = [
     "DefiNonPasse",
     "DELAI_ATTENTE_S_DEFAUT",
     "DELAI_POSE_S_DEFAUT",
+    "ProxyInjoignable",
     "QUIETTE_MS",
     "SENSIBILITES_DEFI",
     "TRAVAUX_DEFAUT",

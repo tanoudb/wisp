@@ -2209,3 +2209,33 @@ n'ont laissé tomber qu'un test de durée chacun (`test_crawl_delay_strict`, mar
 tournaient (charge 5,3) ; chacun est vert seul ; ruff propre sur les fichiers touchés. Projets (roue `wisp 0.1.0`,
 aucun test de session chez eux) : Stok **325**, Veille **113**, eWRC **133**, 0 échec. Les trois projets n'ont pas
 encore ce correctif : la roue 0.1.1 que publiera la carte `t_e675f382` le portera, et `t_9333c7b4` la posera chez eux.
+
+## 2026-12-14 — Proxy injoignable : la façade nomme le proxy, jamais le « Call log » de Playwright (core, carte `t_9a8618cf`)
+
+La Veille et eWRC lisent toutes leurs pages par le proxy de boucle locale du homelab (`wisp.api.lire_page(url,
+proxy=…)`) : quand il est injoignable, `page.goto` levait l'erreur Playwright **brute** (en anglais,
+`net::ERR_PROXY_CONNECTION_FAILED`, adresse de la page au milieu d'un « Call log » interne), que l'appelant devait
+décoder pour distinguer « proxy injoignable » d'un défaut de page ou d'un bug de son code. `_lire_detail` et sa
+version asynchrone traduisent maintenant ce seul échec en `ProxyInjoignable` (`RuntimeError`, comme `DefiNonPasse`) :
+le message nomme le proxy et le code (`proxy http://127.0.0.1:1 joint impossible
+(net::ERR_PROXY_CONNECTION_FAILED)`), sans adresse de page ni « Call log ». Les autres échecs de navigation
+(`ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_REFUSED`, délai) remontent tels quels : la façade n'habille jamais une
+panne de page en « proxy ». Le proxy effectif (`proxy=`, sinon `WISP_PROXY` ; pour une session, celui de son profil)
+est passé à `_lire_detail`/`_lire_detail_async` ; `lire_pages` rend `ProxyInjoignable` à sa place pour l'adresse
+concernée, les autres sont lues.
+
+Mesure (serveur local, proxy sur un port fermé, **aucun site tiers**) : par la façade, `lire_page(base,
+proxy="http://127.0.0.1:1")` lève en **1,0 s** `ProxyInjoignable: proxy http://127.0.0.1:1 joint impossible
+(net::ERR_PROXY_CONNECTION_FAILED)` (aucun « Call log ») ; `WISP_PROXY` seul : **0,9 s**, même message nommé. La
+sonde rejouable `ecosysteme-hermes/outils/sondes-wisp/sonde_embarquement.py` (section `### proxy`) donne la même
+sortie (`derniere-sortie-embarquement.log`), ses autres sections (projet, seuils, session, écriture) restant vertes.
+
+Tests : `tests/test_api_proxy.py` **7 verts** (message exact, asynchrone, sans proxy connu, panne de page non
+traduite, `lire_pages` qui rend l'exception à sa place, proxy de session nommé, export) + 49 verts sur les tests de
+la façade ; suite sans interface **3555 passés, 0 échec** (4 ouvriers, 3 min 19) — `test_crawl_delay_strict` une
+fois sous charge (marges de 0,02 s), **vert seul** ; ruff propre. Projets (roue `wisp 0.1.0`, qui n'a pas encore ce
+correctif) : Stok **325**, Veille **113**, eWRC **133**, 0 échec. La roue 0.1.1 de `t_e675f382` portera le
+correctif, `t_9333c7b4` la posera chez les trois. La sonde de la Veille citée par la carte
+(`sondes_embarquement.py`) n'existe plus depuis le retrait de `vendor/wisp` (`t_875f5a8d`) : la sonde rejouable est
+celle de l'écosystème. `PROGRESSION.md` n'est pas touché : une ligne du profil `produit` (D-022) y est encore non
+commitée, elle ne m'appartient pas.
