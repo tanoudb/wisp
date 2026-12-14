@@ -21,7 +21,10 @@ import random
 import re
 import shutil
 import subprocess
+import sys
+import threading
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -95,6 +98,119 @@ ATTENTE_RESEAU_MS = 5_000  # après un clic du profil : attente au plus que le r
 ATTENTE_DEFI_SEUL_S = 10.0  # au plus : un défi de CDN qui se franchit seul recharge la page en quelques secondes
 PAS_DEFI_SEUL_MS = 250
 CALME_RESEAU_MS = 600  # silence qui vaut « le réseau est calme » (aucune requête neuve)
+
+# Le moteur ferme ses navigateurs comme la façade : `nav.close()` attend **30 s** un Chrome qui ne sort pas
+# (borne interne de Playwright, la page étant déjà lue), et `contexte.close()` prend la même borne (mesuré
+# 30 073 ms en mode `identite`, mais pas à chaque visite : 115–258 ms les autres fois). Mesuré le 14/12/2026 par
+# `core` (carte `t_876a0710`) : 15 pages sur 3 Chrome paient 68–102 s pour une borne de 60 s, sans aucune
+# fermeture de 30 s (toutes à 115–258 ms) : le temps est l'interaction et le nombre de lectures, pas la
+# fermeture. Chaque étape d'une lecture (`goto`, `interaction`, `défis`, `statut`) et d'une fermeture
+# (`fermeture_navigateur`, `fermeture_contexte`, `fermeture_pilote`) est donc chronométrée (`Chrono`) : une étape
+# au-delà de `SEUIL_ETAPE_S` est dite au journal (`wisp.moteur`) avec la pile qui l'a attendue, une fermeture qui
+# n'en finit pas est annoncée à `SEUIL_ETAPE_S` pendant qu'elle attend, et les durées sont rendues au
+# `ResultatNavigation` (`etapes_ms`), à la `Reponse` du parcours et aux mesures de la session (`fermetures_ms`). Un
+# chronomètre ne mesure que le temps (aucune requête, aucune écriture hors journal). Une étape qui attend exprès
+# (`interaction` 7,2 s, `défis`, `statut`) est notée sans être annoncée : une lecture du moteur dure ~7–9 s par
+# nature, c'est la lecture entière au-delà de `SEUIL_LECTURE_S` qui est dite.
+SEUIL_ETAPE_S = 3.0
+SEUIL_LECTURE_S = 12.0
+
+
+def _pile_de_l_attente() -> str:
+    """La pile d'appels du fil courant, la lecture en tête (« File … », ligne) : dit OÙ une étape a attendu.
+
+    La lecture du moteur tient dans un seul fil (l'API synchrone de Playwright) : la pile du fil courant dit donc
+    l'appel qui attend. Le cadre de `_pile_de_l_attente` en est retiré : la première ligne utile est celle de
+    `Chrono.marquer`, puis la lecture.
+    """
+    return "".join(traceback.format_stack()[:-1])
+
+
+def _pile_du_fil_principal() -> str:
+    """La pile du fil principal, lue depuis un autre fil : la fermeture qui attend, même pendant son attente."""
+    fil = threading.main_thread().ident
+    cadre = sys._current_frames().get(fil) if fil is not None else None
+    return "".join(traceback.format_stack(cadre)) if cadre is not None else ""
+
+
+class Chrono:
+    """Les durées des étapes d'une lecture ou d'une fermeture du moteur, en millisecondes ; `marquer` ferme l'étape.
+
+    `marquer(nom)` note, sous ce nom, le temps écoulé depuis le marque précédent, et le rend. Une étape au-delà de
+    `SEUIL_ETAPE_S` est dite au journal (`warning`) avec la pile, sauf si elle attend exprès (`annoncer=False` : une
+    interaction humaine, un défi, une fermeture déjà annoncée par sa veille) — sa durée reste notée.
+    `total_ms` dit le temps jusqu'au dernier marque, `detail()` le détail (« goto 480 ms, interaction 6900 ms, … »).
+    """
+
+    def __init__(self) -> None:
+        self.debut = self.dernier = time.perf_counter()
+        self.etapes_ms: dict[str, float] = {}
+
+    def marquer(self, nom: str, *, annoncer: bool = True) -> float:
+        """Ferme l'étape ouverte sous `nom`, la note dans `etapes_ms` et rend sa durée en millisecondes."""
+        maintenant = time.perf_counter()
+        duree_ms = (maintenant - self.dernier) * 1000
+        self.dernier = maintenant
+        self.etapes_ms[nom] = duree_ms
+        if annoncer and duree_ms > SEUIL_ETAPE_S * 1000:
+            log.warning(
+                "moteur lent : étape %s de %.0f ms (seuil %.0f ms), pile :\n%s",
+                nom,
+                duree_ms,
+                SEUIL_ETAPE_S * 1000,
+                _pile_de_l_attente(),
+            )
+        return duree_ms
+
+    @property
+    def total_ms(self) -> float:
+        """Le temps écoulé jusqu'au dernier marque, en millisecondes (fermeture comprise si elle est marquée)."""
+        return (self.dernier - self.debut) * 1000
+
+    def detail(self) -> str:
+        """Les étapes et leurs durées, dans l'ordre mesuré : « goto 480 ms, interaction 6900 ms, … »."""
+        return ", ".join(f"{nom} {duree:.0f} ms" for nom, duree in self.etapes_ms.items())
+
+
+def _surveiller_la_fermeture(quoi: str, attente_s: float, fin: threading.Event, pile: str | None = None) -> None:
+    """Dit la fermeture qui n'en finit pas : au bout de `attente_s`, la fermeture de `quoi` continue encore.
+
+    Mesuré le 14/12/2026 : `nav.close()` attend **30 022–30 070 ms** et `contexte.close()` **30 073 ms** quand le
+    navigateur ne sort pas (gelé, ou par intermittence à vide), puis rendent la main — la lecture, elle, était déjà
+    faite. La borne de 30 s est celle de Playwright, qu'aucun paramètre ne règle : cette veille dit donc, à
+    `SEUIL_ETAPE_S`, où la fermeture attend, au lieu de 30 s muettes. `pile` : celle qui a demandé la fermeture
+    (le fil de la lecture) ; sans elle, la pile du fil principal (l'API synchrone tient dans une `greenlet`, dont la
+    pile ne dit que la boucle d'événements).
+    """
+    if fin.wait(attente_s):
+        return
+    log.warning(
+        "moteur lent : fermeture %s toujours en cours après %.0f ms (Playwright attend 30 s de son côté), pile :\n%s",
+        quoi,
+        attente_s * 1000,
+        pile if pile is not None else _pile_du_fil_principal(),
+    )
+
+
+def _en_fermant(quoi: str, fermer: Callable[[], object], chrono: Chrono, nom: str) -> None:
+    """Ferme `quoi` (navigateur, contexte, pilote), sous la veille de sa durée et l'étape `nom`.
+
+    `fermer` n'a pas de borne réglable : Playwright y attend 30 s un navigateur qui ne sort pas (mesuré le 14/12/2026),
+    et la fermeture d'un contexte prend la même borne. Elle n'est donc pas coupée : elle est annoncée à
+    `SEUIL_ETAPE_S` par `_surveiller_la_fermeture`, avec la pile qui l'a demandée, et sa durée est marquée
+    (`annoncer=False` : pas de seconde annonce). Une fermeture qui n'attend pas ne coûte qu'un fil endormi puis
+    réveillé, et un marque.
+    """
+    pile = _pile_de_l_attente()  # la pile du fil qui ferme : la `greenlet` de l'API n'en donnerait que la boucle
+    fin = threading.Event()
+    veille = threading.Thread(target=_surveiller_la_fermeture, args=(quoi, SEUIL_ETAPE_S, fin, pile), daemon=True)
+    veille.start()
+    try:
+        fermer()
+    finally:
+        fin.set()
+        veille.join(timeout=1.0)
+        chrono.marquer(nom, annoncer=False)
 
 
 def _detecter_hote_os() -> str:
@@ -342,6 +458,9 @@ class DriverWisp(Driver):
         self._donnees_finies: set[int] = set()
         self._autres_donnees = 0  # réponses JSON d'appels de données d'un autre hôte, comptées sans être gardées
         self._signatures = extraction.Signatures(outputs() / "signatures_adaptatives.json")
+        # Durées des étapes de l'ouverture (`open()`), rendues avec les mesures de la première visite : un lancement de
+        # navigateur lent est nommé là aussi, pas seulement une fermeture.
+        self._etapes_ouverture: dict[str, float] = {}
         self._profil: ProfilNavigateur | None = None
         self._pw: Playwright | None = None
         self._navigateur: Browser | None = None
@@ -569,6 +688,7 @@ class DriverWisp(Driver):
     def open(self) -> None:
         from patchright.sync_api import sync_playwright
 
+        chrono = Chrono()
         if self._nom_identite is not None:
             # Le proxy se lit avant de prendre le verrou : un fichier refusé ne laisse pas l'identité prise.
             proxy = identite.lire_proxy(self._nom_identite)
@@ -582,7 +702,9 @@ class DriverWisp(Driver):
             except BaseException:
                 self.close()  # une campagne n'appelle pas `close()` si `open()` échoue : ni verrou ni relais ne restent
                 raise
+            chrono.marquer("lancement")
             self._profil = None
+            self._fin_d_ouverture(chrono)
             return
 
         # Charger ou générer un profil
@@ -604,9 +726,11 @@ class DriverWisp(Driver):
                 self._profil.os,
                 self._profil.gpu_renderer[:50],
             )
+        chrono.marquer("profil")
 
         # Démarrer Patchright avec verrou réseau
         self._pw = sync_playwright().start()
+        chrono.marquer("lancement")
         # Ce qui reste à dire (identité native sans interface, canal de repli) : la version du navigateur se lit
         # maintenant, et c'est elle qui décide si l'UA natif peut être corrigé au lancement.
         self._avertir_identite_native_sans_interface()
@@ -677,21 +801,48 @@ class DriverWisp(Driver):
                 "--disable-ipc-flooding-protection",
             ],
         )
+        chrono.marquer("navigateur")
+        self._fin_d_ouverture(chrono)
+
+    def _fin_d_ouverture(self, chrono: Chrono) -> None:
+        """Garde les durées de l'ouverture (`open()`), dites au journal en `debug` : un lancement de navigateur lent
+        est nommé là aussi, et rendu avec les mesures de la première visite (`start_session`)."""
+        self._etapes_ouverture = dict(chrono.etapes_ms)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("moteur : ouverture en %.0f ms (%s)", chrono.total_ms, chrono.detail())
 
     def close(self) -> None:
+        chrono = Chrono()
         if self._relais is not None:  # d'abord : si la suite lève, aucun relais ne survit au pilote
             self._relais.arreter()
             self._relais = None
         if self._navigateur is not None:
-            self._navigateur.close()
+            _en_fermant("du navigateur", self._navigateur.close, chrono, "fermeture_navigateur")
             self._navigateur = None
         if self._pw is not None:
-            self._pilote.stop()
+            # `pilote.stop()` ferme la connexion : il attend, lui aussi, le navigateur qui ne sort pas (mesuré :
+            # `sync_playwright()` sans `nav.close()` rend la main en 30,04 s), d'où la même veille.
+            _en_fermant("du pilote", self._pilote.stop, chrono, "fermeture_pilote")
             self._pw = None
         if self._identite is not None:
             self._identite.liberer()
             self._identite = None
         self._profil = None
+        self._noter_les_fermetures(chrono)
+
+    def _noter_les_fermetures(self, chrono: Chrono) -> None:
+        """Rend les durées d'une fermeture avec les mesures de la visite (`fermetures_ms`) et les dit en `debug`.
+
+        Une fermeture n'est plus muette : `fermeture_navigateur` (Playwright attend 30 s un Chrome qui ne sort pas),
+        `fermeture_contexte` (la même borne, mesurée 30 073 ms une fois sur deux à vide) et `fermeture_pilote` y sont
+        nommées, avec le total de la fermeture.
+        """
+        if not chrono.etapes_ms:
+            return
+        fermetures = self.mesures.details.setdefault("fermetures_ms", {})
+        fermetures.update(chrono.etapes_ms)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("moteur : fermeture en %.0f ms (%s)", chrono.total_ms, chrono.detail())
 
     @property
     def identite_courante(self) -> identite.Identite | None:
@@ -784,14 +935,23 @@ class DriverWisp(Driver):
         self.mesures.details["ressources_bloquees"] = 0
         self.mesures.details["navigations_retentees"] = 0
         self.mesures.details["defis_resolus"] = []
+        # Les étapes de l'ouverture (`open()`) sont rendues avec celles de la visite : un Chrome qui met 5 s à
+        # sortir est nommé de la même façon qu'une page qui met 5 s à se lire.
+        self.mesures.details["etapes_ms"] = dict(self._etapes_ouverture)
+        chrono = Chrono()
 
         profil = self._profil
         navigateur = self._navigateur
-        if navigateur is None:  # `open()` le lance : sans lui, faute de programmation
+        # Mode `identite` : Chrome est lancé par `_lancer_identite` (contexte persistant), donc aucun `_navigateur`
+        # séparé ; les autres modes passent par `open()`, qui le lance.
+        if navigateur is None and self._identite is None:
             raise RuntimeError("navigateur pas lancé")
         if self._identite is not None:
             self._identite.verifier_etat()  # avant Chrome : une identité bannie depuis la visite d'avant ne revient pas
+            chrono.marquer("identite")
             self._contexte = self._lancer_identite()
+        elif navigateur is None:  # le garde ci-dessus, relu pour les types (`_identite` absent)
+            raise RuntimeError("navigateur pas lancé")
         elif profil is None:
             # Identité native : rien n'est imposé au navigateur, ni fenêtre, ni User-Agent, ni en-tête, ni
             # script d'empreinte. Seul reste ce que le périmètre exige (certificat local, filtre réseau).
@@ -841,10 +1001,12 @@ class DriverWisp(Driver):
 
         # Filtre réseau : périmètre + widgets de challenge
         self._contexte.route("**/*", self._filtrer)
+        chrono.marquer("contexte")
 
         # Nouvelle page
         pages_ouvertes = self._contexte.pages if self._identite is not None else []
         self._page = pages_ouvertes[0] if pages_ouvertes else self._contexte.new_page()
+        chrono.marquer("onglet")
         if profil is not None and self._identite is None:
             # UA et marques `sec-ch-ua` au niveau du navigateur (CDP) : couvrent redirections et envois tardifs
             entetes_profil.surveiller_pages(self._contexte, profil)
@@ -885,6 +1047,14 @@ class DriverWisp(Driver):
             mode=cfg_d.mode,
             pixels_par_tick=cfg_d.pixels_par_tick,
         )
+        chrono.marquer("simulateurs")
+        self.mesures.details["etapes_ms"].update(chrono.etapes_ms)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug(
+                "moteur : nouvelle session en %.0f ms (%s)",
+                sum(self.mesures.details["etapes_ms"].values()),
+                ", ".join(f"{nom} {duree:.0f} ms" for nom, duree in self.mesures.details["etapes_ms"].items()),
+            )
 
     def ajouter_cookies(self, cookies: list[dict[str, Any]]) -> None:
         """Verse des cookies dans le contexte de la session (le moteur `auto` : ceux que le cran HTTP a reçus, pour que
@@ -897,11 +1067,14 @@ class DriverWisp(Driver):
     def close_session(self) -> None:
         if self._contexte is None:
             return
+        chrono = Chrono()
         try:
             self._onglet.goto("about:blank")
         except Exception:
             pass
-        self._contexte.close()
+        # `contexte.close()` n'a aucune borne connue (mesuré > 120 s sur un navigateur gelé) : la veille de
+        # `_en_fermant` dit où elle attend, au lieu de laisser un blocage muet.
+        _en_fermant("du contexte", self._contexte.close, chrono, "fermeture_contexte")
         if self._identite is not None:
             self._identite.fin_visite(pages=self._pages_visite)  # le statut marqué par la sentinelle, sinon ok
         self._contexte = None
@@ -909,6 +1082,7 @@ class DriverWisp(Driver):
         self._souris = None
         self._clavier = None
         self._defilement = None
+        self._noter_les_fermetures(chrono)
 
     # ── Filtrage réseau ────────────────────────────────────────────────
 
@@ -1265,35 +1439,45 @@ class DriverWisp(Driver):
 
     def navigate(self, url: str) -> ResultatNavigation:
         self.verifier(url)
+        chrono = Chrono()
         self._refus_ressources = []  # ceux de la page d'avant ont déjà été lus (ou n'ont plus de sens)
         self._refus_finis = set()
         self._n_ressources = self._n_ressources_refusees = 0
         self._reponses_donnees, self._donnees_finies = [], set()  # ceux de la page d'avant, idem
         self._autres_donnees = 0
-        debut = time.perf_counter()
         # Mode rapide : DOM prêt suffit (on n'attend pas les ressources, déjà coupées).
         attente: AttenteGoto = "domcontentloaded" if self._bloquer_ressources else "load"
         reponse = self._naviguer_avec_essais(url, attente)
-        duree = (time.perf_counter() - debut) * 1000
+        duree = chrono.marquer("goto")
         self.mesures.navigation_time += duree
         status = reponse.status if reponse is not None else None
         if status is not None and status >= 400:
             self.mesures.error_count += 1
 
-        # Interaction post-chargement (comportement humain)
+        # Interaction post-chargement (comportement humain) : elle attend exprès (2,8 à 7,2 s), elle est
+        # donc notée sans être annoncée.
         if self._config.interaction_post_page:
             self._interaction_selon_lecture()
+            chrono.marquer("interaction", annoncer=False)
 
-        # Détection et résolution des défis de l'Arena
+        # Détection et résolution des défis de l'Arena (une attente voulue : note sans annonce).
         if self.options.get("resoudre_defis", True):
             deja = len(self.mesures.details["defis_resolus"])
             self._resoudre_defis()
+            chrono.marquer("defis", annoncer=False)
             # la page finale, arrivée après un défi, n'a encore reçu aucun geste.
             if self._config.interaction_post_page and len(self.mesures.details["defis_resolus"]) > deja:
                 self._interaction_selon_lecture()
+                chrono.marquer("interaction_defi", annoncer=False)
 
         status = self._statut_apres_defi(reponse, status)
-        return ResultatNavigation(status, self._onglet.url, duree)
+        chrono.marquer("statut", annoncer=False)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("moteur : lecture de %s en %.0f ms (%s)", url, chrono.total_ms, chrono.detail())
+        if chrono.total_ms > SEUIL_LECTURE_S * 1000:
+            log.warning("moteur : lecture lente de %s : %.0f ms (%s)", url, chrono.total_ms, chrono.detail())
+        self.mesures.details["lecture_ms"] = dict(chrono.etapes_ms)
+        return ResultatNavigation(status, self._onglet.url, duree, dict(chrono.etapes_ms))
 
     def _statut_apres_defi(self, premiere, statut: int | None) -> int | None:
         """Le statut de la page telle qu'elle est maintenant : un défi qui se franchit seul (le navigateur recharge la

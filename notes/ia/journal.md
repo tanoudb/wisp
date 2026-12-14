@@ -2944,3 +2944,41 @@ de profondeur, adresse d'un autre hôte écartée) par la façade seule, réseau
 (`sitemap_interencheres.py` et `tests/test_sitemap_interencheres.py`, plus `from wisp import sitemap`), et le README
 retire la phrase « encore hors du contrat ». Les trois projets épinglent `wisp>=0.1.1,<0.2` : la roue `0.2.1` ne
 s'installe chez eux qu'avec la borne relevée (carte `core` `t_78c9ee19` pour la mesure du moteur seul).
+## 2026-12-14 — Le moteur ferme aussi ses Chrome : étapes, annonce et trace (core, `t_876a0710`)
+
+Suite de la carte `t_c4449a8c` (la façade) : la lenteur de ~30 s est `nav.close()`, et le moteur, lui, ne mesurait
+rien. `DriverWisp` chronomètre maintenant ses étapes (`Chrono`, `SEUIL_ETAPE_S` 3 s, `SEUIL_LECTURE_S` 12 s) :
+`goto`, `interaction`, `défis`, `statut` pour une lecture ; `identite`, `contexte`, `onglet`, `simulateurs` pour une
+session ; `profil`, `lancement`, `navigateur` pour l'ouverture ; `fermeture_navigateur`, `fermeture_contexte`,
+`fermeture_pilote` pour une fermeture (`_en_fermant`). Une étape lente est dite au journal `wisp.moteur` avec la pile
+du fil qui l'a demandée (la `greenlet` de l'API ne donnait que la boucle d'événements), une fermeture qui n'en finit
+pas est annoncée à 3 s pendant qu'elle attend, et les durées sont rendues avec `ResultatNavigation.etapes_ms`, la
+`Reponse` du parcours (`MoteurDriver.lire`), les mesures de la session (`etapes_ms`, `lecture_ms`, `fermetures_ms`) et
+`ProfilPage.etapes_ms` ; `MoteurStealthplex` nomme son sous-moteur (`curl_cffi`, `wreq`) et sa fermeture.
+
+Mesuré (Mac mini, Chrome 158) : le test des 15 pages / 3 Chrome fait **68,2 s**, **68,6 s** puis **101,8 s**
+pour une borne de 60 s, **sans aucune fermeture de 30 s** (toutes à 115–258 ms) : 20 à 27 lectures pour 15 pages,
+chacune à 3,5–14,3 s, dont tout le temps en `interaction` (le `goto` prend 8–25 ms), une session à 9,3 s
+(`contexte`), et l'attente progressive de la file. La fermeture lente est reproduite **à vide** par
+`scripts/sonde_fermeture_moteur.py` : `contexte.close()` **30,07 s** une fois sur deux (annoncée à 3 s), **0,17 s**
+l'autre ; c'est donc la borne interne de Playwright pour un Chrome qui ne sort pas, comme `nav.close()`, et elle ne
+se règle pas (aucun délai, refus depuis un autre fil, fermer d'abord l'onglet sans gain : mesuré côté façade et
+annulé). La borne de 60 s du test est donc **expliquée et mesurée** dans
+`docs/essais/fermeture-moteur-2026-12-14.md` : la tenir demanderait de changer l'interaction humaine (3,5–15 s par
+page) et le nombre de relectures du plan, pas la fermeture.
+
+**Trouvé au passage** : sur `HEAD`, le test échouait en **9,5 s** (« navigateur pas lancé ») — le garde de
+`start_session` introduit par le typage (`a604ad9`) exige `self._navigateur`, que le mode `identite` n'a pas (Chrome
+vient de `launch_persistent_context`) : corrigé (`navigateur is None and self._identite is None`), les deux tests du
+renouvellement tournent de nouveau.
+
+Fichiers : `src/wisp/moteur.py`, `src/wisp/base.py` (`ResultatNavigation.etapes_ms`), `src/wisp/parcours/moteurs.py`,
+`src/wisp/moteur_stealthplex.py`, `src/wisp/profil.py` (`ProfilPage.etapes_ms`), `tests/test_moteur_etapes.py` (15),
+`scripts/sonde_fermeture_moteur.py`, `docs/essais/fermeture-moteur-2026-12-14.md`, README.
+
+Tests : `tests/test_moteur_etapes.py` **15 verts** (dont l'annonce à 3 s, la pile, l'interaction notée sans annonce,
+les étapes de l'ouverture et de la fermeture, la `Reponse` du parcours), `tests/test_api_etapes.py` **15 verts** ;
+`ruff check src tests`, `ruff format --check` et `pyright` propres ; suite complète `-n 12` : **3 730 passés / 6
+échoués** en 9 min 12, dont **un seul** est la cible (la borne de 60 s du renouvellement, expliquée) et cinq sont des
+budgets de temps **sous charge** (`test_blocage` ×2, une page statique, `test_api_etapes` 5 ms sur 20 ms,
+`test_furtivite_injection_locale` déjà sur HEAD) : tous verts seuls (30/30 et 14/14), sauf `test_furtivite_injection_locale`.
