@@ -49,8 +49,17 @@ url = "http://pypi.internal/simple/"
 ```
 
 Le moteur `navigateur` lance le Google Chrome installé sur la machine ; sans Chrome (serveur, conteneur), il lance le
-Chromium de Patchright : `uv run patchright install chromium` (et `PLAYWRIGHT_BROWSERS_PATH` pour le ranger ailleurs
-que dans le cache de la maison).
+Chromium de Patchright : `uv run patchright install chromium`. Le disque interne est presque plein : sur ce poste, le
+Chromium vit sur le SSD, et `PLAYWRIGHT_BROWSERS_PATH` dit où (`<volume>` : `/Volumes/ssd 1 to`, le motif `ssd*` évite
+l'espace finale du nom) :
+
+```bash
+B=$(ls -d /Volumes/ssd*/)
+PLAYWRIGHT_BROWSERS_PATH="${B}ecosysteme-hermes/cache/ms-playwright" uv run patchright install chromium
+```
+
+La suite de tests pose cette variable elle-même (`tests/conftest.py`, dossier du SSD seulement) : `uv run pytest` trouve
+le Chromium du SSD sans variable à poser à la main.
 
 Trois gestes, sans recette :
 
@@ -97,6 +106,10 @@ wisp "titre et prix de chaque livre" https://books.toscrape.com/ --oui --autoris
 Le **dossier cloné doit rester en place** : Wisp y lit ses seuils de qualité (`docs/essais/`) et y écrit ses fichiers
 (`outputs/`), d'où `--editable`. Le premier essai lit une page de `books.toscrape.com` (site publié pour s'entraîner) et
 doit rendre 20 livres, code de sortie 0.
+
+Sur ce poste, le Chromium de Patchright va sur le SSD (le disque interne est presque plein) : remplacez la ligne
+`patchright install` par la commande ci-dessus, avec `PLAYWRIGHT_BROWSERS_PATH`. La suite de tests pose la variable
+elle-même : `.venv/bin/python -m pytest -q` (ou `uv run pytest`) trouve le Chromium du SSD sans rien exporter.
 
 `bash scripts/verifier_installation.sh` fait exactement ces commandes dans un dossier temporaire (clone local, outils uv à
 part, rien du poste touché) et ne rend 0 que si tout passe : `wisp --version` donne un numéro, `wisp --help` parle de
