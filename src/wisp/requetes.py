@@ -90,6 +90,7 @@ class HorlogeHote:
         self._horloge, self._dormir = horloge, dormir
         self._delais: dict[str, float] = {}
         self._prochain: dict[str, float] = {}
+        self._derniers: dict[str, float] = {}
         self._verrou = threading.Lock()
 
     def regler_delai(self, hote: str, secondes: float | None) -> None:
@@ -99,19 +100,37 @@ class HorlogeHote:
                 self._delais[hote.lower()] = max(secondes, self._delais.get(hote.lower(), 0.0))
 
     def attendre(self, hote: str) -> float:
-        """Dort ce qu'il faut avant un départ vers `hote` ; rend la durée dormie."""
+        """Dort ce qu'il faut avant un départ vers `hote` ; rend la durée dormie.
+
+        Un réveil peut arriver **après** la place réservée (machine chargée) : le départ réel doit alors passer un
+        délai après le dernier départ **réel**, pas après la place d'un autre fil. L'attente se reprend donc une fois
+        réveillée si le dernier départ réel est plus proche que le délai ; un sommeil qui n'avance pas l'horloge (un
+        faux sommeil de test) garde la place réservée telle quelle."""
         cle = hote.lower()
-        with self._verrou:
-            delai = self._delais.get(cle)
-            if delai is None:
-                return 0.0
-            maintenant = self._horloge()
-            depart = max(maintenant, self._prochain.get(cle, 0.0))
-            self._prochain[cle] = depart + delai
-        attente = depart - maintenant
-        if attente > 0:
-            self._dormir(attente)
-        return max(0.0, attente)
+        dormi = 0.0
+        while True:
+            with self._verrou:
+                delai = self._delais.get(cle)
+                if delai is None:
+                    return dormi
+                maintenant = self._horloge()
+                depart = max(maintenant, self._prochain.get(cle, 0.0))
+                dernier = self._derniers.get(cle)
+                if dernier is not None:
+                    depart = max(depart, dernier + delai)
+                self._prochain[cle] = depart + delai
+            attente = depart - maintenant
+            if attente > 0:
+                self._dormir(attente)
+                dormi += attente
+                if self._horloge() < depart:
+                    return dormi
+            with self._verrou:
+                maintenant = self._horloge()
+                dernier = self._derniers.get(cle)
+                if dernier is None or maintenant - dernier >= delai:
+                    self._derniers[cle] = maintenant
+                    return dormi
 
     def terminer(self, hote: str) -> None:
         """La réponse est reçue : le prochain départ vers `hote` est au plus tôt un délai après cet instant."""
