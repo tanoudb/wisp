@@ -3013,8 +3013,31 @@ que 35 hôtes sur 60 sont bornés par leur limite de débit (16 à 25 pages lues
 dans les deux bras) ; le gain est sur les 25 hôtes complets : 11,95 → 19,04 page/s pour `hote-1200` (+59 %), écart par
 hôte de +4 à +7 page/s. Aucun 403 : avec la concurrence, le cookie `rch` d'un visiteur n'atteint jamais 30 pages dans
 un même fil (bannissement `bannir_apres` 30 non déclenché) — même des deux côtés. Changement : `LECTURE_AVANCE_MAX`
-4 → 8 (`src/wisp/parcours/_base.py`), docs `docs/regles.md` et `AGENTS.md` ; rapport
-`docs/essais/regime-rapide-2026-12-15.md`. Tests : `test_lecture_avance.py` (2 tests, dont le parallèle réel),
+4 → 8 (`src/wisp/parcours/_base.py`), docs `docs/regles.md` et `AGENTS.md` ; rapport v7
+`docs/essais/regime-rapide-v7-2026-12-15.md` (le rapport v6 du jour, `regime-rapide-2026-12-15.md`, garde les plafonds 1
+et 2 ; ses lignes 4 et 5 « non mesuré » sont celles du banc v6). Tests : `test_lecture_avance.py` (2 tests, dont le parallèle réel),
 `test_site_factice_v7.py` (5), `test_banc_regles_cachees.py` (18) — 34 verts ; `ruff` et `pyright` propres.
 
 **Reste** : plafond 5 (jeu B, sitemap) à mesurer ; puis plafonds 3, 6 et 7.
+
+**Plafond 5 — mesure du 15/12** (jeu B, sitemap, 180 passes par bras, `outputs/regime-rapide/2026-12-15/v7/B/`) : la
+recette part du sitemap de l'hôte (`suite-<type>-<debut>.xml` : les 40 pages de la chaîne, puis 960 adresses de
+remplissage, 1 000 en tout, sans règle `suivre`), lu en entier ; la borne de mise en file vaut 400 (facteur 10) contre
+800 (facteur 20), les logs le disent (`400` puis `800 mise(s) en file`, 600 contre 200 restantes), et les 40 premières
+adresses (la chaîne) sont les mêmes dans les deux bras (22,3 à 22,5 page/s sur les 25 hôtes complets, 0,6 à 1,6 page/s
+sur les 35 hôtes bornés par leur limite de débit, 14,3 à 14,4 limites par hôte, 48,9 % d'exactitude des deux côtés).
+
+| bras | durée | vitesse médiane | s/page médiane | p95 | défis | 403 | limites | exactitude |
+|---|---|---|---|---|---|---|---|---|
+| témoin (10) | 978,3 s | 1,56 page/s | 0,642 | 0,812 | 0,00 % | 0,00 % | 14,3/hôte | 48,9 % |
+| plafond 5 (20) | 969,7 s | 1,60 page/s | 0,625 | 0,822 | 0,00 % | 0,00 % | 14,4/hôte | 48,9 % |
+
+Écart apparié (changement − témoin, 60 hôtes) : vitesse **+0,035 page/s**, IC 95 % **[−0,041 ; +0,117]** ; défis, 403
+et exactitude +0,000 → **non démontré** : le plafond reste à **10**, aucun changement de code. Ce que la mesure dit :
+dans ce jeu, la borne ne change que la longueur de la file (400 adresses de plus mises en file, ~1,6 ms par passe sur
+une passe de 1,8 à 8 s) — pas les pages lues (les 40 premières de la file) : l'écart cherché est sous le bruit de la
+mesure (±0,08 page/s). Un effet de la borne demanderait un jeu où la file plus longue change ce qui est lu ou le coût
+de la lecture, pas seulement la mise en file.
+
+**Reste** : plafonds 3 (Chrome chaud), 6 (403 muet) et 7 (pose aveugle), sur une carte à part (les trois fichiers de
+furtivité).

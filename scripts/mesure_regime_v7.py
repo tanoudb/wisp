@@ -20,6 +20,9 @@ simulé : une passe complète dure plus d'une seconde (leçon du plafond 1).
     uv run python scripts/mesure_regime_v7.py plafond 5
     uv run python scripts/mesure_regime_v7.py rapport
 
+Le rapport v7 s'écrit à part (`docs/essais/regime-rapide-v7-<date>.md`) : le rapport v6 du jour
+(`regime-rapide-<date>.md`, banc `scripts/mesure_regime_rapide.py`) garde ses propres lignes.
+
 Aucun site réel, aucune donnée inventée, aucun CAPTCHA contourné, aucun compte réel.
 """
 
@@ -61,7 +64,7 @@ CONCURRENCE = 8  # `concurrence` de la recette (moteur http, largeur 8)
 MOTEUR = "http"
 DATE = dt.date.today().isoformat()
 SORTIE = RACINE / "outputs" / "regime-rapide" / DATE / "v7"
-RAPPORT = RACINE / "docs" / "essais" / f"regime-rapide-{DATE}.md"
+RAPPORT = RACINE / "docs" / "essais" / f"regime-rapide-v7-{DATE}.md"
 
 # Les types de page de la chaîne, dans l'ordre du choix (protocole v7) : le premier rendu en HTTP simple au jour 0.
 TYPES_CHAINE = ("liste", "fiche", "zone")
