@@ -8,6 +8,7 @@ et les octets du serveur — le DOM que le navigateur rend ne les remplace pas.
 from __future__ import annotations
 
 import inspect
+import time
 
 import pytest
 
@@ -312,3 +313,126 @@ def test_lire_page_transmet_la_sensibilite(monkeypatch) -> None:
     monkeypatch.setattr(api, "lire_page_detail", faux_detail)
     assert api.lire_page("https://exemple.fr/fiche", sensibilite_defi="titre") == "<html>lue</html>"
     assert vus[0]["sensibilite_defi"] == "titre"
+
+
+# Un blocage Cloudflare, pas une vérification qui passe : la même page 403 que la mesure du 14/12/2026
+# (`docs/essais/defi-par-defaut-2026-12-14.md`, 5 583 o HTML, 694 o texte, server: cloudflare).
+BLOCAGE_1020 = (
+    '<!DOCTYPE html><html lang="en-US"><head><title>Attention Required! | Cloudflare</title></head>'
+    '<body><div id="cf-wrapper"><h1><span class="cf-error-type" data-translate="error">Error</span> '
+    '<span class="cf-error-code">1020</span></h1><h2>Access denied</h2>'
+    "<p>What happened? The owner of this website (exemple.fr) has banned you temporarily from accessing this "
+    "website.</p></div></body></html>"
+)
+# L'erreur 1015 : titre « Access denied | … used Cloudflare to restrict access », sans « Attention Required ».
+BLOCAGE_1015 = (
+    "<!DOCTYPE html><html><head><title>Access denied | exemple.fr used Cloudflare to restrict access</title>"
+    '</head><body><h1><span class="cf-error-type">Error</span> '
+    '<span class="cf-error-code">1015</span></h1><h2>You are being rate limited</h2></body></html>'
+)
+ENTETES_BLOCAGE = {"Content-Type": "text/html; charset=utf-8", "server": "cloudflare"}
+
+
+def test_un_blocage_403_rend_tout_de_suite_et_dit_blocage_statut_titre() -> None:
+    """Un blocage (`403` « Attention Required! | Cloudflare ») n'attend pas le délai de défi : 35,2 s → 0–1 s.
+
+    Avant le 15/12/2026, le titre « Attention Required » de `_TITRES_DEFI` le faisait passer pour une
+    vérification : la façade attendait le budget entier (35,2 s à 30 s, mesuré le 14/12/2026). Un blocage ne cesse
+    jamais de l'être : `DefiNonPasse` est levé tout de suite, le message dit « blocage » (statut, titre), et
+    aucune attente d'une seconde n'est consommée.
+    """
+    page = FaussePage(
+        FausseReponse(403, entetes=ENTETES_BLOCAGE),
+        titre="Attention Required! | Cloudflare",
+        html=BLOCAGE_1020,
+        texte="Error 1020 Access denied What happened? The owner of this website has banned you temporarily.",
+    )
+    debut = time.perf_counter()
+    with pytest.raises(api.DefiNonPasse) as erreur:
+        api._lire_detail(page, "https://exemple.fr/sitemap.sales.xml", 30, False)
+    ecoule = time.perf_counter() - debut
+    message = str(erreur.value)
+    assert ecoule < 1.0, f"un blocage a attendu {ecoule:g} s"
+    assert "blocage" in message.lower()
+    assert "statut 403" in message and "Attention Required! | Cloudflare" in message
+    assert "Défi non passé" not in message and "après 30 s" not in message
+    assert page.attendus == []  # aucun tour d'attente d'une seconde : le budget n'est pas brûlé
+
+
+def test_un_blocage_429_you_have_been_blocked_rend_tout_de_suite() -> None:
+    """« You have been blocked » (un 429 à titre anodin) est un blocage, comme le 1020 : rendu tout de suite."""
+    html = (
+        "<!DOCTYPE html><html><head><title>Accueil</title></head><body><h1>Sorry, you have been blocked</h1>"
+        "<p>You are unable to access exemple.fr.</p></body></html>"
+    )
+    page = FaussePage(
+        FausseReponse(429, entetes=ENTETES_BLOCAGE),
+        titre="Accueil",
+        html=html,
+        texte="Sorry, you have been blocked You are unable to access exemple.fr.",
+    )
+    with pytest.raises(api.DefiNonPasse) as erreur:
+        api._lire_detail(page, "https://exemple.fr/a", 30, False)
+    message = str(erreur.value)
+    assert "blocage" in message.lower() and "statut 429" in message and "titre « Accueil »" in message
+    assert page.attendus == []
+
+
+def test_l_erreur_1015_est_un_blocage_meme_sans_titre_attention_required() -> None:
+    """La page d'erreur 1015 (`<span class="cf-error-code">1015</span>`) est un blocage, malgré son titre."""
+    page = FaussePage(
+        FausseReponse(403, entetes=ENTETES_BLOCAGE),
+        titre="Access denied | exemple.fr used Cloudflare to restrict access",
+        html=BLOCAGE_1015,
+        texte="Error 1015 You are being rate limited",
+    )
+    with pytest.raises(api.DefiNonPasse) as erreur:
+        api._lire_detail(page, "https://exemple.fr/a", 30, False)
+    message = str(erreur.value)
+    assert "blocage" in message.lower() and "statut 403" in message and "1015" in message
+    assert page.attendus == []
+
+
+class FausseVerificationQuiPasse(FaussePage):
+    """Une vérification qui cesse de l'être après `secondes` attentes : le titre revient, la page arrive."""
+
+    def __init__(self, secondes: int = 2) -> None:
+        super().__init__(
+            FausseReponse(403, entetes=ENTETES_BLOCAGE),
+            titre="Just a moment...",
+            html=(
+                '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
+                'action="/a?__cf_chl_f_tk=zz"></form></body></html>'
+            ),
+            texte="Just a moment...",
+        )
+        self.secondes = secondes
+
+    def wait_for_timeout(self, ms: int) -> None:
+        super().wait_for_timeout(ms)
+        if len(self.attendus) >= self.secondes:
+            self.titre = "Fiche"
+            self._html = DOM
+            self._texte = "cellule"
+
+
+def test_une_verification_qui_passe_garde_son_budget_et_est_lue() -> None:
+    """Une vérification (« Just a moment… ») garde `delai_defi_s` : elle cesse en 2 s, la page est lue."""
+    page = FausseVerificationQuiPasse(secondes=2)
+    detail = api._lire_detail(page, "https://exemple.fr/fiche", 30, False)
+    assert detail.statut == 403  # la réponse de navigation, telle quelle
+    assert detail.html == DOM
+    assert page.attendus[:2] == [1000, 1000]  # deux regards, pas les trente du budget (le 3e est la pose)
+    assert page.lu
+
+
+def test_une_page_200_au_titre_attention_required_n_est_pas_un_blocage() -> None:
+    """Seul un `403`/`429` est un blocage : un `200` au même titre n'est jamais refusé comme bloqué."""
+    page = FaussePage(
+        FausseReponse(200, entetes=ENTETES_BLOCAGE),
+        titre="Attention Required! | Cloudflare",
+        html=BLOCAGE_1020,
+        texte="Error 1020",
+    )
+    detail = api._lire_detail(page, "https://exemple.fr/a", 1, False)
+    assert detail.statut == 200 and detail.html == BLOCAGE_1020  # lu tel quel : ce n'est pas un 403/429

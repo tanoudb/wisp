@@ -3094,3 +3094,16 @@ de la lecture, pas seulement la mise en file.
 
 **Reste** : plafonds 3 (Chrome chaud), 6 (403 muet) et 7 (pose aveugle), sur une carte à part (les trois fichiers de
 furtivité).
+
+**Blocage Cloudflare (`403` « Attention Required! ») n'attend plus le délai de défi — mesure du 15/12** (carte
+`t_92d7d4dc`, suite de `t_9fe9cfa0` ; rapport `docs/essais/blocage-defi-2026-12-15.md`) : `sentinelle.detecter_blocage`
+dit un blocage (`403`/`429` au titre « Attention Required » ou « You have been blocked », corps « you have been
+blocked », erreur 1020/1015) et None pour une vérification (`detecter_defi`) ou un `2xx` ; `api._TITRES_DEFI` ne
+porte plus « attention required » ; `_attendre_fin_du_defi` et sa jumelle asynchrone reçoivent `statut`, regardent
+`detecter_blocage` d'abord et rendent `(False, "blocage (statut …, titre « … »)")` sans aucune attente ; `_erreur_de_defi`
+écrit le message une fois (blocage : « Blocage pour <url> : statut …, titre « … » » ; vérification : « Défi non passé
+… (après N s) ») ; `gardes.refus_explicite` dit qu'un blocage n'est pas un refus explicite. Mesure sur un faux site
+local (5 583 o, vrai Chrome, `delai_defi_s=30`, sondes `outputs/defi-blocage-2026-12-15/`) : avant **31,2 s**, étape
+`défi` 30 203 ms → après **1,00 s** (0,93–1,12 s), étape `défi` 45 ms (33–52 ms), aucune attente ; vérification
+qui passe en 2 s : page lue en 3,65 s, étape `défi` 2 347 ms (elle garde son budget). Tests :
+`tests/test_api_detail.py` (+5), `tests/test_defis.py` (+1), `tests/test_gardes.py` (+1).

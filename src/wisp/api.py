@@ -48,14 +48,16 @@ from typing import TYPE_CHECKING, Any, cast
 from . import reglages, sessions
 from .parcours import Reponse
 from .robots_lecteur import LecteurRobots, LectureRobots
-from .sentinelle import detecter_defi
+from .sentinelle import detecter_blocage, detecter_defi
 from .sitemap import Entree, Fichier, Resultat, decompresser, lire_sitemap
 
 if TYPE_CHECKING:  # le type du proxy de Patchright : lui s'importe à la lecture
     from patchright.sync_api import ProxySettings
 
 # Titres de la page de défi (Cloudflare/DataDome) : tant que le titre en porte un, la page n'est pas encore lue.
-_TITRES_DEFI = ("un instant", "just a moment", "attention required", "vérification", "verification")
+# « Attention Required! | Cloudflare » n'en est pas un : c'est le titre d'un blocage (`sentinelle.detecter_blocage`),
+# rendu tout de suite sans attendre le délai de défi.
+_TITRES_DEFI = ("un instant", "just a moment", "vérification", "verification")
 # Le titre ne dit pas tout : une vérification s'intitule parfois « Accueil » ou « Fiche ». Les libellés du texte
 # visible (sans accents, en minuscules) le disent alors, mais seulement sur une page courte (`TEXTE_DEFI_COURT`) :
 # une vraie page (article, mode d'emploi) parle de vérification sans en être une.
@@ -306,10 +308,13 @@ _QUIETTE_JS = """(quiette_ms) => {
 
 
 class DefiNonPasse(RuntimeError):
-    """La page rendue est une page de vérification (défi non passé) : jamais le contenu demandé.
+    """La page rendue n'est pas le contenu demandé : une page de vérification (défi non passé) ou un blocage.
 
     `RuntimeError` : un projet qui attrapait déjà `RuntimeError` continue de le faire ; celui qui veut nommer le
-    cas attrape `DefiNonPasse`. Son message dit ce qui l'a reconnue (titre, formulaire, libellé, sous-ressource).
+    cas attrape `DefiNonPasse`. Son message dit ce qui l'a reconnue (titre, formulaire, libellé, sous-ressource),
+    ou « blocage » (statut, titre) pour un blocage (`sentinelle.detecter_blocage` : `403`/`429` « Attention
+    Required! | Cloudflare », « You have been blocked », erreur 1020/1015), rendu tout de suite sans attendre le
+    délai de défi : la page bloquée n'est jamais rendue comme lue.
     """
 
 
@@ -437,20 +442,51 @@ def _nature_du_defi(html: str, texte: str | None, entetes: Mapping[str, str], de
     return None
 
 
+_BLOCAGE = "blocage"
+
+
+def _erreur_de_defi(url: str, delai_defi_s: int, nature: str | None) -> DefiNonPasse:
+    """`DefiNonPasse` d'une page non lue : un **blocage** dit « blocage » (statut, titre) tout de suite — il ne
+    cesse pas de l'être —, une vérification dit le défi restant après `delai_defi_s` secondes. Le message ne se
+    recopie pas entre les deux chaînes (synchrone et asynchrone) : il est écrit ici une fois."""
+    if nature is not None and nature.startswith(_BLOCAGE + " ("):
+        motif = nature[len(_BLOCAGE) + 2 : -1]
+        return DefiNonPasse(f"Blocage pour {url} : {motif} — la page bloquée n'est jamais rendue comme lue")
+    return DefiNonPasse(
+        f"Défi non passé pour {url} (après {delai_defi_s} s) : {nature}"
+        " — la page de vérification n'est jamais rendue comme lue"
+    )
+
+
 def _attendre_fin_du_defi(
     page,
     delai_max_s: int,
     *,
+    statut: int | None = None,
     entetes: Mapping[str, str],
     demandes: Iterable[str],
     controle: bool,
 ) -> tuple[bool, str | None]:
-    """(défi passé, nature du défi restant) : vrai quand la page n'est plus une page de vérification.
+    """(défi passé, nature du défi restant ou du blocage) : vrai quand la page n'est plus une page de vérification.
+
+    Un **blocage** (`sentinelle.detecter_blocage` : `403`/`429` « Attention Required! | Cloudflare », « You
+    have been blocked », erreur 1020/1015) n'est pas une vérification : la page ne cessera jamais de l'être, il
+    est rendu tout de suite `(False, "blocage (statut …, titre « … »)")` sans brûler le délai de défi (30 s,
+    mesuré le 14/12/2026 : 35,2 s → 0–1 s). Une vérification (« Just a moment… », formulaire, Turnstile,
+    `challenges.cloudflare.com`) garde `delai_max_s` : elle cesse en quelques secondes.
 
     Le titre est regardé à chaque seconde (`_TITRES_DEFI`) ; dès qu'il est anodin et que la sensibilité le demande,
     le contenu est regardé aussi (une vérification intitulée « Accueil »). La page n'est jamais lue comme du
     contenu tant que l'un des deux porte un défi : `nature` dit ce qui l'a reconnue.
     """
+    html: str | None = None
+    texte: str | None = None
+    if statut is None or statut in (403, 429):
+        titre = (page.title() or "").strip()
+        html, texte = _html_et_texte_de(page)
+        blocage = detecter_blocage(html, titre=titre, statut=statut, entetes=entetes)
+        if blocage is not None:
+            return False, f"{_BLOCAGE} ({blocage})"
     nature: str | None = None
     for _ in range(delai_max_s):
         titre = (page.title() or "").strip()
@@ -459,10 +495,12 @@ def _attendre_fin_du_defi(
         elif not controle:
             return True, None  # sensibilité « titre » : l'ancien geste, le contenu ne juge pas
         else:
-            html, texte = _html_et_texte_de(page)
+            if html is None:
+                html, texte = _html_et_texte_de(page)
             nature = _nature_du_defi(html, texte, entetes, demandes)
             if nature is None:
                 return True, None
+        html = texte = None  # le contenu d'un tour ne juge pas le tour suivant
         page.wait_for_timeout(1000)
     return False, nature
 
@@ -658,6 +696,13 @@ def _lire_detail(
     `titre` — par son titre seul. Lève `DefiNonPasse` (un `RuntimeError`) plutôt que de rendre une vérification
     comme le contenu demandé.
 
+    Un **blocage** (`sentinelle.detecter_blocage` : `403`/`429` « Attention Required! | Cloudflare », « You have
+    been blocked », erreur 1020/1015) n'est pas une vérification : la page ne cessera jamais de l'être. Il lève
+    `DefiNonPasse` **tout de suite**, le message dit « blocage » (statut, titre), et le délai de défi n'est pas
+    consommé (mesuré le 14/12/2026 : 35,2 s → 0–1 s, voir `docs/essais/defi-par-defaut-2026-12-14.md`). Une
+    vérification qui passe (« Just a moment… », formulaire, Turnstile) garde `delai_defi_s` : elle cesse en
+    quelques secondes (faux site du banc, `tests/banc_methodes.py`).
+
     `proxy` : l'adresse qui a servi au lancement (`http://hote:port`), nommée dans `ProxyInjoignable` quand elle
     ne répond pas — sans elle, l'erreur Playwright brute (`net::ERR_PROXY_CONNECTION_FAILED`, « Call log ») ne
     dit pas que la lecture a échoué à cause du proxy.
@@ -688,6 +733,7 @@ def _lire_detail(
     passe, nature = _attendre_fin_du_defi(
         page,
         delai_defi_s,
+        statut=getattr(reponse, "status", None),
         entetes={str(cle).lower(): str(valeur) for cle, valeur in entetes_reponse.items()},
         demandes=demandes,
         controle=controle,
@@ -716,10 +762,7 @@ def _lire_detail(
     contenu = (page.inner_text("body") if rendu else page.content()) if passe else ""
     chrono.marquer("lecture")
     if not passe:
-        raise DefiNonPasse(
-            f"Défi non passé pour {url} (après {delai_defi_s} s) : {nature}"
-            " — la page de vérification n'est jamais rendue comme lue"
-        )
+        raise _erreur_de_defi(url, delai_defi_s, nature)
     return _etapes_de(Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps), chrono)
 
 
@@ -867,7 +910,8 @@ def lire_page_detail(
     page de vérification pour cesser de l'être. Il reste **30 s**, mesuré : une page `403` « Attention
     Required! » n'a pas cessé de l'être à 45 s ni à 60 s (voir `docs/essais/defi-par-defaut-2026-12-14.md`), et
     le ~31 s d'une lecture est la fermeture du navigateur, pas le défi. Un défi plus long lève `DefiNonPasse`
-    (un `RuntimeError`), jamais une vérification rendue comme lue.
+    (un `RuntimeError`), jamais une vérification rendue comme lue. Un **blocage** de ce même `403`/`429` n'attend
+    pas ce délai : `DefiNonPasse` est levé tout de suite, le message dit « blocage » (statut, titre).
 
     `attente` avant le rendu, commune aux trois gestes et bornée par `delai_attente_s` (défaut 30 s) :
     `selecteur_attendu` — un sélecteur CSS à voir apparaître (`wait_for_selector`), quand le conteneur est monté
@@ -962,6 +1006,8 @@ def lire_page(
     `sensibilite_defi` : `fort` (défaut) reconnaît une page de vérification par son titre ET son contenu ;
     `titre` ne regarde que le titre (voir `lire_page_detail`). Un site dont une vraie page porte un libellé de
     vérification se lit avec `sensibilite_defi="titre"`, jamais en éteignant le contrôle par défaut.
+    Un **blocage** (`403`/`429` « Attention Required! », « You have been blocked », erreur 1020/1015) lève
+    `DefiNonPasse` tout de suite, sans attendre `delai_defi_s` : voir `lire_page_detail`.
 
     `attente` avant le rendu (voir `lire_page_detail`), bornée par `delai_attente_s` (défaut 30 s) :
     `selecteur_attendu` (CSS à voir apparaître), `texte_attendu` (texte visible à voir apparaître — une page
@@ -1107,11 +1153,20 @@ async def _attendre_fin_du_defi_async(
     page,
     delai_max_s: int,
     *,
+    statut: int | None = None,
     entetes: Mapping[str, str],
     demandes: Iterable[str],
     controle: bool,
 ) -> tuple[bool, str | None]:
-    """`_attendre_fin_du_defi` en asynchrone : (défi passé, nature du défi restant), même jugement."""
+    """`_attendre_fin_du_defi` en asynchrone : (défi passé, nature du défi restant ou du blocage), même jugement."""
+    html: str | None = None
+    texte: str | None = None
+    if statut is None or statut in (403, 429):
+        titre = (await page.title() or "").strip()
+        html, texte = await _html_et_texte_de_async(page)
+        blocage = detecter_blocage(html, titre=titre, statut=statut, entetes=entetes)
+        if blocage is not None:
+            return False, f"{_BLOCAGE} ({blocage})"
     nature: str | None = None
     for _ in range(delai_max_s):
         titre = (await page.title() or "").strip()
@@ -1120,10 +1175,12 @@ async def _attendre_fin_du_defi_async(
         elif not controle:
             return True, None  # sensibilité « titre » : l'ancien geste, le contenu ne juge pas
         else:
-            html, texte = await _html_et_texte_de_async(page)
+            if html is None:
+                html, texte = await _html_et_texte_de_async(page)
             nature = _nature_du_defi(html, texte, entetes, demandes)
             if nature is None:
                 return True, None
+        html = texte = None  # le contenu d'un tour ne juge pas le tour suivant
         await page.wait_for_timeout(1000)
     return False, nature
 
@@ -1235,6 +1292,7 @@ async def _lire_detail_async(
     passe, nature = await _attendre_fin_du_defi_async(
         page,
         delai_defi_s,
+        statut=getattr(reponse, "status", None),
         entetes={str(cle).lower(): str(valeur) for cle, valeur in entetes_reponse.items()},
         demandes=demandes,
         controle=controle,
@@ -1263,10 +1321,7 @@ async def _lire_detail_async(
     contenu = (await page.inner_text("body") if rendu else await page.content()) if passe else ""
     chrono.marquer("lecture")
     if not passe:
-        raise DefiNonPasse(
-            f"Défi non passé pour {url} (après {delai_defi_s} s) : {nature}"
-            " — la page de vérification n'est jamais rendue comme lue"
-        )
+        raise _erreur_de_defi(url, delai_defi_s, nature)
     return _etapes_de(Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps), chrono)
 
 

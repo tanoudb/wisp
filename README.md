@@ -132,6 +132,13 @@ blocage `403` « Attention Required! » ne cesse pas de l'être à 45 s (47,3 s)
 d'une lecture est la fermeture, pas le défi — relever le délai n'y lit aucune page et coûte 15 s de plus par
 page bloquée (voir [`docs/essais/defi-par-defaut-2026-12-14.md`](docs/essais/defi-par-defaut-2026-12-14.md)).
 
+Un **blocage** n'attend pas ce délai : un `403`/`429` « Attention Required! | Cloudflare », « You have been
+blocked » ou une page 1020/1015 (`sentinelle.detecter_blocage`) lève `DefiNonPasse` tout de suite, le message
+dit « blocage » (statut, titre), et la façade ne consomme pas le budget (35,2 s → 0–1 s, mesuré le 15/12/2026).
+Une **vérification** qui passe (« Just a moment… », formulaire, Turnstile, `challenges.cloudflare.com`) garde
+son budget : elle cesse en quelques secondes (faux site du banc, `tests/banc_methodes.py`). Un refus explicite
+(401, 451, 403 `bannissement`) reste celui de `gardes.refus_explicite` : un blocage Cloudflare n'en est pas un.
+
 Les fichiers écrits suivent `WISP_RACINE` (ou `--sortie`) ; un Wisp installé sans variable écrit dans l'état de
 l'utilisateur (`$XDG_STATE_HOME/wisp`, sinon `~/.local/state/wisp`), jamais dans `site-packages`. Mesures de ces
 commandes (installation, une page, un lot, la commande entière) dans

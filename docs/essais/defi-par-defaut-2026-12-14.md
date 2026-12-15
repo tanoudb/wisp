@@ -62,9 +62,12 @@ mesuré, et il renchérit chaque page bloquée.
 ## Ce que la mesure laisse à faire (carte créée, pas faite ici)
 
 Un **blocage** (`403` « Attention Required! \\| Cloudflare ») n'est pas une vérification qui passe : la façade y
-brûle tout le budget (30 s, mesuré 60 s sans résultat) avant de rendre `DefiNonPasse`. Un bloc qui ne passe
-jamais devrait être dit tout de suite (`DefiNonPasse` nommé « blocage », `gardes`/`sentinelle`), et seul un vrai
-défi (« Just a moment… », `challenges.cloudflare.com`) attendrait le budget : ~30 s gagnées par page bloquée.
+brûlait tout le budget (30 s, mesuré 60 s sans résultat) avant de rendre `DefiNonPasse`. **Fait le 15/12/2026**
+(carte `t_92d7d4dc`, `docs/essais/blocage-defi-2026-12-15.md`) : `sentinelle.detecter_blocage` dit un blocage
+(`403`/`429` « Attention Required », « You have been blocked », erreur 1020/1015), la façade le rend tout de
+suite (`DefiNonPasse` nommé « blocage », statut, titre) sans brûler le budget — mesuré sur un faux site local :
+31,2 s → 1,00 s, étape `défi` 30 203 ms → 45 ms ; seul un vrai défi (« Just a moment… »,
+`challenges.cloudflare.com`) attend le budget et garde ses 30 s (`DELAI_DEFI_S_DEFAUT`).
 
 ## Sonde rejouable
 
