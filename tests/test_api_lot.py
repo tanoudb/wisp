@@ -334,7 +334,7 @@ def test_la_facade_expose_le_lot_et_ses_bornes() -> None:
     assert set(signature.parameters) == attendus | {"urls", "workers"}
     assert "session" in signature.parameters  # le lot se lit sur le profil d'une session
     assert signature.parameters["session"].default is None  # sans session, le lot ordinaire
-    assert signature.parameters["workers"].default == api.TRAVAUX_DEFAUT == 4
+    assert signature.parameters["workers"].default == api.TRAVAUX_DEFAUT == 8
     assert signature.parameters["delai_pose_s"].default == api.DELAI_POSE_S_DEFAUT == 1.5
 
 

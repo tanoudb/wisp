@@ -107,7 +107,11 @@ DELAI_POSE_S_DEFAUT = 1.5
 QUIETTE_MS = 150  # le DOM est immobile quand rien n'a bougé depuis 150 ms
 PAS_POSE_MS = 100  # ce que la pose attend entre deux regards sur le DOM
 # Les lectures menées à la fois par `lire_pages` (une par onglet) : borné, et documenté plutôt que subi.
-TRAVAUX_DEFAUT = 4
+# Mesuré le 15/12/2026 (protocole v6, plafond 2, `scripts/mesure_regime_rapide.py`, voie `api`) : 4 → 8 sur
+# les 60 hôtes de test, 40 fiches par passe, un Chrome par passe — +3,06 pages/s (IC 95 % [+3,01 ; +3,10]),
+# défis −0,01 point [−0,04 ; 0,00], 403 +0,08 point [0,00 ; +0,21], exactitude −0,04 point [−0,11 ; 0,00] ;
+# rapport `docs/essais/regime-rapide-2026-12-15.md`.
+TRAVAUX_DEFAUT = 8
 
 # Une lecture de la façade dure 1,6 s (mesuré le 14/12/2026) ; elle dure parfois ~31 s et réussit, sans qu'aucune
 # trace ne dise où sont passées les 30 s : ni le lancement, ni la pose, ni un délai. Chaque étape d'une lecture est
@@ -1571,12 +1575,14 @@ def lire_pages(
     """Lit N adresses dans UN Chrome (une fenêtre, un onglet par adresse) et rend N résultats.
 
     Le même geste que `lire_page_detail`, une page à la fois en apparence : une seule fenêtre est lancée, un
-    onglet par adresse, et `workers` lectures sont menées de front (défaut 4). Le coût d'une page n'est plus
+    onglet par adresse, et `workers` lectures sont menées de front (défaut 8). Le coût d'une page n'est plus
     celui d'un lancement de navigateur : mesuré le 13/12 sur le serveur local des sondes, 3 pages en 1670 ms
     au lieu de 1360-1670 ms la page seule (557 ms la page, et 251 ms la page à `workers=8` sur 8 pages) ;
-    153 annonces ≈ 38 s à `workers=8` au lieu de 238 s un Chrome par page. `workers` se règle (au moins 1) :
-    il borne les onglets ouverts à la fois, et c'est la mémoire de la machine qui le conseille, pas une
-    valeur cachée.
+    153 annonces ≈ 38 s à `workers=8` au lieu de 238 s un Chrome par page. Le défaut passe de 4 à 8 le
+    15/12/2026 (protocole v6, plafond 2) : +3,06 pages/s (IC 95 % [+3,01 ; +3,10]) sur 60 hôtes de test,
+    40 fiches par passe, un Chrome par passe, sans hausse des défis ni des 403 et sans perte d'exactitude
+    (`docs/essais/regime-rapide-2026-12-15.md`). `workers` se règle (au moins 1) : il borne les onglets
+    ouverts à la fois, et c'est la mémoire de la machine qui le conseille, pas une valeur cachée.
 
     Un résultat par adresse, dans l'ordre de `urls` : la `Reponse` de cette adresse, ou l'exception qui l'a
     empêchée (`DefiNonPasse`, `AttenteDepassee`, panne réseau) — une adresse en échec n'emporte pas les

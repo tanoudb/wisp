@@ -2982,3 +2982,57 @@ les étapes de l'ouverture et de la fermeture, la `Reponse` du parcours), `tests
 échoués** en 9 min 12, dont **un seul** est la cible (la borne de 60 s du renouvellement, expliquée) et cinq sont des
 budgets de temps **sous charge** (`test_blocage` ×2, une page statique, `test_api_etapes` 5 ms sur 20 ms,
 `test_furtivite_injection_locale` déjà sur HEAD) : tous verts seuls (30/30 et 14/14), sauf `test_furtivite_injection_locale`.
+
+## 2026-12-15 — Banc du régime rapide, voie `api` : plafond 2 (fiches M9 en parallèle, 4 → 8) (core, `t_37567ca4`)
+
+Suite de `t_603b1cca` (plafond 1, annulé) : le plafond 2 se mesure par `api.lire_pages(workers=…)`, pas par
+`wisp recolte`. `scripts/mesure_regime_rapide.py` porte une deuxième voie : `temoin --voie api` et `plafond 2`.
+Chaque passe appelle `api.lire_pages` sur **40 fiches** `/rc/fiche/K` d'un des 60 hôtes de test 1200 à 1259 (gel
+C5, graines 801 à 808, 3 jours, appariement par hôte, bootstrap 2 000 tirages graine 20261213, seuils du verdict
+v6 inchangés), **un Chrome (une fenêtre) par passe**, un onglet par adresse, résultats dans l'ordre. `workers`
+reçoit `api.TRAVAUX_DEFAUT` (4 → 8, changé dans le processus par `plafond_change`) : `lire_pages` lie son défaut
+à l'import, un processus neuf y lit le code. Le témoin de la voie est `temoin-api.json` ; les défis sont les
+coquilles JavaScript servies (`navigateur`), l'exactitude est lue sur la `Reponse` (statut 200 et `class="annonce"`
+dans le HTML rendu, coquille comprise), le rapport est généré par `rapport` dans
+`docs/essais/regime-rapide-<date>.md`. Banc commité avant la mesure.
+
+## 2026-12-15 — Régime rapide, plafond 2 mesuré : **gardé** (fiches M9 en parallèle, `TRAVAUX_DEFAUT` 4 → 8) (core, `t_37567ca4`)
+
+**Fait**
+- **Mesure du plafond 2** (`outputs/regime-rapide/2026-12-15/{temoin-api,plafond-2}.json`, 08:34 → 09:02) :
+  le même jeu que le plafond 1 (60 hôtes 1200 à 1259, 3 jours, 40 fiches par passe, graines 801 à 808,
+  appariement par hôte), par la voie `api` (`api.lire_pages(urls, workers=api.TRAVAUX_DEFAUT)`, un Chrome —
+  une fenêtre — par passe, un onglet par adresse), avec `api.TRAVAUX_DEFAUT` = 8 appliqué **dans le processus**
+  (aucun fichier touché par la mesure). **Témoin 4 : 180 passes en 1 623,9 s ; plafond 8 : 180 passes en
+  958,0 s.**
+- **Verdict** (règle écrite d'avance, `docs/essais/regime-rapide-2026-12-15.md`, généré par `rapport`) :
+  écart de vitesse apparié **+3,059 pages/s, IC 95 % [+3,006 ; +3,103]** (60 hôtes, entier au-dessus de 0) ;
+  défis **−0,014 point [−0,042 ; 0,000]** ; 403 **+0,075 point [0,000 ; +0,210]** ; exactitude **−0,042 point
+  [−0,111 ; 0,000]**. **Verdict : gardé** → `TRAVAUX_DEFAUT` passe à **8**.
+- **Chiffres** : témoin, vitesse médiane **4,44 pages/s** (0,225 s/page, p95 0,229), défis 17,76 %, 403 17,74 %,
+  limites 61,3 par hôte, exactitude 31,2 % ; plafond 2, vitesse médiane **7,51 pages/s** (0,133 s/page, p95
+  0,137), défis 17,75 %, 403 17,81 %, limites 60,9 par hôte, exactitude 31,1 %.
+- **Résolution** : une passe complète dure  **8,62 à 10,09 s** au témoin (médiane 9,02 s) et **4,84 à 7,06 s**
+  au plafond (médiane 5,33 s) : bien au-dessus d'une seconde, la différence est résoluble (leçon du plafond 1).
+- **Limites mesurées** : les défis (17,8 %) sont les fiches servies en coquille JavaScript (`navigateur`), même
+  rendues par le Chrome ; 403 et limites viennent des hôtes (`navigateur-identite`, bannissement au 30ᵉ page,
+  `limite_par_fenetre` 4 ou 6 par 10 s) ; **1 passe sur 180** s'est terminée sur `TargetClosedError`
+  (« BrowserContext.new_page : Target page, context or browser has been closed ») après 17 fiches et **2 autres**
+  ont perdu 1 ou 2 fiches (navigation sans requête) : comptées telles quelles, sans retrait, le verdict ne
+  change pas.
+- **Changement** : `src/wisp/api.py` : `TRAVAUX_DEFAUT = 8` avec la mesure en commentaire ; le help de
+  `lire_pages` dit « défaut 8 » et la mesure du 15/12 ; `tests/test_api_lot.py` attend 8 ; `docs/regles.md`
+  (table du plafond 2) passe à 8 ; `docs/essais/regime-rapide-2026-12-15.md` ; `scripts/mesure_regime_rapide.py` :
+  la voie `api` (`temoin --voie api`, `plafond 2`), son témoin `temoin-api.json` et le rapport des deux voies.
+
+**Vérifié** : `tests/test_api_lot.py` + `tests/test_api_etapes.py` **42 verts** ; `tests/test_api_lot_reel.py`
+**5 verts** (vrai Chrome) ; suite complète `-n 12 -m "not integration"` **3 710 passés** en 87 s (fichiers
+temporaires sur le SSD) ; `ruff check` et `ruff format --check` propres sur les fichiers touchés ; `pyright`
+**0 erreur** (0 avertissement). `git status` avant commit : aucun fichier de furtivité touché (`furtivite/entetes.py`,
+`moteur.py`, `profils/generateur.py` inchangés).
+
+**Reste** : les plafonds 4 (lecture d'avance 4 → 8) et 5 (sitemap 10 → 20), qui demandent un jeu où la suite se
+devine (`suivante`) et un sitemap — donc un **protocole v7** écrit d'avance (carte `t_0642a4f8`) ; les plafonds 3,
+6 et 7 par une carte à part (carte `t_7469a82a`). La passe `TargetClosedError` de `workers=8` (1 sur 180) mérite
+une carte d'enquête si elle se reproduit ; le banc `-n 12` reste vert. Ligne `PROGRESSION.md` écrite (le volume
+`/Volumes/ssd 1 to` était monté).
