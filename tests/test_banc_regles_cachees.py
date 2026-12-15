@@ -114,6 +114,7 @@ TYPES_PAR_STRUCTURE = {
     "paginee": {"liste", "fiche", "zone"},
     "plate": {"liste", "fiche", "zone"},
     "catalogue": {"liste", "categorie", "fiche", "zone"},
+    "suivie": {"liste", "fiche", "zone"},
 }
 
 
