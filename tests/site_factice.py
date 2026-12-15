@@ -774,9 +774,7 @@ pages:
         racine = base or self.racine
         return [(f"{racine}/annonces/REF-{i:03d}", self.lastmods.get(i)) for i in range(debut, fin + 1)]
 
-    def sitemap_de(
-        self, nom: str, base: str | None = None
-    ) -> tuple[int, str, str | bytes, dict[str, str]] | None:
+    def sitemap_de(self, nom: str, base: str | None = None) -> tuple[int, str, str | bytes, dict[str, str]] | None:
         """(statut, genre, corps, en-têtes) du sitemap `/sm/<nom>`, ou None. `tout.xml` : les fiches, une page de liste,
         une adresse d'un autre hôte et une adresse ftp ; `index.xml` > `a.xml` et `niveau2.xml` (un index) >
         `b.xml.gz` (gzip) ; `ce.xml` : tout, gzip par `Content-Encoding` ; `bombe.xml.gz` : un gzip de 2 Go de zéros

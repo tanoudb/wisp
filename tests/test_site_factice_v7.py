@@ -102,7 +102,9 @@ def test_la_latence_par_page_retient_la_reponse_de_l_hote_simule():
         "cloudflare",
         (Periode(0, {"liste": "rapide", "categorie": "rapide", "fiche": "rapide", "zone": "rapide"}),),
     )
-    with SiteFactice(rc_structure="suivie", rc_elements=3, rc_par_page=1, hotes_simules=[hote], latence_page=0.05) as site:
+    with SiteFactice(
+        rc_structure="suivie", rc_elements=3, rc_par_page=1, hotes_simules=[hote], latence_page=0.05
+    ) as site:
         debut = time.monotonic()
         statut, html = _lire(f"http://hote-1200.localhost:{site.port}/rc/fiche/1")
         ecoule = time.monotonic() - debut
