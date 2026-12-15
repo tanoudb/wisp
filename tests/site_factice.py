@@ -57,7 +57,13 @@ ANONYME = (
 PAR_PAGE_API = 3  # citations par page de l'API JSON (`/api/citations?page=N`)
 # Le cran le moins coûteux qui suffit pour chaque type de page du banc à règles cachées (`/rc/`) : la source unique est
 # `wisp.ia.banc` (le simulateur sans réseau lit la même table).
-STRUCTURES_RC = ("paginee", "plate", "catalogue")
+# `suivie` (banc du régime rapide, protocole v7) : listes paginées, fiches et zones, chacune avec son lien
+# `a.suivante` vers la page de même type qui suit (`/rc/fiche/k` → `/rc/fiche/k+1`).
+STRUCTURES_RC = ("paginee", "plate", "catalogue", "suivie")
+# Banc du régime rapide (protocole v7) : le sitemap `suite-<type>-<debut>.xml` d'un hôte liste 40 pages de sa chaîne,
+# puis des adresses de remplissage, 1 000 en tout (la borne de mise en file vaut 10 × 40 = 400 contre 20 × 40 = 800).
+SITEMAP_SUITE_PAGES = 40
+SITEMAP_SUITE_TOTAL = 1000
 REGLES_RC = REGLES_FAMILLE
 DEFI = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
@@ -120,10 +126,16 @@ class SiteFactice:
         rc_structure: str = "paginee",
         rc_regles: str = "standard",
         hotes_simules: Sequence[HoteSimule] | None = None,
+        latence_page: float = 0.0,
     ) -> None:
         if rc_structure not in STRUCTURES_RC or rc_regles not in REGLES_RC:
             raise ValueError(f"structure {rc_structure!r} ou règles {rc_regles!r} inconnues")
+        if latence_page < 0:
+            raise ValueError("latence_page : au moins 0 s")
         self.rc_structure, self.rc_regles = rc_structure, rc_regles
+        # Latence par page des hôtes simulés (`/rc/…`) : secondes d'attente avant la réponse, statut quelconque.
+        # Sert au banc du régime rapide (protocole v7) : une passe de 40 pages dure alors plus d'une seconde.
+        self.latence_page = latence_page
         self._port_voulu = port
         # Hôtes simulés (`*.localhost`) : règles par période (`jour`), limite de débit, bannissement de visiteur.
         self._hotes_sim = {h.nom: h for h in hotes_simules or ()}
@@ -227,8 +239,8 @@ pages:
 
     @property
     def rc_pages(self) -> int:
-        """Le nombre de pages de liste : plusieurs pour une structure paginée, une seule sinon."""
-        return -(-self.rc_elements // self.rc_par_page) if self.rc_structure == "paginee" else 1
+        """Le nombre de pages de liste : plusieurs pour une structure paginée ou suivie, une seule sinon."""
+        return -(-self.rc_elements // self.rc_par_page) if self.rc_structure in ("paginee", "suivie") else 1
 
     @property
     def rc_categories(self) -> int:
@@ -319,7 +331,7 @@ pages:
                 for k in range(1, self.rc_categories + 1)
             )
             return f"<h1>Catalogue</h1><ul>{liens}</ul>"
-        par_page = self.rc_par_page if self.rc_structure == "paginee" else self.rc_elements
+        par_page = self.rc_par_page if self.rc_structure in ("paginee", "suivie") else self.rc_elements
         debut = (numero - 1) * par_page + 1
         fin = min(numero * par_page, self.rc_elements)
         suivante = (
@@ -386,7 +398,9 @@ pages:
         self, sim: HoteSimule, chemin: str, requete: str, entetes_requete: Any
     ) -> tuple[int, str, str, dict[str, str]]:
         """Un hôte simulé : mêmes décisions que `Simulateur.tenter` (refus explicite, limite, bannissement du visiteur,
-        règle de son type de page à la période du jour)."""
+        règle de son type de page à la période du jour). `latence_page` : attente avant la réponse (tout statut)."""
+        if self.latence_page:
+            time.sleep(self.latence_page)
         periode = sim.regles_au_jour(self.jour)
         cookie = (entetes_requete.get("Cookie") if entetes_requete is not None else None) or ""
         trouve = re.search(r"(?:^|;\s*)rch=(\d+)\.(\d+)(?:;|$)", cookie)
@@ -457,10 +471,12 @@ pages:
             rang = int(trouvee.group(2))
             if not 1 <= rang <= self.rc_elements:
                 return introuvable
-            contenu = (annonce if trouvee.group(1) == "fiche" else zone)(rang)
-            return self._rc_servir(
-                trouvee.group(1), self._rc_article(contenu), connu, entetes, _de(regles, trouvee.group(1))
-            )
+            type_page = trouvee.group(1)
+            contenu = (annonce if type_page == "fiche" else zone)(rang)
+            interieur = self._rc_article(contenu)
+            if self.rc_structure == "suivie" and rang < self.rc_elements:  # la page de même type qui suit
+                interieur += f'<a class="suivante" href="/rc/{type_page}/{rang + 1}">Suivante</a>'
+            return self._rc_servir(type_page, interieur, connu, entetes, _de(regles, type_page))
         return introuvable
 
     # ── Pages ───────────────────────────────────────────────────────────
@@ -751,19 +767,41 @@ pages:
         espace = "http://www.sitemaps.org/schemas/sitemap/0.9"
         return f'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="{espace}">{blocs}</sitemapindex>'
 
-    def _fiches_sitemap(self, debut: int = 1, fin: int | None = None) -> list[tuple[str, str | None]]:
+    def _fiches_sitemap(
+        self, debut: int = 1, fin: int | None = None, base: str | None = None
+    ) -> list[tuple[str, str | None]]:
         fin = self.annonces if fin is None else fin
-        return [(f"{self.racine}/annonces/REF-{i:03d}", self.lastmods.get(i)) for i in range(debut, fin + 1)]
+        racine = base or self.racine
+        return [(f"{racine}/annonces/REF-{i:03d}", self.lastmods.get(i)) for i in range(debut, fin + 1)]
 
-    def sitemap_de(self, nom: str) -> tuple[int, str, str | bytes, dict[str, str]] | None:
+    def sitemap_de(self, nom: str, base: str | None = None) -> tuple[int, str, str | bytes, dict[str, str]] | None:
         """(statut, genre, corps, en-têtes) du sitemap `/sm/<nom>`, ou None. `tout.xml` : les fiches, une page de liste,
         une adresse d'un autre hôte et une adresse ftp ; `index.xml` > `a.xml` et `niveau2.xml` (un index) >
         `b.xml.gz` (gzip) ; `ce.xml` : tout, gzip par `Content-Encoding` ; `bombe.xml.gz` : un gzip de 2 Go de zéros
         (2 Mo) ; `enorme.xml` : 50 001 adresses ; `casse.xml` : pas un sitemap ; `refus.xml` : 403 ; `interdit.xml` :
-        défendu par `robots` quand un test le demande."""
+        défendu par `robots` quand un test le demande.
+
+        `base` : l'origine des adresses (celle de l'en-tête `Host`, pour un hôte simulé ; défaut : `self.racine`).
+        `suite-<type>-<debut>.xml` (banc du régime rapide, protocole v7) : les 40 pages de la chaîne
+        (`/rc/liste?page=k`, `/rc/fiche/k`, `/rc/zone/k`) à partir de `debut`, puis 960 adresses de remplissage
+        (`1000+i`), toutes de `base` : 1 000 adresses en tout."""
+        racine = base or self.racine
+        suite = re.fullmatch(r"suite-(liste|fiche|zone)-(\d+)\.xml", nom)
+        if suite is not None:
+            type_page, debut = suite.group(1), int(suite.group(2))
+            if not 1 <= debut <= self.rc_elements - SITEMAP_SUITE_PAGES + 1:
+                return None
+            adresse = {
+                "liste": lambda k: f"{racine}/rc/liste?page={k}",
+                "fiche": lambda k: f"{racine}/rc/fiche/{k}",
+                "zone": lambda k: f"{racine}/rc/zone/{k}",
+            }[type_page]
+            pages = [adresse(k) for k in range(debut, debut + SITEMAP_SUITE_PAGES)]
+            remplissage = [adresse(1000 + i) for i in range(1, SITEMAP_SUITE_TOTAL - SITEMAP_SUITE_PAGES + 1)]
+            return 200, "application/xml", self._urlset([(a, None) for a in [*pages, *remplissage]]), {}
         moitie = self.annonces // 2
         if nom == "tout.xml":
-            entrees = [*self._fiches_sitemap(), (f"{self.racine}/annonces?page=1", None)]
+            entrees = [*self._fiches_sitemap(base=racine), (f"{racine}/annonces?page=1", None)]
             entrees += [
                 ("https://autre.test/annonces/REF-001", "2026-11-01"),
                 ("ftp://127.0.0.1/pas-une-page-web", None),
@@ -774,12 +812,12 @@ pages:
         if nom == "niveau2.xml":
             return 200, "application/xml", self._index("/sm/b.xml.gz"), {}
         if nom == "a.xml":
-            return 200, "application/xml", self._urlset(self._fiches_sitemap(1, moitie)), {}
+            return 200, "application/xml", self._urlset(self._fiches_sitemap(1, moitie, racine)), {}
         if nom == "b.xml.gz":
-            corps = gzip.compress(self._urlset(self._fiches_sitemap(moitie + 1)).encode())
+            corps = gzip.compress(self._urlset(self._fiches_sitemap(moitie + 1, base=racine)).encode())
             return 200, "application/gzip", corps, {}
         if nom == "ce.xml":
-            corps = gzip.compress(self._urlset(self._fiches_sitemap()).encode())
+            corps = gzip.compress(self._urlset(self._fiches_sitemap(base=racine)).encode())
             return 200, "application/xml", corps, {"Content-Encoding": "gzip"}
         if nom == "bombe.xml.gz":
             return 200, "application/gzip", self.bombe_gzip(), {}
@@ -907,7 +945,9 @@ pages:
             annonces = "".join(f"Sitemap: {self.racine}{chemin}\n" for chemin in self.sitemaps_annonces)
             return 200, "text/plain; charset=utf-8", self.robots + annonces
         if morceaux.path.startswith("/sm/"):
-            trouve_sitemap = self.sitemap_de(morceaux.path.removeprefix("/sm/"))
+            hote_recu = (entetes_requete.get("Host") if entetes_requete is not None else None) or ""
+            base = f"http://{hote_recu.strip().lower()}" if hote_recu else self.racine
+            trouve_sitemap = self.sitemap_de(morceaux.path.removeprefix("/sm/"), base=base)
             if trouve_sitemap is None:
                 return 404, "text/html; charset=utf-8", "<html><body><p>Introuvable.</p></body></html>"
             return trouve_sitemap
