@@ -828,6 +828,21 @@ def commande_rapport(args: argparse.Namespace) -> int:
                     else "**sous la seconde** : résolution insuffisante."
                 )
             )
+        erreurs = [p for p in donnees["passes"] if p.get("erreur")]
+        if erreurs:
+            lignes.append(
+                f"- **Passes en erreur** : {len(erreurs)} sur {len(donnees['passes'])} — "
+                f"{str(erreurs[0]['erreur'])[:200]} (la passe compte dans la durée et l'exactitude telles "
+                "qu'elle s'est terminée, sans être retirée)."
+            )
+        inachevees = [p for p in donnees["passes"] if p["demandees"] < donnees["pages_par_passe"]]
+        if inachevees:
+            lignes.append(
+                f"- **Passes où le site n'a pas vu les {donnees['pages_par_passe']} fiches** : "
+                f"{len(inachevees)} sur {len(donnees['passes'])} (médiane "
+                f"{statistics.median([p['demandees'] for p in inachevees]):.0f} pages) : une navigation en "
+                "échec ne fait aucune requête et la fiche n'est pas contenue ; la passe reste comptée."
+            )
         lignes += [
             "",
             "| hôte | pages | pages/s | s/page | défis | 403 | limites | taux 403 | exactitude | crans |",

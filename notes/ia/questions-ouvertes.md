@@ -72,9 +72,14 @@ seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque 
    **Tranché (ancien)** : la concurrence par transport (`CONCURRENCE_AUTO = 6`) ne se lève que si le transport `nu` est **prouvé**
    (`fabrique.py:1779`, une page à la fois sinon) — on mesure 6 contre 12 avant de toucher au code ; le défaut reste
    6 tant que la mesure ne montre pas un gain sans hausse des défis.
-2. **Tranché** : `api.lire_pages(workers=…)` (un Chrome, un onglet par adresse, résultats dans l'ordre) gagne déjà sur la
-   page seule — 557 ms la page à `workers=4`, 251 ms à `workers=8` (8 pages), 38 s pour 153 annonces à `workers=8` contre
-   238 s un Chrome par page. On mesure 4 contre 8 sur les hôtes 1200 à 1259 avant de changer `TRAVAUX_DEFAUT = 4`.
+2. **Mesuré le 15/12 (gardé)** : `api.lire_pages(workers=…)` sur les 60 hôtes de test (40 fiches par passe, un Chrome
+   par passe, graines 801 à 808) : écart de vitesse +3,06 pages/s, IC 95 % [+3,01 ; +3,10], défis/403/exactitude sans
+   perte (défis −0,01 point [−0,04 ; 0], 403 +0,08 point [0 ; +0,21], exactitude −0,04 point [−0,11 ; 0]) →
+   **`TRAVAUX_DEFAUT` passe à 8** (banc `scripts/mesure_regime_rapide.py` voie `api`, rapport
+   `docs/essais/regime-rapide-2026-12-15.md`). Résolution mesurée : passes de 8,62 à 10,09 s au témoin, 4,84 à 7,06 s
+   au plafond (leçon du plafond 1 tenue) ; limites : 1 passe sur 180 en `TargetClosedError`, défis = coquilles
+   JavaScript servies (17,8 %). Restent les plafonds 4 (lecture d'avance) et 5 (sitemap), qui demandent un protocole v7
+   écrit d'avance (`t_0642a4f8`).
 3. **Blocage réel (mesure)** : Chrome chaud, lecture d'avance (`LECTURE_AVANCE_MAX = 4`) et sitemap
    (`SITEMAP_FACTEUR_PAGES = 10`, plancher 20) n'ont **aucune** mesure avant/après sur site réel ; le banc des méthodes
    (21 sites factices) ne dit rien du taux de défis. Recommandation : mesurer sur les hôtes autorisés, sinon la carte

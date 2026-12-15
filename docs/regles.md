@@ -22,7 +22,7 @@ mesurer. La règle est une seule, et elle passe avant toute envie d'aller vite.
 | # | plafond | où, aujourd'hui |
 |---|---|---|
 | 1 | concurrence par transport | `fabrique.CONCURRENCE_AUTO = 6` (seulement si le transport `nu` est prouvé, sinon 1) |
-| 2 | fiches M9 en parallèle | `api.lire_pages(workers=…)`, `TRAVAUX_DEFAUT = 4` |
+| 2 | fiches M9 en parallèle | `api.lire_pages(workers=…)`, `TRAVAUX_DEFAUT = 8` (mesuré le 15/12 : 4 → 8, `docs/essais/regime-rapide-2026-12-15.md`) |
 | 3 | Chrome chaud | une seule fenêtre réutilisée pour les passes d'une même commande |
 | 4 | lecture d'avance | `parcours.LECTURE_AVANCE_MAX = 4` |
 | 5 | sitemap | `parcours.SITEMAP_FACTEUR_PAGES = 10`, plancher 20 |
