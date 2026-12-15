@@ -219,6 +219,7 @@ def mesurer_3(numero: int | None, dossier: Path) -> dict[str, Any]:
     from wisp import cli
 
     anciennes = _parametres_locaux(dossier)
+    dossier.mkdir(parents=True, exist_ok=True)
     hotes = [h for h in hotes_du_jeu() if int(h.nom.split("-")[1].split(".")[0]) in HOTES_3]
     if len(hotes) != len(HOTES_3):
         raise SystemExit(f"Hôtes du plafond 3 introuvables : {[h.nom for h in hotes]}")
