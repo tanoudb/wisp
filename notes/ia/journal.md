@@ -2982,3 +2982,39 @@ les étapes de l'ouverture et de la fermeture, la `Reponse` du parcours), `tests
 échoués** en 9 min 12, dont **un seul** est la cible (la borne de 60 s du renouvellement, expliquée) et cinq sont des
 budgets de temps **sous charge** (`test_blocage` ×2, une page statique, `test_api_etapes` 5 ms sur 20 ms,
 `test_furtivite_injection_locale` déjà sur HEAD) : tous verts seuls (30/30 et 14/14), sauf `test_furtivite_injection_locale`.
+
+## 2026-12-15 — Régime rapide, protocole v7 : plafond 4 (lecture d'avance) mesuré et gardé (core, `t_0642a4f8`)
+
+**Protocole écrit et commité avant toute mesure** (`docs/ia/objectifs-et-metriques-v7.md`, `abcae64`) : deux plafonds
+que v6 ne pouvait pas déclencher (mesure du 14/12, `t_603b1cca`) — plafond 4 (`LECTURE_AVANCE_MAX` 4 → 8) sur le jeu
+**A, suite devinée**, et plafond 5 (`SITEMAP_FACTEUR_PAGES` 10 → 20) sur le jeu **B, sitemap**. Ce qui change : le faux
+site (`tests/site_factice.py`) prend une **latence par page** (`latence_page=0,25` : une passe complète dure plus d'une
+seconde, leçon du plafond 1), une structure **`suivie`** (listes, fiches et zones, chacune avec son lien `a.suivante`
+vers la page de même type qui suit) et un sitemap par hôte `suite-<type>-<debut>.xml` (les 40 pages de la chaîne de
+l'hôte, puis 960 adresses de remplissage, 1 000 en tout, adresses de l'hôte de l'en-tête `Host`). Mêmes 60 hôtes 1200
+à 1259 (gel C5), 3 jours, 40 pages (`--pages-max 40`), graines 801 à 808 (début de la fenêtre de 40 pages de chaque
+hôte), appariement par hôte, bootstrap 2 000 tirages (graine 20261213), verdict de v6 (1 point). Banc :
+`scripts/mesure_regime_v7.py` (jeu A : la recette part de la seule page `s` de la chaîne de l'hôte et ne suit que
+`a.suivante`, moteur `http`, `concurrence: 8` ; jeu B : la recette part du sitemap de l'hôte, sans `suivre`). Le
+changement de plafond s'applique dans **tous** les modules chargés qui portent le nom (`_porteurs`) : `from … import`
+en fait une copie dans `parcours.lot` et `parcours.sitemaps` (une première sonde sur `wisp.parcours` seul ne changeait
+rien, 3,5 s contre 3,4 s : trouver avant de mesurer).
+
+**Plafond 4 — mesure du 15/12** (jeu A, 180 passes par bras, `outputs/regime-rapide/2026-12-15/v7/A/`) :
+
+| bras | durée | vitesse médiane | s/page médiane | p95 | défis | 403 | limites | exactitude |
+|---|---|---|---|---|---|---|---|---|
+| témoin (4) | 1 217,9 s | 0,88 page/s | 1,138 | 1,722 | 0,00 % | 0,00 % | 6,8/hôte | 48,9 % |
+| plafond 4 (8) | 1 128,3 s | 0,85 page/s | 1,179 | 1,430 | 0,00 % | 0,00 % | 7,2/hôte | 48,9 % |
+
+Écart apparié (changement − témoin, 60 hôtes) : vitesse **+2,191 page/s**, IC 95 % **[+1,505 ; +2,914]** ; défis,
+403 et exactitude **+0,000** partout (IC [0 ; 0]) → **gardé**. La médiane sur les 60 hôtes ne bouge presque pas parce
+que 35 hôtes sur 60 sont bornés par leur limite de débit (16 à 25 pages lues sur 120, 429 en rafale, 0,6 à 0,85 page/s
+dans les deux bras) ; le gain est sur les 25 hôtes complets : 11,95 → 19,04 page/s pour `hote-1200` (+59 %), écart par
+hôte de +4 à +7 page/s. Aucun 403 : avec la concurrence, le cookie `rch` d'un visiteur n'atteint jamais 30 pages dans
+un même fil (bannissement `bannir_apres` 30 non déclenché) — même des deux côtés. Changement : `LECTURE_AVANCE_MAX`
+4 → 8 (`src/wisp/parcours/_base.py`), docs `docs/regles.md` et `AGENTS.md` ; rapport
+`docs/essais/regime-rapide-2026-12-15.md`. Tests : `test_lecture_avance.py` (2 tests, dont le parallèle réel),
+`test_site_factice_v7.py` (5), `test_banc_regles_cachees.py` (18) — 34 verts ; `ruff` et `pyright` propres.
+
+**Reste** : plafond 5 (jeu B, sitemap) à mesurer ; puis plafonds 3, 6 et 7.

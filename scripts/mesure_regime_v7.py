@@ -535,8 +535,9 @@ def commande_rapport(args: argparse.Namespace) -> int:
         f"  fenêtre de 40 pages tirée par les graines {GRAINES[0]} à {GRAINES[-1]} (un huitième des hôtes par graine),",
         f"  **appariement par hôte**, IC 95 % par bootstrap (2 000 tirages, graine {GRAINE_BOOTSTRAP}).",
         f"- **Faux site** : structure `suivie` ({ELEMENTS_RC} listes, fiches et zones, lien `a.suivante` vers la",
-        f"  même type qui suit), **latence par page {LATENCE_PAGE} s** sur chaque hôte simulé, moteur `{MOTEUR}`,",
-        f"  `concurrence {CONCURRENCE}`, rythme `libre`, `robots.txt` ignoré, mémoire des sites isolée par bras.",
+        f"  page de même type qui suit), **latence par page {LATENCE_PAGE} s** sur chaque hôte simulé,",
+        f"  moteur `{MOTEUR}`, `concurrence {CONCURRENCE}`, rythme `libre`, `robots.txt` ignoré,",
+        "  mémoire des sites isolée par bras.",
         "- **Chaque hôte** : sa chaîne est le premier type rendu en HTTP simple au jour 0 (`liste`, `fiche`, `zone`).",
         "- **Jeu A (suite devinée, plafond 4)** : la recette part de la seule page `s` de la chaîne et ne suit que le",
         "  lien `a.suivante` ; les 39 pages suivantes s'obtiennent par la lecture d'avance (`LECTURE_AVANCE_MAX`",
@@ -581,7 +582,7 @@ def commande_rapport(args: argparse.Namespace) -> int:
     for jeu in ("A", "B"):
         t = temoins.get(jeu)
         if t is None:
-            lignes.append(f"- Jeu {jeu} ({JEUX[jeu]}) : non mesuré.")
+            lignes += [f"### Jeu {jeu} — {JEUX[jeu]}", "", "- Non mesuré.", ""]
             continue
         par_hote = t["par_hote"]
         lignes += [
@@ -597,7 +598,7 @@ def commande_rapport(args: argparse.Namespace) -> int:
             f"exactitude {statistics.fmean([h['exactitude'] for h in par_hote]):.1f} %.",
             "",
         ]
-    lig: list[str] = ["## Détail par plafond", ""]
+    lig: list[str] = ["", "## Détail par plafond", ""]
     for numero in sorted(mesures):
         donnees = mesures[numero]
         jeu = donnees["jeu"]
