@@ -106,6 +106,44 @@ DELAI_ATTENTE_S_DEFAUT = 30.0
 DELAI_POSE_S_DEFAUT = 1.5
 QUIETTE_MS = 150  # le DOM est immobile quand rien n'a bougé depuis 150 ms
 PAS_POSE_MS = 100  # ce que la pose attend entre deux regards sur le DOM
+# Plafond 7 (protocole v6) : ne poser que si la réponse ne porte aucun indice de suite. Aujourd'hui (False), la
+# pose de 1,5 s s'applique à chaque page d'une liste ; le changement la saute quand la page porte déjà un indice
+# de suite (lien suivant, `rel=next`, jeton `next`/`suivant` non vide). Une réponse vide n'en porte jamais : la
+# pose reste. Mesuré par `scripts/mesure_regime_rapide_plafonds.py`.
+POSE_SEULEMENT_SANS_SUITE = False
+_INDICE_SUITE_HTML = re.compile(
+    r"""<a\b[^>]*(?:rel\s*=\s*["']next["']|class\s*=\s*["'][^"']*\bsuivante\b)"""
+    r"""|<link\b[^>]*rel\s*=\s*["']next["']""",
+    re.IGNORECASE,
+)
+_INDICE_SUITE_JSON = re.compile(r'"(?:next|suivant)"\s*:\s*"(?:[^"\\]|\\.)*"')
+
+
+def _indice_de_suite_dans(contenu: str | None) -> bool:
+    """Vrai si le contenu porte un indice de suite (lien ou jeton suivant non vide) ; un corps vide : False."""
+    if not contenu or not contenu.strip():
+        return False
+    return bool(_INDICE_SUITE_HTML.search(contenu) or _INDICE_SUITE_JSON.search(contenu))
+
+
+def _indice_de_suite(page) -> bool:
+    """Lit le contenu de la page avant la pose : un contenu illisible ne porte aucun indice (la pose reste)."""
+    try:
+        contenu = page.content()
+    except Exception:  # noqa: BLE001 — une page qui ne se lit pas reçoit la pose, jamais l'inverse
+        return False
+    return _indice_de_suite_dans(contenu)
+
+
+async def _indice_de_suite_async(page) -> bool:
+    """`_indice_de_suite` en asynchrone : même lecture, même repli (pose gardée)."""
+    try:
+        contenu = await page.content()
+    except Exception:  # noqa: BLE001
+        return False
+    return _indice_de_suite_dans(contenu)
+
+
 # Les lectures menées à la fois par `lire_pages` (une par onglet) : borné, et documenté plutôt que subi.
 # Mesuré le 15/12/2026 (protocole v6, plafond 2, `scripts/mesure_regime_rapide.py`, voie `api`) : 4 → 8 sur
 # les 60 hôtes de test, 40 fiches par passe, un Chrome par passe — +3,06 pages/s (IC 95 % [+3,01 ; +3,10]),
@@ -708,7 +746,8 @@ def _lire_detail(
             delai_attente_s=delai_attente_s,
         )
         chrono.marquer("attente")
-        _poser_la_page(page, delai_pose_s)  # laisse la page (React) finir de se poser
+        if not POSE_SEULEMENT_SANS_SUITE or not _indice_de_suite(page):
+            _poser_la_page(page, delai_pose_s)  # laisse la page (React) finir de se poser
         chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
     statut, adresse, entetes, location, corps = _etat_de(reponse, page, url)
@@ -1255,7 +1294,8 @@ async def _lire_detail_async(
             delai_attente_s=delai_attente_s,
         )
         chrono.marquer("attente")
-        await _poser_la_page_async(page, delai_pose_s)  # laisse la page (React) finir de se poser
+        if not POSE_SEULEMENT_SANS_SUITE or not await _indice_de_suite_async(page):
+            await _poser_la_page_async(page, delai_pose_s)  # laisse la page (React) finir de se poser
         chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
     statut, adresse, entetes, location, corps = await _etat_de_async(reponse, page, url)

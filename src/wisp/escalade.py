@@ -154,6 +154,15 @@ class MoteurAuto:
         if erreur is not None:
             raise erreur
 
+    def fermer_visite(self) -> None:
+        """Chrome chaud (plafond 3) : ferme la visite (session, onglets) de chaque cran ouvert sans fermer le
+        navigateur ; le cran reste ouvert et se rouvre par `ouvrir()` à la passe suivante. Le `fermer()` final
+        ferme tout."""
+        for cran in list(self._ouverts.values()):
+            fermer_visite = getattr(cran, "fermer_visite", None)
+            if fermer_visite is not None:
+                fermer_visite()
+
     def _lire_post(self, adresse: str, corps_post: Any) -> Reponse:
         """Une API en POST JSON : le cran `rapide` seul la rappelle (un navigateur ne rejoue pas un POST), donc jamais
         de montée ; un refus ou un défi est rendu tel quel au parcours, qui arrête la passe. Débit tenu comme pour une

@@ -689,6 +689,10 @@ class DriverWisp(Driver):
         from patchright.sync_api import sync_playwright
 
         chrono = Chrono()
+        if self._navigateur is not None:  # Chrome chaud (plafond 3) : la fenêtre reste ouverte d'une visite à l'autre
+            chrono.marquer("lancement")
+            self._fin_d_ouverture(chrono)
+            return
         if self._nom_identite is not None:
             # Le proxy se lit avant de prendre le verrou : un fichier refusé ne laisse pas l'identité prise.
             proxy = identite.lire_proxy(self._nom_identite)

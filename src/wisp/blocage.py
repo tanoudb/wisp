@@ -40,6 +40,10 @@ ETATS = ("ok", "bloque", "defi", "limite", "vide")
 # Les verdicts qui font monter d'un cran (`escalade.py`). `limite` ne monte pas : un moteur plus lourd ne change pas le
 # débit que le site tolère, c'est le rythme (`rythme.py`) qui répond.
 ESCALADE = frozenset({"bloque", "defi", "vide"})
+# Plafond 6 (protocole v6) : un 403 sans signe de protection (corps et en-têtes) n'escalade plus. Aujourd'hui
+# (False), un 403 muet monte quand même (`rapide → stealthplex → navigateur`) ; mesuré par
+# `scripts/mesure_regime_rapide_plafonds.py`, changement annulé s'il n'est pas tenu.
+SANS_MONTEE_403_MUET = False
 
 TAILLE_MOTS_MAX = 10_000  # au-delà, en succès, les mots génériques ne comptent plus (un article les contient)
 TEXTE_COURT = 600  # texte visible sous lequel une page de succès est assez pauvre pour que les mots comptent
@@ -527,6 +531,14 @@ def _juger(
     corps = html or ""
     taille = len(corps)
 
+    def muet(verdict: Verdict) -> Verdict:
+        """403 muet : un 403 `bloque` sans fournisseur ni protection en en-tête ne monte plus
+        (`SANS_MONTEE_403_MUET`)."""
+        if SANS_MONTEE_403_MUET and statut == 403 and verdict.etat == "bloque" and not verdict.fournisseur:
+            if waf_probable(en) is None:
+                return Verdict(verdict.etat, verdict.motif, verdict.fournisseur, sans_montee=True)
+        return verdict
+
     # Couche 0 : ce que dit la réponse hors du corps.
     if en.get("cf-mitigated", "").strip().lower() == "challenge":
         return Verdict("defi", "en-tête cf-mitigated: challenge", "cloudflare")
@@ -552,7 +564,7 @@ def _juger(
         nature = _MOTIFS_DEFI_ARENA.get(motif_json)
         if nature is not None:
             return Verdict("defi", f"défi motivé « {motif_json} »")
-        return Verdict("bloque", f"refus motivé « {motif_json} »")
+        return muet(Verdict("bloque", f"refus motivé « {motif_json} »"))
 
     # Couche 2 : signatures de fournisseurs, hors blocs de code cité.
     retire = lambda t: _retirer_blocs(t, _OUVRANTE_CODE, _FERMANTES_CODE)  # noqa: E731
@@ -569,7 +581,7 @@ def _juger(
         or _signatures_de_balises(balisage)
     )
     if verdict is not None:
-        return verdict
+        return muet(verdict)
     if _defi_awswaf_de_structure(corps):
         return Verdict("defi", "défi AWS WAF (structure de la page : script de défi et conteneur du corps)", "awswaf")
     code = _CODE_CLOUDFLARE.search(balisage)
@@ -618,7 +630,7 @@ def _juger(
     if mot is not None and mot.etat == "defi":
         return mot
     if mot is not None and (en_erreur or not (succes and contenu)):
-        return mot
+        return muet(mot)
     if statut in STATUTS_REFUS or statut == 503:
         genre = "avec du HTML" if _ressemble_a_du_html(corps, en) and corps.strip() else "sans page"
         if statut == 403:
@@ -628,7 +640,7 @@ def _juger(
             waf = waf_probable(en)
             if waf is not None:
                 return Verdict("bloque", f"statut 403 : WAF probable, {waf[0]} (en-tête {waf[1]}) {genre}", waf[0])
-            return Verdict("bloque", f"statut 403 : refus sans signe de WAF, {genre}")
+            return muet(Verdict("bloque", f"statut 403 : refus sans signe de WAF, {genre}"))
         return Verdict("bloque", f"statut {statut} {genre}")
 
     # Type de page `reponse: json` : une réponse de succès est du JSON avec au moins un élément, ou elle est vide
