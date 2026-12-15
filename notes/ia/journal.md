@@ -2982,3 +2982,16 @@ les étapes de l'ouverture et de la fermeture, la `Reponse` du parcours), `tests
 échoués** en 9 min 12, dont **un seul** est la cible (la borne de 60 s du renouvellement, expliquée) et cinq sont des
 budgets de temps **sous charge** (`test_blocage` ×2, une page statique, `test_api_etapes` 5 ms sur 20 ms,
 `test_furtivite_injection_locale` déjà sur HEAD) : tous verts seuls (30/30 et 14/14), sauf `test_furtivite_injection_locale`.
+
+## 2026-12-15 — Banc du régime rapide, voie `api` : plafond 2 (fiches M9 en parallèle, 4 → 8) (core, `t_37567ca4`)
+
+Suite de `t_603b1cca` (plafond 1, annulé) : le plafond 2 se mesure par `api.lire_pages(workers=…)`, pas par
+`wisp recolte`. `scripts/mesure_regime_rapide.py` porte une deuxième voie : `temoin --voie api` et `plafond 2`.
+Chaque passe appelle `api.lire_pages` sur **40 fiches** `/rc/fiche/K` d'un des 60 hôtes de test 1200 à 1259 (gel
+C5, graines 801 à 808, 3 jours, appariement par hôte, bootstrap 2 000 tirages graine 20261213, seuils du verdict
+v6 inchangés), **un Chrome (une fenêtre) par passe**, un onglet par adresse, résultats dans l'ordre. `workers`
+reçoit `api.TRAVAUX_DEFAUT` (4 → 8, changé dans le processus par `plafond_change`) : `lire_pages` lie son défaut
+à l'import, un processus neuf y lit le code. Le témoin de la voie est `temoin-api.json` ; les défis sont les
+coquilles JavaScript servies (`navigateur`), l'exactitude est lue sur la `Reponse` (statut 200 et `class="annonce"`
+dans le HTML rendu, coquille comprise), le rapport est généré par `rapport` dans
+`docs/essais/regime-rapide-<date>.md`. Banc commité avant la mesure.

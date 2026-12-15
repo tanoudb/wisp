@@ -7,7 +7,23 @@ jeu avec le seul changement du plafond N, appliqué dans le processus (aucun fic
 
     uv run python scripts/mesure_regime_rapide.py temoin
     uv run python scripts/mesure_regime_rapide.py plafond 1
+    uv run python scripts/mesure_regime_rapide.py temoin --voie api
+    uv run python scripts/mesure_regime_rapide.py plafond 2
     uv run python scripts/mesure_regime_rapide.py rapport
+
+Deux voies, un même jeu d'hôtes, de jours, de graines et de verdict :
+
+- **voie `recolte`** (plafonds 1, 4, 5) : `wisp recolte lancer` sur les pages que l'hôte rend en HTTP simple (une
+  liste, puis des catégories) ; le témoin est `temoin.json` ;
+- **voie `api`** (plafond 2, `api.lire_pages(workers=…)`, `api.TRAVAUX_DEFAUT` 4 → 8) : chaque passe appelle
+  `api.lire_pages` sur **40 fiches** `/rc/fiche/K` de l'hôte (tirées parmi les 80 du catalogue par la graine de
+  l'hôte, les mêmes pour les deux bras et les trois jours), un Chrome (une fenêtre) par passe, un onglet par
+  adresse, `workers` lectures de front, résultats dans l'ordre. `workers` est passée avec la valeur du module
+  (`api.TRAVAUX_DEFAUT`), celle qu'un processus neuf lit à l'import dans le défaut de `lire_pages` : le seul
+  changement du plafond 2 est donc bien `TRAVAUX_DEFAUT` 4 → 8, appliqué dans le processus par `plafond_change`.
+  Le témoin de cette voie est `temoin-api.json` (les plafonds d'aujourd'hui). L'API ne rend pas de cran (elle
+  lit toujours en navigateur) : la colonne `crans` reste vide et l'exactitude est lue sur la `Reponse` (statut 200
+  et annonce `class="annonce"` dans le HTML rendu, coquille JavaScript comprise), pas sur le journal du site.
 
 Le jeu est écrit d'avance et ne change pas d'un bras à l'autre :
 
@@ -74,6 +90,12 @@ PLAFONDS: dict[int, tuple[str, str, int, int]] = {
     5: ("sitemap", "wisp.parcours.SITEMAP_FACTEUR_PAGES", 10, 20),
 }
 PLAFOND_API = 2  # fiches M9 en parallèle : `api.lire_pages(workers=…)`, `api.TRAVAUX_DEFAUT` 4 → 8
+PLAFONDS_API: dict[int, tuple[str, str, int, int]] = {
+    PLAFOND_API: ("fiches M9 en parallèle", "wisp.api.TRAVAUX_DEFAUT", 4, 8),
+}
+TOUS_LES_PLAFONDS: dict[int, tuple[str, str, int, int]] = {**PLAFONDS, **PLAFONDS_API}
+TEMOIN_API = "temoin-api"  # le témoin de la voie `api` (les plafonds d'aujourd'hui, `api.lire_pages`)
+MARQUEUR_FICHE = 'class="annonce"'  # l'annonce que la fiche rend (HTML simple ou coquille JavaScript exécutée)
 
 ELEMENTS_RC = 80  # fiches et zones du faux site (`rc_elements`) : 40 catégories, de quoi 40 pages par hôte
 PAR_PAGE_RC = 2  # éléments par catégorie et par page de liste
@@ -118,6 +140,21 @@ def pages_de_l_hote(hote: Any, rang: int) -> list[tuple[str, str]]:
     liste, autres = candidates[0], candidates[1:]
     rng.shuffle(autres)
     return [liste, *autres[: PAGES_PAR_PASSE - 1]]
+
+
+def fiches_de_l_hote(hote: Any, rang: int) -> list[str]:
+    """Les 40 fiches d'une passe sur cet hôte (voie `api`) : `/rc/fiche/K`, tirées parmi les 80 du catalogue.
+
+    Le tirage est une fonction de la graine du jeu (`GRAINES[rang]`, un huitième des hôtes par graine) et du nom de
+    l'hôte : les deux bras lisent les mêmes 40 fiches, les trois jours. Le tirage ne lit pas les règles de l'hôte :
+    une fiche `navigateur` est une coquille que le Chrome rend, une fiche `navigateur-identite` rend 403 (un refus
+    compté), une fiche `rapide` est du HTML simple que le Chrome lit aussi — le jeu reste le même pour tous les bras.
+    """
+    graine = GRAINES[rang % len(GRAINES)]
+    rng = random.Random(f"regime-rapide-api:{graine}:{hote.nom}")
+    fiches = [f"/rc/fiche/{n}" for n in range(1, ELEMENTS_RC + 1)]
+    rng.shuffle(fiches)
+    return fiches[:PAGES_PAR_PASSE]
 
 
 def recette_du_jeu(hote: Any, port: int, pages: list[tuple[str, str]]) -> str:
@@ -202,9 +239,9 @@ def plafond_change(numero: int | None):
     """Applique le seul changement du plafond `numero` (aucun autre réglage ne bouge) ; rendu à la sortie."""
     changees: list[tuple[Any, str, Any]] = []
     if numero is not None:
-        if numero not in PLAFONDS:
-            raise SystemExit(f"Plafond {numero} : mesuré par une autre carte (voir PLAFONDS)")
-        _nom, cible, aujourdhui, demain = PLAFONDS[numero]
+        if numero not in TOUS_LES_PLAFONDS:
+            raise SystemExit(f"Plafond {numero} : mesuré par une autre carte (voir PLAFONDS, PLAFONDS_API)")
+        _nom, cible, aujourdhui, demain = TOUS_LES_PLAFONDS[numero]
         module_nom, attribut = cible.rsplit(".", 1)
         module = importlib.import_module(module_nom)
         actuelle = getattr(module, attribut)
@@ -337,6 +374,132 @@ def _bilan(
     }
 
 
+def mesurer_api(
+    numero: int | None, dossier: Path, premier: int = HOTES_TEST[0], nombre: int = NOMBRE_HOTES, jours: int = JOURS
+) -> dict[str, Any]:
+    """Une passe de mesure complète par la voie `api` : 60 hôtes × 3 jours × 40 fiches, avec ou sans le plafond.
+
+    Chaque passe est un appel de `api.lire_pages(urls, workers=api.TRAVAUX_DEFAUT)` : un Chrome (une fenêtre), un onglet
+    par adresse, `workers` lectures de front, résultats dans l'ordre. `workers` reçoit la valeur du module au moment de
+    l'appel (`plafond_change` la change dans le processus) : `lire_pages` lie son défaut à l'import, un processus neuf
+    lit donc dans son défaut la valeur du code, et le seul changement du plafond 2 reste `TRAVAUX_DEFAUT` 4 → 8.
+    """
+    poser_cache_navigateurs()
+    from wisp import api
+
+    hotes = hotes_du_jeu(premier, nombre)
+    dossier.mkdir(parents=True, exist_ok=True)
+    variables = {
+        "WISP_OUTPUTS": str(dossier / "sorties"),
+        "WISP_MEMOIRE": str(dossier / "memoire"),
+        "WISP_CACHE_ROBOTS": str(dossier / "robots"),
+    }
+    anciennes = {nom: os.environ.get(nom) for nom in variables}
+    os.environ.update(variables)
+    resultats: list[dict[str, Any]] = []
+    debout = time.monotonic()
+    travaux = api.TRAVAUX_DEFAUT
+    try:
+        with plafond_change(numero) as _change, SiteMesure(hotes) as site:
+            travaux = api.TRAVAUX_DEFAUT
+            for jour in range(jours):
+                if jour:
+                    site.avancer_jour()
+                for rang, h in enumerate(hotes):
+                    chemins = fiches_de_l_hote(h, rang)
+                    urls = [f"http://{h.nom}:{site.port}{chemin}" for chemin in chemins]
+                    avant = len(site.journal)
+                    debut = time.monotonic()
+                    code = 0
+                    erreur: str | None = None
+                    try:
+                        reponses = api.lire_pages(urls, workers=api.TRAVAUX_DEFAUT)
+                    except Exception as exc:  # noqa: BLE001 — un Chrome impossible à lancer est noté, jamais perdu
+                        reponses, code, erreur = [], 1, f"{type(exc).__name__}: {exc}"
+                    duree = time.monotonic() - debut
+                    tranche = site.journal[avant:]
+                    resultats.append(_bilan_api(h.nom, jour, code, duree, tranche, reponses, chemins, erreur))
+                    dernier = resultats[-1]
+                    print(
+                        f"  jour {jour} · hôte {rang + 1}/{len(hotes)} · {dernier['demandees']} fiches · "
+                        f"{dernier['duree_s']:.2f} s · {dernier['refus_403']} 403 · {dernier['limites']} limites · "
+                        f"{dernier['defis']} défis · exactitude {dernier['contenues']}/{dernier['attendues']} · "
+                        f"total {time.monotonic() - debout:.0f} s",
+                        flush=True,
+                    )
+    finally:
+        for nom, valeur in anciennes.items():
+            if valeur is None:
+                os.environ.pop(nom, None)
+            else:
+                os.environ[nom] = valeur
+    return {
+        "date": DATE,
+        "voie": "api",
+        "plafond": numero,
+        "nom": (PLAFONDS_API[numero][0] if numero is not None else "témoin (plafonds d'aujourd'hui)"),
+        "changement": (
+            {"cible": PLAFONDS_API[numero][1], "aujourdhui": PLAFONDS_API[numero][2], "demain": PLAFONDS_API[numero][3]}
+            if numero is not None
+            else None
+        ),
+        "hotes": [h.nom for h in hotes],
+        "jours": jours,
+        "pages_par_passe": PAGES_PAR_PASSE,
+        "graines": list(GRAINES),
+        "travaux": travaux,
+        "duree_s": round(time.monotonic() - debout, 1),
+        "passes": resultats,
+        "par_hote": agreger(resultats, [h.nom for h in hotes]),
+    }
+
+
+def _bilan_api(
+    hote: str,
+    jour: int,
+    code: int,
+    duree: float,
+    tranche: list[dict[str, Any]],
+    reponses: list[Any],
+    chemins: list[str],
+    erreur: str | None,
+) -> dict[str, Any]:
+    """Ce qu'une passe `api.lire_pages` a donné : durée, pages demandées, défis, 403, limites, exactitude.
+
+    Les défis, 403 et limites sont lus dans le journal du faux site (une coquille JavaScript servie = un défi, même si
+    le Chrome la rend : c'est le cran qu'elle demande) ; l'exactitude est lue sur les `Reponse` de `lire_pages` (statut
+    200 et annonce `class="annonce"` dans le HTML rendu, coquille JavaScript comprise) : un 429, un 403 ou une exception
+    n'est pas une fiche contenue.
+    """
+    from wisp.parcours import Reponse
+
+    attendues = set(chemins)
+    demandees = {e["chemin"] for e in tranche}
+    contenues = sum(
+        1
+        for chemin, reponse in zip(chemins, reponses, strict=False)
+        if chemin in attendues
+        and isinstance(reponse, Reponse)
+        and reponse.statut == 200
+        and MARQUEUR_FICHE in (reponse.html or "")
+    )
+    return {
+        "hote": hote,
+        "jour": jour,
+        "code": code,
+        "duree_s": round(duree, 3),
+        "demandees": len(demandees),
+        "requetes": len(tranche),
+        "defis": sum(1 for e in tranche if e["coquille"]),
+        "refus_403": sum(1 for e in tranche if e["statut"] == 403),
+        "limites": sum(1 for e in tranche if e["statut"] in (429, 503, 401)),
+        "contenues": contenues,
+        "attendues": len(attendues),
+        "crans": [],
+        "erreur": erreur,
+    }
+
+
 def agreger(passes: list[dict[str, Any]], hotes: list[str]) -> list[dict[str, Any]]:
     """Par hôte : vitesse (pages/s), secondes par page, taux de défis et de 403, exactitude (3 jours confondus)."""
     par_hote = []
@@ -441,18 +604,27 @@ def ecrire(donnees: dict, nom: str) -> Path:
 
 
 def commande_temoin(args: argparse.Namespace) -> int:
-    donnees = mesurer(None, SORTIE / "temoin", args.premier, args.nombre, args.jours)
-    fichier = ecrire(donnees, "temoin")
-    print(f"Témoin écrit : {fichier} ({donnees['duree_s']} s)")
+    if args.voie == "api":
+        donnees = mesurer_api(None, SORTIE / TEMOIN_API, args.premier, args.nombre, args.jours)
+        fichier = ecrire(donnees, TEMOIN_API)
+        print(f"Témoin (voie api) écrit : {fichier} ({donnees['duree_s']} s)")
+    else:
+        donnees = mesurer(None, SORTIE / "temoin", args.premier, args.nombre, args.jours)
+        fichier = ecrire(donnees, "temoin")
+        print(f"Témoin écrit : {fichier} ({donnees['duree_s']} s)")
     _resumer(donnees)
     return 0
 
 
 def commande_plafond(args: argparse.Namespace) -> int:
-    if args.plafond not in PLAFONDS:
-        raise SystemExit(f"Plafond {args.plafond} : mesuré par une autre carte (voir PLAFONDS)")
-    donnees = mesurer(args.plafond, SORTIE / f"plafond-{args.plafond}", args.premier, args.nombre, args.jours)
-    donnees["temoin"] = "temoin"
+    if args.plafond in PLAFONDS_API:
+        donnees = mesurer_api(args.plafond, SORTIE / f"plafond-{args.plafond}", args.premier, args.nombre, args.jours)
+        donnees["temoin"] = TEMOIN_API
+    elif args.plafond in PLAFONDS:
+        donnees = mesurer(args.plafond, SORTIE / f"plafond-{args.plafond}", args.premier, args.nombre, args.jours)
+        donnees["temoin"] = "temoin"
+    else:
+        raise SystemExit(f"Plafond {args.plafond} : mesuré par une autre carte (voir PLAFONDS, PLAFONDS_API)")
     fichier = ecrire(donnees, f"plafond-{args.plafond}")
     print(f"Plafond {args.plafond} écrit : {fichier} ({donnees['duree_s']} s)")
     _resumer(donnees)
@@ -484,8 +656,61 @@ def _ligne_hote(hote: dict) -> str:
     )
 
 
+def _charger_si(nom: str) -> dict[str, Any] | None:
+    fichier = chemin(nom)
+    if not fichier.is_file():
+        return None
+    return json.loads(fichier.read_text(encoding="utf-8"))
+
+
+def _durees_completes(donnees: dict[str, Any]) -> list[float]:
+    return [p["duree_s"] for p in donnees["passes"] if p["demandees"] >= donnees["pages_par_passe"]]
+
+
+def _lignes_temoin(temoin: dict[str, Any]) -> list[str]:
+    """Le résumé d'un témoin : vitesse, défis, 403, limites, exactitude et résolution des passes."""
+    par_hote = temoin["par_hote"]
+    completes = _durees_completes(temoin)
+    arretes = [p for p in temoin["passes"] if p["demandees"] < temoin["pages_par_passe"]]
+    erreurs = [p for p in temoin["passes"] if p.get("erreur")]
+    lignes = [
+        f"- {len(temoin['passes'])} passes ({len(temoin['hotes'])} hôtes × {temoin['jours']} jours) en "
+        f"{temoin['duree_s']} s.",
+        f"- Vitesse médiane {statistics.median([h['vitesse'] for h in par_hote]):.2f} pages/s ; secondes par page "
+        f"médiane {statistics.median([h['secondes_par_page'] for h in par_hote]):.3f} ; "
+        f"p95 {sorted(h['secondes_par_page'] for h in par_hote)[int(0.95 * len(par_hote)) - 1]:.3f}.",
+        f"- Défis {statistics.fmean([h['taux_defis'] for h in par_hote]):.2f} % ; "
+        f"403 {statistics.fmean([h['taux_403'] for h in par_hote]):.2f} % ; "
+        f"limites {statistics.fmean([h['limites'] for h in par_hote]):.1f} par hôte ; "
+        f"exactitude {statistics.fmean([h['exactitude'] for h in par_hote]):.1f} %.",
+    ]
+    if completes:
+        mediane = statistics.median(completes)
+        lignes.append(
+            f"- **Résolution** : {len(completes)} passes complètes sur {len(temoin['passes'])} ; durée médiane "
+            f"{mediane:.2f} s (de {min(completes):.2f} à {max(completes):.2f} s) — "
+            + (
+                "au-dessus d'une seconde : la différence cherchée est résoluble."
+                if mediane > 1.0
+                else "**sous la seconde** : le coût fixe d'une passe et le bruit de l'ordonnanceur pèsent autant "
+                "que l'effet, la différence n'est pas résoluble."
+            )
+        )
+    if arretes:
+        lignes.append(
+            f"- Passes arrêtées avant leurs {temoin['pages_par_passe']} pages : {len(arretes)} sur "
+            f"{len(temoin['passes'])} (médiane {statistics.median([p['demandees'] for p in arretes]):.0f} pages "
+            "demandées)."
+        )
+    if erreurs:
+        lignes.append(
+            f"- Passes en erreur (exception avant le résultat) : {len(erreurs)} — {str(erreurs[0]['erreur'])[:200]}"
+        )
+    return lignes
+
+
 def commande_rapport(args: argparse.Namespace) -> int:
-    temoin = charger("temoin")
+    temoins = {"recolte": _charger_si("temoin"), "api": _charger_si(TEMOIN_API)}
     lignes = [
         f"# Régime rapide — mesures du {DATE}",
         "",
@@ -499,34 +724,51 @@ def commande_rapport(args: argparse.Namespace) -> int:
         f"- **{JOURS} jours**, **{PAGES_PAR_PASSE} pages par passe et par hôte**, pages tirées par les graines",
         f"  {GRAINES[0]} à {GRAINES[-1]} (un huitième des hôtes par graine), **appariement par hôte**,",
         f"  IC 95 % par bootstrap (2 000 tirages, graine {GRAINE_BOOTSTRAP}).",
-        "- **Pages mesurées** : celles que l'hôte rend en HTTP simple (règle `rapide` du jour 0) — 41 pages au moins",
-        "  par hôte (`rc_elements` 80, catalogue). Une coquille JavaScript et un refus d'identité coûtent une page de",
-        "  navigateur (interaction humaine, ~12 s) que les plafonds 1, 4 et 5 ne changent pas ; un refus d'identité",
-        "  arrête en plus la passe. Ces pages-là restent hors du jeu, et les taux de 403 et de limites, eux, sont",
-        "  mesurés (`bannir_apres` 30 pages par visiteur, `limite_par_fenetre` 4 ou 6 par 10 s).",
-        "- **Témoin** : les plafonds d'aujourd'hui, aucun changement. **Changement** : le seul plafond du bras,",
-        "  appliqué dans le processus de la mesure (aucun fichier touché par la mesure ; le code ne change qu'après",
-        "  le verdict).",
-        "- Mémoire des sites active et isolée par bras (aucune passe n'apprend d'un autre bras), robots.txt ignoré",
-        "  (le défaut), moteur `auto`, aucun site réel, aucun CAPTCHA, aucun compte.",
+        "- **Voie `recolte` (plafonds 1, 4, 5)** : `wisp recolte lancer` sur les pages que l'hôte rend en HTTP",
+        "  simple (règle `rapide` du jour 0) — 41 pages au moins par hôte (`rc_elements` 80, catalogue) : une",
+        "  liste puis des catégories. Une coquille JavaScript et un refus d'identité coûtent une page de",
+        "  navigateur que ces plafonds ne changent pas ; ces pages restent hors du jeu, les taux de 403 et de",
+        "  limites sont mesurés (`bannir_apres` 30 pages par visiteur, `limite_par_fenetre` 4 ou 6 par 10 s).",
+        "- **Voie `api` (plafond 2)** : chaque passe appelle `api.lire_pages(urls, workers=api.TRAVAUX_DEFAUT)`",
+        "  sur **40 fiches** `/rc/fiche/K` de l'hôte, tirées parmi les 80 fiches du catalogue par la graine de",
+        "  l'hôte (les mêmes pour les deux bras et les trois jours), **un Chrome (une fenêtre) par passe**, un",
+        "  onglet par adresse, `workers` lectures de front, résultats dans l'ordre. `workers` reçoit la valeur du",
+        "  module au moment de l'appel (`plafond_change`) : `lire_pages` lie son défaut à l'import, un processus",
+        "  neuf y lit le code, et le seul changement du plafond 2 est `TRAVAUX_DEFAUT` 4 → 8. Défis : une fiche",
+        "  servie en coquille JavaScript (règle `navigateur`, même rendue par le Chrome) ; 403 : un hôte qui",
+        "  exige un visiteur connu (`navigateur-identite`) ou qui bannit le visiteur au 30ᵉ page ; limites : 429",
+        "  (`limite_par_fenetre` 4 ou 6 par 10 s, le Chrome n'attend pas `Retry-After` dans `lire_pages`) ;",
+        '  exactitude : une `Reponse` de statut 200 qui porte l\'annonce (`class="annonce"`, coquille JavaScript',
+        "  rendue comprise) sur les pages demandées. L'API ne rend pas de cran (`crans` vide : elle lit en",
+        "  navigateur).",
+        "- **Témoin** : les plafonds d'aujourd'hui, aucun changement (`temoin.json` pour la voie `recolte`,",
+        f"  `{TEMOIN_API}.json` pour la voie `api`). **Changement** : le seul plafond du bras, appliqué dans le",
+        "  processus de la mesure (aucun fichier touché par la mesure ; le code ne change qu'après le verdict).",
+        "- Mémoire des sites active et isolée par bras (aucune passe n'apprend d'un autre bras), robots.txt",
+        "  ignoré (le défaut), moteur `auto` (voie `recolte`), aucun site réel, aucun CAPTCHA, aucun compte.",
         "",
         "## Résultats",
         "",
         "| plafond | changement | vitesse (pages/s) | secondes/page | défis | 403 | limites | exactitude | verdict |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
-    mesures = {}
-    for numero in sorted(PLAFONDS):
+    mesures: dict[int, dict[str, Any]] = {}
+    for numero in sorted(TOUS_LES_PLAFONDS):
         fichier = chemin(f"plafond-{numero}")
+        _nom, cible, aujourdhui, demain = TOUS_LES_PLAFONDS[numero]
         if not fichier.is_file():
-            lignes.append(f"| {numero} | {PLAFONDS[numero][0]} | — | — | — | — | — | — | non mesuré |")
+            lignes.append(f"| {numero} | {cible} {aujourdhui} → {demain} | — | — | — | — | — | — | non mesuré |")
             continue
         donnees = json.loads(fichier.read_text(encoding="utf-8"))
+        voie = "api" if numero in PLAFONDS_API else "recolte"
+        temoin = temoins[voie]
+        if temoin is None:
+            lignes.append(f"| {numero} | {cible} {aujourdhui} → {demain} | — | — | — | — | — | — | témoin manquant |")
+            continue
         juge = verdict(temoin, donnees)
         donnees["verdict"] = juge
         ecrire(donnees, f"plafond-{numero}")
         mesures[numero] = donnees
-        _nom, cible, aujourdhui, demain = PLAFONDS[numero]
         vitesse = [h["vitesse"] for h in donnees["par_hote"]]
         par_page = [h["secondes_par_page"] for h in donnees["par_hote"]]
         lignes.append(
@@ -538,28 +780,20 @@ def commande_rapport(args: argparse.Namespace) -> int:
             f"{statistics.fmean([h['exactitude'] for h in donnees['par_hote']]):.1f} % | "
             f"**{juge['verdict']}** |"
         )
-    par_hote = temoin["par_hote"]
-    lignes += [
-        "",
-        "## Témoin (plafonds d'aujourd'hui)",
-        "",
-        f"- {len(temoin['passes'])} passes ({len(temoin['hotes'])} hôtes × {temoin['jours']} jours) en "
-        f"{temoin['duree_s']} s.",
-        f"- Vitesse médiane {statistics.median([h['vitesse'] for h in par_hote]):.2f} pages/s ; secondes par page "
-        f"médiane {statistics.median([h['secondes_par_page'] for h in par_hote]):.3f} ; "
-        f"p95 {sorted(h['secondes_par_page'] for h in par_hote)[int(0.95 * len(par_hote)) - 1]:.3f}.",
-        f"- Défis {statistics.fmean([h['taux_defis'] for h in par_hote]):.2f} % ; "
-        f"403 {statistics.fmean([h['taux_403'] for h in par_hote]):.2f} % ; "
-        f"limites {statistics.fmean([h['limites'] for h in par_hote]):.1f} par hôte ; "
-        f"exactitude {statistics.fmean([h['exactitude'] for h in par_hote]):.1f} %.",
-        "",
-        "## Détail par plafond",
-        "",
-    ]
+    for voie, titre in (
+        ("recolte", "voie `recolte` (témoin des plafonds 1, 4, 5)"),
+        ("api", "voie `api` (témoin du plafond 2, `api.lire_pages`)"),
+    ):
+        temoin = temoins[voie]
+        if temoin is None:
+            continue
+        lignes += ["", f"## Témoin (plafonds d'aujourd'hui) — {titre}", "", *_lignes_temoin(temoin)]
+    lignes += ["", "## Détail par plafond", ""]
     for numero in sorted(mesures):
         donnees = mesures[numero]
         juge = donnees["verdict"]
-        _nom, cible, aujourdhui, demain = PLAFONDS[numero]
+        _nom, cible, aujourdhui, demain = TOUS_LES_PLAFONDS[numero]
+        completes = _durees_completes(donnees)
         lignes += [
             f"### Plafond {numero} — {cible} {aujourdhui} → {demain}",
             "",
@@ -580,40 +814,73 @@ def commande_rapport(args: argparse.Namespace) -> int:
                 if juge["verdict"] == "gardé"
                 else "le plafond reste à aujourd'hui ; aucun changement de code."
             ),
+        ]
+        if "travaux" in donnees:
+            lignes.append(f"- `workers` appliqué dans le bras : {donnees['travaux']}.")
+        if completes:
+            mediane = statistics.median(completes)
+            lignes.append(
+                f"- **Durée d'une passe** : médiane {mediane:.2f} s (de {min(completes):.2f} à "
+                f"{max(completes):.2f} s) sur {len(completes)} passes complètes — "
+                + (
+                    "plus d'une seconde, résolution suffisante."
+                    if mediane > 1.0
+                    else "**sous la seconde** : résolution insuffisante."
+                )
+            )
+        lignes += [
             "",
             "| hôte | pages | pages/s | s/page | défis | 403 | limites | taux 403 | exactitude | crans |",
             "|---|---|---|---|---|---|---|---|---|---|",
             *(_ligne_hote(h) for h in donnees["par_hote"]),
             "",
         ]
-    arretes = [p for p in temoin["passes"] if p["demandees"] < temoin["pages_par_passe"]]
-    completes = [p for p in temoin["passes"] if p["demandees"] >= temoin["pages_par_passe"]]
+    lignes += ["## Résolution et limites de la mesure", ""]
+    for voie, titre in (("recolte", "voie `recolte`"), ("api", "voie `api`")):
+        temoin = temoins[voie]
+        if temoin is None:
+            continue
+        completes = _durees_completes(temoin)
+        arretes = [p for p in temoin["passes"] if p["demandees"] < temoin["pages_par_passe"]]
+        if completes:
+            lignes.append(
+                f"- **{titre} — résolution** : une passe complète dure "
+                f"{min(completes):.2f} à {max(completes):.2f} s (médiane "
+                f"{statistics.median(completes):.2f} s) sur le faux site local (40 pages) ; "
+                + (
+                    "au-dessus d'une seconde, la différence cherchée est résoluble (leçon du plafond 1)."
+                    if statistics.median(completes) > 1.0
+                    else "**sous la seconde** : le coût fixe et le bruit de l'ordonnanceur pèsent autant que "
+                    "l'effet, la différence n'est pas résoluble."
+                )
+            )
+        if arretes:
+            lignes.append(
+                f"- **{titre} — passes arrêtées** : {len(arretes)} sur {len(temoin['passes'])} avant leurs "
+                f"{temoin['pages_par_passe']} pages (médiane "
+                f"{statistics.median([p['demandees'] for p in arretes]):.0f} pages demandées) : 403 "
+                "`bannissement` au 30ᵉ page par visiteur et 429 des hôtes qui limitent à 4 ou 6 requêtes par "
+                "10 s ; la sentinelle arrête la passe. Comportement d'aujourd'hui, pas un réglage du banc."
+            )
+        else:
+            lignes.append(
+                f"- **{titre} — passes** : aucune arrêtée avant leurs {temoin['pages_par_passe']} pages "
+                "(la voie `api` lit les 40 adresses quoi qu'il arrive : un 429 ou un 403 est rendu dans son "
+                "résultat, pas un arrêt de la passe)."
+            )
     lignes += [
-        "## Résolution et limites de la mesure",
-        "",
-        f"- **Passes arrêtées avant leurs 40 pages** (témoin) : {len(arretes)} sur {len(temoin['passes'])}",
-        f"  (médiane {statistics.median([p['demandees'] for p in arretes]):.0f} pages lues) — un hôte banni au 30ᵉ",
-        "  page (403 `bannissement`), et surtout les hôtes qui limitent à 4 ou 6 requêtes par 10 s : le moteur lit",
-        "  6 pages à la fois, prend des 429 en rafale, et la sentinelle arrête la passe. C'est le comportement",
-        "  d'aujourd'hui, pas un réglage du banc : il compte dans la vitesse et dans l'exactitude des deux bras.",
-        "- **Résolution du banc** : une passe complète dure "
-        + (
-            f"{min(p['duree_s'] for p in completes):.2f} à {max(p['duree_s'] for p in completes):.2f} s"
-            if completes
-            else "—"
-        )
-        + " sur ce faux site local (40 pages) ;",
-        "  le coût fixe d'une passe et le bruit de l'ordonnanceur y pèsent autant que la différence cherchée.",
-        "  L'écart de vitesse mesure donc la capacité du faux site local (le nombre de connexions qu'il tient),",
-        "  pas la latence d'un vrai réseau : une hausse de 6 à 12 connexions ne prouve rien pour un site réel, et",
-        "  le plafond reste à aujourd'hui.",
-        "- Les plafonds 3 (Chrome chaud), 6 (403 muet) et 7 (pose aveugle) ne sont pas des constantes : ils se",
-        "  mesurent par une carte à part (leur page de navigateur coûte 12 à 23 s d'interaction humaine).",
-        "- Aucune page de défi (coquille JavaScript) n'est servie sur le jeu mesuré : le taux de défis est donc",
-        "  nul des deux côtés, et la garde porte sur les 403 et l'exactitude. Un défi mesuré demanderait une page de",
-        "  navigateur par page (interaction humaine), que les plafonds 1, 4 et 5 ne changent pas.",
-        "- Le taux de 403 vient des bannissements du faux site (30 pages par visiteur) ; le taux de limites",
-        "  (`limite_par_fenetre` 4 ou 6 par 10 s) est dit à part, hors du verdict écrit d'avance.",
+        "- Le taux de 403 vient des bannissements du faux site (30 pages par visiteur, un visiteur neuf par "
+        "Chrome dans la voie `api`) et des hôtes dont la fiche exige un visiteur connu "
+        "(`navigateur-identite`, 403 pour tout visiteur neuf) ; le taux de limites (`limite_par_fenetre` 4 ou 6 "
+        "par 10 s) est dit à part, hors du verdict écrit d'avance.",
+        "- Le taux de défis de la voie `api` n'est pas nul : une fiche servie en coquille JavaScript (règle "
+        "`navigateur`, familles `standard` et `lourde` et hôtes atypiques) est un défi, même quand le Chrome la "
+        "rend. Le jeu est le même dans les deux bras : la garde porte sur l'écart.",
+        "- Les plafonds 3 (Chrome chaud), 6 (403 muet) et 7 (pose aveugle) ne sont pas des constantes : ils se "
+        "mesurent par une carte à part (leur page de navigateur coûte 12 à 23 s d'interaction humaine).",
+        "- L'écart de vitesse mesure la capacité du faux site local et du Chrome de ce poste (le nombre "
+        "d'onglets qu'il tient), pas la latence d'un vrai réseau : un gain mesuré ici ne prouve rien pour un "
+        "site réel hors du protocole.",
         "",
     ]
     RAPPORT.parent.mkdir(parents=True, exist_ok=True)
@@ -637,8 +904,15 @@ def construire_parser() -> argparse.ArgumentParser:
         p.add_argument(
             "--dossier", type=Path, default=None, help="dossier des mesures (défaut : outputs/regime-rapide/<date>)"
         )
+        if nom == "temoin":
+            p.add_argument(
+                "--voie",
+                choices=("recolte", "api"),
+                default="recolte",
+                help="voie mesurée : recolte (wisp recolte, plafonds 1, 4, 5) ou api (api.lire_pages, plafond 2)",
+            )
         if nom == "plafond":
-            p.add_argument("numero", type=int, help="numéro du plafond mesuré (1, 4 ou 5)")
+            p.add_argument("numero", type=int, help="numéro du plafond mesuré (1, 2, 4 ou 5)")
     return parser
 
 
