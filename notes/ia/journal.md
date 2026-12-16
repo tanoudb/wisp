@@ -3420,3 +3420,69 @@ Fichiers : `src/wisp/fabrique.py`, `src/wisp/analyseur.py`, `src/wisp/reparation
 **Reste** : carte `t_082b8b68` (produit : adresse canonique d'une fiche), `t_35aed26e`, `t_42635dba`,
 `t_b783e138` (core : suite Wisp) ; la chaîne `vinted.yaml` en `navigateur` n'a pas été rejouée après le
 changement (seule la page de liste et la fabrique hors ligne l'ont été).
+
+## 2026-12-16 — `api.lire_pages(workers=8)` : la passe `TargetClosedError` du 15/12 n'est pas reproduite (0 sur 480 passes) ; c'était une fermeture du Chrome, pas du pilote (core, `t_b783e138`, suite de `t_37567ca4`)
+
+**Observé le 15/12** (`outputs/regime-rapide/2026-12-15/plafond-2.json`, `…/plafond-2.log`) : 1 passe sur 180 à
+`workers=8` (`hote-1205.localhost`, jour 0) s'est terminée sur `TargetClosedError: BrowserContext.new_page: Target
+page, context or browser has been closed` après 17 fiches (4,52 s), le journal portait trois lignes `pipe closed by peer
+or os.write(pipe, data) raised exception.` ; 2 passes ont perdu 1 fiche (38 et 39 requêtes vues par le site) ; 0 au
+témoin (`workers=4`, 180/180).
+
+**Banc joué sans réécrire le code du 15/12** : le geste 429 de `src/wisp/api.py` (`e542801`, fusionné le 16/12 18:42)
+ralentit le banc voie `api` — mesuré à HEAD : `hote-1205` jour 0 (40 fiches, `workers=8`) **56,97 s**, 33 403 + 7 429
+(0 fiche 200), `hote-1206` **67,55 s**, 28 403 + 12 429 (contre 5,17 s et 6 403 + 34 429 avec l'`api.py` de
+`4e174d5`) ; **35 hôtes sur 60** ont des 429 dans le jeu (3 654 limites sur 7 174 requêtes au plafond 2 du 15/12) :
+le témoin et le plafond 2 passeraient à ~2 h. L'`api.py` de `4e174d5` (avant le geste 429) a donc été extrait par
+`git archive` dans `outputs/sonde-api/ancien/src` de la copie et chargé par `PYTHONPATH` ; sonde `outputs/sonde-api/sonde.py` :
+mêmes 60 hôtes 1200–1259, 3 jours (`site.avancer_jour()`), mêmes 40 fiches par `fiches_de_l_hote`, `SiteMesure`,
+`api.lire_pages(urls, workers=…)` — le même jeu que `mesure_regime_rapide.py temoin --voie api` / `plafond 2` (script
+inchangé depuis le 15/12). Contrôle : l'ancien code redonne les chiffres du 15/12 sur 1200–1207 (`hote-1205` 6 403 +
+34 429, `hote-1206` 4 403 + 36 429, `hote-1207` 40/40 200).
+
+**Résultat, seul poste, `workers=8`, 360 passes** (deux lots de 180, 20:25–20:41 et 20:43–21:00,
+`outputs/sonde-api/ancien-w8.jsonl`, `…-b2.jsonl`) :
+- **0 passe en `TargetClosedError`**, 0 ligne `pipe closed by peer…`, 180/180 pilotes `patchright/driver/node`
+  sortis avec le code 0 dans chaque lot, aucun Chrome laissé après une passe, durée médiane 5,32 / 5,35 s (de 4,74 à
+  13,50 s ; débit 7,47 / 7,27 pages/s).
+- **1 passe sur 360** perd 1 fiche (`n=160`, `hote-1240.localhost`, jour 2, 39/40, 5,71 s, code 0) : une exception
+  `Error` rendue **à sa place** (comme les 2 passes à 38–39 fiches du 15/12).
+- Mémoire : 0,6 à 10,5 Go libres avant et après les passes, sans lien avec l'unique exception ; le seul `JetsamEvent`
+  du poste (`/Library/Logs/DiagnosticReports/JetsamEvent-2026-12-16-164218.ips`) vise un `node` d'OrbStack (26 Go),
+  pas un pilote de Playwright ; aucun `JetsamEvent` du 15/12.
+
+**Épreuve causale** (`outputs/sonde-api/cause.py`, SIGKILL à 1,2 s dans une passe `workers=8`) :
+- tuer **Chrome** : 4 lignes `pipe closed by peer…` puis `TargetClosedError: BrowserContext.new_page: Target page,
+  context or browser has been closed` — la signature exacte du 15/12 (3 lignes et la même exception) ; le site avait vu
+  8 requêtes ;
+- tuer le **pilote Node** : 37 lignes `pipe closed by peer…` puis `Exception: Browser.close: Connection closed while
+  reading from the driver`, trace longue.
+→ La passe du 15/12 est donc un **Chrome fermé pendant la passe**, pas le pilote ; les `pipe closed…` sont le pilote
+qui s'arrête avec son Chrome (même signature). `await contexte.new_page()` est hors du `try` de `_lire_une_adresse` : un
+onglet impossible à ouvrir emporte la passe entière (17 fiches sur 40, code 1) — c'est le comportement d'alors, compté
+tel quel dans le verdict.
+
+**Épreuve de contention** (même sonde, `workers=8` 120 passes et `workers=4` 120 passes **en même temps**,
+21:18–21:40, avec un pytest `-n 12` et une sonde Vinted réelle d'autres agents ; charge médiane 23 / 18,
+`outputs/sonde-api/ancien-w8-c8.jsonl`, `…-w4-c4.jsonl`) : **0 passe en `TargetClosedError`**, 0 `pipe closed`,
+120/120 pilotes code 0 dans chaque bras, aucun Chrome laissé (débit 5,74 et 3,70 pages/s) ; **1 exception par adresse
+dans chaque bras** : `Error: Page.goto: net::ERR_CONNECTION_RESET` (`hote-1212.localhost`, `workers=8`) et
+`Error: Page.goto: net::ERR_INVALID_HTTP_RESPONSE` (`hote-1255.localhost`, `workers=4`) — c'est le faux site local
+qui refuse ou coupe une connexion sous charge ; l'adresse est rendue en échec par `lire_pages` (39/40 requêtes vues
+par le site), la passe reste à code 0. Ce sont les mêmes erreurs `Error` de `goto` que les deux passes à 38–39 fiches
+du 15/12 (celui de `n=160` du 1er lot n'a pas son message : enregistré seulement depuis le 2e lot).
+
+**Décision** : rien à changer dans `src/` ; `api.TRAVAUX_DEFAUT` reste à 8 et le verdict du plafond 2 (gardé, mesuré le
+15/12) ne bouge pas — 1 échec sur 180 au moment de la mesure, **0 sur 480 passes** à `workers=8` ici (360 seul + 120
+sous contention). Une passe en `TargetClosedError` ne s'explique pas par la mémoire (aucune corrélation) ; la fermeture
+du Chrome du 15/12 (crash ou kill par un autre travail du poste) n'a pas de rapport de crash conservé (ceux du 16/12,
+`EXC_BREAKPOINT` au `close` de Playwright, sont des sorties normales de Chrome) : son origine reste non prouvée, mais
+elle ne se reproduit pas seule ni sous 2 mesures simultanées.
+
+**Limites** : le banc voie `api` n'a pas été rejoué en entier sur le code d'aujourd'hui : avec le geste 429 (`e542801`)
+le même jeu coûterait ~2 h — carte de suite `t_a40f10fb` créée (mesurer le plafond 2 sur le code d'aujourd'hui ou
+décider ce que le banc mesure) ; la sonde et ses sorties (non versionnées) sont jointes à la carte `t_b783e138`.
+
+Fichiers (copie, `outputs/` non versionné) : `outputs/sonde-api/sonde.py`, `cause.py`, `ancien/src/wisp/api.py`
+(`4e174d5`), `ancien-w8{,-b2,-c8,-w4-c4}.jsonl`, journaux `.log`, `cause-pilote.log` ; attachés à la carte.
+PROGRESSION.md de l'écosystème : ligne ajoutée à côté du commit. Aucun code touché : pas de suite lancée.
