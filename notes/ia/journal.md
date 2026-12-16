@@ -3105,3 +3105,14 @@ sur les fichiers touchés.
 
 **Reste** : la suite complète sans Chrome puis `tests/test_api_lot_reel.py` (vrai Chrome), `questions-ouvertes.md` et
 la ligne `PROGRESSION.md`.
+
+## 2026-12-16 — Régime rapide, plafond 6 : tests oubliés des cookies et des gardes (core, `t_7469a82a`)
+
+Suite complète (`-n 12 -m "not integration"`, 3 716 passés / 12 échoués en 3 min 10) : deux fichiers tenaient encore
+une montée sur un 403 muet — `tests/test_auto_cookies.py` (4 cas : refus → montée pour passer les cookies ; le faux site
+`SiteACookie` envoie maintenant `cf-ray` sur son refus, signe de protection) et `tests/test_gardes.py` (le cas
+`test_403_simple_reste_une_montee` devient `test_403_signe_reste_une_montee` avec `BLOCAGE_CLOUDFLARE` ; un cas neuf
+`test_403_muet_ne_monte_plus_et_arret_propre` : code 3, arrêt `statut` 403, aucune montée). Les 10 autres échecs sont des
+budgets de temps sous charge (`-n 12` : `test_blocage` page hostile, `test_json_inventaire` ×2, `test_memoire_producteur`
+2 ms, `test_api_etapes` 5 ms) : tous passent seuls (124 + `test_api_etapes.py` 15 verts). `ruff check` et
+`ruff format --check` propres. Suite complète relancée ensuite.

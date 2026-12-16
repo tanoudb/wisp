@@ -80,13 +80,20 @@ seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque 
    au plafond (leçon du plafond 1 tenue) ; limites : 1 passe sur 180 en `TargetClosedError`, défis = coquilles
    JavaScript servies (17,8 %). Restent les plafonds 4 (lecture d'avance) et 5 (sitemap), qui demandent un protocole v7
    écrit d'avance (`t_0642a4f8`).
-3. **Blocage réel (mesure)** : Chrome chaud, lecture d'avance (`LECTURE_AVANCE_MAX = 4`) et sitemap
+3. **Blocage réel (mesure)** : la lecture d'avance (`LECTURE_AVANCE_MAX = 4`) et le sitemap
    (`SITEMAP_FACTEUR_PAGES = 10`, plancher 20) n'ont **aucune** mesure avant/après sur site réel ; le banc des méthodes
-   (21 sites factices) ne dit rien du taux de défis. Recommandation : mesurer sur les hôtes autorisés, sinon la carte
-   « Décision humaine » pour un site réel avec accord écrit.
-4. **Blocage réel (furtivité)** : le 403 muet et la pose ~1,5 s touchent `furtivite/entetes.py`, `moteur.py` et
-   `profils/generateur.py`, modifiés non commités par un **autre cycle**. Ne pas y écrire tant qu'ils ne sont pas commités :
-   ordre des plafonds 1 à 5 d'abord.
+   (21 sites factices) ne dit rien du taux de défis. **Mesurés sur faux site local le 15/12** : plafond 2 (fiches M9,
+   gardé), 3 (Chrome chaud), 6 (403 muet) et 7 (pose aveugle) — les trois derniers le même jour, gardés et appliqués le
+   16/12 (`docs/essais/regime-rapide-plafonds-2026-12-15.md`) ; le faux site mesure la capacité du moteur, pas la latence
+   d'un vrai réseau. Recommandation : mesurer sur les hôtes autorisés, sinon la carte « Décision humaine » pour un site réel
+   avec accord écrit.
+4. **Blocage réel (furtivité)** : le 403 muet et la pose ~1,5 s touchaient `furtivite/entetes.py`, `moteur.py` et
+   `profils/generateur.py`, modifiés non commités par un autre cycle ; ces trois fichiers sont **commités** (arbre propre) et
+   les plafonds 6 et 7 ont été mesurés sur le faux site local (15/12 : gardés, appliqués le 16/12), sans écrire dans ces
+   trois fichiers (le 403 muet vit dans `wisp.blocage`/`wisp.escalade`, la pose dans `wisp.api` et `wisp.moteur`). Reste à
+   mesurer sur un site réel autorisé le taux de défis et de 403 (le faux site ne prouve pas la furtivité) ; les plafonds 4 et
+   5 (`LECTURE_AVANCE_MAX`, `SITEMAP_FACTEUR_PAGES`) restent à mesurer avec un protocole v7 écrit d'avance
+   (`t_0642a4f8`).
 5. **Blocage réel (coût)** : le taux de 403 par le lot des 43 cibles (`docs/audit-anti-blocage-2026-12-09.md`) ne se
    mesure que sur simulations ou faux site ; un compte réel, un achat ou un contournement de CAPTCHA = carte « Décision
    humaine » bloquée.

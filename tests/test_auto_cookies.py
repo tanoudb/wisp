@@ -12,7 +12,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from test_escalade import BONNE, Cran, lire
+from test_escalade import BLOCAGE_CLOUDFLARE, BONNE, Cran, lire
 
 from wisp.escalade import MoteurAuto
 from wisp.rapide import MoteurRapide
@@ -33,7 +33,10 @@ class SiteACookie:
                 corps = (BONNE if accepte else "<html><body>Refusé</body></html>").encode()
                 self.send_response(200 if accepte else 403)
                 if not accepte:
+                    # Refus signé (signe de protection en en-tête) : la montée reste (plafond 6) — un 403 muet ne
+                    # monterait plus, et le navigateur ne serait jamais lancé.
                     self.send_header("Set-Cookie", "sid=abc; Path=/")
+                    self.send_header("cf-ray", "abc")
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(corps)))
                 self.end_headers()
@@ -118,7 +121,7 @@ def auto_de(rapide_, navigateur):
 
 
 def test_la_montee_passe_les_cookies_du_cran_http_au_navigateur():
-    http = CranAvecCookies("rapide", [(403, "<html>Refusé</html>")], [COOKIE])
+    http = CranAvecCookies("rapide", [(403, BLOCAGE_CLOUDFLARE)], [COOKIE])
     nav = CranAvecCookies("navigateur", [(200, BONNE)])
     [reponse] = lire(auto_de(http, nav), "http://exemple.test/a")
     assert reponse.html == BONNE
@@ -127,14 +130,14 @@ def test_la_montee_passe_les_cookies_du_cran_http_au_navigateur():
 
 
 def test_sans_cookie_le_navigateur_ne_recoit_rien():
-    http = CranAvecCookies("rapide", [(403, "<html>Refusé</html>")])
+    http = CranAvecCookies("rapide", [(403, BLOCAGE_CLOUDFLARE)])
     nav = CranAvecCookies("navigateur", [(200, BONNE)])
     lire(auto_de(http, nav), "http://exemple.test/a")
     assert nav.recus is None  # rien à verser : le navigateur n'est pas appelé
 
 
 def test_un_cran_qui_ne_sait_pas_recevoir_de_cookies_ne_casse_rien():
-    http = CranAvecCookies("rapide", [(403, "<html>Refusé</html>")], [COOKIE])
+    http = CranAvecCookies("rapide", [(403, BLOCAGE_CLOUDFLARE)], [COOKIE])
     nav = Cran("navigateur", [(200, BONNE)])  # sans `recevoir_cookies`
     [reponse] = lire(auto_de(http, nav), "http://exemple.test/a")
     assert reponse.html == BONNE
@@ -142,7 +145,7 @@ def test_un_cran_qui_ne_sait_pas_recevoir_de_cookies_ne_casse_rien():
 
 def test_le_cran_identite_ne_recoit_pas_les_cookies_du_cran_http():
     """Un profil persistant garde son propre visiteur : on n'y verse pas les cookies d'un client jetable."""
-    http = CranAvecCookies("rapide", [(403, "<html>Refusé</html>")], [COOKIE])
+    http = CranAvecCookies("rapide", [(403, BLOCAGE_CLOUDFLARE)], [COOKIE])
     identite = CranAvecCookies("navigateur-identite", [(200, BONNE)])
     lire(auto_de(http, identite), "http://exemple.test/a")
     assert identite.recus is None
