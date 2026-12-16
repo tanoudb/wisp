@@ -3089,3 +3089,19 @@ cran par cran ; les tests de montée et de fermeture des crans passent par `BLOC
 `test_defis.py` — 310 verts ; `ruff check` et `ruff format --check` propres sur les fichiers touchés.
 
 **Reste** : plafond 7 (commit suivant), puis la suite complète.
+
+## 2026-12-16 — Régime rapide, plafond 7 : pose seulement sans indice de suite **gardée** (`POSE_SEULEMENT_SANS_SUITE = True`) (core, `t_7469a82a`)
+
+Changement : `src/wisp/api.py` passe `POSE_SEULEMENT_SANS_SUITE` à True (mesure du 15/12 : +1,62 page/s, IC 95 %
+[+0,68 ; +2,40], défis/403/exactitude inchangés) : la pose est sautée quand le contenu de la page porte un lien
+suivant (`rel=next`, classe `suivante`, `<link rel=next>`) ou un jeton `next`/`suivant` ; une page lue qui ne porte aucun
+indice garde la pose ; commentaire mis à jour avec la mesure ; `docs/regles.md` (table du plafond 7). Tests :
+`tests/test_api_lot.py` (`_indice_de_suite_dans` : liens et jetons, page sans indice, contenu vide ; un contenu
+illisible ne donne aucun indice ; `_lire_en_lot` : page avec `class="suivante" rel="next"` → aucun `evaluate` de la pose,
+page sans indice → la pose a lieu ; faux onglet avec `html` réglable). Vérifié : `test_api_lot.py`, `test_api_attente.py`,
+`test_api_etapes.py`, `test_api_detail.py`, `test_api_imbriquee.py`, `test_api_json.py`, `test_api_proxy.py`,
+`test_api_robots_et_dossiers.py`, `test_api_sitemaps.py` — 126 verts ; `ruff check` et `ruff format --check` propres
+sur les fichiers touchés.
+
+**Reste** : la suite complète sans Chrome puis `tests/test_api_lot_reel.py` (vrai Chrome), `questions-ouvertes.md` et
+la ligne `PROGRESSION.md`.

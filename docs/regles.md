@@ -27,7 +27,7 @@ mesurer. La règle est une seule, et elle passe avant toute envie d'aller vite.
 | 4 | lecture d'avance | `parcours.LECTURE_AVANCE_MAX = 4` |
 | 5 | sitemap | `parcours.SITEMAP_FACTEUR_PAGES = 10`, plancher 20 |
 | 6 | 403 muet | `blocage.SANS_MONTEE_403_MUET = True` : `escalade` ne monte que sur un signe de protection (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
-| 7 | pose aveugle ~1,5 s | attente fixe avant chaque page d'une liste |
+| 7 | pose aveugle ~1,5 s | `api.POSE_SEULEMENT_SANS_SUITE = True` : la pose est sautée quand la page porte un indice de suite (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
 
 Ordre : 1 → 2 → 3 → 4 → 5 → 6 → 7. Les plafonds 6 et 7 touchent la furtivité
 (`furtivite/entetes.py`, `moteur.py`, `profils/generateur.py`) : si ces fichiers sont modifiés non commités par un

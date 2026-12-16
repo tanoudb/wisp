@@ -106,11 +106,12 @@ DELAI_ATTENTE_S_DEFAUT = 30.0
 DELAI_POSE_S_DEFAUT = 1.5
 QUIETTE_MS = 150  # le DOM est immobile quand rien n'a bougé depuis 150 ms
 PAS_POSE_MS = 100  # ce que la pose attend entre deux regards sur le DOM
-# Plafond 7 (protocole v6) : ne poser que si la réponse ne porte aucun indice de suite. Aujourd'hui (False), la
-# pose de 1,5 s s'applique à chaque page d'une liste ; le changement la saute quand la page porte déjà un indice
-# de suite (lien suivant, `rel=next`, jeton `next`/`suivant` non vide). Une réponse vide n'en porte jamais : la
-# pose reste. Mesuré par `scripts/mesure_regime_rapide_plafonds.py`.
-POSE_SEULEMENT_SANS_SUITE = False
+# Plafond 7 (protocole v6) : ne poser que si la réponse ne porte aucun indice de suite (lien suivant,
+# `rel=next`, jeton `next`/`suivant` non vide) ; une réponse vide n'en porte jamais : la pose reste. Mesuré le
+# 15/12/2026 (`scripts/mesure_regime_rapide_plafonds.py`, rapport `docs/essais/regime-rapide-plafonds-2026-12-15.md`)
+# sur 40 pages de liste (20 statiques, 20 différées) : +1,62 page/s, IC 95 % [+0,68 ; +2,40], défis/403/
+# exactitude inchangés → gardé.
+POSE_SEULEMENT_SANS_SUITE = True
 _INDICE_SUITE_HTML = re.compile(
     r"""<a\b[^>]*(?:rel\s*=\s*["']next["']|class\s*=\s*["'][^"']*\bsuivante\b)"""
     r"""|<link\b[^>]*rel\s*=\s*["']next["']""",
