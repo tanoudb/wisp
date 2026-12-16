@@ -3481,8 +3481,10 @@ elle ne se reproduit pas seule ni sous 2 mesures simultanées.
 
 **Limites** : le banc voie `api` n'a pas été rejoué en entier sur le code d'aujourd'hui : avec le geste 429 (`e542801`)
 le même jeu coûterait ~2 h — carte de suite `t_a40f10fb` créée (mesurer le plafond 2 sur le code d'aujourd'hui ou
-décider ce que le banc mesure) ; la sonde et ses sorties (non versionnées) sont jointes à la carte `t_b783e138`.
+décider ce que le banc mesure) ; la sonde et ses sorties étaient dans `outputs/` de la copie, retirée : non gardées (les
+chiffres et les noms de fichiers restent au journal ; la sonde se refait en 20 lignes autour de `api.lire_pages`).
 
 Fichiers (copie, `outputs/` non versionné) : `outputs/sonde-api/sonde.py`, `cause.py`, `ancien/src/wisp/api.py`
-(`4e174d5`), `ancien-w8{,-b2,-c8,-w4-c4}.jsonl`, journaux `.log`, `cause-pilote.log` ; attachés à la carte.
+(`4e174d5`), `ancien-w8{,-b2,-c8,-w4-c4}.jsonl`, journaux `.log`, `cause-pilote.log` ; copie retirée avec ses
+`outputs/` (non versionnés, non gardés).
 PROGRESSION.md de l'écosystème : ligne ajoutée à côté du commit. Aucun code touché : pas de suite lancée.
