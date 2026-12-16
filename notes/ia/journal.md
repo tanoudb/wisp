@@ -3106,6 +3106,31 @@ sur les fichiers touchés.
 **Reste** : la suite complète sans Chrome puis `tests/test_api_lot_reel.py` (vrai Chrome), `questions-ouvertes.md` et
 la ligne `PROGRESSION.md`.
 
+## 2026-12-16 — Régime rapide, plafonds 3, 6 et 7 : fusion de `hermes-dev` dans la copie (core, `t_7469a82a`)
+
+`hermes-dev` avait avancé (protocole v7, plafond 4 `LECTURE_AVANCE_MAX = 8` le 15/12, plafond 5 non démontré ;
+blocage Cloudflare 403/429 de `sentinelle.detecter_blocage`) : fusion de `hermes-dev` dans la copie
+`wt/t_7469a82a` (`ce11691`) — un conflit dans `docs/regles.md` (table des plafonds), résolu en gardant : plafond 3
+`veiller.CHROME_CHAUD = True` (mesuré le 15/12, gardé) ET plafond 4 `parcours.LECTURE_AVANCE_MAX = 8` (levé le
+15/12, protocole v7) ; plafond 5 reste à 10 (non démontré). `notes/ia/journal.md` : les deux cartes fusionnées
+sans conflit (lignes de `t_7469a82a` puis celles de `t_0642a4f8` et `t_92d7d4dc`). `src/wisp/api.py` :
+`POSE_SEULEMENT_SANS_SUITE = True` et le `statut` transmis à `_attendre_fin_du_defi` cohabitent (auto-fusion).
+
+**Vérifié après fusion** : tests ciblés des fichiers touchés et des voisins (api, blocage, escalade, gardes, cookies,
+défis, veille, sentinelle…) : **388 passés** (un seul échec, budget 5 ms de `test_api_etapes`, vert 3/3 seul puis 15/15
+sur son fichier) ; `tests/test_api_lot_reel.py` **5 verts** (vrai Chrome, 17 s) ; `ruff check` et
+`ruff format --check src tests` propres (479 fichiers) ; `pyright` **0 erreur** (0 avertissement). Suite complète
+`-n 12 -m "not integration"` : cinq passes (3 712 à 3 740 passés, 5 à 17 échecs) sous charge de ce poste (d'autres
+cartes tournaient : charge 8 à 20) ; tous les échecs sont des **budgets de temps** (page hostile < 1 s : 13 tests,
+`test_json_inventaire` ×2 < 0,2 s, `test_bloc_structurel_moins_de_2_ms`, `test_api_etapes` 5 ms, `test_reperage_lourd`
+2 s, `test_concurrence_http` 429, `test_proxy_identite` tunnels, `test_ia_bandit` p99, `test_ia_criteres`,
+`test_sitemap_site` bombe) — rejoués seuls : **tous verts** (20 passés en 8,3 s pour les dernières cibles ; 13/13 page
+hostile 2×). Aucun échec ne touche les plafonds 3, 6 ou 7 (les deux seuls vrais échecs de la première passe —
+`test_auto_cookies` ×2 et `test_gardes` — sont corrigés dans `54c76ad`).
+
+**Reste** : fusionner `wt/t_7469a82a` dans `hermes-dev` (`--no-ff`), retirer la copie ; les plafonds 4 et 5 suivent
+leur carte (protocole v7).
+
 ## 2026-12-16 — Régime rapide, plafond 6 : tests oubliés des cookies et des gardes (core, `t_7469a82a`)
 
 Suite complète (`-n 12 -m "not integration"`, 3 716 passés / 12 échoués en 3 min 10) : deux fichiers tenaient encore
