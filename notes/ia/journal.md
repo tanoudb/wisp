@@ -3359,3 +3359,22 @@ sur les fichiers touchés.
 seul échec `test_api_etapes::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` (budget de temps sous charge :
 1 échec sur 6 passes seul, les 5 autres vertes ; fichier vert 3/3 seul). Plus aucun échec de
 `test_memoire_couverture_banc` ni de tests à budget de temps. Fusionnée dans `hermes-dev` ensuite.
+
+## 2026-12-16 — Banc : couverture des épisodes réels — doublon, essai produit réverté (carte `t_35aed26e`)
+
+**Reproduit** (`tests/test_memoire_couverture_banc.py::test_les_episodes_reels_du_banc_sont_deterministes_et_laissent_des_actions_non_estimables`,
+seul, 3–4 s) : la 2e passe `--moteur auto --identite banc` s'arrête sur un 403 muet de `/rc/zone/1`.
+**Cause** : pas les cookies du profil `banc` — la 2e passe en `--moteur navigateur --identite banc` rend 200 (`rcv=1`
+connu, profil relu) ; le 403 muet de la zone ne montait plus (plafond 6, `blocage.SANS_MONTEE_403_MUET`) et le cran
+`navigateur-identite` n'était atteint que sur un 403 signé ou un défi.
+
+**Doublon** : la carte `t_42635dba` (core), fusionnée entre-temps (`4e8a4b5`, `36d239e`), a rendu ce test vert en
+donnant au 403 d'un visiteur inconnu du banc le signe de sa famille (`cf-ray`, `x-datadome`) : la montée passe alors
+par le chemin signé, sans toucher au plafond 6.
+
+**Fait puis annulé** : un essai produit (`_montee_au_cran_identite` dans `src/wisp/escalade.py`, montée d'un 403 muet
+droit au cran de l'identité, deux tests dans `tests/test_escalade.py`, `docs/recettes.md`, `docs/regles.md`) a été
+fusionné (`103b1d8`) puis réverté (`cbff3db`) : il assouplissait un plafond mesuré (6) sans mesure, et n'était plus
+nécessaire. **Vérifié** sur le résultat : `test_memoire_couverture_banc.py`, `test_banc_regles_cachees.py`,
+`test_escalade.py` → 61 verts (88,4 s). Rien n'est changé dans le produit. Piège de copie : un `.venv` lié sur celui de
+la racine pointe vers le `src` de la racine (`_editable_impl_wisp.pth`) ; `uv sync --extra dev` dans la copie.
