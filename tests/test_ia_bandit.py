@@ -179,6 +179,7 @@ def test_version_inconnue_refusee(modele) -> None:
         BanditReference.de_dict({**d, "version_contexte": 99})
 
 
+@pytest.mark.budget
 def test_decision_sous_5_ms(modele) -> None:
     ctx = _contexte("cloudflare")
     durees = []

@@ -292,6 +292,7 @@ def test_resume_pour_resume_json():
 # --- Entrée hostile : le robots.txt vient du site visé ----------------------------------------
 
 
+@pytest.mark.budget
 def test_motif_a_nombreuses_etoiles_reste_lineaire():
     robots = lire("User-agent: *\nDisallow: /" + "*a" * 30 + "b\n")
     adresse = "/" + "a" * 5000

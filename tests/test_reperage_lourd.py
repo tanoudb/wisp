@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from pages_lourdes import page_lourde
 from parsel import Selector
 
@@ -28,6 +29,7 @@ def _analyser(html: str):
     return blocs, reperes, time.perf_counter() - debut
 
 
+@pytest.mark.budget
 def test_une_page_de_pres_d_un_mo_est_analysee_en_moins_de_2_secondes():
     html = page_lourde(cartes=12, vignettes=100, profondeur=60, lignes=200)
     assert len(html) > 1_000_000  # le poids de la page de la trace

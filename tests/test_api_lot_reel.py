@@ -82,6 +82,7 @@ def site():
 
 
 @pytest.mark.integration
+@pytest.mark.budget
 def test_un_lot_de_quatre_fiches_coute_moins_que_quatre_lectures(site) -> None:
     """Quatre fiches dans une fenêtre : les quatre sont lues, et le lot coûte moins que quatre Chrome lancés."""
     urls = [site.adresse(f"/fiche/{i}") for i in range(4)]
@@ -133,6 +134,7 @@ def test_le_lot_attend_le_contenu_quand_on_le_lui_demande(site) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.budget
 def test_une_page_statique_ne_paie_plus_la_pose_entiere(site) -> None:
     """La pose rend la main dès que la page ne bouge plus : moins de 1,4 s, l'ancienne pose seule en coûtait 1,5."""
     debut = time.perf_counter()
@@ -156,6 +158,7 @@ def _dossier_d_essai() -> Path:
 
 
 @pytest.mark.integration
+@pytest.mark.budget
 def test_le_lot_d_une_session_lit_deux_fiches_dans_un_seul_chrome(site, monkeypatch) -> None:
     """Le lot d'une session devant un vrai Chrome : deux fiches, un seul Chrome sur le profil, verrou rendu.
 

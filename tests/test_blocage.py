@@ -167,6 +167,7 @@ _PATHOLOGIQUES = {
 
 
 @pytest.mark.parametrize("nom", sorted(_PATHOLOGIQUES))
+@pytest.mark.budget
 def test_une_page_hostile_est_jugee_en_moins_d_une_seconde(nom, tmp_path):
     """Jugée dans un sous-processus : une expression régulière qui s'emballe n'est pas interruptible, le test doit
     pouvoir échouer sans geler la suite."""

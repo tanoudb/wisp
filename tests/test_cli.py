@@ -96,6 +96,7 @@ def test_etat_decrit_la_recolte_en_texte_et_en_json(tmp_path, site, capsys):
     assert donnees["defis"]["resoudre"] is True
 
 
+@pytest.mark.budget
 def test_reprendre_apres_une_coupure_va_au_bout(tmp_path):
     recette = tmp_path / "recette.yaml"
     with SiteFactice(annonces=12, par_page=5, delai_fiche=0.4) as lent:

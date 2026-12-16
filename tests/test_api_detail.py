@@ -333,6 +333,7 @@ BLOCAGE_1015 = (
 ENTETES_BLOCAGE = {"Content-Type": "text/html; charset=utf-8", "server": "cloudflare"}
 
 
+@pytest.mark.budget
 def test_un_blocage_403_rend_tout_de_suite_et_dit_blocage_statut_titre() -> None:
     """Un blocage (`403` « Attention Required! | Cloudflare ») n'attend pas le délai de défi : 35,2 s → 0–1 s.
 

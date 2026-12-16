@@ -9,6 +9,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
+
 from wisp import cli
 from wisp.rapide import MoteurPrete, MoteurRapide
 from wisp.requetes import CachePages, Compteur
@@ -73,6 +75,7 @@ pages:
 """
 
 
+@pytest.mark.budget
 def test_les_pages_deja_en_memoire_n_attendent_pas_le_crawl_delay(tmp_path: Path):
     site = Site()
     try:

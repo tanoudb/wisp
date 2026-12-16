@@ -773,6 +773,7 @@ def test_amont_eteint_502_echec_amont_et_aucun_repli_direct_meme_en_mode_illimit
 
 
 @pytest.mark.parametrize("schema", ["http", "socks5"])
+@pytest.mark.budget
 def test_amont_muet_502_apres_le_delai_demande(px, cible, schema):
     with AmontMuet() as muet:  # accepte la connexion et ne répond jamais
         amont = px.analyser(muet.adresse.replace("http://", f"{schema}://"), "u", "p")

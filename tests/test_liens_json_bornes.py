@@ -3,6 +3,8 @@
 import json
 import time
 
+import pytest
+
 from wisp.recettes import LIENS_JSON_MAX, extraire, lire_texte
 
 RECETTE = """
@@ -24,6 +26,7 @@ def lire(adresses):
     return extraire(lire_texte(RECETTE), corps, "http://localhost/api?p=0", "api")
 
 
+@pytest.mark.budget
 def test_cent_mille_liens_en_moins_d_une_seconde():
     debut = time.perf_counter()
     resultat = lire([f"/api?p={i}" for i in range(100_000)])

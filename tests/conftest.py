@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 # Le Chromium de Patchright est installé sur le SSD (le disque interne est presque plein) : la variable est posée
 # pour toute la passe (suite complète, `-m integration`, chaque ouvrier de `pytest-xdist`, et les processus lancés
 # par un test, qui l'héritent). Aucun SSD : rien n'est posé, Patchright garde son cache habituel.
+import budget_exclusif  # noqa: E402
 from outils_navigateurs import poser_cache_navigateurs  # noqa: E402
 
 poser_cache_navigateurs()
@@ -110,3 +111,24 @@ def _cache_machine_isole(monkeypatch, tmp_path_factory):
     """La version de Chrome et la langue de la machine sont gardées sur disque (`entetes_locaux`) : chaque test a son
     cache, vide. Jamais d'écriture dans `outputs/cache/` du dépôt."""
     monkeypatch.setenv("WISP_CACHE_MACHINE", str(tmp_path_factory.mktemp("cache-machine")))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """Un test à budget de temps (`@pytest.mark.budget`) garde son seuil : sous `-n`, il prend le verrou exclusif
+    (`budget_exclusif`) et passe seul, un par un ; un test ordinaire tient le verrou partagé pendant sa durée."""
+    if not budget_exclusif.est_ouvrier():
+        return
+    budget = item.get_closest_marker("budget") is not None
+    item._verrou_budget = budget_exclusif.ouvrir(
+        budget_exclusif.chemin_du_verrou(item.config.rootpath), exclusif=budget
+    )
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item):
+    """Relâche le verrou pris par `pytest_runtest_setup` (le test a fini, ou son démarrage a échoué)."""
+    descripteur = getattr(item, "_verrou_budget", None)
+    if descripteur is not None:
+        budget_exclusif.fermer(descripteur)
+        item._verrou_budget = None

@@ -142,6 +142,7 @@ def test_un_defi_dont_le_rechargement_passe_par_une_redirection_rend_le_statut_e
 
 
 @pytest.mark.integration
+@pytest.mark.budget
 def test_un_vrai_refus_ne_fait_rien_attendre(site):
     manque = DriverWisp.manque()
     if manque:

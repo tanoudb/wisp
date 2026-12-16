@@ -260,6 +260,7 @@ def test_la_recette_accepte_un_depart_sitemap():
     assert (d.sitemap, d.url, d.depuis_lastmod, d.fichiers_max) == ("https://exemple.test/s.xml", None, True, 50)
 
 
+@pytest.mark.budget
 def test_bombe_annoncee_par_content_encoding_est_coupee_a_la_borne_par_le_moteur(site):
     """Le client décompresse seul un `Content-Encoding` : la lecture bornée du moteur coupe à la borne, au vol, sans
     lire les 2 Go de zéros que la bombe contient."""

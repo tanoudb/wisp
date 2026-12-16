@@ -88,4 +88,5 @@ pythonpath = ["."]
 markers = [
     "integration: tests réels avec navigateurs et site local (plus lents)",
     "lent: tests qui construisent la roue (`uv build`) et l'installent (plus lents)",
+    "budget: test à budget de temps réel (seuil en secondes mesuré sur le poste) : avec `-n`, il passe seul, sans autre test en cours",
 ]
