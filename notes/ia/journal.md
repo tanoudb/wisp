@@ -3329,3 +3329,26 @@ rendait 190,70 s avec encore 23 HTTP 429 : le geste du moteur ne perd aucune fic
 
 Fichiers : `src/wisp/api.py`, `tests/test_api_lot.py` (40 → 46 verts, faux moteur, aucun réseau), `README.md`,
 `docs/regles.md`, `docs/recettes.md`, `docs/essais/limite-429-2026-12-16.md`.
+
+## 2026-12-16 — Banc : la couverture des épisodes réels atteint les trois crans (carte `t_35aed26e`)
+
+**Reproduit** (`tests/test_memoire_couverture_banc.py::test_les_episodes_reels_du_banc_sont_deterministes_et_laissent_des_actions_non_estimables`,
+seul, 3–4 s) : la 2e passe `--moteur auto --identite banc` s'arrête sur un 403 muet de `/rc/zone/1`.
+Cause mesurée (journal des lectures du moteur) : pas les cookies du profil `banc` — la 2e passe en `--moteur navigateur
+--identite banc` rend 200 (profil relu, `rcv=1` connu) — mais le plafond 6 (`blocage.SANS_MONTEE_403_MUET = True`) :
+le 403 muet de `/rc/zone/1` ne montait plus, jamais au cran `navigateur-identite` (l'identité persistante n'était
+atteinte que sur un 403 signé ou un défi). Ce cran est le seul dont le profil garde les cookies d'une session précédente.
+
+**Changement** (`src/wisp/escalade.py`) : `_montee_au_cran_identite(verdict)` : un 403 muet (`sans_montee`) monte
+encore quand la chaîne porte `navigateur-identite` et qu'il est devant ; `_cran_de_montee` va droit à ce cran (un Chrome
+neuf serait un second visiteur), `_doit_monter` laisse passer cette seule montée. Sans cran d'identité dans la chaîne,
+rien ne change (`test_un_403_muet_ne_monte_plus...`).
+
+**Vérifié** : le test du banc passe (2 verts, 17,7 s) ; `tests/test_escalade.py` + lui : 40 verts en 19,5 s ;
+sous-ensemble lié (`test_escalade`, `test_auto_cookies`, `test_gardes`, `test_blocage`, `test_reponse_json`,
+`test_auto_identite_commune`, `test_alertes_403`, `test_auto_montee_sans_jeton`, `test_memoire_couverture_banc`) :
+214 verts, 3 budgets de `test_blocage` sous charge (passés seuls) ; ruff et format propres. Suite complète (`-n 12`) :
+3 834 verts, 1 budget (`test_api_etapes::test_une_etape_lente_est_dite_au_journal_avec_sa_pile`, passé seul).
+Fichiers : `src/wisp/escalade.py`, `tests/test_escalade.py`, `docs/recettes.md`, `docs/regles.md`.
+Piège : une copie de travail dont `.venv` est un lien vers le `.venv` de la racine teste le `src` de la racine
+(`_editable_impl_wisp.pth`) ; faire `uv sync --extra dev` dans la copie pour son propre `.venv`.

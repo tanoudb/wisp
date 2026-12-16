@@ -166,6 +166,12 @@ montent au plus haut cran déjà atteint, comme avant. Toute autre montée (vers
 passe. Un site qui masquerait un blocage par une page vide est lu une fois de plus en HTTP par type avant de monter.
 `niveau_par_type: false` rend le comportement d'avant.
 
+**403 muet et identité (`--identite`).** Un 403 sans signe de protection ne fait plus monter le moteur `auto`
+(plafond 6, `docs/regles.md`) — sauf quand la chaîne porte le cran de l'identité persistante (`navigateur-identite`) :
+le refus peut vouloir dire « visiteur pas connu », et seul ce cran garde les cookies d'une session précédente (un Chrome
+neuf est un second visiteur, sans ses cookies). La montée va alors droit à ce cran, sans ouvrir `navigateur`, et vaut
+pour toute la passe ; au cran de l'identité, un 403 muet s'arrête comme au dernier cran.
+
 ## Enregistrements lus en JSON
 
 Une page livre souvent ses données dans un bloc JSON de son HTML. Les lire évite de rendre la page dans un
