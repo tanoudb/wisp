@@ -10,6 +10,7 @@ from ..etat import Etat, Page
 from ..extraction import Signatures
 from ..godmode import AVERTISSEMENT
 from ..lecture import LECTURE_REDUITE, PlanDeLecture
+from ..recettes import _est_local
 from ..reglages import origine_seuils, seuils
 from ..rythme import Cadence, rythme_de
 from ..sentinelle import FENETRE, Sentinelle
@@ -84,6 +85,17 @@ class _Boucle(Socle):
         if lecture is not None and self.recette.flanerie == "reduite":
             lecture = LECTURE_REDUITE  # demandé par la recette (défaut 11) ; sans lecture humaine, rien à réduire
         self._plan = PlanDeLecture(lecture, self._alea) if lecture is not None else None
+        # Un site local (`127.0.0.1`, `localhost`, `*.localhost`, `*.test`) n'a personne pour le défendre : comme
+        # `verifier_tls` faux et le rythme `libre` par défaut pour un hôte local, le moteur n'y joue aucun geste de
+        # visiteur (`regler_sans_geste` : ni souris, ni défilement, ni pause) — il attend seulement le calme du
+        # réseau (`_attendre_le_calme`), pour que les appels de la page arrivent. Mesuré le 16/12 : l'interaction
+        # du moteur (`_interaction_post_chargement` 7,2 s, `_interaction_post_clic_navigation` 2,8 s, jusqu'à 15,6 s
+        # sous 3 Chrome) faisait tout le temps du test des 15 pages / 3 Chrome. Sur un hôte qui n'est pas local,
+        # elle reste entière.
+        if all(_est_local(h) for h in recette.hotes):
+            regler_sans_geste = getattr(self.moteur, "regler_sans_geste", None)
+            if regler_sans_geste is not None:
+                regler_sans_geste(True)
         self._largeur = self._largeur_voulue()
         self._liste, self._feuilles, self._relectures, self._pause_totale = None, [], [], 0.0
         # Une visite qui reprend la passe entre par la dernière liste lue, puis y revient.

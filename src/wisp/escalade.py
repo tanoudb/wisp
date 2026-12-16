@@ -118,6 +118,7 @@ class MoteurAuto:
         self._type_courant: str | None = None
         self._protection_vue = False  # défi, refus, limite ou fournisseur vu sur l'hôte : le verrou global s'applique
         self._legere: bool | None = None
+        self._sans_geste: bool | None = None
         self._montees: list[dict[str, Any]] = []
         self._a_noter: list[dict[str, Any]] = []
         self._pages = {nom: 0 for nom in self._noms}  # pages RENDUES par chaque cran
@@ -386,6 +387,15 @@ class MoteurAuto:
             if regler is not None:
                 regler(legere)
 
+    def regler_sans_geste(self, sans: bool) -> None:
+        """Aucun geste de visiteur pour la prochaine page des crans qui savent (`lecture_sans_geste`) : un site
+        local (`Parcours._preparer`), comme `verifier_tls` faux pour un hôte local."""
+        self._sans_geste = sans
+        for cran in self._ouverts.values():
+            regler = getattr(cran, "regler_sans_geste", None)
+            if regler is not None:
+                regler(sans)
+
     def refus_ressources(self) -> list[tuple]:
         cran = self._ouverts.get(self._noms[self._niveau])
         relever = getattr(cran, "refus_ressources", None)
@@ -587,6 +597,9 @@ class MoteurAuto:
             regler = getattr(cran, "regler_lecture", None)
             if self._legere is not None and regler is not None:
                 regler(self._legere)
+            regler_gestes = getattr(cran, "regler_sans_geste", None)
+            if self._sans_geste is not None and regler_gestes is not None:
+                regler_gestes(self._sans_geste)
             fins = getattr(cran, "regler_statuts_de_fin", None)
             if self._fins and fins is not None:
                 fins(self._fins)

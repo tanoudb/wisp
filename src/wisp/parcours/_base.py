@@ -145,6 +145,9 @@ class Moteur(Protocol):
 
     # Facultatifs (le parcours les cherche avec `getattr`) :
     #   regler_lecture(legere: bool) : la prochaine page est parcourue vite (interaction légère) ou lue en entier ;
+    #   regler_sans_geste(sans: bool) : aucun geste de visiteur (souris, défilement, pause) pour la prochaine page —
+    #   un site local (`Parcours._preparer`), comme le profil d'un site sans protection : le moteur n'attend que le
+    #   calme du réseau (`_attendre_le_calme`) ;
     #   refus_ressources() -> list[(adresse, statut, nature du défi ou None, motif ou None)] : les 403 reçus depuis le
     #   dernier appel pour des ressources de la page (photo, appel de données) du même hôte, que la sentinelle traite
     #   comme un refus, ou comme un défi si leur corps en est un (`RefusRessource`) ; le motif `bannissement` bannit
