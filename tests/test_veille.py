@@ -352,6 +352,102 @@ pages:
     assert (sortie / "veille.jsonl").is_file()
 
 
+# ═══ Plafond 3 : Chrome chaud, un seul moteur entre deux cycles de la même commande ═══════════════════
+
+PAGE_LISTE_CHAUDE = (
+    '<html><body><div class="item"><span class="ref">A1</span><span class="titre">Paire Alpha</span>'
+    '<span class="prix">190</span></div></body></html>'
+)
+RECETTE_CHAUDE = """recette: 1
+nom: catalogue
+hotes: [127.0.0.1]
+depart: [{url: 'http://127.0.0.1:9/liste', type: liste}]
+rythme: libre
+pages:
+  liste:
+    url: '^/liste$'
+    requis: ".item"
+    enregistrements:
+      - collection: produits
+        cle: ref
+        similaires: ".item"
+        champs:
+          ref: ".ref"
+          titre: ".titre"
+          prix: {css: ".prix", format: entier}
+"""
+
+
+class _MoteurChaud:
+    """Un faux moteur `navigateur` : compte les ouvertures, les visites fermées et la fermeture finale."""
+
+    nom = "navigateur"
+
+    def __init__(self, journal: list[str]) -> None:
+        self.journal = journal
+
+    def ouvrir(self) -> None:
+        self.journal.append("ouvert")
+
+    def fermer(self) -> None:
+        self.journal.append("fermé")
+
+    def fermer_visite(self) -> None:
+        self.journal.append("visite")
+
+    def relire(self):
+        return None
+
+    def description(self) -> dict[str, str]:
+        return {"nom": self.nom}
+
+    def lire(self, adresse: str):
+        from wisp.parcours import Reponse
+
+        return Reponse(200, adresse, PAGE_LISTE_CHAUDE, 1.0)
+
+    def lire_borne(self, adresse: str, octets: int):
+        return self.lire(adresse)
+
+
+def test_chrome_chaud_garde_un_seul_moteur_pour_les_deux_cycles(tmp_path: Path, capsys, monkeypatch):
+    """`CHROME_CHAUD` : un moteur par commande, la visite se ferme entre deux cycles, la fenêtre à la fin."""
+    from wisp.cli import moteurs as cli_moteurs
+
+    journal: list[str] = []
+    construits: list[str] = []
+
+    def construire(nom: str, recette: Any, reglages: Any) -> _MoteurChaud:
+        construits.append(nom)
+        return _MoteurChaud(journal)
+
+    monkeypatch.setattr(cli_moteurs, "construire_moteur", construire)
+    recette = tmp_path / "catalogue.yaml"
+    recette.write_text(RECETTE_CHAUDE, encoding="utf-8")
+    code = cli.main(
+        [
+            "recolte",
+            "veiller",
+            str(recette),
+            "--intervalle",
+            "0",
+            "--cycles",
+            "2",
+            "--moteur",
+            "navigateur",
+            "--pages-max",
+            "1",
+            "--sans-notif",
+            "--sortie",
+            str(tmp_path / "sortie"),
+        ]
+    )
+    assert code == 0, capsys.readouterr().out
+    # Un moteur pour la vérification de la recette, puis UN moteur pour les deux cycles.
+    assert construits == ["navigateur", "navigateur"]
+    assert journal == ["ouvert", "visite", "ouvert", "visite", "fermé"]
+
+
 def test_cli_veiller_refus_avant_requete(tmp_path: Path, capsys):
     recette = tmp_path / "r.yaml"
     recette.write_text(

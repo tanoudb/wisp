@@ -3061,3 +3061,16 @@ une carte d'enquête si elle se reproduit ; le banc `-n 12` reste vert. Ligne `P
   le plafond 6 est mesuré sans `stealthplex` (absent du poste) : la chaîne est `rapide → navigateur`.
 
 **Reste** : appliquer les trois changements, un commit par plafond.
+
+## 2026-12-16 — Régime rapide, plafond 3 : Chrome chaud **gardé** (`CHROME_CHAUD = True`) (core, `t_7469a82a`)
+
+Changement : `src/wisp/cli/recolte/veiller.py` passe `CHROME_CHAUD` à True (mesure du 15/12 : +0,023 page/s,
+IC 95 % [+0,015 ; +0,031], défis/403/exactitude inchangés) ; commentaire mis à jour avec la mesure ;
+`docs/regles.md` (table du plafond 3) dit `CHROME_CHAUD = True`. Test : `tests/test_veille.py`
+`test_chrome_chaud_garde_un_seul_moteur_pour_les_deux_cycles` (faux moteur `navigateur` : un moteur pour la
+vérification et un seul pour les deux cycles, `fermer_visite` entre les cycles, `fermer` à la fin). Vérifié :
+`tests/test_veille.py`, `test_veille_navigateur.py`, `test_hotes_parcours.py`, `test_parcours_etat.py`,
+`test_parcours_redirection.py`, `test_parcours_regles.py`, `test_deploiement_linux.py` — 112 + verts ; `ruff check`
+et `ruff format --check` propres sur les fichiers touchés.
+
+**Reste** : plafonds 6 et 7 (commits suivants).

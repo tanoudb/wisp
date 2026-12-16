@@ -53,10 +53,10 @@ from ..options import (
 )
 
 # Plafond 3 (protocole v6) : Chrome chaud, une seule fenêtre réutilisée entre les passes d'une même commande
-# (`wisp recolte veiller --cycles N`). Aujourd'hui (False), chaque cycle construit son moteur et ferme son Chrome
-# à la fin de sa passe ; le changement garde la fenêtre ouverte entre deux passes et la ferme à la fin de la
-# commande. Mesuré par `scripts/mesure_regime_rapide_plafonds.py`.
-CHROME_CHAUD = False
+# (`wisp recolte veiller --cycles N`) ; la fenêtre se ferme à la fin de la commande. Mesuré le 15/12/2026
+# (`scripts/mesure_regime_rapide_plafonds.py`, rapport `docs/essais/regime-rapide-plafonds-2026-12-15.md`) :
+# +0,023 page/s (IC 95 % [+0,015 ; +0,031]), défis/403/exactitude inchangés → gardé.
+CHROME_CHAUD = True
 
 
 def _recette_de_veille(recette: Recette) -> Recette:
