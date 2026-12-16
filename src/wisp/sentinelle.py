@@ -5,7 +5,9 @@ Signes retenus (§ 5 du document de conception) :
    compte aussi (`examiner_ressources`), sauf si son corps est un défi (`detecter_defi_ressource`) : c'est alors le
    signe 2 ; un 403 de page qui porte `X-Wisp-Refus: bannissement` dit un bannissement (visiteur, empreinte ou compte) ;
 2. page de défi : `body[data-arena]` (Arena) ; en-tête `cf-mitigated: challenge`, formulaire de défi ou cadre de
-   Cloudflare ; cadre reCAPTCHA, hCaptcha ou Turnstile (`detecter_defi`) ;
+   Cloudflare ; cadre reCAPTCHA, hCaptcha ou Turnstile (`detecter_defi`) ; un **blocage** Cloudflare (`403`/`429`
+   « Attention Required! | Cloudflare », « You have been blocked », erreur 1020/1015) n'est pas un défi : il ne
+   cesse pas de l'être (`detecter_blocage`) ;
 3. adresse finale hors des hôtes de la recette, ou hors du motif `url` du type de page attendu ;
 4. sélecteur `requis` absent sur 3 pages de suite d'un même type ;
 5. plus de 5 échecs (réseau, 500, 502, 504) sur les 20 dernières pages ;
@@ -84,7 +86,9 @@ def defi_retenu(nature: str | None, contenu_attendu: bool) -> bool:
 def detecter_defi(html: str, entetes: Mapping[str, str] | None = None) -> str | None:
     """Nature de la page de défi (`arena`, `cloudflare`, `turnstile`, `recaptcha`, `hcaptcha`), ou None.
 
-    Ne fait que reconnaître : la sentinelle n'agit jamais sur un défi (ni clic, ni résolution)."""
+    Un **blocage** (`403`/`429` « Attention Required! | Cloudflare », « You have been blocked », erreur
+    1020/1015) n'est pas un défi : `detecter_blocage` le dit (None ici). Ne fait que reconnaître : la sentinelle
+    n'agit jamais sur un défi (ni clic, ni résolution)."""
     if (entetes or {}).get("cf-mitigated", "").strip().lower() == "challenge":
         return "cloudflare"
     if _ARENA.search(html):
@@ -97,6 +101,65 @@ def detecter_defi(html: str, entetes: Mapping[str, str] | None = None) -> str | 
     if _CADRE_CLOUDFLARE.search(html):
         return "cloudflare"
     return None
+
+
+# Un blocage n'est pas une vérification : le titre « Attention Required! | Cloudflare » (erreur 1020, 1010, 1012),
+# « You have been blocked » (souvent un 429) ou l'erreur 1015 ne cessent pas de l'être (mesuré le 14/12/2026 :
+# la page 403 « Attention Required! | Cloudflare » rend encore à 45 s et à 60 s, voir
+# `docs/essais/defi-par-defaut-2026-12-14.md`). Un défi reconnu par `detecter_defi` (« Just a moment… »,
+# formulaire, Turnstile, `cf-mitigated: challenge`) est une vérification, qui elle cesse en quelques secondes.
+_BLOCAGES_TITRE = ("attention required", "you have been blocked")
+_BLOCAGES_CODE = frozenset({"1020", "1015"})
+_BLOCAGE_TEXTE = re.compile(r"you\s+have\s+been\s+blocked", re.IGNORECASE)
+_CODE_CLOUDFLARE = re.compile(
+    r"<span\b[^>]{0,200}\bclass\s*=\s*[\"'][^\"']*\bcf-error-code\b[^\"']*[\"'][^>]{0,100}>\s*(\d{4})\s*</span>",
+    re.IGNORECASE,
+)
+_TITRE_HTML = re.compile(r"<title\b[^>]{0,200}>([^<]{0,500})", re.IGNORECASE)
+
+
+def detecter_blocage(
+    html: str,
+    *,
+    titre: str | None = None,
+    statut: int | None = None,
+    entetes: Mapping[str, str] | None = None,
+) -> str | None:
+    """Le motif d'un blocage Cloudflare (`statut 403, titre « … »`), ou None (vérification, page ordinaire).
+
+    Un `403` ou un `429` dont le titre porte « Attention Required » ou « You have been blocked », dont le corps
+    dit « you have been blocked » ou porte l'erreur Cloudflare 1020/1015 (`<span class="cf-error-code">`), est un
+    **blocage** : la page ne cessera pas de l'être, l'attendre brûle le délai de défi (30 s, mesuré le 14/12/2026 :
+    35,2 s → 0–1 s). Un `2xx`, ou une vérification que `detecter_defi` reconnaît (« Just a moment… », formulaire
+    de défi, Turnstile, `challenges.cloudflare.com`, `cf-mitigated: challenge`), n'est pas un blocage : None.
+    Un statut inconnu (`None`) juge sur le seul contenu. Ne fait que reconnaître : aucun clic, aucune résolution.
+    """
+    if statut is not None and statut not in (403, 429):
+        return None
+    if detecter_defi(html, entetes) is not None:
+        return None
+    if not titre:
+        trouve = _TITRE_HTML.search(html)
+        titre = trouve.group(1).strip() if trouve else ""
+    titre = " ".join((titre or "").split())
+    bas = titre.lower()
+    code = _CODE_CLOUDFLARE.search(html)
+    numero = code.group(1) if code is not None else None
+    bloque = (
+        any(marque in bas for marque in _BLOCAGES_TITRE)
+        or _BLOCAGE_TEXTE.search(html) is not None
+        or numero in _BLOCAGES_CODE
+    )
+    if not bloque:
+        return None
+    morceaux: list[str] = []
+    if statut is not None:
+        morceaux.append(f"statut {statut}")
+    if titre:
+        morceaux.append(f"titre « {titre} »")
+    if numero in _BLOCAGES_CODE:
+        morceaux.append(f"erreur Cloudflare {numero}")
+    return ", ".join(morceaux) or "blocage Cloudflare"
 
 
 # Le motif JSON que l'Arena rend à une ressource (photo, appel de données : `Accept` sans `text/html`) à la place de la

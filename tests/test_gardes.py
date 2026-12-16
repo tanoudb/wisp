@@ -116,3 +116,13 @@ def test_aucune_nouvelle_identite_apres_refus_explicite(tmp_path):
     assert renouveleur.creer("a", "bannie") is None
     assert modele.notees == [] and "refus explicite" in modele.refusees[0][2]
     assert "refus explicite" in (renouveleur.dernier_motif or "")
+
+
+def test_un_blocage_cloudflare_n_est_pas_un_refus_explicite():
+    """Une page `403` « Attention Required! | Cloudflare » est un blocage, pas un refus explicite : aucun code."""
+    html = (
+        "<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>"
+        '<span class="cf-error-code">1020</span><h2>Access denied</h2></body></html>'
+    )
+    assert refus_explicite(403, {"server": "cloudflare"}, html) is None
+    assert refus_explicite(429, {"server": "cloudflare"}, html) is None

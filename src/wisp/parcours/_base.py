@@ -22,7 +22,7 @@ ATTENTE_APRES_ALERTE_S = 3600  # « reprendre » conseille d'attendre 1 h (choix
 PAS_AFFICHAGE = 25
 SITEMAP_FACTEUR_PAGES = 10  # `--pages-max N` : au plus 10 × N adresses de sitemap mises en file ...
 SITEMAP_PLANCHER = 20  # ... et au moins 20 (de quoi filtrer sans relire le fichier)
-LECTURE_AVANCE_MAX = 4  # pages d'après lues d'avance au plus quand la suite se devine (`devinette.py`)
+LECTURE_AVANCE_MAX = 8  # pages d'après lues d'avance au plus quand la suite se devine (`devinette.py`)
 PAS_ATTENTE_PORTE_S = 1.0  # la porte d'entrée relit la page toutes les secondes, sans rien faire d'autre
 PAS_ATTENTE_HUMAIN_S = 1.0  # la pause d'un défi laissé à une personne relit la page toutes les secondes
 # Repasser la porte en cours de passe : une protection pose parfois plusieurs laissez-passer à quelques secondes d'écart

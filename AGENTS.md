@@ -221,7 +221,7 @@ commande ne change pas (`wisp.cli:main`, même aide, mêmes codes de sortie, mê
   poignée perdrait l'extension ECH de Chrome.
 - Concurrence : `--concurrence` absent = automatique (`fabrique.CONCURRENCE_AUTO` = 6 quand le nu est prouvé, moteur `http`).
 - Lecture d'avance : `devinette.deviner_la_suite` (un seul numéro qui avance, `suites_max` quand le total est connu),
-  `Parcours._deviner_la_suite` / `_lancer_la_lecture_de` (au plus `LECTURE_AVANCE_MAX` = 4, même rythme et Crawl-delay) ; une
+  `Parcours._deviner_la_suite` / `_lancer_la_lecture_de` (au plus `LECTURE_AVANCE_MAX` = 8, même rythme et Crawl-delay) ; une
   page déjà en mémoire (`MoteurRapide.en_memoire`) n'attend pas le Crawl-delay.
 - En-têtes de recette : `recettes.TypePage.entetes` / `ReleveEntete`, `statuts_de_fin` ; `entetes.py` (relever une valeur) ;
   `Parcours._entetes_de` (résolution une fois par passe, avant la première page du type) ; `MoteurRapide.lire(…, entetes=)`

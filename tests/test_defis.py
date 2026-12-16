@@ -395,3 +395,47 @@ def test_auto_option_fausse_arret_propre_au_dernier_cran_avec_le_motif_de_l_opti
     assert bilan.code == 3 and bilan.arret["signe"] == "defi"
     assert "défi non résolu (option désactivée)" in bilan.arret["detail"]
     assert bilan.resume["escalade"]["niveau_atteint"] == "navigateur"
+
+
+# --- Blocage ou vérification (`sentinelle.detecter_blocage`) --------------------------------------------------------
+
+BLOCAGE_1020 = (
+    '<!DOCTYPE html><html lang="en-US"><head><title>Attention Required! | Cloudflare</title></head>'
+    '<body><div id="cf-wrapper"><h1><span class="cf-error-type" data-translate="error">Error</span> '
+    '<span class="cf-error-code">1020</span></h1><h2>Access denied</h2></div></body></html>'
+)
+BLOCAGE_1015 = (
+    "<!DOCTYPE html><html><head><title>Access denied | exemple.test used Cloudflare to restrict access</title>"
+    '</head><body><h1><span class="cf-error-type">Error</span> '
+    '<span class="cf-error-code">1015</span></h1><h2>You are being rate limited</h2></body></html>'
+)
+BLOCAGE_429 = (
+    "<html><head><title>Accueil</title></head><body><h1>Sorry, you have been blocked</h1>"
+    "<p>You are unable to access exemple.test.</p></body></html>"
+)
+
+
+def test_detecter_blocage_distingue_un_blocage_d_une_verification():
+    from wisp.sentinelle import detecter_blocage
+
+    motif = detecter_blocage(BLOCAGE_1020, statut=403)
+    assert motif is not None and "statut 403" in motif and "Attention Required! | Cloudflare" in motif
+    assert "1020" in motif
+    motif = detecter_blocage(BLOCAGE_1015, statut=403)
+    assert motif is not None and "statut 403" in motif and "1015" in motif
+    motif = detecter_blocage(BLOCAGE_429, statut=429)
+    assert motif is not None and "statut 429" in motif
+    # Le titre seul suffit sans le HTML (une page simulée ne relit pas son corps), un statut inconnu juge sur lui.
+    motif = detecter_blocage("", titre="Attention Required! | Cloudflare", statut=403)
+    assert motif is not None and "Attention Required" in motif
+    motif = detecter_blocage("", titre="You have been blocked", statut=403)
+    assert motif is not None and "You have been blocked" in motif
+    # Une vérification (« Just a moment… ») ou une page ordinaire n'est jamais un blocage.
+    assert detecter_blocage(DEFI, statut=403) is None
+    assert detecter_blocage(DEFI, statut=200) is None
+    assert detecter_blocage(BONNE, statut=200) is None
+    assert detecter_blocage(BLOCAGE_1020, statut=200) is None  # un 2xx n'est pas un blocage
+    # L'en-tête `cf-mitigated: challenge` dit une vérification, même si le corps nomme un blocage.
+    assert detecter_blocage(BLOCAGE_1020, statut=403, entetes={"cf-mitigated": "challenge"}) is None
+    # La page 1015 de la limite de débit reste un blocage : elle ne cesse pas de l'être non plus.
+    assert detecter_defi(BLOCAGE_1020) is None and detecter_defi(BLOCAGE_1015) is None
