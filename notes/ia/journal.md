@@ -3472,7 +3472,12 @@ sur `HEAD` ; vert seul 2,7 s, fichier 15/15 vert). `ruff check` et `ruff format 
 **Cartes créées** : `t_ca289a9e` (titre et date de l'API Live Nation), `t_652c7e5b` (GOAT : bandeau et
 `runtimeConfig.MAX_BID_AMOUNT` acceptés par le contrôle de qualité), `t_b1e0cb92` (`objet_des_fiches`, égalité
 d'objets sur les fiches d'Eventbrite).
-**Reste** : la fusion dans `hermes-dev` — le dossier principal de Wisp porte les fichiers non commités d'un autre cycle
+**Reste** : la fusion dans `hermes-dev` — le dossier principal de Wisp porte les fichiers non commités d'un autre worker
 (`AGENTS.md`, `README.md`, `notes/ia/journal.md`, `src/wisp/drop.py`, `cli/drop.py`, `cli/executer.py`, `cli/parser.py`,
-`moteur.py`, `tests/test_drop.py`, `docs/drop.md`, `docs/essais/billetteries-drop-2026-12-16.md`) : la fusion de
-`wt/t_29698366` touche `notes/ia/journal.md` et git la refuse tant que ce fichier est modifié.
+`moteur.py`, `tests/test_drop.py`, `docs/drop.md`, `docs/essais/billetteries-drop-2026-12-16.md`, mtime 21:13–22:06) :
+`git merge --no-ff wt/t_29698366` répond « Your local changes to the following files would be overwritten by merge:
+notes/ia/journal.md — Aborting ». `produit` (`t_1a417239`) dit que ce n'est pas lui (son travail est dans Stok ; aucune
+carte du board ne porte « drop » ni « billetteries ») ; un process Claude Code tourne avec son dossier de travail dans
+`/Users/ethan/dev/wisp` (PID 10752/10753/10779, ~10 h) : c'est probablement son auteur. Je ne commite, ne stash ni ne
+restaure ses fichiers. Carte « Décision humaine » `t_3e021d01` (blocked) créée pour trancher (commiter, laisser ou
+retirer ces fichiers) ; cette carte bloquée en `needs_input` en attendant.
