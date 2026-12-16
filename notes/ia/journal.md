@@ -3036,3 +3036,28 @@ devine (`suivante`) et un sitemap — donc un **protocole v7** écrit d'avance (
 6 et 7 par une carte à part (carte `t_7469a82a`). La passe `TargetClosedError` de `workers=8` (1 sur 180) mérite
 une carte d'enquête si elle se reproduit ; le banc `-n 12` reste vert. Ligne `PROGRESSION.md` écrite (le volume
 `/Volumes/ssd 1 to` était monté).
+
+## 2026-12-15 — Régime rapide, plafonds 3, 6 et 7 mesurés : les trois **gardés** (core, `t_7469a82a`)
+
+**Fait**
+- **Banc** : `scripts/mesure_regime_rapide_plafonds.py` (écrit avant toute mesure : jeu borné à l'avance,
+  `plafond_change` dans le processus, aucun fichier touché par la mesure ; verdict v6 inchangé ; témoin = plafonds
+  d'aujourd'hui). Trois mesures le 15/12 : plafond 3 (6 hôtes × 2 passes, 1 fiche par passe,
+  `veiller --cycles 2 --moteur navigateur --pages-max 1`) 11:41 → 11:52 ; plafond 7 (6 hôtes × 2 répétitions,
+  40 pages de liste, `api.lire_pages(workers=8)`) ; plafond 6 (16 hôtes, 4 par type `ok`/`muet`/`waf`/`defi`,
+  `MoteurAuto` `rapide` → `navigateur`). Sorties `outputs/regime-rapide-plafonds/2026-12-15/`, rapport
+  `docs/essais/regime-rapide-plafonds-2026-12-15.md` (généré par `rapport`, jamais retouché à la main).
+- **Plafond 3 — Chrome chaud (gardé)** : témoin 0,07 page/s (6 unités appariées), plafond 0,09 page/s ; écart
+  +0,023 page/s, IC 95 % [+0,015 ; +0,031] ; défis 25,00 %, 403 0,00 %, exactitude 100,0 % inchangés ; Chrome
+  12 lancements (5,02 s) au témoin contre 6 lancements (2,69 s) au plafond → `wisp.cli.recolte.veiller.CHROME_CHAUD`
+  passe à True.
+- **Plafond 6 — 403 muet (gardé)** : témoin 0,13 page/s (16 hôtes), plafond 166,75 page/s ; écart +276,0 page/s,
+  IC 95 % [+83,3 ; +500,0] ; défis 25,00 %, 403 50,00 %, exactitude 50,0 % inchangés → les 8 hôtes `muet` sur
+  16 ne montent plus (~10 s → ~1 ms) ; `wisp.blocage.SANS_MONTEE_403_MUET` passe à True.
+- **Plafond 7 — pose aveugle ~1,5 s (gardé)** : témoin 7,53 page/s (12 unités appariées), plafond 9,93 page/s ;
+  écart +1,62 page/s, IC 95 % [+0,68 ; +2,40] ; défis 50,00 %, 403 0,00 %, exactitude 100,0 % inchangés →
+  `wisp.api.POSE_SEULEMENT_SANS_SUITE` passe à True.
+- **Limites** : le faux site local et le Chrome du poste mesurent leur capacité, pas la latence d'un vrai réseau ;
+  le plafond 6 est mesuré sans `stealthplex` (absent du poste) : la chaîne est `rapide → navigateur`.
+
+**Reste** : appliquer les trois changements, un commit par plafond.

@@ -403,6 +403,7 @@ pages:
 def mesurer_6(numero: int | None, dossier: Path) -> dict[str, Any]:
     """16 hôtes (4 par type) lus par `MoteurAuto` : la montée sur un 403 muet est-elle coupée ?"""
     poser_cache_navigateurs()
+    from wisp.blocage import contenu_attendu_present  # le même jugement du `requis` que `juger` (sélecteur CSS)
     from wisp.escalade import MoteurAuto
     from wisp.navigateur import MoteurNavigateur
     from wisp.rapide import MoteurRapide
@@ -461,7 +462,7 @@ def mesurer_6(numero: int | None, dossier: Path) -> dict[str, Any]:
                             "duree_s": round(duree, 3),
                             "statut": statut,
                             "erreur": erreur,
-                            "contenu": ".annonce" in html,
+                            "contenu": contenu_attendu_present(statut, html, ".annonce"),
                             "montees": len(bilan.get("montees", [])),
                             "niveau": bilan.get("niveau_atteint"),
                             "defi_vu": "defi" in verdicts,
