@@ -32,10 +32,16 @@ HTML_OK = "<html><body><p>lue</p></body></html>"
 class FausseReponseAsync:
     """Ce qu'une navigation rend en asynchrone : statut, adresse finale, en-têtes, corps."""
 
-    def __init__(self, statut: int = 200, url: str = "", corps: bytes = b"<html></html>"):
+    def __init__(
+        self,
+        statut: int = 200,
+        url: str = "",
+        corps: bytes = b"<html></html>",
+        entetes: dict[str, str] | None = None,
+    ):
         self.status = statut
         self.url = url
-        self.headers = {"Content-Type": "text/html; charset=utf-8"}
+        self.headers = {"Content-Type": "text/html; charset=utf-8", **(entetes or {})}
         self._corps = corps
 
     async def body(self) -> bytes:
@@ -43,21 +49,42 @@ class FausseReponseAsync:
 
 
 class FauxSiteAsync:
-    """Ce que le faux site répond, adresse par adresse : un défi (un titre), une panne (une exception).
+    """Ce que le faux site répond, adresse par adresse : un défi (un titre), une panne (une exception), un 429.
 
+    `limites` : le nombre de réponses 429 que l'adresse reçoit avant de rendre sa fiche (la limite de débit
+    qui se lève) ; `entetes_429` : les en-têtes de la réponse 429 (par exemple un `Retry-After`).
     Le réglage suit l'adresse, pas l'ordre des onglets : l'onglet du profil, repris pour une adresse, la
     reçoit comme un onglet neuf. Sans adresse réglée, le site répond une fiche.
     """
 
-    def __init__(self, defis: dict[str, str] | None = None, pannes: dict[str, Exception] | None = None) -> None:
+    def __init__(
+        self,
+        defis: dict[str, str] | None = None,
+        pannes: dict[str, Exception] | None = None,
+        limites: dict[str, int] | None = None,
+        entetes_429: dict[str, str] | None = None,
+    ) -> None:
         self.defis = dict(defis or {})
         self.pannes = dict(pannes or {})
+        self.limites = dict(limites or {})
+        self.entetes_429 = dict(entetes_429 or {})
+        self.visites: dict[str, int] = {}  # visites par adresse
+        self.ouvertes_au_429: int | None = None  # lectures ouvertes quand le premier 429 est parti
+        self.rang_au_429: int | None = None  # longueur de l'historique des onglets au premier 429
 
     def avant(self, page: FaussePageAsync, url: str) -> None:
+        self.visites[url] = self.visites.get(url, 0) + 1
         if url in self.pannes:
             raise self.pannes[url]
         if url in self.defis:
             page.titre = self.defis[url]
+        if self.limites.get(url, 0) > 0:
+            self.limites[url] -= 1
+            page.statut = 429
+            if self.ouvertes_au_429 is None:
+                self.ouvertes_au_429 = page._registre.ouvertes
+                self.rang_au_429 = len(page._registre.historique)
+            page.entetes_reponse = dict(self.entetes_429)
 
 
 class FaussePageAsync:
@@ -88,6 +115,8 @@ class FaussePageAsync:
         self.url = url
         self._registre = registre
         self.titre = titre
+        self.statut = 200  # ce que la réponse de `goto` porte (le faux site peut y mettre un 429)
+        self.entetes_reponse: dict[str, str] = {}  # en-têtes de cette réponse (un `Retry-After` de 429)
         self.html = html  # ce que rend `content()` (la page lue, avant la pose)
         self.attente_s = attente_s
         self.echec = echec
@@ -110,7 +139,12 @@ class FaussePageAsync:
         if self.echec is not None:
             raise self.echec
         self.url = url
-        return FausseReponseAsync(url=url, corps=f"<html>{url}</html>".encode())
+        return FausseReponseAsync(
+            statut=self.statut,
+            url=url,
+            corps=f"<html>{url}</html>".encode(),
+            entetes=self.entetes_reponse,
+        )
 
     def on(self, _evenement: str, _ecouteur) -> None:
         pass  # aucune sous-ressource : pas de défi ici
@@ -167,11 +201,13 @@ class Registre:
         self.departs: list[FaussePageAsync] = []
         self.ouvertes = 0
         self.max_ouvertes = 0
+        self.historique: list[int] = []  # les onglets ouverts à chaque ouverture (mesure d'un resserrement)
         self.reponses: list[dict[str, Any]] = []
 
     def ouvrir(self, page: FaussePageAsync) -> None:
         self.onglets.append(page)
         self.ouvertes += 1
+        self.historique.append(self.ouvertes)
         self.max_ouvertes = max(self.max_ouvertes, self.ouvertes)
 
     def fermer(self, page: FaussePageAsync) -> None:
@@ -320,9 +356,9 @@ class PageSync:
         return self.immobile
 
 
-def _lire_en_lot(urls, pages=None, **options):
+def _lire_en_lot(urls, pages=None, site=None, **options):
     registre = Registre()
-    demarreur = FauxDemarreur(registre, pages)
+    demarreur = FauxDemarreur(registre, pages, site)
     resultats = asyncio.run(api._lire_en_lot(urls, demarrer=demarreur, **options))
     return registre, demarreur, resultats
 
@@ -777,6 +813,115 @@ def test_les_deux_gestes_prennent_la_pose() -> None:
     assert {"delai_pose_s"} <= attendus
     for geste in (api.lire_page, api.lire_page_detail, api.lire_pages):
         assert "delai_pose_s" in inspect.signature(geste).parameters
+
+
+# ── Un HTTP 429 sur une adresse du lot ──────────────────────────────────────
+
+
+@pytest.fixture
+def attente_rapide(monkeypatch):
+    """L'attente d'un 429 notée puis rendue quasi nulle : aucun test ne dort 2 s."""
+    essais: list[int] = []
+
+    def note(_reponse: Reponse, essai: int) -> float:
+        essais.append(essai)
+        return 0.001
+
+    monkeypatch.setattr(api, "_attente_de_limite", note)
+    return essais
+
+
+def _reponse_429(entetes: dict[str, str] | None = None) -> Reponse:
+    return Reponse(429, "https://exemple.fr/a", "", 0.0, None, dict(entetes or {}), b"")
+
+
+def test_l_attente_d_un_429_suit_retry_after_ou_le_recul_du_cran_rapide() -> None:
+    # Sans Retry-After : le recul du cran rapide, 2 s puis 4 s, avec une gigue de 25 % au plus.
+    premier = api._attente_de_limite(_reponse_429(), 0)
+    second = api._attente_de_limite(_reponse_429(), 1)
+    assert 2.0 <= premier <= 2.5
+    assert 4.0 <= second <= 5.0
+    # Avec Retry-After : il est obéi (la gigue s'ajoute, jamais retirée).
+    assert 7.0 <= api._attente_de_limite(_reponse_429({"retry-after": "7"}), 0) <= 8.75
+    # Un Retry-After nul ne coupe pas l'attente de base.
+    assert 2.0 <= api._attente_de_limite(_reponse_429({"retry-after": "0"}), 0) <= 2.5
+    # Au-delà de ATTENTE_MAX_S (600 s), il n'est pas attendu : aucun réessai (0.0).
+    assert api.ATTENTE_MAX_S == 600.0
+    assert api._attente_de_limite(_reponse_429({"retry-after": "601"}), 0) == 0.0
+    assert api._attente_de_limite(_reponse_429({"retry-after": "900"}), 1) == 0.0
+
+
+def test_un_429_est_attendu_puis_relu(attente_rapide) -> None:
+    urls = ["https://exemple.fr/a", "https://exemple.fr/b"]
+    site = FauxSiteAsync(limites={urls[0]: 1})
+
+    registre, _demarreur, resultats = _lire_en_lot(urls, site=site, workers=2)
+
+    assert all(
+        isinstance(resultat, Reponse) and resultat.statut == 200 and resultat.html == HTML_OK for resultat in resultats
+    )
+    assert site.visites[urls[0]] == 2 and site.visites[urls[1]] == 1  # la première adresse relue, l'autre non
+    assert attente_rapide == [0]  # un seul réessai, au rang 0
+    assert all(page.ferme for page in registre.onglets)  # aucun onglet laissé ouvert, même celui du 429
+    assert registre.ouvertes == 0
+
+
+def test_un_429_resserre_la_porte_a_une_lecture_pour_le_reste_du_lot(attente_rapide) -> None:
+    """Au premier 429, le lot passe à une seule lecture de front, pour le reste du lot, sans se rouvrir."""
+    urls = [f"https://exemple.fr/{i}" for i in range(6)]
+    site = FauxSiteAsync(limites={urls[0]: 1})
+
+    registre, _demarreur, resultats = _lire_en_lot(
+        urls, pages=[{"attente_s": 0.02} for _ in urls], site=site, workers=3
+    )
+
+    assert all(isinstance(resultat, Reponse) and resultat.statut == 200 for resultat in resultats)
+    assert site.ouvertes_au_429 == 3  # le premier 429 part avec les trois lectures déjà parties
+    assert site.rang_au_429 is not None
+    apres = registre.historique[site.rang_au_429 :]
+    assert apres and max(apres) == 1  # plus aucune ouverture au-dessus d'une lecture à la fois
+    assert site.visites[urls[0]] == 2  # l'adresse limitée a été relue
+    assert all(site.visites[url] == 1 for url in urls[1:])  # les autres n'ont été lues qu'une fois
+    assert registre.ouvertes == 0
+
+
+def test_un_429_qui_persiste_est_rendu_apres_deux_essais(attente_rapide) -> None:
+    urls = ["https://exemple.fr/a", "https://exemple.fr/b"]
+    site = FauxSiteAsync(limites={urls[0]: 5})
+
+    _registre, _demarreur, resultats = _lire_en_lot(urls, site=site, workers=2)
+
+    assert isinstance(resultats[0], Reponse) and resultats[0].statut == 429  # la réponse 429, comme avant
+    assert isinstance(resultats[1], Reponse) and resultats[1].statut == 200  # l'autre adresse n'est pas perdue
+    assert site.visites[urls[0]] == 1 + api.ESSAIS_LIMITE == 3
+    assert attente_rapide == [0, 1]  # deux réessais au plus, dans l'ordre du recul
+
+
+def test_un_retry_after_trop_long_ne_relance_pas() -> None:
+    urls = ["https://exemple.fr/a", "https://exemple.fr/b"]
+    site = FauxSiteAsync(limites={urls[0]: 5}, entetes_429={"Retry-After": "900"})
+
+    debut = time.monotonic()
+    _registre, _demarreur, resultats = _lire_en_lot(urls, site=site, workers=2)
+    duree = time.monotonic() - debut
+
+    assert isinstance(resultats[0], Reponse) and resultats[0].statut == 429
+    assert isinstance(resultats[1], Reponse) and resultats[1].statut == 200
+    assert site.visites[urls[0]] == 1  # pas de second envoi : 900 s n'est pas attendu
+    assert duree < 1.0
+
+
+def test_la_porte_resserree_ne_se_rouvre_pas() -> None:
+    async def scenario() -> None:
+        porte = api._Porte(3)
+        await porte.resserrer(2)
+        await porte.resserrer(5)  # ne rouvre jamais au-delà de ce qui reste
+        assert porte.places == 2
+        await porte.resserrer(1)
+        await porte.resserrer(4)
+        assert porte.places == 1
+
+    asyncio.run(scenario())
 
 
 def test_la_chaine_asynchrone_est_la_meme_que_la_chaine_synchrone() -> None:

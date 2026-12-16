@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any, cast
 from . import reglages, sessions
 from .parcours import Reponse
 from .robots_lecteur import LecteurRobots, LectureRobots
+from .rythme import ATTENTE_MAX_S, delai_backoff, lire_retry_after
 from .sentinelle import detecter_blocage, detecter_defi
 from .sitemap import Entree, Fichier, Resultat, decompresser, lire_sitemap
 
@@ -153,6 +154,15 @@ async def _indice_de_suite_async(page) -> bool:
 # défis −0,01 point [−0,04 ; 0,00], 403 +0,08 point [0,00 ; +0,21], exactitude −0,04 point [−0,11 ; 0,00] ;
 # rapport `docs/essais/regime-rapide-2026-12-15.md`.
 TRAVAUX_DEFAUT = 8
+
+# Un HTTP 429 (limite de débit) sur une adresse du lot : la même réponse est redemandée après l'attente
+# (`Retry-After` s'il est donné, sinon `delai_backoff` du cran rapide : 2 s, puis 4 s, avec gigue), au plus
+# `ESSAIS_LIMITE` fois, et la porte du lot passe à une seule lecture à la fois (`_Porte.resserrer`) pour
+# le reste du lot. Mesuré le 16/12/2026 sur la cible réelle (Vinted, `lot --workers 4`, 96 adresses) :
+# 67–69 HTTP 429 sur 96 sans ce geste (43,2–43,7 s, 27–29 fiches lues) ; avec l'attente et la porte resserrée
+# au premier 429 : 96/96 fiches en 227,07 s (2,365 s la fiche), 0 erreur — contre 96/96 en 253,7–265,3 s à
+# `workers=1`. Un `Retry-After` au-delà de `ATTENTE_MAX_S` (600 s) n'est pas attendu : la réponse 429 est rendue.
+ESSAIS_LIMITE = 2
 
 # Une lecture de la façade dure 1,6 s (mesuré le 14/12/2026) ; elle dure parfois ~31 s et réussit, sans qu'aucune
 # trace ne dise où sont passées les 30 s : ni le lancement, ni la pose, ni un délai. Chaque étape d'une lecture est
@@ -1366,11 +1376,58 @@ async def _lire_detail_async(
     return _etapes_de(Reponse(statut, adresse, contenu, duree_ms, location, entetes, corps), chrono)
 
 
+def _attente_de_limite(reponse: Reponse, essai: int) -> float:
+    """L'attente avant de redemander une adresse que le site a limitée (`429`).
+
+    `Retry-After` s'il est donné (`lire_retry_after`, secondes ou date HTTP) ; sinon le recul du cran rapide
+    (`delai_backoff` : 2 s au premier, 4 s au second, avec gigue). Un `Retry-After` au-delà de
+    `ATTENTE_MAX_S` (600 s) ou illisible n'est pas attendu : 0.0 (aucun réessai).
+    """
+    entetes = {str(k).lower(): str(v) for k, v in (reponse.entetes or {}).items()}
+    retry_after = lire_retry_after(entetes.get("retry-after"))
+    if retry_after is not None and retry_after > ATTENTE_MAX_S:
+        return 0.0
+    return delai_backoff(essai, retry_after)
+
+
+class _Porte:
+    """La porte du lot : au plus `places` lectures à la fois ; un 429 la resserre à une seule, sans la rouvrir.
+
+    `asyncio.Semaphore` ne se resserre pas : une place rendue ne peut pas être reprise. Le 16/12/2026, sur la
+    cible réelle (Vinted, `lot --workers 4`, 96 adresses), les lectures de front ont reçu 67–69 HTTP 429 sur 96
+    (27–29 fiches lues) ; à 2 de front, 39 erreurs en 126,2 s ; à 1, 96/96 en 253,7–265,3 s, 0 erreur. Au
+    premier 429, la porte passe donc à une seule lecture à la fois, pour le reste du lot ; elle ne se rouvre
+    jamais (aucune sonde sans fin, chaque essai de dépassement coûterait un refus).
+    """
+
+    def __init__(self, places: int) -> None:
+        self.places = places
+        self.actives = 0
+        self._condition = asyncio.Condition()
+
+    async def __aenter__(self) -> _Porte:
+        async with self._condition:
+            await self._condition.wait_for(lambda: self.actives < self.places)
+            self.actives += 1
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        async with self._condition:
+            self.actives -= 1
+            self._condition.notify_all()
+
+    async def resserrer(self, places: int) -> None:
+        """`places` lectures à la fois au plus (jamais plus qu'avant) ; les lectures déjà parties finissent."""
+        async with self._condition:
+            self.places = max(1, min(self.places, places))
+            self._condition.notify_all()
+
+
 async def _lire_une_adresse(
     contexte,
     url: str,
     *,
-    porte: asyncio.Semaphore,
+    porte: _Porte,
     libres: list[Any] | None = None,
     proxy: str | None = None,
     delai_defi_s: int = DELAI_DEFI_S_DEFAUT,
@@ -1388,31 +1445,56 @@ async def _lire_une_adresse(
     s'ouvre avec le sien) — sinon un onglet neuf. Les deux sont refermés ici, jamais gardés. L'échec d'une
     adresse rend son exception à sa place, sans emporter les autres ; le chronomètre de l'onglet (et de sa
     fermeture) est marqué, et la lecture qui dépasse un seuil est dite au journal.
+    Un HTTP 429 (le site limite le débit) resserre la porte à une seule lecture (`porte.resserrer(1)`, pour
+    le reste du lot), puis l'adresse est attendue (`_attente_de_limite` : `Retry-After` ou le recul du cran
+    rapide) et redemandée, au plus `ESSAIS_LIMITE` fois, dans un onglet neuf ; la porte est rendue pendant
+    l'attente. Au-delà, la `Reponse` 429 est rendue telle quelle, comme avant. Mesuré le 16/12/2026 sur la
+    cible réelle (Vinted, 96 adresses, `workers=4`) : sans ce geste, 67–69 erreurs en 43,2–43,7 s ; réessayer
+    seul sans resserrer a rendu 38 erreurs en 121,7 s ; avec l'attente et la porte resserrée au premier 429,
+    96/96 fiches en 227,07 s (2,365 s la fiche), 0 erreur (contre 253,7–265,3 s à `workers=1`).
     """
-    async with porte:
-        chrono = _Chrono()
-        page = libres.pop(0) if libres else await contexte.new_page()
-        chrono.marquer("onglet")
-        try:
-            resultat: Reponse | Exception = await _lire_detail_async(
-                page,
-                url,
-                delai_defi_s,
-                rendu,
-                proxy=proxy,
-                sensibilite_defi=sensibilite_defi,
-                selecteur_attendu=selecteur_attendu,
-                texte_attendu=texte_attendu,
-                reseau_au_repos=reseau_au_repos,
-                delai_attente_s=delai_attente_s,
-                delai_pose_s=delai_pose_s,
-                chrono=chrono,
-            )
-        except Exception as erreur:  # noqa: BLE001 — l'échec d'une adresse ne perd pas les autres
-            resultat = erreur
-        finally:
-            await page.close()
-            chrono.marquer("fermeture de l'onglet")
+    essai = 0
+    while True:
+        async with porte:
+            chrono = _Chrono()
+            page = libres.pop(0) if libres else await contexte.new_page()
+            chrono.marquer("onglet")
+            try:
+                resultat: Reponse | Exception = await _lire_detail_async(
+                    page,
+                    url,
+                    delai_defi_s,
+                    rendu,
+                    proxy=proxy,
+                    sensibilite_defi=sensibilite_defi,
+                    selecteur_attendu=selecteur_attendu,
+                    texte_attendu=texte_attendu,
+                    reseau_au_repos=reseau_au_repos,
+                    delai_attente_s=delai_attente_s,
+                    delai_pose_s=delai_pose_s,
+                    chrono=chrono,
+                )
+            except Exception as erreur:  # noqa: BLE001 — l'échec d'une adresse ne perd pas les autres
+                resultat = erreur
+            finally:
+                await page.close()
+                chrono.marquer("fermeture de l'onglet")
+        if isinstance(resultat, Reponse) and resultat.statut == 429:
+            await porte.resserrer(1)  # le site demande de ralentir : une seule lecture de front, gelé
+            if essai < ESSAIS_LIMITE:
+                attente = _attente_de_limite(resultat, essai)
+                if attente > 0:
+                    _JOURNAL.debug(
+                        "HTTP %s sur %s : attente de %.1f s puis réessai %d/%d",
+                        resultat.statut,
+                        url,
+                        attente,
+                        essai + 1,
+                        ESSAIS_LIMITE,
+                    )
+                    await asyncio.sleep(attente)
+                    essai += 1
+                    continue
         if isinstance(resultat, Reponse):
             _journaliser_lecture(url, chrono)
             return _etapes_de(resultat, chrono)
@@ -1444,7 +1526,7 @@ async def _lire_dans_le_contexte(
     liste = [str(url) for url in urls]
     if not liste:
         return []
-    porte = asyncio.Semaphore(_travaux(workers))
+    porte = _Porte(_travaux(workers))
     attente = list(libres)  # repris un à un par les lectures, sous la porte
     resultats: list[Reponse | Exception] = list(
         await asyncio.gather(

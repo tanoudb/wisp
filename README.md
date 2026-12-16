@@ -75,6 +75,12 @@ for page in lire_pages(["https://books.toscrape.com/", "https://quotes.toscrape.
     print(type(page).__name__, page.statut)               # Reponse 200 (deux fois)
 ```
 
+Un **HTTP 429** sur une adresse du lot n'est plus perdu : l'adresse attend (`Retry-After` du site, sinon 2 s
+puis 4 s avec gigue) puis est relue, deux fois au plus ; au premier 429, le lot se resserre à une seule lecture
+de front pour le reste du lot (jamais rouvert). Mesuré le 16/12/2026 sur Vinted (96 adresses, `workers=4`) :
+96/96 fiches en 227,07 s, 0 erreur, contre 67–69 HTTP 429 et 27–29 fiches lues sans ce geste
+(`docs/essais/limite-429-2026-12-16.md`).
+
 Le **même lot sur une session** (`lire_pages(urls, session="compte")`) lit N adresses dans le seul Chrome du profil
 persistant de la session (`ouvrir_session`, où le login se fait à la main) : un onglet par adresse, `workers` lectures de
 front, verrou du profil pris une fois pour tout le lot et rendu à la fin, mêmes refus que `lire_page_detail(session=…)`
