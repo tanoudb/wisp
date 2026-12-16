@@ -26,7 +26,7 @@ mesurer. La règle est une seule, et elle passe avant toute envie d'aller vite.
 | 3 | Chrome chaud | `veiller.CHROME_CHAUD = True` : une seule fenêtre réutilisée pour les passes d'une même commande (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
 | 4 | lecture d'avance | `parcours.LECTURE_AVANCE_MAX = 8` (levé le 15/12, protocole v7) |
 | 5 | sitemap | `parcours.SITEMAP_FACTEUR_PAGES = 10`, plancher 20 |
-| 6 | 403 muet | `blocage.SANS_MONTEE_403_MUET = True` : `escalade` ne monte que sur un signe de protection (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) — sauf vers le cran de l'identité persistante (`--identite`), droit à `navigateur-identite` : son profil peut être un visiteur connu (16/12) |
+| 6 | 403 muet | `blocage.SANS_MONTEE_403_MUET = True` : `escalade` ne monte que sur un signe de protection (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
 | 7 | pose aveugle ~1,5 s | `api.POSE_SEULEMENT_SANS_SUITE = True` : la pose est sautée quand la page porte un indice de suite (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
 
 Ordre : 1 → 2 → 3 → 4 → 5 → 6 → 7. Les plafonds 6 et 7 touchent la furtivité

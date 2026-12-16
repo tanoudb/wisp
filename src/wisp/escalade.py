@@ -631,23 +631,8 @@ class MoteurAuto:
         self._types_montes_pour_blocs.add(type_page)
         return apres
 
-    def _montee_au_cran_identite(self, verdict: Verdict) -> bool:
-        """Un 403 muet (sans signe de protection) ne monte plus (plafond 6) — sauf vers le cran de l'identité
-        persistante, quand la chaîne en a un et qu'il est devant. Un refus « visiteur pas connu » ne changera pas
-        pour un client jetable (le même visiteur), mais le profil de l'identité, lui, garde les cookies d'une session
-        précédente : une identité connue du site peut répondre là où un visiteur neuf est refusé. C'est la seule
-        montée qu'un 403 muet laisse encore, et elle va droit au cran de l'identité : un Chrome neuf serait un
-        second visiteur, sans ses cookies."""
-        if not (verdict.sans_montee and verdict.etat == "bloque"):
-            return False
-        if CRAN_IDENTITE not in self._noms:
-            return False
-        return self._niveau < self._noms.index(CRAN_IDENTITE)
-
     def _doit_monter(self, verdict: Verdict) -> bool:
-        if self.au_dernier_cran:
-            return False
-        if not verdict.escalade and not self._montee_au_cran_identite(verdict):
+        if not verdict.escalade or self.au_dernier_cran:
             return False
         # La porte d'entrée attend sans action un défi qui se valide seul, et une personne prend celui qu'on ne clique
         # pas : sur un cran navigateur, les laisser faire.
@@ -700,11 +685,7 @@ class MoteurAuto:
         (`defi` : un défi interactif ; `vide` : des blocs que seul JavaScript écrit) rendu depuis un cran HTTP —
         on saute alors les crans HTTP intermédiaires (`stealthplex`) et on va droit au premier navigateur. Un client
         HTTP ne résout pas un défi et ne rend pas de blocs JavaScript : le relayer y gaspillerait 1 à 2 requêtes sur
-        un hôte déjà méfiant (détection avant l'escalade, idée ghostchrome ; audit anti-blocage du 09/12, F4).
-        Un 403 muet (`sans_montee`) va droit au cran de l'identité, le seul qui garde les cookies d'une session
-        précédente (`_montee_au_cran_identite`)."""
-        if self._montee_au_cran_identite(verdict):
-            return CRAN_IDENTITE
+        un hôte déjà méfiant (détection avant l'escalade, idée ghostchrome ; audit anti-blocage du 09/12, F4)."""
         depuis = self._niveau
         if verdict.etat in ("defi", "vide") and not self._sur_un_navigateur:
             premier = self._premier_navigateur()
