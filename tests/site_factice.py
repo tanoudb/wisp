@@ -26,8 +26,9 @@ Règles cachées (`/rc/…`, banc de la mémoire) : trois types de page dont le 
 `VERITE_CRANS`. `liste` (`/rc/liste?page=N`) se lit en HTTP ; `fiche` (`/rc/fiche/K`) est une coquille dont le contenu
 est écrit par JavaScript (il faut un navigateur) ; `zone` (`/rc/zone/K`) n'est servie qu'à un **visiteur connu** :
 le cookie `rcv=<session>` posé par le site lors d'une session PRÉCÉDENTE (`nouvelle_session()`), que seul le profil
-Chrome persistant d'une identité garde d'un lancement à l'autre ; sinon 403. `journal_rc` : (instant, chemin, statut,
-octets) de chaque requête `/rc/` ; `verite_regles_cachees()` : les enregistrements attendus.
+Chrome persistant d'une identité garde d'un lancement à l'autre ; sinon 403, signé du fournisseur de la famille des
+règles (`cf-ray` en `standard`) pour que le moteur `auto` monte jusqu'au cran de l'identité. `journal_rc` : (instant,
+chemin, statut, octets) de chaque requête `/rc/` ; `verite_regles_cachees()` : les enregistrements attendus.
 
 Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (port 8765) :
 `uv run python tests/site_factice.py` (Ctrl-C pour l'arrêter).
@@ -48,7 +49,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from wisp.ia.banc import FENETRE_S, REGLES_FAMILLE, VERITE_CRANS, HoteSimule
+from wisp.ia.banc import FENETRE_S, FOURNISSEUR_DE_FAMILLE, REGLES_FAMILLE, VERITE_CRANS, HoteSimule
+
+# Le signe de protection mis sur le refus d'un visiteur pas encore connu (`navigateur-identite`), selon le fournisseur
+# de la famille des règles : un 403 sans signe ne monte plus (plafond 6, `blocage.SANS_MONTEE_403_MUET`) ; un refus
+# signé fait monter le moteur `auto` jusqu'au cran de l'identité, qui seule apporte le cookie d'une session précédente.
+SIGNE_DE_PROTECTION: dict[str, tuple[str, str] | None] = {
+    "aucun": None,
+    "cloudflare": ("cf-ray", "8f2a-banc"),
+    "datadome": ("x-datadome", "banc"),
+}
 
 VILLES = ("Lyon", "Nantes", "Lille", "Bordeaux")
 ANONYME = (
@@ -450,7 +460,11 @@ pages:
         if trouve is None:
             entetes["Set-Cookie"] = f"rcv={session}; Path=/; Max-Age=86400"  # durable : le profil Chrome le garde
         connu = trouve is not None and int(trouve.group(1)) < session
-        return self._repondre_rc_regles(chemin, requete, connu, entetes, None)
+        statut, genre, page, entetes = self._repondre_rc_regles(chemin, requete, connu, entetes, None)
+        signe = SIGNE_DE_PROTECTION[FOURNISSEUR_DE_FAMILLE[self.rc_regles]]
+        if statut == 403 and signe is not None:  # refus signé : la montée jusqu'au cran de l'identité reste
+            entetes = {**entetes, signe[0]: signe[1]}
+        return statut, genre, page, entetes
 
     def _repondre_rc_regles(
         self, chemin: str, requete: str, connu: bool, entetes: dict[str, str], regles: Any

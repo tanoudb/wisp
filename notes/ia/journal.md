@@ -3329,3 +3329,33 @@ rendait 190,70 s avec encore 23 HTTP 429 : le geste du moteur ne perd aucune fic
 
 Fichiers : `src/wisp/api.py`, `tests/test_api_lot.py` (40 → 46 verts, faux moteur, aucun réseau), `README.md`,
 `docs/regles.md`, `docs/recettes.md`, `docs/essais/limite-429-2026-12-16.md`.
+
+## 2026-12-16 — `test_memoire_couverture_banc` : le 403 du banc à règles cachées porte le signe de sa famille (core, `t_42635dba`)
+
+**Mesuré d'abord** (worktree, test seul, journaux `wisp.moteur` et `wisp.recolte` en `debug`) : le test échoue en
+5,8 s ; l'échauffement `navigateur --identite banc --pages-max 1` lit `/rc/liste?page=1` (200) et pose bien le
+cookie `rcv=0` dans le profil Chrome de l'identité (`identites/banc/chrome/Default/Cookies`) ; `nouvelle_session()`
+passe la session à 1 ; la passe `auto` lit en HTTP `/rc/liste?page=1` (200), `/rc/fiche/1` (coquille, verdict `vide`,
+montée `rapide → navigateur`), puis au cran `navigateur` `/rc/fiche/1` et `/rc/fiche/2` (200), puis `/rc/zone/1` :
+403 « refus sans signe de WAF » → le verdict `bloque` porte `sans_montee` (plafond 6, `SANS_MONTEE_403_MUET = True`,
+mesuré le 15/12) → la sentinelle arrête la passe (code 1), le cran `navigateur-identite` n'est jamais ouvert. Le test
+date du 2/12 (`7f036ab`), avant le plafond 6 : il comptait sur la montée du 403 muet.
+
+**Changement (test seulement, un seul)** : le faux site à règles cachées (`tests/site_factice.py`) signe son 403 de
+visiteur inconnu (`navigateur-identite`) avec le fournisseur de la famille de ses règles
+(`FOURNISSEUR_DE_FAMILLE` : `cf-ray` pour `standard`/cloudflare, `x-datadome` pour `lourde`/datadome, aucun en
+`legere`) — même couture que `SiteACookie` (`tests/test_auto_cookies.py`) : un 403 signé monte encore (plafond 6) et le
+moteur `auto` atteint le cran `navigateur-identite`, dont le profil garde `rcv=0` (visiteur connu de la session
+précédente). Aucune règle du code ni seuil de test changé. Test neuf dans `tests/test_banc_regles_cachees.py`
+(`test_le_refus_d_un_visiteur_inconnu_porte_le_signe_de_la_famille` : `standard`/`zone` → `cf-ray`,
+`lourde`/`fiche` → `x-datadome`).
+
+**Vérifié** : test seul vert, passe terminée 10 pages (4 fiche, 2 liste, 4 zone), 0 échec, 12,2 s ; montées
+`rapide → navigateur` (fiche, zone) puis `navigateur → navigateur-identite` (zone) ; `test_banc_regles_cachees.py`,
+`test_site_factice_hotes.py` et `test_site_factice_v7.py` : 38 verts ; `ruff check` et `ruff format --check` propres
+sur les fichiers touchés.
+
+**Suite complète** (`-n 12`, `PYTEST_DEBUG_TEMPROOT` sur le SSD) : **3 834 passés, 1 échoué** en 14 min 48 —
+seul échec `test_api_etapes::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` (budget de temps sous charge :
+1 échec sur 6 passes seul, les 5 autres vertes ; fichier vert 3/3 seul). Plus aucun échec de
+`test_memoire_couverture_banc` ni de tests à budget de temps. Fusionnée dans `hermes-dev` ensuite.

@@ -77,6 +77,20 @@ def test_un_visiteur_d_une_session_precedente_est_connu():
         assert demander("rcv=1")[0] == 403 and demander("rcv=x")[0] == 403
 
 
+@pytest.mark.parametrize(
+    ("regles", "chemin", "entete"), [("standard", "zone", "cf-ray"), ("lourde", "fiche", "x-datadome")]
+)
+def test_le_refus_d_un_visiteur_inconnu_porte_le_signe_de_la_famille(regles, chemin, entete):
+    """Le 403 d'un type `navigateur-identite` est signé par le fournisseur de sa famille (`cf-ray` en `standard`,
+    `x-datadome` en `lourde`) : un 403 muet ne monterait plus (plafond 6), et le moteur `auto` n'atteindrait jamais
+    le cran de l'identité."""
+    with SiteFactice(rc_regles=regles) as site:
+        requete = urllib.request.Request(f"{site.racine}/rc/{chemin}/1")
+        with pytest.raises(HTTPError) as erreur:
+            urllib.request.urlopen(requete, timeout=5)  # noqa: S310 — faux site local
+        assert erreur.value.code == 403 and erreur.value.headers.get(entete)
+
+
 def _chrome_installe() -> bool:
     if sys.platform == "darwin":
         return CHROME_MAC.exists()
