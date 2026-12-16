@@ -20,6 +20,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -82,6 +83,8 @@ FABRIQUEES = (
 PAGES_MODELES = 3  # les pages lues pour trouver les sélecteurs (comme l'échantillon de l'essai)
 PARAMETRE_SUITE = "_suite"  # le paramètre d'adresse virtuel qui porte la page d'une API en POST (`post.variable`)
 _RE_CLASSE = re.compile(r"[A-Za-z_][\w-]*")
+# `data-testid` qui nomme chaque bloc d'un numéro : `product-item-id-11233772252` → préfixe `product-item-id-`
+_RE_TESTID = re.compile(r"(?P<prefixe>[A-Za-z][\w-]*[_-])\d+")
 _MOTIFS: dict[Methode, str] = {}
 
 
@@ -225,15 +228,40 @@ def _champs_html(
     return ecrits
 
 
+def _prefixe_de_testid(blocs: list[Any]) -> str | None:
+    """Le préfixe de `data-testid` qui nomme chaque bloc d'un numéro (`product-item-id-11233772252` →
+    `product-item-id-`), le plus courant du groupe ; `None` sans `data-testid` numéroté. Il distingue les blocs
+    d'une section de ceux d'une autre qui portent la même classe : le carrousel « closet » de Vinted
+    (`item-8752298393`) porte la même classe que les cartes du catalogue (`NoC3Da_new-item-box__container`,
+    mesuré le 16/12/2026 : 60 cartes de plus, 141–142 annonces au lieu de 96)."""
+    prefixes = Counter(
+        trouve.group("prefixe")
+        for bloc in blocs
+        if (trouve := _RE_TESTID.fullmatch((bloc.get("data-testid") or "").strip()))
+    )
+    return prefixes.most_common(1)[0][0] if prefixes else None
+
+
 def _selecteur_du_bloc(blocs: list[Any]) -> str:
     """Le sélecteur du premier bloc : sa balise et les classes que tous les blocs ont en commun (`similaires`
-    retrouve les sœurs de même forme, même sans classe)."""
+    retrouve les sœurs de même forme, même sans classe) ; quand `data-testid` nomme les blocs d'un numéro, son
+    préfixe s'ajoute (`[data-testid^="product-item-id-"]`), et `_blocs_du_selecteur` écarte les blocs d'une autre
+    section qui portent la même classe."""
     premier = blocs[0]
     classes = set((premier.get("class") or "").split())
     for bloc in blocs[1:]:
         classes &= set((bloc.get("class") or "").split())
     ok = sorted(c for c in classes if _RE_CLASSE.fullmatch(c))
-    return premier.tag + "".join(f".{c}" for c in ok)
+    selecteur = premier.tag + "".join(f".{c}" for c in ok)
+    if prefixe := _prefixe_de_testid(blocs):
+        selecteur += f'[data-testid^="{prefixe}"]'
+    return selecteur
+
+
+def _blocs_du_selecteur(blocs: list[Any], selecteur: str) -> list[Any]:
+    """Les blocs de `blocs` que le sélecteur désigne eux-mêmes : un attribut qu'il porte (`[data-testid^=…]`)
+    écarte les blocs d'une autre section de la page ; sans attribut, tous restent."""
+    return [bloc for bloc in blocs if any(s.root is bloc for s in Selector(root=bloc).css(selecteur))]
 
 
 def _rempli(valeur: Any) -> bool:
@@ -1432,6 +1460,7 @@ def _html(
             reperes,
         )
     selecteur = _selecteur_du_bloc(blocs)
+    blocs = _blocs_du_selecteur(blocs, selecteur)  # un `data-testid` du sélecteur écarte une autre section
     if len(Selector(text=modeles[0][1]).css(selecteur)) < 1:
         raise Infabricable(f"le sélecteur de bloc « {selecteur} » ne retrouve pas les blocs de la page")
     reperes = reperer(blocs, champs)
@@ -1534,6 +1563,7 @@ def _liste_puis_fiches(
     if lien.attribut not in (None, "href"):
         raise Infabricable(f"le lien des fiches est lu dans « {lien.attribut} », pas dans href : il n'est pas suivi")
     selecteur = _selecteur_du_bloc(blocs)
+    blocs = _blocs_du_selecteur(blocs, selecteur)  # un `data-testid` du sélecteur écarte une autre section
     page_liste = Selector(text=listes[0][1])
     adresses = adresses_de_fiches(blocs, lien, base)
     liens_css = f"{selecteur} {lien.css}"

@@ -3305,3 +3305,46 @@ aucune assertion, aucun seuil du test ni du produit changé.
 les 3 budgets connus sous charge (`test_api_lot_reel`, `test_api_etapes`, `test_renouvellement_navigateur`) et
 `test_memoire_couverture_banc` (403 de `/rc/zone/1` : la zone exige un visiteur connu ; échoue seul aussi sur
 `hermes-dev` `4087230`, sans rapport avec ce changement).
+
+## 2026-12-16 — Carrousel « closet » de Vinted : le sélecteur du bloc porte le préfixe de `data-testid` (carte `t_4207b226`)
+
+**Mesuré d'abord** (cible réelle autorisée par Ethan le 16/12 ; recettes copiées et sorties sous
+`ecosysteme-hermes/cache/sonde-vinted-selecteur/`, pages gardées : `page-navigateur.html` du parent 14:41) :
+en `moteur: navigateur`, la page de liste de Vinted (`catalog?search_text=mini%20pc`) rend **144 annonces**
+(59,57 s ; parent : 141–142) au lieu de 96 — 45–48 liens d'un carrousel « closet » de la page rendue
+(`article.Mwc25q_horizontal-scroll__item.kjT2cW_closet__item`, `data-testid="closet-item-…"`) qui porte la **même
+classe** `div.NoC3Da_new-item-box__container` que les cartes du catalogue (`data-testid="product-item-id-…"`).
+DOM gardé : 156 `div.NoC3Da…` en rendu (96 + 60 en 4 carrousels de 15), 96 en HTML servi ; le carrousel est
+**dans** `div.HmDNda_feed-grid` (156) ; `HmDNda_feed-grid__item--one-fifth` (96 en rendu) est absent du HTML
+servi (0 en `http`) ; seul le `data-testid` de la carte distingue les deux sections dans les deux.
+
+**Cause trouvée** : `Analyseur.similaires` est un auto-match par ressemblance (le sélecteur ne donne que le
+premier élément pour modèle) et ne lisait pas les attributs : une carte du closet marque **0,58 ≥ 0,50**
+(classes 0,35, texte 0,13, id vides 0,10, profondeur 0) — `similaires: div.NoC3Da…[data-testid^="product-item-id-"]`
+rendait encore **138** (53,02 s). La fabrique (`_selecteur_du_bloc`), elle, n'écrivait que la balise et les
+classes communes du groupe de 156 blocs (`blocs_et_lien` → 156, lien `a`) : `similaires: div.NoC3Da…`.
+
+**Changement (deux règles)** : (1) `fabrique._selecteur_du_bloc` ajoute `[data-testid^="<préfixe>"]` quand les
+blocs portent un `data-testid` numéroté (`_RE_TESTID`, `_prefixe_de_testid` : le préfixe le plus courant),
+`_blocs_du_selecteur(blocs, selecteur)` garde les blocs que le sélecteur désigne (`_html`, `_liste_puis_fiches`,
+`reparation`) ; (2) `analyseur.similaires` : les attributs du sélecteur (`_attributs_du_selecteur`,
+`_porte_les_attributs`: balise + attributs, pas la classe) sont une condition stricte. Un `data-testid` sans
+numéro (`review`) n'ajoute rien ; sans attribut, rien ne change.
+
+**Mesuré après** : `navigateur` **96 annonces** (61,91 s puis 57,23 s), `http` **96** (1,68 / 2,27 s), 0 lien
+sans `?referrer=catalog`, 96 uniques, 0 alerte. Les 4 adresses du carrousel relues rendues
+(`api.lire_pages(workers=1)`, 12,9 s) : HTTP 200, un bloc `ld+json` `@type: Product` chacune (closets des
+vendeurs, pas les résultats de « mini pc »). Fabrique hors ligne sur la page gardée : recette M9 avec le nouveau
+sélecteur (`similaires` et `suivre: liens: … a`), complétude 1,0.
+
+Fichiers : `src/wisp/fabrique.py`, `src/wisp/analyseur.py`, `src/wisp/reparation.py`,
+`tests/test_carrousel_meme_classe.py` (7 tests, faux site local), `docs/recettes.md`,
+`docs/essais/carrousel-closet-2026-12-16.md`. Tests : 7 verts + 163 verts (`test_fabrique_*`, `test_reperage*`,
+`test_reparation*`, `test_liste_fiches*`, `test_blocs_attendus`, `test_champ_par_champ`, `test_faux_plein_libelle`,
+`test_famille_de_types`, `test_fiches_structurees`) ; ruff, ruff format, pyright propres. Côté Stok (copie
+`wt/t_4207b226`) : recettes `vinted-liste.yaml` et `vinted.yaml` (sélecteurs), `test_connecteur.py` 45 → 47,
+`DECISIONS.md` D-063.
+
+**Reste** : carte `t_082b8b68` (produit : adresse canonique d'une fiche), `t_35aed26e`, `t_42635dba`,
+`t_b783e138` (core : suite Wisp) ; la chaîne `vinted.yaml` en `navigateur` n'a pas été rejouée après le
+changement (seule la page de liste et la fabrique hors ligne l'ont été).
