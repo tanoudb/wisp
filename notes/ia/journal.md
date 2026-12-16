@@ -3251,3 +3251,41 @@ en-US). `test_memoire_ressources` et `test_blocage_etude_reelle` sont passés.
 **Reste** : le verrou retire la charge des autres ouvriers de la suite, pas celle du poste (autre carte, Spotlight,
 échange) : décision humaine sur la règle de charge (`-n 4` documenté, ou pas deux suites lourdes à la fois) ;
 test d'injection flaky (profil en-US) ; rapport `docs/essais/budgets-temps-2026-12-16.md`.
+
+
+## 2026-12-16 — La borne du test des 15 pages / 3 Chrome : un site local lit sans geste de visiteur (carte `t_ce2651ab`)
+
+**Mesuré d'abord** (worktree `t_ce2651ab`, même poste) : le test des 15 pages / 3 Chrome prend **75,4 s** pour une
+borne de 60 s (14/12 : 68,2 s, 68,6 s, 101,8 s) ; sonde neuve `scripts/sonde_renouvellement.py` (le test en fils,
+journal `wisp.moteur` en `debug`) : **88,1 s**, **26 lectures pour 15 adresses (11 relues)**, total des lectures
+199,0 s dont **interaction 197,8 s** (2,9 / 7,6 / 15,6 s par lecture, min/médiane/max ; goto 0,64 s, défis 0,52 s),
+6 sessions 6,8 s (contexte 5,1 s), 12 fermetures 2,9 s — pas la fermeture, tout l'interaction du moteur sur le faux
+site local.
+
+**Décision (un seul changement)** : un site local n'a personne pour le défendre, le moteur n'y joue aucun geste de
+visiteur — `Parcours._preparer` appelle `regler_sans_geste(True)` quand tous les hôtes de la recette sont locaux
+(`_est_local`), comme `verifier_tls` faux et le rythme `libre` pour un hôte local ; il garde l'attente du calme du
+réseau (`_attendre_le_calme`, 0,74–0,89 s par lecture). `MoteurAuto.regler_sans_geste` transmet à ses crans ;
+`parcours/_base.py` le dit dans le contrat `Moteur`. Le plan de lecture (`PlanDeLecture`, `p_retour` 0,2, `p_revoir`
+0,08) n'est pas changé : les 13 relectures de listes (entrée de chaque visite qui reprend, retour obligatoire après
+la première fiche) restent, et ne coûtent plus que 0,74–0,89 s sur un site local. Interaction entière sur tout hôte
+qui n'est pas local.
+
+**Mesuré après** : sonde **15,6 s** (et 18,4 s) : **27–28 lectures pour 15 adresses (12–13 relues)**, interaction
+19,4 s (20,3 s), 0,74 / 0,77 / 0,89 s par lecture ; sessions 8 = 12,8 s (contexte 9,6 s), fermetures 16 = 1,6 s. Test
+pytest, 6 passes : **11,7 / 14,9 / 17,7 / 15,0 / 14,3 / 18,8 s** (médiane 15,0 s). La borne du test passe de
+**60 s à 30 s** : gardée à 60 s, une attente ou une fermeture de 30 s passerait (11,7 + 30 = 41,7 s < 60) ; à 30 s,
+elle laisse 1,6 fois la passe la plus lente et la dépasse (42–49 s). Aucun autre critère du test ni seuil n'est changé.
+
+Fichiers : `src/wisp/parcours/boucle.py`, `src/wisp/escalade.py`, `src/wisp/parcours/_base.py`,
+`tests/test_renouvellement_navigateur.py` (borne), `tests/test_interaction_locale.py` (7 tests neufs),
+`scripts/sonde_renouvellement.py`, `docs/essais/interaction-locale-2026-12-16.md`. Tests : `test_interaction_locale.py`,
+`test_flanerie_reduite.py`, `test_escalade.py`, `test_renouvellement.py`, `test_course_file_partagee.py`,
+`test_profil_sans_geste.py` (94 passés) ; `test_entetes_fetch.py`, `test_lots_htmx.py`, `test_chargement_chrome.py`,
+`test_renouvellement_navigateur.py` avec vrai Chrome (17 passés) ; ruff, ruff format et pyright propres. Suite
+complète `-n 12` : **3 822 passés, 5 échoués** — `test_memoire_couverture_banc` échoue aussi sans le changement
+(préexistant sur HEAD, même 403 sur `/rc/zone/1` en `auto`), `test_furtivite_injection_locale` (flaky connu, profil
+en-US), et trois budgets de temps sous la charge (`test_api_etapes`, `test_blocage` 1,30 s pour 1 s,
+`test_fiches_par_chrome_cli`), **tous les trois verts seuls** (121 passés avec `test_api_etapes`,
+`test_blocage`, `test_furtivite_injection_locale` dans le même appel). AGENTS.md n'a pas pu être mis à jour
+(fichier protégé : l'écriture a été refusée).

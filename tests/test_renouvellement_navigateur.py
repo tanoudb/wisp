@@ -77,7 +77,12 @@ def test_une_identite_bannie_est_remplacee_par_une_identite_neuve_dans_un_vrai_c
 def test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes(tmp_path, monkeypatch):
     """Audit du 05/12/2026, lot 4 : 15 pages locales, 3 Chrome (`nav-1,nav-2,nav-3`) : 113,9 s avant, car une identité
     sans page à prendre dormait 30 s fixes. L'attente est progressive (0,5 s à 5 s) : la récolte reste complète et sa
-    durée est mesurée."""
+    durée est mesurée. Mesuré le 16/12 (carte `t_ce2651ab`, `docs/essais/interaction-locale-2026-12-16.md`) : 68–102 s
+    (14/12) et 75,4 s (16/12), tout en interaction du moteur (3,5–15,6 s par lecture, 26 lectures pour 15 pages) ;
+    sur un hôte local, le moteur lit sans geste de visiteur et n'attend que le calme du réseau : 11,7 à 18,8 s (6
+    passes). La borne, 30 s depuis cette mesure (60 s avant), laisse 1,6 fois la passe la plus lente et dit encore
+    une attente ou une fermeture de 30 s (11,7 + 30 = 41,7 s).
+    """
     import time
 
     monkeypatch.setenv("WISP_IDENTITES", str(tmp_path / "identites"))
@@ -98,4 +103,4 @@ def test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes(tmp_path, mon
     print(f"\n15 pages, 3 Chrome : {secondes:.1f} s")
     resume = json.loads((tmp_path / "sortie" / "passe-001" / "resume.json").read_text(encoding="utf-8"))
     assert code == 0 and resume["pages"]["faites"] == 15 and resume["enregistrements"] == {"annonces": 12}
-    assert secondes < 60.0, f"{secondes:.1f} s (113,9 s avant le correctif)"
+    assert secondes < 30.0, f"{secondes:.1f} s (113,9 s avant le correctif ; 11,7–18,8 s sans geste de visiteur)"
