@@ -131,7 +131,12 @@ def test_auto_ne_monte_pas_sur_un_json_vide_mais_monte_sur_un_refus_ou_un_defi(s
     assert moteur.bilan_escalade()["niveau_atteint"] == "rapide" and nav.lectures == 0
     assert moteur.dernier_verdict.etat == "vide"
 
-    rapide, nav = Cran("rapide", 403, "<html><body>Forbidden</body></html>"), Cran("navigateur", 200, utile)
+    rapide, nav = (
+        Cran(
+            "rapide", 403, "<html><head><title>Attention Required! | Cloudflare</title></head><body>Sorry</body></html>"
+        ),
+        Cran("navigateur", 200, utile),
+    )
     moteur = auto(site, rapide, nav)
     moteur.ouvrir()
     moteur.lire(adresse)

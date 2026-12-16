@@ -40,10 +40,12 @@ ETATS = ("ok", "bloque", "defi", "limite", "vide")
 # Les verdicts qui font monter d'un cran (`escalade.py`). `limite` ne monte pas : un moteur plus lourd ne change pas le
 # débit que le site tolère, c'est le rythme (`rythme.py`) qui répond.
 ESCALADE = frozenset({"bloque", "defi", "vide"})
-# Plafond 6 (protocole v6) : un 403 sans signe de protection (corps et en-têtes) n'escalade plus. Aujourd'hui
-# (False), un 403 muet monte quand même (`rapide → stealthplex → navigateur`) ; mesuré par
-# `scripts/mesure_regime_rapide_plafonds.py`, changement annulé s'il n'est pas tenu.
-SANS_MONTEE_403_MUET = False
+# Plafond 6 (protocole v6) : un 403 sans signe de protection (corps et en-têtes) n'escalade plus : le verdict
+# `bloque` porte `sans_montee` (ni `stealthplex` ni `navigateur` pour un refus qui ne changera pas) ; un `defi`
+# ou un `bloque` signé monte comme avant. Mesuré le 15/12/2026 (`scripts/mesure_regime_rapide_plafonds.py`,
+# rapport `docs/essais/regime-rapide-plafonds-2026-12-15.md`) sur 16 hôtes (4 par type) : +276,0 pages/s, IC 95 %
+# [+83,3 ; +500,0], défis/403/exactitude inchangés → gardé.
+SANS_MONTEE_403_MUET = True
 
 TAILLE_MOTS_MAX = 10_000  # au-delà, en succès, les mots génériques ne comptent plus (un article les contient)
 TEXTE_COURT = 600  # texte visible sous lequel une page de succès est assez pauvre pour que les mots comptent

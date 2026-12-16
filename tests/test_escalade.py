@@ -1,6 +1,7 @@
 """Escalade automatique (moteur `auto`) : rapide → navigateur → navigateur avec identité, avec de faux moteurs.
 
-Aucun réseau, aucun navigateur. Le contrat : monter d'un cran sur `bloque`, `defi` ou `vide` (jamais sur `limite`),
+Aucun réseau, aucun navigateur. Le contrat : monter d'un cran sur un `bloque` signé, un `defi` ou un `vide`
+(jamais sur `limite` ni sur un 403 muet, plafond 6),
 rester au cran atteint, nommer niveau et motif au compte rendu, suivre l'option des défis, s'arrêter proprement sur
 un défi au dernier cran.
 """
@@ -36,6 +37,9 @@ BONNE = '<html><body><ul><li class="annonce">T2 Lyon</li></ul><p>Une annonce ord
 DEFI_CLOUDFLARE = (
     '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
     'action="/a?__cf_chl_f_tk=zz"></form></body></html>'
+)
+BLOCAGE_CLOUDFLARE = (
+    "<html><head><title>Attention Required! | Cloudflare</title></head><body>Sorry, you have been blocked</body></html>"
 )
 COQUILLE = '<html><head><script src="/app.js"></script></head><body><div id="root"></div></body></html>'
 
@@ -104,7 +108,7 @@ def test_une_page_normale_reste_au_premier_cran_et_n_ouvre_rien_d_autre():
     ("statut", "html", "verdict", "fournisseur"),
     [
         (403, DEFI_CLOUDFLARE, "defi", "cloudflare"),
-        (403, "<html><body>Forbidden</body></html>", "bloque", None),
+        (403, BLOCAGE_CLOUDFLARE, "bloque", "cloudflare"),
         (200, COQUILLE, "vide", None),
         (200, "<html><body><p>Une page remplie de texte mais sans le contenu attendu.</p></body></html>", "vide", None),
     ],
@@ -131,6 +135,28 @@ def test_une_limite_ne_fait_pas_monter():
     assert reponse.statut == 429 and not nav.ouvert and moteur.bilan_escalade()["montees"] == []  # fmt: skip
 
 
+def test_un_403_muet_ne_monte_plus_et_le_refus_est_dit_tel_quel():
+    """Plafond 6 : un 403 sans signe de protection ne monte plus (`sans_montee`) ; le refus reste dit."""
+    rapide, nav = Cran("rapide", [(403, "<html><body>Forbidden</body></html>")]), Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.statut == 403 and not nav.ouvert and nav.lectures == []
+    bilan = moteur.bilan_escalade()
+    assert bilan["niveau_atteint"] == "rapide" and bilan["montees"] == []  # fmt: skip
+    assert moteur.dernier_verdict.etat == "bloque" and moteur.dernier_verdict.sans_montee is True
+
+
+def test_un_403_signe_d_un_fournisseur_monte_toujours():
+    """Un 403 qui porte un signe de protection (corps ou en-tête) monte comme avant (plafond 6) : la page suffit."""
+    rapide = Cran("rapide", [(403, BLOCAGE_CLOUDFLARE)])
+    nav = Cran("navigateur", [(200, BONNE)])
+    moteur = auto(rapide, nav)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.html == BONNE and nav.ouvert
+    assert moteur.bilan_escalade()["niveau_atteint"] == "navigateur"
+    assert moteur.dernier_verdict.etat == "ok"
+
+
 def test_le_cran_atteint_est_gardé_pour_les_pages_suivantes():
     rapide, nav = Cran("rapide", [(403, DEFI_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
     moteur = auto(rapide, nav)
@@ -142,7 +168,7 @@ def test_le_cran_atteint_est_gardé_pour_les_pages_suivantes():
 
 def test_trois_crans_et_le_cran_quitte_est_ferme():
     rapide = Cran("rapide", [(403, DEFI_CLOUDFLARE)])
-    nav = Cran("navigateur", [(403, "<html><body>Forbidden</body></html>")])
+    nav = Cran("navigateur", [(403, BLOCAGE_CLOUDFLARE)])
     ident = Cran("navigateur-identite", [(200, BONNE)], identite=SimpleNamespace())
     moteur = auto(rapide, nav, ident)
     [reponse] = lire(moteur, "http://exemple.test/a")
@@ -165,7 +191,7 @@ def test_le_cran_quitte_est_ferme_avant_que_le_suivant_ne_s_ouvre():
         def fermer(self):
             journal.append(("ferme", self.nom))
 
-    interdit = (403, "<html><body>Forbidden</body></html>")
+    interdit = (403, BLOCAGE_CLOUDFLARE)
     crans = (Suivi("rapide", [interdit]), Suivi("navigateur", [interdit]), Suivi("navigateur-identite", [(200, BONNE)]))
     moteur = auto(*crans)
     lire(moteur, "http://exemple.test/a")
@@ -326,7 +352,7 @@ def test_un_retry_after_trop_long_ne_fait_ni_monter_ni_dormir(retry_after):
         dormi.append(secondes)
         horloge[0] += secondes
 
-    rapide = Cran("rapide", [(403, "<html><body>Forbidden</body></html>", {"retry-after": retry_after})])
+    rapide = Cran("rapide", [(403, BLOCAGE_CLOUDFLARE, {"retry-after": retry_after})])
     nav = Cran("navigateur", [(200, BONNE)])
     moteur = auto(rapide, nav)
     moteur.brancher_debit(DebitHote(horloge=lambda: horloge[0]), dormir)
@@ -374,7 +400,7 @@ def test_un_refus_a_l_ouverture_d_un_cran_remonte_au_lieu_d_etre_pris_pour_une_p
             ouvertures.append(self.nom)
             raise refus
 
-    interdit = (403, "<html><body>Forbidden</body></html>")
+    interdit = (403, BLOCAGE_CLOUDFLARE)
     rapide, nav = Cran("rapide", [interdit]), Cran("navigateur", [interdit])
     ident = Refuse("navigateur-identite", [(200, BONNE)])
     usines = [(c.nom, (lambda c=c: c)) for c in (rapide, nav, ident)]

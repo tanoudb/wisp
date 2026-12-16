@@ -7,7 +7,7 @@ import time
 
 import pytest
 from outils_memoire import episode  # noqa: F401  (fabrique partagée des tests de la mémoire)
-from test_escalade import BONNE, COQUILLE, Cran, auto
+from test_escalade import BLOCAGE_CLOUDFLARE, BONNE, COQUILLE, Cran, auto
 from test_usure import RYTHME_VITE, visite_factice
 
 from wisp import identite as ident
@@ -21,7 +21,7 @@ from wisp.memoire.producteur import Producteur
 
 CRANS = ("rapide", "navigateur", "navigateur-identite")
 HOTE = "http://hote-001.localhost/a"
-INTERDIT = (403, "<html><body>Forbidden</body></html>")
+INTERDIT = (403, BLOCAGE_CLOUDFLARE)  # un `bloque` signé : il monte toujours (plafond 6)
 
 
 class DecideurFixe:

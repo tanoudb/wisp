@@ -3074,3 +3074,18 @@ vérification et un seul pour les deux cycles, `fermer_visite` entre les cycles,
 et `ruff format --check` propres sur les fichiers touchés.
 
 **Reste** : plafonds 6 et 7 (commits suivants).
+
+## 2026-12-16 — Régime rapide, plafond 6 : 403 muet **gardé** (`SANS_MONTEE_403_MUET = True`) (core, `t_7469a82a`)
+
+Changement : `src/wisp/blocage.py` passe `SANS_MONTEE_403_MUET` à True (mesure du 15/12 : +276,0 pages/s, IC 95 %
+[+83,3 ; +500,0], défis/403/exactitude inchangés) : un 403 `bloque` sans fournisseur ni signe de protection porte
+`sans_montee` et ne monte plus ; commentaire mis à jour avec la mesure ; `docs/regles.md` (table du plafond 6).
+Tests : `tests/test_blocage.py` (403 muet sans signe : `sans_montee` vrai, `escalade` fausse ; signe dans le corps ou
+`cf-ray` en en-tête : la montée reste) ; `tests/test_escalade.py` (un 403 muet ne monte plus ; un `bloque` signé monte
+cran par cran ; les tests de montée et de fermeture des crans passent par `BLOCAGE_CLOUDFLARE`) ;
+`test_escalade_saut_http.py`, `test_decision_branchement.py`, `test_memoire_producteur.py`, `test_reponse_json.py`,
+`test_reponse_json_site.py` de même. Vérifié : ces fichiers plus `test_blocs_attendus.py`, `test_blocage_etude_reelle.py`,
+`test_blocage_structure.py`, `test_auto_montee_sans_jeton.py`, `test_niveau_par_type.py`, `test_memoire_projection.py`,
+`test_defis.py` — 310 verts ; `ruff check` et `ruff format --check` propres sur les fichiers touchés.
+
+**Reste** : plafond 7 (commit suivant), puis la suite complète.

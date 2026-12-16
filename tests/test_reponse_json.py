@@ -175,9 +175,12 @@ def test_le_verdict_est_ok_quand_le_json_donne_un_element():
     assert verdict.etat == "ok"
 
 
-def test_un_refus_ou_un_defi_escaladent_toujours():
+def test_un_refus_signe_ou_un_defi_escaladent_toujours_et_un_403_muet_non():
     present = contenu_json(recette().pages["api"])
-    assert juger(403, {}, "<html><body>Forbidden</body></html>", contenu_json=present).escalade
+    # Plafond 6 : un 403 muet (aucun signe de protection) ne monte plus ; un refus signé monte toujours.
+    assert not juger(403, {}, "<html><body>Forbidden</body></html>", contenu_json=present).escalade
+    refus = "<html><head><title>Attention Required! | Cloudflare</title></head><body>Sorry</body></html>"
+    assert juger(403, {}, refus, contenu_json=present).escalade
     defi = (
         "<html><head><title>Just a moment...</title></head><body>"
         '<form id="challenge-form" action="/x?__cf_chl_f_tk=zz"></form></body></html>'

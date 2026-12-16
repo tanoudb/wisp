@@ -9,6 +9,8 @@ Aucun réseau, aucun navigateur : faux crans.
 
 from __future__ import annotations
 
+from test_escalade import BLOCAGE_CLOUDFLARE
+
 from wisp.escalade import MoteurAuto
 from wisp.parcours import Reponse
 
@@ -82,7 +84,7 @@ def test_un_vide_de_blocs_saute_stealthplex_et_va_droit_au_navigateur():
 
 
 def test_un_bloque_monte_encore_cran_par_cran():
-    rapide = Cran("rapide", [(403, "<html><body>Forbidden</body></html>")])
+    rapide = Cran("rapide", [(403, BLOCAGE_CLOUDFLARE)])
     stealth = Cran("stealthplex", [(200, BONNE)])
     nav = Cran("navigateur", [(200, BONNE)])
     moteur = auto(rapide, stealth, nav)
