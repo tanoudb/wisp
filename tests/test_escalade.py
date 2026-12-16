@@ -1,7 +1,8 @@
 """Escalade automatique (moteur `auto`) : rapide → navigateur → navigateur avec identité, avec de faux moteurs.
 
 Aucun réseau, aucun navigateur. Le contrat : monter d'un cran sur un `bloque` signé, un `defi` ou un `vide`
-(jamais sur `limite` ni sur un 403 muet, plafond 6),
+(jamais sur `limite` ni sur un 403 muet, plafond 6 — sauf vers le cran de l'identité persistante, quand la chaîne
+en a un : son profil peut être un visiteur connu),
 rester au cran atteint, nommer niveau et motif au compte rendu, suivre l'option des défis, s'arrêter proprement sur
 un défi au dernier cran.
 """
@@ -144,6 +145,40 @@ def test_un_403_muet_ne_monte_plus_et_le_refus_est_dit_tel_quel():
     bilan = moteur.bilan_escalade()
     assert bilan["niveau_atteint"] == "rapide" and bilan["montees"] == []  # fmt: skip
     assert moteur.dernier_verdict.etat == "bloque" and moteur.dernier_verdict.sans_montee is True
+
+
+def test_un_403_muet_monte_au_cran_de_l_identite_sans_ouvrir_un_chrome_neuf():
+    """Plafond 6, sauf vers le cran de l'identité persistante : son profil garde les cookies d'une session
+    précédente (un « visiteur pas connu » peut être reconnu là), alors qu'un Chrome neuf serait un second visiteur.
+    On saute `navigateur` : une seule ouverture, celle de l'identité."""
+    rapide = Cran("rapide", [(403, "<html><body>Forbidden</body></html>")])
+    nav = Cran("navigateur", [(200, BONNE)])
+    ident = Cran("navigateur-identite", [(200, BONNE)], identite=SimpleNamespace(nom="a"))
+    moteur = auto(rapide, nav, ident)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.html == BONNE and ident.lectures == ["http://exemple.test/a"]
+    assert not nav.ouvert and nav.lectures == []
+    assert rapide.lectures == ["http://exemple.test/a"]  # lu une seule fois, en HTTP
+    assert [m["vers"] for m in moteur.bilan_escalade()["montees"]] == ["navigateur-identite"]
+    moteur.fermer()
+    assert ident.ferme
+
+
+def test_un_403_muet_au_cran_navigateur_monte_encore_au_cran_de_l_identite():
+    """Un Chrome neuf déjà ouvert (contenu vide au cran HTTP) ne reçoit pas la page : le 403 muet monte quand
+    même au cran de l'identité, le seul dont le visiteur peut être connu du site."""
+    rapide = Cran("rapide", [(200, COQUILLE)])
+    nav = Cran("navigateur", [(403, "<html><body>Forbidden</body></html>")])
+    ident = Cran("navigateur-identite", [(200, BONNE)], identite=SimpleNamespace(nom="a"))
+    moteur = auto(rapide, nav, ident)
+    [reponse] = lire(moteur, "http://exemple.test/a")
+    assert reponse.html == BONNE and ident.lectures == ["http://exemple.test/a"]
+    assert nav.lectures == ["http://exemple.test/a"] and nav.ferme
+    assert [(m["de"], m["vers"]) for m in moteur.bilan_escalade()["montees"]] == [
+        ("rapide", "navigateur"),
+        ("navigateur", "navigateur-identite"),
+    ]
+    moteur.fermer()
 
 
 def test_un_403_signe_d_un_fournisseur_monte_toujours():
