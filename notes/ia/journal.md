@@ -3420,3 +3420,51 @@ Fichiers : `src/wisp/fabrique.py`, `src/wisp/analyseur.py`, `src/wisp/reparation
 **Reste** : carte `t_082b8b68` (produit : adresse canonique d'une fiche), `t_35aed26e`, `t_42635dba`,
 `t_b783e138` (core : suite Wisp) ; la chaîne `vinted.yaml` en `navigateur` n'a pas été rejouée après le
 changement (seule la page de liste et la fabrique hors ligne l'ont été).
+
+## 2026-12-16 — Champs imbriqués d'une API : `venue.name`, `venue.city`, `tickets[0].priceFrom` (core, `t_29698366`)
+
+Suite des essais réels sur les billetteries (carte produit `t_8a03d04e`, `docs/essais/billetteries-drop-2026-12-16.md`),
+qui classait ce manque premier : les champs imbriqués d'une API (`localizations[0].name`, `venue.name`) n'étaient pas
+trouvés sans recette.
+
+**Changement (trois règles)** — `src/wisp/lexique.py` : concept **`lieu`** (mots `lieu, salle, endroit, venue, salle de
+spectacle, lieu de spectacle, salle de concert` ; indices `lieu, venue, salle, hall, endroit, salle de spectacle, salle de
+concert` ; proches `location, localisation, place, address, adresse`) — le mot `lieu` était `inconnu` de la demande ;
+`venue` ajouté aux proches de `ville` ; `to, max, maximum, upper, end, fin` ajoutés à `_NEGATIFS_PRIX` (le `priceTo`
+n'est pas le prix). `src/wisp/plan.py` : `_chemin_dans_une_liste` (neuf) appelée par `chemin_json` quand la clé ne se
+lit ni à plat ni dans un objet « lieu » : chaque liste d'objets de l'élément est fouillée dans son **premier** élément
+(`tickets[0].priceFrom`), par la clé du champ (nom ou concept), valeur remplie exigée, **une seule liste candidate**
+sinon rien. Rien n'est deviné : `name` n'est jamais un titre, `timeZoneInfoId` jamais une date, deux listes avec un prix
+ne se départagent pas.
+
+**Mesure** (réponse réelle de l'API `/__api/search/events` de `www.livenation.fr` gardée le 16/12 :
+`outputs/ln-nested/api.json`, 95 944 o, `documents` 20, `total` 372, 18 des 20 avec `tickets` ; sonde
+`outputs/ln-nested/mesure.py`, avant = archive de `HEAD` `ca69371` sous `outputs/ln-nested/avant/src`, zéro réseau
+dans la mesure) :
+- demande « titre, date, ville et prix » : avant `aggregations.countryCities` (64 villes) choisi, complétude **25,0 %**
+  (ville 100 %, titre/date/prix 0 %), ligne 1 ville « Aix en Provence » ; après `documents` (20 événements),
+  complétude **47,5 %** (ville 100 %, **prix 90 %**, titre/date 0 %), ligne 1 ville « Amiens », prix vide (cet
+  événement n'a pas de billet).
+- demande « titre, date, lieu et prix » : avant **aucune liste** (0 élément, `lieu` sans concept) ; après `documents`
+  (20), **47,5 %** (lieu 100 %, prix 90 %, titre/date 0 %) ; lignes : « La Lune des Pirates » / « Amiens »,
+  « 6PAR4 » / « Laval », « Zénith Paris - La Villette » / « Paris » / 0, « Arkéa Arena » / « Floirac » / 0.
+- Contre-épreuve : `lieu` et `ville` = exactement les valeurs de la recette écrite à la main
+  (`outputs/drops/ln-recette/passe-001/concerts.jsonl`) ; `prix` 0 = `tickets[0].priceFrom` du site ; 18 prix lus sur
+  20, les 2 sans `tickets` restent vides.
+- Fabrique (`fabrique._champs_json`) : écrit `lieu: {json: venue.name}`, `ville: {json: venue.city}`,
+  `prix: {json: "tickets[0].priceFrom", format: nombre}` ; avertit pour `titre` et `date` (non lus).
+- Accès réel : 4 requêtes avec l'empreinte Chrome (`robots.txt` 200 / 215 o — `/myln`, `/subscription`, `/account`,
+  `/culture`, `/health`, `/login`, `/register` interdits, `/__api` permis ; `/event/allevents` 200 / 289 724 o ; API
+  200 / 95 944 o ; même API avec paramètres 502), aucun défi, aucun clic.
+
+**Reste dit, rien de deviné** : le titre (`name` ∈ contre de `titre` : `localizations[0].name` est un `name`) et la
+date (six clés de date à plat à égalité : `eventDate`, `eventDateUtc`, `eventDateTo`, `eventDateToUtc`,
+`eventSortDateUtc`, `announceDateUtc` — départager des clés voisines est une autre règle, aujourd'hui refusée par
+`test_deux_cles_voisines_de_meme_type_ne_sont_pas_departagees`).
+
+Fichiers : `src/wisp/lexique.py`, `src/wisp/plan.py`, `tests/test_cle_json_imbrique.py` (neuf, 13 tests),
+`docs/demande.md` (§ « Le repérage des champs », point 5), `docs/essais/champs-imbriques-2026-12-16.md` (mesure).
+Vérifié : 13 verts, **6 échouent sur l'archive de `HEAD`** (les 6 qui prouvent le changement) ; 519 verts sur une
+sélection de 43 fichiers (58,6 s, `-n 4`) ; `ruff check`, `ruff format --check` propres ; `pyright` 0 erreur.
+**Reste** : suite complète `-n 4` / `-n 12` ; cartes des autres manques de l'essai (titre par `name`, date
+ambiguë, faux positif `goat` du contrôle de qualité, égalité d'objets `eventbrite`).

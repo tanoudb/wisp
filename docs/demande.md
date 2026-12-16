@@ -172,6 +172,14 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
 5. **JSON** (API, `var data`, `ld+json`) : la clé est celle du champ ou son synonyme d'une autre langue (`title` pour
    « titre », `text` pour « texte »), s'il n'y en a qu'une ; un objet est lu par une sous-clé de texte (`author.name`), une
    liste seulement pour un champ qui en attend une (`tags[*]`). Deux clés possibles : aucune n'est devinée.
+   **Champs imbriqués** (16/12) : un champ que l'élément ne porte pas à plat se cherche dans **un objet que le lexique
+   désigne** comme son lieu (`venue` pour « lieu », `location` pour « ville » : `venue.name`, `venue.city`), puis dans
+   les **listes d'objets** qu'il porte — le premier élément de la liste porte la clé du champ par son nom ou son
+   concept (`tickets[0].priceFrom` : le `priceTo`, écarté par le lexique, n'est pas le prix). Une seule liste
+   candidate, sinon rien ; un `name` n'est jamais un titre (`name` désigne le `nom`), et `timeZoneInfoId` n'est jamais
+   une date. Mesure sur la réponse réelle de l'API Live Nation (`docs/essais/champs-imbriques-2026-12-16.md`) : avant,
+   la liste choisie était celle des villes des agrégations (64) et la complétude 25 % ; après, `documents` (20 événements),
+   `lieu`, `ville` et 90 % des `prix` lus, 47,5 % (`titre` et `date` restent vides : la raison est dite).
 
 ## Le banc des sites d'entraînement réels
 
