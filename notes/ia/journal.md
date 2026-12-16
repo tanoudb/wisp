@@ -3343,7 +3343,7 @@ Fichiers : `src/wisp/fabrique.py`, `src/wisp/analyseur.py`, `src/wisp/reparation
 `test_reparation*`, `test_liste_fiches*`, `test_blocs_attendus`, `test_champ_par_champ`, `test_faux_plein_libelle`,
 `test_famille_de_types`, `test_fiches_structurees`) ; ruff, ruff format, pyright propres. Côté Stok (copie
 `wt/t_4207b226`) : recettes `vinted-liste.yaml` et `vinted.yaml` (sélecteurs), `test_connecteur.py` 45 → 47,
-`DECISIONS.md` D-063.
+`DECISIONS.md` (décision Stok).
 
 **Reste** : carte `t_082b8b68` (produit : adresse canonique d'une fiche), `t_35aed26e`, `t_42635dba`,
 `t_b783e138` (core : suite Wisp) ; la chaîne `vinted.yaml` en `navigateur` n'a pas été rejouée après le

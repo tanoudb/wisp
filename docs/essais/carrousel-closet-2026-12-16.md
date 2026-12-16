@@ -113,6 +113,7 @@ ne rien faire (141–144 annonces en navigateur, des fiches hors sujet dans la c
 - Tests Wisp : `test_carrousel_meme_classe.py` 7 verts ; `test_fabrique_*`, `test_reperage*`, `test_reparation*`,
   `test_liste_fiches*`, `test_blocs_attendus`, `test_champ_par_champ`, `test_faux_plein_libelle`,
   `test_famille_de_types`, `test_fiches_structurees` : **163 verts** ; ruff, ruff format et pyright propres.
-- Stok : les recettes `core/wisp/recettes/vinted-liste.yaml` et `vinted.yaml` gardent encore l'ancien sélecteur
-  (`div.NoC3Da_new-item-box__container`) : la recette fabriquée par le moteur corrigé porte le nouveau (mesuré hors
-  ligne) ; leur mise à jour est à faire côté Stok (carte enfant).
+- Stok (copie `wt/t_4207b226`) : les recettes `core/wisp/recettes/vinted-liste.yaml` et `vinted.yaml` prennent le
+  nouveau sélecteur (`similaires` et `suivre` vers les fiches), `core/wisp/tests/test_connecteur.py` **45 → 47**
+  (`test_les_recettes_vinted_ne_prennent_pas_le_carrousel_closet` ×2) — **47 verts** —, décision Stok ; fusionné
+  dans `hermes-dev` de Stok.
