@@ -3305,3 +3305,27 @@ aucune assertion, aucun seuil du test ni du produit changé.
 les 3 budgets connus sous charge (`test_api_lot_reel`, `test_api_etapes`, `test_renouvellement_navigateur`) et
 `test_memoire_couverture_banc` (403 de `/rc/zone/1` : la zone exige un visiteur connu ; échoue seul aussi sur
 `hermes-dev` `4087230`, sans rapport avec ce changement).
+
+
+## 2026-12-16 — HTTP 429 sur le lot réel de Vinted : attendre, relire, resserrer la porte à une lecture (carte `t_e15f4f0f`)
+
+**Mesuré avant** (cible réelle `https://www.vinted.fr/catalog?search_text=mini%20pc`, 96 adresses de la page 1,
+sonde `sonde_vinted_reelle.py lot --workers 4`, accord d'Ethan du 16/12 ; rapport `docs/essais/vinted-liste-reelle-2026-12-16.md`) :
+`connecteur.lire_fiches` → `api.lire_pages` à `workers=4` : 43,22–43,69 s, **67–69 HTTP 429 sur 96** (27–29 fiches lues) ;
+à `workers=2` : 126,17 s, 39 HTTP 429 (57 fiches) ; réessayer seul (attente 2 s puis 4 s, sans resserrer la porte) :
+121,66 s, 38 HTTP 429 (58 fiches) ; `workers=1` : 96/96 en 253,66–265,30 s, 0 erreur.
+
+**Changement (une chose)** : dans `src/wisp/api.py`, un HTTP 429 sur une adresse du lot attend (`_attente_de_limite` :
+`Retry-After` du site ou le recul du cran rapide, 2 s puis 4 s, gigue de 25 % au plus ; au-delà de `ATTENTE_MAX_S`
+600 s, pas de réessai) puis l'adresse est relue dans un onglet neuf, au plus `ESSAIS_LIMITE` (2) fois ; `_Porte`
+remplace le sémaphore et se resserre à **une seule lecture de front dès le premier 429, pour le reste du lot**
+(jamais rouverte). Au-delà des deux essais, la `Reponse` 429 est rendue telle quelle, comme avant.
+
+**Mesuré après** (même sonde, même mode, même liste réelle, `wisp` de la copie chargé par `PYTHONPATH`,
+`connecteur.py` de Stok inchangé) : **96/96 fiches en 227,07 s (2,365 s la fiche), 0 erreur HTTP 429** ; 94 titres
+et 94 prix (2 fiches sans bloc `ld+json` : `titre`/`prix` `None`, jamais devinés) ; 0 onglet laissé ouvert ; log
+`derniere-sortie-vinted-reelle-lot-429-porte.log`. Le repli de `connecteur.lire_fiches` mesuré à côté (carte `t_81ea445b`)
+rendait 190,70 s avec encore 23 HTTP 429 : le geste du moteur ne perd aucune fiche.
+
+Fichiers : `src/wisp/api.py`, `tests/test_api_lot.py` (40 → 46 verts, faux moteur, aucun réseau), `README.md`,
+`docs/regles.md`, `docs/recettes.md`, `docs/essais/limite-429-2026-12-16.md`.

@@ -619,6 +619,12 @@ il peut imposer son propre `Crawl-delay`, strict (chaque requête vers l'hôte, 
 gagne. Dans les deux cas, quand le site répond 429 ou 503 avec
 `Retry-After`, Wisp obéit à la valeur (au plus 600 s) et reprend, deux fois au plus.
 
+Le lot de la façade (`wisp.api.lire_pages(workers=N)`) suit la même règle : un HTTP 429 sur une adresse l'attend
+(`Retry-After` du site, sinon le recul du cran rapide 2 s puis 4 s, deux essais au plus) puis la relit, et la porte
+du lot se resserre à une seule lecture de front pour le reste du lot (jamais rouverte). Mesuré le 16/12/2026 sur
+Vinted (96 adresses, `workers=4`) : 96/96 fiches en 227,07 s, 0 erreur, contre 67–69 HTTP 429 et 27–29 fiches
+lues sans ce geste (`docs/essais/limite-429-2026-12-16.md`).
+
 ### Pages lues en parallèle (`concurrence`)
 
 Par défaut, une page à la fois (`concurrence: 1`) : rien ne change si la recette n'en dit rien. `concurrence: N` (de 1 à
