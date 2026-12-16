@@ -3251,3 +3251,21 @@ en-US). `test_memoire_ressources` et `test_blocage_etude_reelle` sont passés.
 **Reste** : le verrou retire la charge des autres ouvriers de la suite, pas celle du poste (autre carte, Spotlight,
 échange) : décision humaine sur la règle de charge (`-n 4` documenté, ou pas deux suites lourdes à la fois) ;
 test d'injection flaky (profil en-US) ; rapport `docs/essais/budgets-temps-2026-12-16.md`.
+
+
+## 2026-12-16 — Test d'injection : profil fr-FR tiré (carte `t_4c887054`)
+
+**Mesuré d'abord** (worktree, `tests/test_furtivite_injection_locale.py::test_les_scripts_changent_le_monde_principal`,
+seul, paramètre headless True, 14 passes) : **6 échecs / 14** (43 %, attendu 3/7) — le profil tiré en-US donne
+`en-US,en;q=0.9` → `isole["langues"]` = 2 comme `principal["langues"]` (`['en-US', 'en']`).
+
+**Changement (test seulement)** : fixture automatique `_profil_en_francais` qui remplace
+`wisp.moteur.generer_profil` par un tirage à graine fixe (`random.Random(1)`) en locale `fr-FR` de `LOCALES`
+(`accept_language` = `fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7`, 4 étiquettes contre 2 pour `navigator.languages`) ;
+aucune assertion, aucun seuil du test ni du produit changé.
+
+**Vérifié** : 14 passes du même test → **14 verts / 0 échec** ; fichier complet 7 verts (12,8 s), `-k monde_principal`
+4 verts x3 ; ruff et format propres. Suite complète (`-n 12`) : **3 816 passés, 4 échoués** en 23 min 20 —
+les 3 budgets connus sous charge (`test_api_lot_reel`, `test_api_etapes`, `test_renouvellement_navigateur`) et
+`test_memoire_couverture_banc` (403 de `/rc/zone/1` : la zone exige un visiteur connu ; échoue seul aussi sur
+`hermes-dev` `4087230`, sans rapport avec ce changement).
