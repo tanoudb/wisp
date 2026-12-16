@@ -3131,6 +3131,19 @@ hostile 2×). Aucun échec ne touche les plafonds 3, 6 ou 7 (les deux seuls vrai
 **Reste** : fusionner `wt/t_7469a82a` dans `hermes-dev` (`--no-ff`), retirer la copie ; les plafonds 4 et 5 suivent
 leur carte (protocole v7).
 
+## 2026-12-16 — Régime rapide, plafonds 3, 6 et 7 : fusionnée dans `hermes-dev` et dernière passe (core, `t_7469a82a`)
+
+`hermes-dev` avait encore avancé (`7c4f945` : fusion de `wt/t_f5b16c0c`, verrou exclusif des tests à budget de temps
+— `@pytest.mark.budget`, `tests/budget_exclusif.py` — et marques sur `test_blocage`, `test_json_inventaire`,
+`test_memoire_producteur`, `test_api_etapes`…) : la fusion `03d4056` de `wt/t_7469a82a` dans `hermes-dev` s'est
+faite sans conflit (auto-fusion des marques et de nos tests ; `CE11691` avait résolu `docs/regles.md`). Dernière passe
+de la suite complète dans la copie mise à jour (`03d4056`, `-n 12 -m "not integration"`, 6 min 21) : **3 746 passés,
+3 échecs**, tous des mesures de temps marginales sous charge : `test_api_etapes` (étape `défi` 5 ms pour un seuil de
+5 ms, aggravé par la pile de l'avertissement `goto`), `test_bloc_structurel_moins_de_2_ms` (2,16 ms pour 2 ms),
+`test_lecture_avance.py::test_les_pages_suivantes_d_un_lien_se_lisent_en_parallele_sans_rien_changer_aux_donnees`
+(1,41 s contre 55 % de 2,41 s en série). Rejoués seuls : **verts** (15 passés ; 1 passé en 0,23 s ; 1 passé en 6,4 s).
+Aucun échec ne touche les plafonds 3, 6 ou 7. Copie retirée après la fusion.
+
 ## 2026-12-16 — Régime rapide, plafond 6 : tests oubliés des cookies et des gardes (core, `t_7469a82a`)
 
 Suite complète (`-n 12 -m "not integration"`, 3 716 passés / 12 échoués en 3 min 10) : deux fichiers tenaient encore
