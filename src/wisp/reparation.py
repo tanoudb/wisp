@@ -39,6 +39,7 @@ from parsel import Selector
 from .fabrique import (
     Fabrication,
     Infabricable,
+    _blocs_du_selecteur,
     _chemins_de_listes,
     _lignes_deux_niveaux,
     _regle_page_suivante,
@@ -885,7 +886,7 @@ def _reparer_regle_html(
                 )
             nouveau = _selecteur_du_bloc(pages_blocs[0])
             retrouves = [len(Selector(text=corps).css(nouveau)) for _a, corps in pages]
-            if retrouves != [len(vus) for vus in pages_blocs]:
+            if retrouves != [len(_blocs_du_selecteur(vus, nouveau)) for vus in pages_blocs]:
                 raise _Illisible(f"le sélecteur des blocs « {courant} » ne retrouve plus les blocs de « {nom_page} »")
             bilan.autres.append(f"blocs de « {nom_page} » : `{courant}` → `{nouveau}`")
             regle["similaires"] = nouveau
@@ -1059,6 +1060,8 @@ def _reparer_suivre(brute: dict[str, Any], pages: Mapping[str, list[tuple[str, s
                 blocs, lien = blocs_et_lien(racine)
                 if lien is None:
                     continue
+                selecteur = _selecteur_du_bloc(blocs)
+                blocs = _blocs_du_selecteur(blocs, selecteur)
                 voulues = adresses_de_fiches(blocs, lien, adresse)
                 trouvees = list(
                     dict.fromkeys(
@@ -1066,7 +1069,7 @@ def _reparer_suivre(brute: dict[str, Any], pages: Mapping[str, list[tuple[str, s
                     )
                 )
                 if trouvees != voulues:
-                    nouveau = f"{_selecteur_du_bloc(blocs)} {lien.css}"
+                    nouveau = f"{selecteur} {lien.css}"
                     revus = list(
                         dict.fromkeys(
                             urldefrag(urljoin(adresse, a.attrib.get("href", "")))[0] for a in css.css(nouveau)

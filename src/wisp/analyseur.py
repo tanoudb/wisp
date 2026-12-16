@@ -8,11 +8,27 @@ HTTP brut, ultra-rapide), pas seulement le navigateur.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from parsel import Selector
 
 from . import extraction
+
+_RE_ATTRIBUT = re.compile(r"\[[^\]]+\]")
+
+
+def _attributs_du_selecteur(selecteur: str) -> str:
+    """Les conditions d'attribut d'un sélecteur (`[data-testid^="product-item-id-"]`), jointes : elles disent la
+    section de la page que les blocs désignent (elles sont plus précises que la classe, partagée avec une autre
+    section — le carrousel « closet » de Vinted, mesuré le 16/12/2026)."""
+    return "".join(_RE_ATTRIBUT.findall(selecteur))
+
+
+def _porte_les_attributs(element: Any, tag: str, attributs: str) -> bool:
+    """Vrai si `element` porte les attributs du sélecteur (la balise et les attributs, pas la classe : les sœurs
+    de même forme sans la classe restent prises par `similaires`)."""
+    return any(s.root is element for s in Selector(root=element).css(tag + attributs))
 
 
 def _texte_de(element: Any) -> str:
@@ -137,13 +153,19 @@ class Analyseur:
         Utile pour les listes : on pointe une carte produit, un `<li>`, une ligne de tableau, et on
         récupère toutes les sœurs de même structure — même quand elles n'ont pas de classe commune
         exploitable par un sélecteur. Rend des `Element` dans l'ordre du document (l'exemple inclus).
+        Les attributs du sélecteur (`[data-testid^="product-item-id-"]`) sont une condition : seul un
+        candidat qui les porte est retenu — la classe, elle, reste souple (une autre section de la page
+        porte parfois la même classe, comme le carrousel « closet » de Vinted).
         """
         exemples = self._sel.css(selecteur)
         if not exemples:
             return []
         modele = _features(exemples[0].root)
+        attributs = _attributs_du_selecteur(selecteur)
         retenus: list[Element] = []
         for cand in self._sel.css(modele["tag"]):
+            if attributs and not _porte_les_attributs(cand.root, modele["tag"], attributs):
+                continue
             if extraction.score(modele, _features(cand.root)) >= seuil:
                 retenus.append(Element(cand))
         return retenus

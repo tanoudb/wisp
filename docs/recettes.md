@@ -89,6 +89,14 @@ enregistrements:
 - Par défaut, **un enregistrement par page**. `lignes: "<sélecteur de lignes>"` en lit un par ligne de tableau (les
   champs désignent alors une `colonne`, par nom d'en-tête ou rang à partir de 1) ; `similaires: "<sélecteur>"` en lit
   un par bloc répété. Les deux s'excluent.
+- **`similaires` : le sélecteur donne un exemple, la ressemblance fait le reste** (classe, id, texte, profondeur, seuil
+  0,5) : les sœurs de même forme sont prises même quand leur classe diffère un peu. **Mais les attributs du sélecteur
+  sont une condition stricte** : `similaires: 'div.NoC3Da_new-item-box__container[data-testid^="product-item-id-"]'` ne
+  retient que les éléments dont `data-testid` commence par `product-item-id-` — une autre section de la page qui porte
+  la même classe (le carrousel « closet » de Vinted, `data-testid="item-873…"`, mesuré le 16/12/2026 : 45–46 cartes de
+  plus en `navigateur`) est écartée. La fabrique ajoute ce préfixe quand les blocs portent un `data-testid` numéroté
+  (`product-item-id-11233772252` → `[data-testid^="product-item-id-"]`) et le garde dans `suivre: liens`
+  (`div.… [data-testid^="product-item-id-"] a`). Rapport : `docs/essais/carrousel-closet-2026-12-16.md`.
 - `cle` doit nommer des champs qui existent et qui ne sont pas des listes (`tous`). Deux lectures de la même clé
   mettent l'enregistrement à jour, elles n'en créent pas deux.
 - `fusion: true` (liste puis fiches) : la lecture **complète** l'enregistrement de même clé au lieu de le remplacer ; une
