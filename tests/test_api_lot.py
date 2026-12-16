@@ -83,10 +83,12 @@ class FaussePageAsync:
         compte: bool = True,
         contexte: Any = None,
         site: Any = None,
+        html: str = HTML_OK,
     ):
         self.url = url
         self._registre = registre
         self.titre = titre
+        self.html = html  # ce que rend `content()` (la page lue, avant la pose)
         self.attente_s = attente_s
         self.echec = echec
         self.immobile = immobile
@@ -117,7 +119,7 @@ class FaussePageAsync:
         return self.titre
 
     async def content(self) -> str:
-        return HTML_OK
+        return self.html
 
     async def inner_text(self, _sel: str) -> str:
         return "lue"
@@ -710,6 +712,64 @@ def test_la_pose_se_regle_et_ne_s_eteint_pas_par_accident() -> None:
         with pytest.raises(ValueError) as erreur:
             api._poser_la_page(page, mauvais)
         assert "delai_pose_s" in str(erreur.value)
+
+
+# ── Plafond 7 : ne poser que sans indice de suite ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<a rel="next" href="/b">Suivante</a>',
+        '<a class="suivante" rel="next" href="/b">Suivante</a>',
+        '<link rel="next" href="/b">',
+        '{"next": "https://exemple.fr/?page=2"}',
+        '{"suivant": "/page/3"}',
+    ],
+)
+def test_un_indice_de_suite_dans_le_contenu(html: str) -> None:
+    assert api._indice_de_suite_dans(html) is True
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<html><body><p>lue</p></body></html>",
+        '<a href="/b">Suivante</a>',  # ni `rel=next` ni classe `suivante`
+        '{"results": [{"id": 1}]}',
+        "",
+        "   ",
+    ],
+)
+def test_sans_indice_de_suite_dans_le_contenu(html: str) -> None:
+    assert api._indice_de_suite_dans(html) is False
+
+
+def test_un_contenu_illisible_ne_donne_aucun_indice() -> None:
+    """Une page qui ne lit pas son contenu reçoit la pose, jamais l'inverse."""
+
+    class Page:
+        def content(self) -> str:
+            raise ConnectionError("panne")
+
+    assert api._indice_de_suite(Page()) is False
+
+
+def test_la_page_qui_porte_un_indice_de_suite_n_a_pas_la_pose() -> None:
+    """Plafond 7 : un lien suivant dans le contenu : la pose est sautée (aucun `evaluate` de la pose)."""
+    suite = HTML_OK.replace("</body>", '<a class="suivante" rel="next" href="/b">Suivante</a></body>')
+    registre, _demarreur, resultats = _lire_en_lot(["https://exemple.fr/a"], pages=[{"html": suite}])
+    assert isinstance(resultats[0], Reponse)
+    page = registre.onglets[0]
+    assert page.poses == [] and page.evaluations == []  # la pose n'a pas eu lieu
+
+
+def test_la_page_sans_indice_de_suite_garde_la_pose() -> None:
+    """Plafond 7 : sans indice de suite (le HTML lue ne porte aucun lien ni jeton suivant), la pose reste."""
+    registre, _demarreur, resultats = _lire_en_lot(["https://exemple.fr/a"], pages=[{"html": HTML_OK}])
+    assert isinstance(resultats[0], Reponse)
+    page = registre.onglets[0]
+    assert page.evaluations and page.evaluations[0][1] == api.QUIETTE_MS  # la pose a regardé le DOM
 
 
 def test_les_deux_gestes_prennent_la_pose() -> None:

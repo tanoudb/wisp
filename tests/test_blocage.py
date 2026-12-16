@@ -249,7 +249,21 @@ def test_un_403_muet_nomme_le_waf_que_les_entetes_laissent_voir():
 def test_un_403_muet_sans_en_tete_de_waf_est_un_refus_sans_signe_de_waf():
     v = juger(403, {"server": "nginx"}, "<html><body>Forbidden</body></html>")
     assert v.etat == "bloque" and v.fournisseur is None
-    assert "sans signe de WAF" in v.motif and v.escalade is True
+    assert "sans signe de WAF" in v.motif
+    assert v.sans_montee is True and v.escalade is False  # plafond 6 : le 403 muet ne monte plus
+
+
+def test_un_403_muet_avec_un_signe_dans_le_corps_garde_sa_montee():
+    page = "<html><head><title>Attention Required! | Cloudflare</title></head><body>Sorry</body></html>"
+    v = juger(403, {}, page)
+    assert v.etat == "bloque" and v.fournisseur == "cloudflare"
+    assert v.sans_montee is False and v.escalade is True  # un signe de protection : la montée reste
+
+
+def test_un_403_muet_avec_un_signe_de_waf_en_entete_garde_sa_montee():
+    v = juger(403, {"server": "cloudflare", "cf-ray": "8f2a"}, "<html><body>Forbidden</body></html>")
+    assert v.etat == "bloque" and v.fournisseur == "cloudflare"
+    assert v.sans_montee is False and v.escalade is True  # `cf-ray` : WAF probable, la montée reste
 
 
 def test_un_403_deja_signe_par_le_corps_garde_sa_signature():

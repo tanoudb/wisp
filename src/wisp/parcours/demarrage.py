@@ -142,8 +142,10 @@ class _Demarrage(Socle):
         return " ".join(["uv run wisp recolte reprendre", self.recette.nom + self._options_reprise, *options]).strip()
 
     # ── Entrées ─────────────────────────────────────────────────────────
-    def lancer(self) -> Bilan:
-        """Nouvelle passe. Refuse (`RefusParcours`) avant toute page si quelque chose ne va pas."""
+    def lancer(self, *, fermer_moteur: bool = True) -> Bilan:
+        """Nouvelle passe. Refuse (`RefusParcours`) avant toute page si quelque chose ne va pas. `fermer_moteur` :
+        faux, la visite se ferme sans fermer le navigateur (`fermer_visite`) : Chrome chaud (plafond 3), la fenêtre
+        est gardée entre deux passes de la même commande et le moteur se ferme à la fin de la commande."""
         self._controles()
         verrou = Verrou(self.dossier / "verrou")
         verrou.prendre()
@@ -178,7 +180,12 @@ class _Demarrage(Socle):
             return self._executer(etat, passe, reprise=False)
         finally:
             etat.fermer()
-            self.moteur.fermer()
+            if fermer_moteur:
+                self.moteur.fermer()
+            else:
+                fermer_visite = getattr(self.moteur, "fermer_visite", None)
+                if fermer_visite is not None:
+                    fermer_visite()  # Chrome chaud : la fenêtre reste pour la passe suivante
             verrou.liberer()
 
     def reprendre(

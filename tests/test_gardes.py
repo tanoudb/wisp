@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import random
 
-from test_escalade import BONNE, COQUILLE, TEXTE, Cran, auto, parcours, recette
+from test_escalade import BLOCAGE_CLOUDFLARE, BONNE, COQUILLE, TEXTE, Cran, auto, parcours, recette
 
 from wisp.gardes import refus_explicite
 from wisp.gestionnaire import Politique, Renouveleur
@@ -50,11 +50,19 @@ def test_refus_marque_bannissement_arrete(tmp_path):
     assert "bannissement" in bilan.arret["detail"]
 
 
-def test_403_simple_reste_une_montee(tmp_path):
-    rapide, nav = Cran("rapide", [(403, "<html>refus</html>")]), Cran("navigateur", [(200, BONNE)])
+def test_403_signe_reste_une_montee(tmp_path):
+    """Un 403 qui porte un signe de protection (plafond 6) monte ; un 403 muet ne monte plus (test_escalade)."""
+    rapide, nav = Cran("rapide", [(403, BLOCAGE_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
     bilan = parcours(tmp_path, auto(rapide, nav)).lancer()
     assert bilan.code == 0 and bilan.resume["escalade"]["montees"][0]["de"] == "rapide"
     assert nav.lectures == [ADRESSE]
+
+
+def test_403_muet_ne_monte_plus_et_arret_propre(tmp_path):
+    rapide, nav = Cran("rapide", [(403, "<html>refus</html>")]), Cran("navigateur", [(200, BONNE)])
+    bilan = parcours(tmp_path, auto(rapide, nav)).lancer()
+    assert bilan.code == 3 and nav.lectures == [] and bilan.resume["escalade"]["montees"] == []
+    assert bilan.arret["signe"] == "statut" and bilan.arret["statut"] == 403
 
 
 def test_refus_explicite_l_emporte_sur_les_regles_de_memoire(tmp_path):

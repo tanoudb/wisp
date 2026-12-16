@@ -52,6 +52,12 @@ from ..options import (
     _formatter,
 )
 
+# Plafond 3 (protocole v6) : Chrome chaud, une seule fenêtre réutilisée entre les passes d'une même commande
+# (`wisp recolte veiller --cycles N`) ; la fenêtre se ferme à la fin de la commande. Mesuré le 15/12/2026
+# (`scripts/mesure_regime_rapide_plafonds.py`, rapport `docs/essais/regime-rapide-plafonds-2026-12-15.md`) :
+# +0,023 page/s (IC 95 % [+0,015 ; +0,031]), défis/403/exactitude inchangés → gardé.
+CHROME_CHAUD = True
+
 
 def _recette_de_veille(recette: Recette) -> Recette:
     """En veille, les types de pages de départ avec `revisiter: jamais` doivent être relus à chaque cycle."""
@@ -128,11 +134,23 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         parcours_test.verifier_avant_lancer()
 
     par_chemin = {chemin: (recette, texte) for chemin, recette, texte in charges}
+    # Chrome chaud : un moteur par (recette, nom de moteur), réutilisé d'un cycle à l'autre ; la fenêtre se
+    # ferme à la fin de la commande. Aucun partage pour `http` (aucune fenêtre à garder).
+    partages: dict[tuple[Path, str], Any] = {}
+
+    def moteur_partage(chemin: Path, nom_moteur: str, recette: Recette) -> Any:
+        if not CHROME_CHAUD or nom_moteur == "http":
+            return None
+        cle = (chemin, nom_moteur)
+        if cle not in partages:
+            partages[cle] = moteurs.construire_moteur(nom_moteur, recette, reglages)
+        return partages[cle]
 
     def executer_passe(chemin: Path) -> ResultatPasse:
         recette, texte = par_chemin[chemin]
         nom_moteur = args.moteur or recette.moteur
-        moteur = moteurs.construire_moteur(nom_moteur, recette, reglages)
+        partage = moteur_partage(chemin, nom_moteur, recette)
+        moteur = partage if partage is not None else moteurs.construire_moteur(nom_moteur, recette, reglages)
         options = Options(
             pages_max=args.pages_max,
             respecter_robots=args.robots,
@@ -141,7 +159,7 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
             nouvelle_passe=True,
         )
         parcours = Parcours(recette, texte, str(chemin.resolve()), moteur, dossier_de(recette), options)
-        bilan = parcours.lancer()
+        bilan = parcours.lancer(fermer_moteur=partage is None)
         return ResultatPasse(
             recette=recette.nom,
             code=_code(bilan),
@@ -150,6 +168,11 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
             dossier_passe=bilan.dossier_passe,
             arret=bilan.arret,
         )
+
+    def fermer_les_partages() -> None:
+        for moteur in partages.values():
+            moteur.fermer()
+        partages.clear()
 
     def sur_alerte(alerte: Alerte) -> None:
         notifier_terminal(alerte)
@@ -171,7 +194,10 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         jitter=0.0 if toutes_locales and args.intervalle == 0 else 0.15,
         journal=journal,
     )
-    bilan_veille = veiller(chemins, executer_passe, config, sur_alerte=sur_alerte)
+    try:
+        bilan_veille = veiller(chemins, executer_passe, config, sur_alerte=sur_alerte)
+    finally:
+        fermer_les_partages()
     print(
         f"Veille terminée ({bilan_veille.arret}) : {bilan_veille.cycles} cycle(s), "
         f"{bilan_veille.passes} passe(s), {bilan_veille.alertes} alerte(s). Journal : {journal}",

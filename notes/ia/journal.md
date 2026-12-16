@@ -3036,6 +3036,111 @@ devine (`suivante`) et un sitemap — donc un **protocole v7** écrit d'avance (
 6 et 7 par une carte à part (carte `t_7469a82a`). La passe `TargetClosedError` de `workers=8` (1 sur 180) mérite
 une carte d'enquête si elle se reproduit ; le banc `-n 12` reste vert. Ligne `PROGRESSION.md` écrite (le volume
 `/Volumes/ssd 1 to` était monté).
+
+## 2026-12-15 — Régime rapide, plafonds 3, 6 et 7 mesurés : les trois **gardés** (core, `t_7469a82a`)
+
+**Fait**
+- **Banc** : `scripts/mesure_regime_rapide_plafonds.py` (écrit avant toute mesure : jeu borné à l'avance,
+  `plafond_change` dans le processus, aucun fichier touché par la mesure ; verdict v6 inchangé ; témoin = plafonds
+  d'aujourd'hui). Trois mesures le 15/12 : plafond 3 (6 hôtes × 2 passes, 1 fiche par passe,
+  `veiller --cycles 2 --moteur navigateur --pages-max 1`) 11:41 → 11:52 ; plafond 7 (6 hôtes × 2 répétitions,
+  40 pages de liste, `api.lire_pages(workers=8)`) ; plafond 6 (16 hôtes, 4 par type `ok`/`muet`/`waf`/`defi`,
+  `MoteurAuto` `rapide` → `navigateur`). Sorties `outputs/regime-rapide-plafonds/2026-12-15/`, rapport
+  `docs/essais/regime-rapide-plafonds-2026-12-15.md` (généré par `rapport`, jamais retouché à la main).
+- **Plafond 3 — Chrome chaud (gardé)** : témoin 0,07 page/s (6 unités appariées), plafond 0,09 page/s ; écart
+  +0,023 page/s, IC 95 % [+0,015 ; +0,031] ; défis 25,00 %, 403 0,00 %, exactitude 100,0 % inchangés ; Chrome
+  12 lancements (5,02 s) au témoin contre 6 lancements (2,69 s) au plafond → `wisp.cli.recolte.veiller.CHROME_CHAUD`
+  passe à True.
+- **Plafond 6 — 403 muet (gardé)** : témoin 0,13 page/s (16 hôtes), plafond 166,75 page/s ; écart +276,0 page/s,
+  IC 95 % [+83,3 ; +500,0] ; défis 25,00 %, 403 50,00 %, exactitude 50,0 % inchangés → les 8 hôtes `muet` sur
+  16 ne montent plus (~10 s → ~1 ms) ; `wisp.blocage.SANS_MONTEE_403_MUET` passe à True.
+- **Plafond 7 — pose aveugle ~1,5 s (gardé)** : témoin 7,53 page/s (12 unités appariées), plafond 9,93 page/s ;
+  écart +1,62 page/s, IC 95 % [+0,68 ; +2,40] ; défis 50,00 %, 403 0,00 %, exactitude 100,0 % inchangés →
+  `wisp.api.POSE_SEULEMENT_SANS_SUITE` passe à True.
+- **Limites** : le faux site local et le Chrome du poste mesurent leur capacité, pas la latence d'un vrai réseau ;
+  le plafond 6 est mesuré sans `stealthplex` (absent du poste) : la chaîne est `rapide → navigateur`.
+
+**Reste** : appliquer les trois changements, un commit par plafond.
+
+## 2026-12-16 — Régime rapide, plafond 3 : Chrome chaud **gardé** (`CHROME_CHAUD = True`) (core, `t_7469a82a`)
+
+Changement : `src/wisp/cli/recolte/veiller.py` passe `CHROME_CHAUD` à True (mesure du 15/12 : +0,023 page/s,
+IC 95 % [+0,015 ; +0,031], défis/403/exactitude inchangés) ; commentaire mis à jour avec la mesure ;
+`docs/regles.md` (table du plafond 3) dit `CHROME_CHAUD = True`. Test : `tests/test_veille.py`
+`test_chrome_chaud_garde_un_seul_moteur_pour_les_deux_cycles` (faux moteur `navigateur` : un moteur pour la
+vérification et un seul pour les deux cycles, `fermer_visite` entre les cycles, `fermer` à la fin). Vérifié :
+`tests/test_veille.py`, `test_veille_navigateur.py`, `test_hotes_parcours.py`, `test_parcours_etat.py`,
+`test_parcours_redirection.py`, `test_parcours_regles.py`, `test_deploiement_linux.py` — 112 + verts ; `ruff check`
+et `ruff format --check` propres sur les fichiers touchés.
+
+**Reste** : plafonds 6 et 7 (commits suivants).
+
+## 2026-12-16 — Régime rapide, plafond 6 : 403 muet **gardé** (`SANS_MONTEE_403_MUET = True`) (core, `t_7469a82a`)
+
+Changement : `src/wisp/blocage.py` passe `SANS_MONTEE_403_MUET` à True (mesure du 15/12 : +276,0 pages/s, IC 95 %
+[+83,3 ; +500,0], défis/403/exactitude inchangés) : un 403 `bloque` sans fournisseur ni signe de protection porte
+`sans_montee` et ne monte plus ; commentaire mis à jour avec la mesure ; `docs/regles.md` (table du plafond 6).
+Tests : `tests/test_blocage.py` (403 muet sans signe : `sans_montee` vrai, `escalade` fausse ; signe dans le corps ou
+`cf-ray` en en-tête : la montée reste) ; `tests/test_escalade.py` (un 403 muet ne monte plus ; un `bloque` signé monte
+cran par cran ; les tests de montée et de fermeture des crans passent par `BLOCAGE_CLOUDFLARE`) ;
+`test_escalade_saut_http.py`, `test_decision_branchement.py`, `test_memoire_producteur.py`, `test_reponse_json.py`,
+`test_reponse_json_site.py` de même. Vérifié : ces fichiers plus `test_blocs_attendus.py`, `test_blocage_etude_reelle.py`,
+`test_blocage_structure.py`, `test_auto_montee_sans_jeton.py`, `test_niveau_par_type.py`, `test_memoire_projection.py`,
+`test_defis.py` — 310 verts ; `ruff check` et `ruff format --check` propres sur les fichiers touchés.
+
+**Reste** : plafond 7 (commit suivant), puis la suite complète.
+
+## 2026-12-16 — Régime rapide, plafond 7 : pose seulement sans indice de suite **gardée** (`POSE_SEULEMENT_SANS_SUITE = True`) (core, `t_7469a82a`)
+
+Changement : `src/wisp/api.py` passe `POSE_SEULEMENT_SANS_SUITE` à True (mesure du 15/12 : +1,62 page/s, IC 95 %
+[+0,68 ; +2,40], défis/403/exactitude inchangés) : la pose est sautée quand le contenu de la page porte un lien
+suivant (`rel=next`, classe `suivante`, `<link rel=next>`) ou un jeton `next`/`suivant` ; une page lue qui ne porte aucun
+indice garde la pose ; commentaire mis à jour avec la mesure ; `docs/regles.md` (table du plafond 7). Tests :
+`tests/test_api_lot.py` (`_indice_de_suite_dans` : liens et jetons, page sans indice, contenu vide ; un contenu
+illisible ne donne aucun indice ; `_lire_en_lot` : page avec `class="suivante" rel="next"` → aucun `evaluate` de la pose,
+page sans indice → la pose a lieu ; faux onglet avec `html` réglable). Vérifié : `test_api_lot.py`, `test_api_attente.py`,
+`test_api_etapes.py`, `test_api_detail.py`, `test_api_imbriquee.py`, `test_api_json.py`, `test_api_proxy.py`,
+`test_api_robots_et_dossiers.py`, `test_api_sitemaps.py` — 126 verts ; `ruff check` et `ruff format --check` propres
+sur les fichiers touchés.
+
+**Reste** : la suite complète sans Chrome puis `tests/test_api_lot_reel.py` (vrai Chrome), `questions-ouvertes.md` et
+la ligne `PROGRESSION.md`.
+
+## 2026-12-16 — Régime rapide, plafonds 3, 6 et 7 : fusion de `hermes-dev` dans la copie (core, `t_7469a82a`)
+
+`hermes-dev` avait avancé (protocole v7, plafond 4 `LECTURE_AVANCE_MAX = 8` le 15/12, plafond 5 non démontré ;
+blocage Cloudflare 403/429 de `sentinelle.detecter_blocage`) : fusion de `hermes-dev` dans la copie
+`wt/t_7469a82a` (`ce11691`) — un conflit dans `docs/regles.md` (table des plafonds), résolu en gardant : plafond 3
+`veiller.CHROME_CHAUD = True` (mesuré le 15/12, gardé) ET plafond 4 `parcours.LECTURE_AVANCE_MAX = 8` (levé le
+15/12, protocole v7) ; plafond 5 reste à 10 (non démontré). `notes/ia/journal.md` : les deux cartes fusionnées
+sans conflit (lignes de `t_7469a82a` puis celles de `t_0642a4f8` et `t_92d7d4dc`). `src/wisp/api.py` :
+`POSE_SEULEMENT_SANS_SUITE = True` et le `statut` transmis à `_attendre_fin_du_defi` cohabitent (auto-fusion).
+
+**Vérifié après fusion** : tests ciblés des fichiers touchés et des voisins (api, blocage, escalade, gardes, cookies,
+défis, veille, sentinelle…) : **388 passés** (un seul échec, budget 5 ms de `test_api_etapes`, vert 3/3 seul puis 15/15
+sur son fichier) ; `tests/test_api_lot_reel.py` **5 verts** (vrai Chrome, 17 s) ; `ruff check` et
+`ruff format --check src tests` propres (479 fichiers) ; `pyright` **0 erreur** (0 avertissement). Suite complète
+`-n 12 -m "not integration"` : cinq passes (3 712 à 3 740 passés, 5 à 17 échecs) sous charge de ce poste (d'autres
+cartes tournaient : charge 8 à 20) ; tous les échecs sont des **budgets de temps** (page hostile < 1 s : 13 tests,
+`test_json_inventaire` ×2 < 0,2 s, `test_bloc_structurel_moins_de_2_ms`, `test_api_etapes` 5 ms, `test_reperage_lourd`
+2 s, `test_concurrence_http` 429, `test_proxy_identite` tunnels, `test_ia_bandit` p99, `test_ia_criteres`,
+`test_sitemap_site` bombe) — rejoués seuls : **tous verts** (20 passés en 8,3 s pour les dernières cibles ; 13/13 page
+hostile 2×). Aucun échec ne touche les plafonds 3, 6 ou 7 (les deux seuls vrais échecs de la première passe —
+`test_auto_cookies` ×2 et `test_gardes` — sont corrigés dans `54c76ad`).
+
+**Reste** : fusionner `wt/t_7469a82a` dans `hermes-dev` (`--no-ff`), retirer la copie ; les plafonds 4 et 5 suivent
+leur carte (protocole v7).
+
+## 2026-12-16 — Régime rapide, plafond 6 : tests oubliés des cookies et des gardes (core, `t_7469a82a`)
+
+Suite complète (`-n 12 -m "not integration"`, 3 716 passés / 12 échoués en 3 min 10) : deux fichiers tenaient encore
+une montée sur un 403 muet — `tests/test_auto_cookies.py` (4 cas : refus → montée pour passer les cookies ; le faux site
+`SiteACookie` envoie maintenant `cf-ray` sur son refus, signe de protection) et `tests/test_gardes.py` (le cas
+`test_403_simple_reste_une_montee` devient `test_403_signe_reste_une_montee` avec `BLOCAGE_CLOUDFLARE` ; un cas neuf
+`test_403_muet_ne_monte_plus_et_arret_propre` : code 3, arrêt `statut` 403, aucune montée). Les 10 autres échecs sont des
+budgets de temps sous charge (`-n 12` : `test_blocage` page hostile, `test_json_inventaire` ×2, `test_memoire_producteur`
+2 ms, `test_api_etapes` 5 ms) : tous passent seuls (124 + `test_api_etapes.py` 15 verts). `ruff check` et
+`ruff format --check` propres. Suite complète relancée ensuite.
 ## 2026-12-15 — Régime rapide, protocole v7 : plafond 4 (lecture d'avance) mesuré et gardé (core, `t_0642a4f8`)
 
 **Protocole écrit et commité avant toute mesure** (`docs/ia/objectifs-et-metriques-v7.md`, `abcae64`) : deux plafonds

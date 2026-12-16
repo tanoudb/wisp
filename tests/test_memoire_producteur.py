@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from site_factice import SiteFactice
-from test_escalade import BONNE, Cran, auto, parcours
+from test_escalade import BLOCAGE_CLOUDFLARE, BONNE, Cran, auto, parcours
 
 from wisp import cli
 from wisp.blocage import Verdict, juger
@@ -64,7 +64,7 @@ def enregistrements(tmp_path: Path, sortie: str = "sortie") -> list[dict]:
 
 
 def test_auto_ecrit_une_tentative_par_cran(tmp_path, _memoire_isolee):
-    rapide, nav = Cran("rapide", [(403, "<html><body>Forbidden</body></html>")]), Cran("navigateur", [(200, BONNE)])
+    rapide, nav = Cran("rapide", [(403, BLOCAGE_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
     bilan = parcours(tmp_path, auto(rapide, nav)).lancer()
     assert bilan.code == 0
     episodes = episodes_de(_memoire_isolee)
@@ -78,7 +78,7 @@ def test_auto_ecrit_une_tentative_par_cran(tmp_path, _memoire_isolee):
 
 
 def test_auto_journalise_la_decision_de_chaque_cran(tmp_path, _memoire_isolee):
-    rapide, nav = Cran("rapide", [(403, "<html><body>Forbidden</body></html>")]), Cran("navigateur", [(200, BONNE)])
+    rapide, nav = Cran("rapide", [(403, BLOCAGE_CLOUDFLARE)]), Cran("navigateur", [(200, BONNE)])
     parcours(tmp_path, auto(rapide, nav)).lancer()
     premier, second = episodes_de(_memoire_isolee)
     for e in (premier, second):

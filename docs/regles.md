@@ -23,11 +23,11 @@ mesurer. La règle est une seule, et elle passe avant toute envie d'aller vite.
 |---|---|---|
 | 1 | concurrence par transport | `fabrique.CONCURRENCE_AUTO = 6` (seulement si le transport `nu` est prouvé, sinon 1) |
 | 2 | fiches M9 en parallèle | `api.lire_pages(workers=…)`, `TRAVAUX_DEFAUT = 8` (mesuré le 15/12 : 4 → 8, `docs/essais/regime-rapide-2026-12-15.md`) |
-| 3 | Chrome chaud | une seule fenêtre réutilisée pour les passes d'une même commande |
+| 3 | Chrome chaud | `veiller.CHROME_CHAUD = True` : une seule fenêtre réutilisée pour les passes d'une même commande (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
 | 4 | lecture d'avance | `parcours.LECTURE_AVANCE_MAX = 8` (levé le 15/12, protocole v7) |
 | 5 | sitemap | `parcours.SITEMAP_FACTEUR_PAGES = 10`, plancher 20 |
-| 6 | 403 muet | `escalade` ne monte que sur un signe de protection |
-| 7 | pose aveugle ~1,5 s | attente fixe avant chaque page d'une liste |
+| 6 | 403 muet | `blocage.SANS_MONTEE_403_MUET = True` : `escalade` ne monte que sur un signe de protection (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
+| 7 | pose aveugle ~1,5 s | `api.POSE_SEULEMENT_SANS_SUITE = True` : la pose est sautée quand la page porte un indice de suite (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
 
 Ordre : 1 → 2 → 3 → 4 → 5 → 6 → 7. Les plafonds 6 et 7 touchent la furtivité
 (`furtivite/entetes.py`, `moteur.py`, `profils/generateur.py`) : si ces fichiers sont modifiés non commités par un

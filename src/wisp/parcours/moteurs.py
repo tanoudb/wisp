@@ -32,6 +32,13 @@ class MoteurDriver:
             self._session = False
             self.driver.close()
 
+    def fermer_visite(self) -> None:
+        """Ferme la session (onglets, contexte) sans fermer le navigateur : Chrome chaud (plafond 3), la fenêtre
+        reste ouverte pour la passe suivante de la même commande. Le navigateur se ferme par `fermer()`."""
+        if self._session:
+            self.driver.close_session()
+            self._session = False
+
     def lire(self, adresse: str) -> Reponse:
         self.driver.verifier(adresse)
         navigation = self.driver.navigate(adresse)
