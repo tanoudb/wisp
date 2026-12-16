@@ -144,6 +144,7 @@ def test_imbrication_trop_profonde_ecartee():
 # --- pages hostiles : temps borné ----------------------------------------------------------------
 
 
+@pytest.mark.budget
 def test_page_hostile_de_plusieurs_mo_en_temps_borne():
     taille = 6_000_000
     cas = {

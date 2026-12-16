@@ -3107,3 +3107,29 @@ local (5 583 o, vrai Chrome, `delai_defi_s=30`, sondes `outputs/defi-blocage-202
 `défi` 30 203 ms → après **1,00 s** (0,93–1,12 s), étape `défi` 45 ms (33–52 ms), aucune attente ; vérification
 qui passe en 2 s : page lue en 3,65 s, étape `défi` 2 347 ms (elle garde son budget). Tests :
 `tests/test_api_detail.py` (+5), `tests/test_defis.py` (+1), `tests/test_gardes.py` (+1).
+
+
+## 2026-12-16 — Budgets de temps de la suite sous `-n auto` : verrou exclusif des tests `budget` (carte `t_f5b16c0c`)
+
+**Mesuré d'abord** (worktree `t_f5b16c0c` sur `503c239`, `uv run python -m pytest -q -n auto`, 18 ouvriers) :
+**3 781 passés, 16 échoués** en 10 min 57 — 14 budgets de temps (2 ms à 60 s, journal à 5 ms, C7 dans `evaluer`)
+et 2 courses de Chrome (`test_memoire_ressources`, `test_blocage_etude_reelle`) ; tous les tests de temps passent
+seuls (p99 de décision 0,608 ms, 13 pages hostiles en 19,8 s).
+
+**Changement (une seule décision)** : `@pytest.mark.budget` (54 tests, `pyproject.toml`) et `tests/budget_exclusif.py` ;
+`tests/conftest.py` prend le verrou exclusif (`flock`) pour un test `budget`, partagé pour les autres : sous `-n`,
+un test à budget attend la fin des tests en cours, puis aucun autre ne démarre avant lui (seul, un par un). Aucun
+seuil n'est changé. `tests/test_budget_exclusif.py` (4 tests) garde le verrou (deux ordinaires ensemble, un budget
+attend leur fin, deux budgets ne se rejoignent pas). Preuve du mécanisme dans une petite suite à 18 ouvriers : le test
+`budget` a attendu 0,501 s puis tenu le verrou seul.
+
+**Vérifié** (même poste, même commande, autre carte `t_7469a82a` qui lance sa suite `-n 12`) : **3 798 passés,
+3 échoués** en 16 min 44 — `test_renouvellement_navigateur` 81,4 s pour 60 s (seul ; 95,7 s sous la charge de l'autre
+carte, la borne est la décision de `t_ce2651ab`), `test_api_etapes` (goto 87 ms et défi 8 ms pour 5 ms, tombé seul
+aussi : `sleep(20 ms)` en mesure 85 ms, échange 7,5 Go), et `test_furtivite_injection_locale::test_les_scripts_changent_le_monde_principal`
+(profil tiré en-US : `en-US,en;q=0.9` → 2 langues comme le monde principal ; 3 entrées de `LOCALES` sur 7 sont
+en-US). `test_memoire_ressources` et `test_blocage_etude_reelle` sont passés.
+
+**Reste** : le verrou retire la charge des autres ouvriers de la suite, pas celle du poste (autre carte, Spotlight,
+échange) : décision humaine sur la règle de charge (`-n 4` documenté, ou pas deux suites lourdes à la fois) ;
+test d'injection flaky (profil en-US) ; rapport `docs/essais/budgets-temps-2026-12-16.md`.

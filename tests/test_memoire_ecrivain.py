@@ -10,6 +10,7 @@ import time
 import uuid
 
 import outils_memoire
+import pytest
 from outils_memoire import episode
 
 from wisp.memoire import base, ecrivain
@@ -29,6 +30,7 @@ def test_ecrit_les_episodes_et_les_passes(tmp_path):
     assert con.execute("SELECT mission, fin IS NOT NULL, sensible FROM passes").fetchall() == [("essai", 1, 0)]
 
 
+@pytest.mark.budget
 def test_noter_ne_leve_jamais_sur_base_corrompue(tmp_path):
     chemin = tmp_path / "m.sqlite3"
     chemin.write_bytes(os.urandom(8192))
@@ -75,6 +77,7 @@ def test_file_pleine_perd_le_plus_ancien_et_le_dit(tmp_path):
     assert gardes == {x.adresse_hachee for x in lot[2:]}  # les deux plus anciens sont perdus
 
 
+@pytest.mark.budget
 def test_verrou_tenu_par_un_autre_processus_aucun_blocage(tmp_path):
     chemin = tmp_path / "m.sqlite3"
     base.ouvrir(chemin).close()

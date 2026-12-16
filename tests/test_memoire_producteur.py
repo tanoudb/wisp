@@ -181,6 +181,7 @@ def test_bloc_structurel_sans_texte():
     assert defauts_observation(Observation(VERSION_OBSERVATION, {"cran": "rapide"}, bloc), "après") == []
 
 
+@pytest.mark.budget
 def test_bloc_structurel_moins_de_2_ms():
     morceau = '<div class="a"><a href="/x">lien</a><img src="/i.png"><script>var x = 1;</script><p>texte</p></div>'
     html = "<html><body>" + morceau * (200_000 // len(morceau)) + "</body></html>"

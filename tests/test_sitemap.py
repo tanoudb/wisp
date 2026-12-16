@@ -8,6 +8,8 @@ import time
 import tracemalloc
 import zlib
 
+import pytest
+
 from wisp.sitemap import ADRESSES_MAX, Lecture, decompresser, filtrer, lire_sitemap
 
 HOTES = {"exemple.test"}
@@ -114,6 +116,7 @@ def test_gzip_coupe_ou_casse_donne_un_motif():
     assert "gzip" in resultat.fichiers[0].motif and resultat.entrees == []
 
 
+@pytest.mark.budget
 def test_bombe_gzip_bornee_en_memoire_et_en_temps():
     """Un gzip de plus d'un gigaoctet de zéros (quelques Ko compressés) : jamais plus de la borne en mémoire."""
     compresseur = zlib.compressobj(9, zlib.DEFLATED, 31)
@@ -132,6 +135,7 @@ def test_bombe_gzip_bornee_en_memoire_et_en_temps():
     assert duree < 5
 
 
+@pytest.mark.budget
 def test_bombe_gzip_a_la_borne_reelle_de_50_mo():
     compresseur = zlib.compressobj(9, zlib.DEFLATED, 31)
     bombe = b"".join([compresseur.compress(b"\0" * (1024 * 1024)) for _ in range(2000)] + [compresseur.flush()])
@@ -181,6 +185,7 @@ def test_entites_de_base_decodees_rien_d_autre():
     assert "root:" not in repr(resultat)
 
 
+@pytest.mark.budget
 def test_commentaire_et_balises_jamais_fermees_ignores_sans_ralentir():
     corps = b"<urlset><!-- <url><loc>https://exemple.test/cache</loc></url> --><url><loc>https://exemple.test/ok</loc></url>"
     corps += b"</urlset>"

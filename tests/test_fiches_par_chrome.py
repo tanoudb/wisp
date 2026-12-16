@@ -240,6 +240,7 @@ def test_la_recherche_lue_en_http_garde_son_chemin_http():
     assert plan.Acces.__dataclass_fields__["rendu_fiche"].default is None
 
 
+@pytest.mark.budget
 def test_sans_pause_le_journal_le_dit_et_le_temps_des_fiches_ne_compte_pas_dans_la_methode():
     """Hôte local ou rejeu : aucune pause, dite. Et six fiches de 20 s ne dépassent pas les 30 s de la méthode : leur
     temps (lecture et pause) ne compte que dans les 120 s de l'essai."""

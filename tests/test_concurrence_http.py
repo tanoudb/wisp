@@ -46,6 +46,7 @@ def test_avec_la_cle_les_fiches_se_lisent_en_parallele_et_donnent_les_memes_donn
     assert len(site.fiches_demandees()) == FICHES
 
 
+@pytest.mark.budget
 def test_la_concurrence_va_plus_vite(tmp_path):
     debut = time.monotonic()
     recolter(tmp_path / "a")

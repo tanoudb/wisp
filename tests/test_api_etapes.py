@@ -14,6 +14,8 @@ import inspect
 import time
 import types
 
+import pytest
+
 from tests.test_api_lot import FauxDemarreur, Registre
 from tests.test_canal_navigateur import FauxPilote, PageFixe
 from wisp import api
@@ -124,6 +126,7 @@ def test_les_etapes_d_une_lecture_sont_nommees_et_rendues() -> None:
     assert detail.duree_ms >= 20  # la durée de la `Reponse` ne change pas
 
 
+@pytest.mark.budget
 def test_une_etape_lente_est_dite_au_journal_avec_sa_pile(monkeypatch, caplog) -> None:
     """Une étape au-delà du seuil laisse une trace nommée, avec la pile : c'est la demande de la carte."""
     monkeypatch.setattr(api, "SEUIL_ETAPE_S", 0.005)  # 5 ms : la fausse page attend 20 ms

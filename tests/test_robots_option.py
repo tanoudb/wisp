@@ -47,6 +47,7 @@ def test_avec_robots_la_commande_refuse_une_page_interdite(tmp_path):
     assert all(chemin == "/robots.txt" for _, chemin in serveur.requetes), serveur.requetes
 
 
+@pytest.mark.budget
 def test_par_defaut_la_commande_ignore_le_crawl_delay(tmp_path):
     with Serveur(avec_robots(DELAI)) as serveur:
         code = cli.main([DEMANDE, f"{serveur.racine}/", "--sortie", str(tmp_path)])

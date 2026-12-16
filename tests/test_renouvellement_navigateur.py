@@ -73,6 +73,7 @@ def test_une_identite_bannie_est_remplacee_par_une_identite_neuve_dans_un_vrai_c
         assert json.loads((racine / "ident-a" / "identite.json").read_text())["etat"] == "banni"
 
 
+@pytest.mark.budget
 def test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes(tmp_path, monkeypatch):
     """Audit du 05/12/2026, lot 4 : 15 pages locales, 3 Chrome (`nav-1,nav-2,nav-3`) : 113,9 s avant, car une identité
     sans page à prendre dormait 30 s fixes. L'attente est progressive (0,5 s à 5 s) : la récolte reste complète et sa

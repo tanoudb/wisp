@@ -95,6 +95,7 @@ def test_le_sitemap_sans_hote_explicite_garde_l_origine_du_site():
         assert locs[0] == f"{site.racine}/rc/fiche/3" and locs[39] == f"{site.racine}/rc/fiche/42"
 
 
+@pytest.mark.budget
 def test_la_latence_par_page_retient_la_reponse_de_l_hote_simule():
     hote = HoteSimule(
         "hote-1200.localhost",

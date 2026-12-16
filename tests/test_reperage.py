@@ -153,6 +153,7 @@ def test_les_blocs_d_une_meme_page_ne_sont_cherches_qu_une_fois(monkeypatch):
     assert blocs_repetes(Selector(text=html).root) and len(appels) == 2  # une autre page : une autre recherche
 
 
+@pytest.mark.budget
 def test_les_blocs_sortent_dans_l_ordre_du_document_et_le_tri_ne_croit_pas_comme_le_carre_du_nombre_de_blocs():
     """Une liste de 6 000 blocs (une page de 250 pays en fait déjà 250 × tout le document) : l'ordre du document est
     relevé en un seul parcours. Chercher chaque bloc dans le document coûtait des millions de lectures."""

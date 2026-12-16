@@ -2,6 +2,8 @@
 
 import time
 
+import pytest
+
 from wisp.json_embarque import inventaire
 
 
@@ -34,6 +36,7 @@ def test_inventaire_d_une_page_sans_bloc_est_vide():
     assert inventaire("<html><body><p>Rien</p></body></html>").blocs == ()
 
 
+@pytest.mark.budget
 def test_inventaire_d_une_page_hostile_reste_borne():
     """200 `var aN = [` jamais fermés devant 4 Mo de jetons : le travail total ne vaut pas 200 fois la page."""
     ouvertures = "".join(f"var a{i} = [1,\n" for i in range(200))
@@ -45,6 +48,7 @@ def test_inventaire_d_une_page_hostile_reste_borne():
     assert trouve.blocs == ()
 
 
+@pytest.mark.budget
 def test_lire_bloc_d_une_page_hostile_reste_borne_et_le_dit():
     from wisp.json_embarque import MOTIF_BUDGET, lire_bloc
 

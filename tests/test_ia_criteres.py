@@ -136,12 +136,14 @@ def monde(tmp_path, monkeypatch):
     return racine
 
 
+@pytest.mark.budget
 def test_evaluer_refuse_des_hotes_vus_a_l_entrainement(monde) -> None:
     m = commandes.entrainer("train")
     with pytest.raises(commandes.ModeleRefuse, match="vus à l'entraînement"):
         commandes.evaluer(NOM_MODELE, m["version"], "vus")
 
 
+@pytest.mark.budget
 def test_evaluer_ecrit_le_rapport_et_ne_modifie_pas_le_manifeste(monde) -> None:
     m = commandes.entrainer("train")
     dossier = registre.dossier_de(racine_modeles(), "modele", NOM_MODELE, m["version"])
@@ -162,6 +164,7 @@ def test_activer_sans_rapport_est_refuse(monde) -> None:
         commandes.activer(NOM_MODELE, m["version"])
 
 
+@pytest.mark.budget
 def test_activer_refuse_un_rapport_perime(monde) -> None:
     m = commandes.entrainer("train")
     rapport = commandes.evaluer(NOM_MODELE, m["version"], "eval", graines=range(1, 2))
@@ -176,6 +179,7 @@ def test_activer_refuse_un_rapport_perime(monde) -> None:
         commandes.activer(NOM_MODELE, m["version"])
 
 
+@pytest.mark.budget
 def test_activer_refuse_un_ancien_rapport_passe_sans_c2(monde) -> None:
     """Revue 2, constat 1 : un rapport « passe » écrit avant C2 (mesures C2 absentes) n'active rien, même sans
     version active : le verdict est recalculé depuis les mesures."""
@@ -201,6 +205,7 @@ def _deux_versions_dont_b_est_active(monde):
 
 
 @pytest.mark.parametrize("forme", ["c2-moins-bon", "sans-comparaison", "comparaison-sans-c2"])
+@pytest.mark.budget
 def test_activer_recalcule_la_comparaison_c2_avec_l_actif(monde, forme) -> None:
     """Revue 3, point 1 : un ancien rapport « passe » (validé avant la comparaison C2, ou dont C2 est moins bon que
     celui de l'actif) ne s'active pas, même si l'actif n'a pas changé depuis."""
@@ -225,6 +230,7 @@ def test_activer_recalcule_la_comparaison_c2_avec_l_actif(monde, forme) -> None:
         commandes.activer(NOM_MODELE, a["version"])
 
 
+@pytest.mark.budget
 def test_activer_refuse_un_rapport_dont_l_evaluation_chevauche_l_entrainement(monde) -> None:
     m = commandes.entrainer("train")
     rapport = commandes.evaluer(NOM_MODELE, m["version"], "eval", graines=range(1, 2))
@@ -240,6 +246,7 @@ def test_activer_refuse_un_rapport_dont_l_evaluation_chevauche_l_entrainement(mo
         commandes.activer(NOM_MODELE, m["version"])
 
 
+@pytest.mark.budget
 def test_un_candidat_qui_franchit_une_garde_au_rejeu_echoue_et_ne_s_active_pas(monde, monkeypatch) -> None:
     class SousLeNiveau:
         nom, version = "bandit-reference", "x"
@@ -260,6 +267,7 @@ def test_un_candidat_qui_franchit_une_garde_au_rejeu_echoue_et_ne_s_active_pas(m
         commandes.activer(NOM_MODELE, m["version"])
 
 
+@pytest.mark.budget
 def test_un_verdict_fait_contre_une_autre_version_active_est_perime(monde) -> None:
     """Constat 2 : A et B évaluées avant toute activation, B activée : activer A refuse (verdict périmé), et la
     réévaluation de A se mesure contre B, sur les mêmes conditions que A."""
@@ -284,6 +292,7 @@ def test_un_verdict_fait_contre_une_autre_version_active_est_perime(monde) -> No
     assert nouveau["comparaison_active"]["c1_gain_relatif"]["active"] is not None  # mesurée à neuf, mêmes conditions
 
 
+@pytest.mark.budget
 def test_activer_puis_revenir_de_bout_en_bout(monde) -> None:
     m = commandes.entrainer("train")
     assert commandes.evaluer(NOM_MODELE, m["version"], "eval", graines=range(1, 3))["verdict"] == "passe"
