@@ -31,9 +31,11 @@ clé à plat.
 
 Réponse de l'API gardée le 16/12 : `https://www.livenation.fr/__api/search/events` (celle qu'a lue la recette écrite à
 la main `ln-recette`, l'adresse `/__api/search/events?IncludePostponed=true&IncludeCancelled=true&Url=%2Fevent%2Fallevents&PageSize=20&Page=1&culture=fr-FR` ;
-sonde `outputs/ln-nested/mesure.py`, réponse `outputs/ln-nested/api.json`, 95 944 octets, `documents` 20 éléments,
-`total` 372, **18 des 20** événements portent `tickets`). Zéro réseau dans la mesure : la réponse est relue par
-`_meilleure_liste` et `_lignes_json`, le code d'avant est l'archive de `HEAD` (`ca69371`, `/Volumes/ssd 1 to /caches/worktrees/wisp/t_29698366/outputs/ln-nested/avant/src`).
+sonde `outputs/ln-nested/mesure.py`, réponse `outputs/ln-nested/api.json` — texte reçu 95 944 o, fichier resérialisé
+103 491 o, SHA-256 `d5d44c5d…`, copie gardée sous `/Volumes/ssd 1 to /ecosysteme-hermes/cache/sonde-champs-imbriques/`
+— `documents` 20 éléments, `total` 372, **18 des 20** événements portent `tickets`). Zéro réseau dans la mesure : la
+réponse est relue par `_meilleure_liste` et `_lignes_json`, le code d'avant est l'archive de `HEAD` (`ca69371`,
+`/Volumes/ssd 1 to /caches/worktrees/wisp/t_29698366/outputs/ln-nested/avant/src`).
 
 ### 1. Demande « titre, date, ville et prix de chaque concert » (`livenation-v2`)
 
@@ -98,3 +100,7 @@ touché.
 - Sélection de non-régression (43 fichiers : repérage, fabrique, plan, demande, recettes, nextdata, fiches,
   réparation, clés JSON, demande vide…) : **519 passés** en 58,6 s (`-n 4`, `PYTEST_DEBUG_TEMPROOT` sur le SSD).
 - `ruff check` et `ruff format --check` propres sur les fichiers touchés ; `pyright` **0 erreur**.
+- **Suite complète** (`uv run python -m pytest -q -n 12`, `PYTEST_DEBUG_TEMPROOT` sur le SSD) : **3 854 passés,
+  1 échoué** en 16 min 44 — seul échec
+  `test_api_etapes.py::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` (budget de temps sous charge, déjà
+  sur `HEAD` : vert seul 2,7 s, fichier 15/15 vert). Aucun échec ne touche la mesure, le lexique ni le plan.

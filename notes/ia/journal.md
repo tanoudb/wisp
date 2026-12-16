@@ -3466,5 +3466,13 @@ Fichiers : `src/wisp/lexique.py`, `src/wisp/plan.py`, `tests/test_cle_json_imbri
 `docs/demande.md` (§ « Le repérage des champs », point 5), `docs/essais/champs-imbriques-2026-12-16.md` (mesure).
 Vérifié : 13 verts, **6 échouent sur l'archive de `HEAD`** (les 6 qui prouvent le changement) ; 519 verts sur une
 sélection de 43 fichiers (58,6 s, `-n 4`) ; `ruff check`, `ruff format --check` propres ; `pyright` 0 erreur.
-**Reste** : suite complète `-n 4` / `-n 12` ; cartes des autres manques de l'essai (titre par `name`, date
-ambiguë, faux positif `goat` du contrôle de qualité, égalité d'objets `eventbrite`).
+**Suite complète** (`-n 12`, `PYTEST_DEBUG_TEMPROOT` sur le SSD) : **3 854 passés, 1 échoué** en 16 min 44 — seul
+échec `test_api_etapes.py::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` (budget de temps sous charge, déjà
+sur `HEAD` ; vert seul 2,7 s, fichier 15/15 vert). `ruff check` et `ruff format --check` propres (485 fichiers).
+**Cartes créées** : `t_ca289a9e` (titre et date de l'API Live Nation), `t_652c7e5b` (GOAT : bandeau et
+`runtimeConfig.MAX_BID_AMOUNT` acceptés par le contrôle de qualité), `t_b1e0cb92` (`objet_des_fiches`, égalité
+d'objets sur les fiches d'Eventbrite).
+**Reste** : la fusion dans `hermes-dev` — le dossier principal de Wisp porte les fichiers non commités d'un autre cycle
+(`AGENTS.md`, `README.md`, `notes/ia/journal.md`, `src/wisp/drop.py`, `cli/drop.py`, `cli/executer.py`, `cli/parser.py`,
+`moteur.py`, `tests/test_drop.py`, `docs/drop.md`, `docs/essais/billetteries-drop-2026-12-16.md`) : la fusion de
+`wt/t_29698366` touche `notes/ia/journal.md` et git la refuse tant que ce fichier est modifié.
