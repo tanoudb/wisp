@@ -12,14 +12,38 @@ il reste absent sans l'option (une récolte ne laisse aucun marqueur au site).
 
 from __future__ import annotations
 
+import random
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from wisp.furtivite.patches import scripts_furtivite
 from wisp.moteur import DriverWisp
-from wisp.profils.generateur import ProfilNavigateur, generer_profil
+from wisp.profils.generateur import LOCALES, ProfilNavigateur, generer_profil
+
+# La locale du profil que le moteur tire dans ces tests : son en-tête `Accept-Language` porte 4 étiquettes
+# (`fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7`), contre 2 pour le profil (`navigator.languages`).
+_LOCALE_FR = next(locale for locale in LOCALES if locale[0] == "fr-FR")
+
+
+@pytest.fixture(autouse=True)
+def _profil_en_francais(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le moteur tire un profil fr-FR (graine fixe), au lieu d'une locale au hasard.
+
+    Sans graine, `generer_profil(os=_HOTE_OS)` tire 3 fois sur 7 une locale en-US : son en-tête
+    `en-US,en;q=0.9` n'a que 2 langues, comme `navigator.languages` du profil, et la preuve
+    d'injection `len(isole) > len(principal)` tomberait. Les langues de l'en-tête restent celles
+    du profil tiré, la preuve ne change pas.
+    """
+
+    def generer_profil_fr(nom: str | None = None, os: str | None = None, rng: random.Random | None = None):
+        profil = generer_profil(nom=nom, os=os, rng=random.Random(1))
+        locale, accept_language, timezone = _LOCALE_FR
+        return replace(profil, locale=locale, accept_language=accept_language, timezone=timezone)
+
+    monkeypatch.setattr("wisp.moteur.generer_profil", generer_profil_fr)
 
 
 class _Serveur(BaseHTTPRequestHandler):

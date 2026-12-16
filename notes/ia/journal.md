@@ -3289,3 +3289,19 @@ en-US), et trois budgets de temps sous la charge (`test_api_etapes`, `test_bloca
 `test_fiches_par_chrome_cli`), **tous les trois verts seuls** (121 passés avec `test_api_etapes`,
 `test_blocage`, `test_furtivite_injection_locale` dans le même appel). AGENTS.md n'a pas pu être mis à jour
 (fichier protégé : l'écriture a été refusée).
+## 2026-12-16 — Test d'injection : profil fr-FR tiré (carte `t_4c887054`)
+
+**Mesuré d'abord** (worktree, `tests/test_furtivite_injection_locale.py::test_les_scripts_changent_le_monde_principal`,
+seul, paramètre headless True, 14 passes) : **6 échecs / 14** (43 %, attendu 3/7) — le profil tiré en-US donne
+`en-US,en;q=0.9` → `isole["langues"]` = 2 comme `principal["langues"]` (`['en-US', 'en']`).
+
+**Changement (test seulement)** : fixture automatique `_profil_en_francais` qui remplace
+`wisp.moteur.generer_profil` par un tirage à graine fixe (`random.Random(1)`) en locale `fr-FR` de `LOCALES`
+(`accept_language` = `fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7`, 4 étiquettes contre 2 pour `navigator.languages`) ;
+aucune assertion, aucun seuil du test ni du produit changé.
+
+**Vérifié** : 14 passes du même test → **14 verts / 0 échec** ; fichier complet 7 verts (12,8 s), `-k monde_principal`
+4 verts x3 ; ruff et format propres. Suite complète (`-n 12`) : **3 816 passés, 4 échoués** en 23 min 20 —
+les 3 budgets connus sous charge (`test_api_lot_reel`, `test_api_etapes`, `test_renouvellement_navigateur`) et
+`test_memoire_couverture_banc` (403 de `/rc/zone/1` : la zone exige un visiteur connu ; échoue seul aussi sur
+`hermes-dev` `4087230`, sans rapport avec ce changement).
