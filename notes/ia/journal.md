@@ -3489,6 +3489,37 @@ Fichiers (copie, `outputs/` non versionné) : `outputs/sonde-api/sonde.py`, `cau
 `outputs/` (non versionnés, non gardés).
 PROGRESSION.md de l'écosystème : ligne ajoutée à côté du commit. Aucun code touché : pas de suite lancée.
 
+## 2026-12-17 — Banc du régime rapide, voie `api` après le geste 429 : la voie `api` se mesure sur le réseau réel (Vinted), protocole v8 écrit d'avance (core, `t_a40f10fb`)
+
+**Constaté (mesuré)** : le protocole v6 ne décrit plus le code — `api.TRAVAUX_DEFAUT = 8` (le changement 4 → 8
+du 15/12 est appliqué) et `scripts/mesure_regime_rapide.py plafond 2` sort sur
+`SystemExit: wisp.api.TRAVAUX_DEFAUT vaut 8 et non 4 : le protocole (v6) ne décrit plus le code` ; le témoin du
+15/12 (`temoin-api.json`, 1 623,9 s) a été mesuré sur l'`api.py` de `4e174d5` (avant le geste 429). Le faux site
+voie `api` est dominé par les 429 en rafale (35 hôtes sur 60 ; `limite_par_fenetre` 4 ou 6 par 10 s) : sonde de
+coût du 17/12 (`ecosysteme-hermes/cache/sonde-regime-api-2026-12-17/sonde.py`, mêmes 40 fiches, jour 0,
+`api.lire_pages`, faux site local) — `hote-1205` (429) : `workers=8` **58,97 s** (79 requêtes vues : 33 × 403 +
+46 × 429, 0 fiche 200), `workers=4` **61,08 s** (78 : 33 × 403 + 45 × 429) ; `hote-1203` (sans 429) : 8 →
+**5,16 s** (40 × 200), 4 → **8,82 s** (40 × 200). Un bras v6 sur le code actuel demanderait les deux bras
+refaits (~1 h 50 chacun, ~3 h 40 au total).
+
+**Décision (écrite)** : la voie `api` du banc du régime rapide (plafond 2, `api.lire_pages`, `api.TRAVAUX_DEFAUT`)
+se mesure sur le **réseau réel autorisé** (Vinted, accord d'Ethan du 16/12 « on a full autorisation »), plus sur
+le faux site ; la voie `recolte` (plafonds 1, 4, 5, qui ne passent pas par `api.lire_pages`) reste sur le faux
+site. Le protocole v6 ne se retouche pas (son verdict « gardé » du 15/12 sort de l'ancien code) ; un protocole
+**v8** écrit d'avance (`docs/ia/objectifs-et-metriques-v8.md`) remplace la voie `api` : page 1 Vinted
+(`catalog?search_text=mini%20pc`), 96 adresses de fiches gardées une fois, 8 blocs de 12 (une passe
+`api.lire_pages` par bloc, un Chrome par passe), `workers` 4 contre 8 (alternance : bloc pair 4 puis 8, impair
+8 puis 4), appariement par bloc, IC 95 % par bootstrap (2 000 tirages, graine 20261213), même règle de verdict
+que v6 (gain d'IC de vitesse au-dessus de 0 ET sans perte : 429/403 au plus +1 point, exactitude au moins
+−1 point) ; si le verdict n'est pas « gardé », le changement 4 → 8 est annulé (`TRAVAUX_DEFAUT` revient à 4),
+sinon il reste à 8. **Aucun changement de `src/`** ici (`TRAVAUX_DEFAUT` reste 8 ; le geste 429 reste).
+
+Fichiers : `docs/essais/banc-api-reseau-reel-2026-12-17.md` (décision et constats), `docs/ia/objectifs-et-metriques-v8.md`
+(protocole écrit d'avance), `docs/regles.md` (voie `api` sur le réseau réel ; ligne du plafond 2),
+`scripts/mesure_regime_rapide.py` (commentaire du plafond 2, garde-fou `plafond_change` gardé), journal et
+questions-ouvertes (n° 6). Carte de suite `t_48cd82c2` (core : mesurer le plafond 2 sur Vinted avec le protocole v8).
+Tests : aucun code `src/` touché (docs et commentaire seulement) — `ruff check` et `ruff format --check` sur
+`scripts/mesure_regime_rapide.py`.
 ## 2026-12-17 10:10 — Cap produit `0.2.2` : la roue est publiée sur `pypi.internal` (core, carte `t_e80763cc`)
 
 **Pourquoi** : depuis la roue `0.2.1` (`42d204e`, 14/12 22:45), 46 commits ont changé le moteur (15–16/12) — le

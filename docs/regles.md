@@ -16,13 +16,16 @@ mesurer. La règle est une seule, et elle passe avant toute envie d'aller vite.
   (`docs/ia/objectifs-et-metriques-v6.md`) ; il ne se retouche pas après avoir vu un résultat.
 - **Un seul changement dans le commit**, et le commit s'annule proprement si le verdict n'est pas tenu (le plafond
   d'aujourd'hui revient, pas de réécriture d'historique).
+- **La voie `api` du banc (plafond 2) se mesure sur le réseau réel** (Vinted, accord d'Ethan du 16/12) depuis le
+  17/12, protocole v8 (`docs/ia/objectifs-et-metriques-v8.md`) : le faux site rend 429 en rafale depuis le geste
+  429 et ne mesure plus le plafond (`docs/essais/banc-api-reseau-reel-2026-12-17.md`).
 
 ## Les sept plafonds
 
 | # | plafond | où, aujourd'hui |
 |---|---|---|
 | 1 | concurrence par transport | `fabrique.CONCURRENCE_AUTO = 6` (seulement si le transport `nu` est prouvé, sinon 1) |
-| 2 | fiches M9 en parallèle | `api.lire_pages(workers=…)`, `TRAVAUX_DEFAUT = 8` (mesuré le 15/12 : 4 → 8, `docs/essais/regime-rapide-2026-12-15.md`) ; un HTTP 429 attend (`Retry-After` ou 2 s puis 4 s, deux essais au plus) et resserre la porte à une seule lecture pour le reste du lot (mesuré le 16/12 sur Vinted : 96/96 en 227,07 s, 0 erreur, `docs/essais/limite-429-2026-12-16.md`) |
+| 2 | fiches M9 en parallèle | `api.lire_pages(workers=…)`, `TRAVAUX_DEFAUT = 8` (mesuré le 15/12 : 4 → 8, `docs/essais/regime-rapide-2026-12-15.md` — sur l'ancien code, avant le geste 429 : le verdict est à refaire ; la voie `api` du banc se mesure désormais sur le réseau réel, protocole v8 `docs/ia/objectifs-et-metriques-v8.md`, décision `docs/essais/banc-api-reseau-reel-2026-12-17.md`) ; un HTTP 429 attend (`Retry-After` ou 2 s puis 4 s, deux essais au plus) et resserre la porte à une seule lecture pour le reste du lot (mesuré le 16/12 sur Vinted : 96/96 en 227,07 s, 0 erreur, `docs/essais/limite-429-2026-12-16.md`) |
 | 3 | Chrome chaud | `veiller.CHROME_CHAUD = True` : une seule fenêtre réutilisée pour les passes d'une même commande (mesuré le 15/12 : gardé, `docs/essais/regime-rapide-plafonds-2026-12-15.md`) |
 | 4 | lecture d'avance | `parcours.LECTURE_AVANCE_MAX = 8` (levé le 15/12, protocole v7) |
 | 5 | sitemap | `parcours.SITEMAP_FACTEUR_PAGES = 10`, plancher 20 |
