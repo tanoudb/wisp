@@ -3853,3 +3853,30 @@ changement), **isolé vert en 56,93 s**.
 autres dans leur ordre. `docs/demande.md` (§ 4, confiance et refus) : la cause d'un champ que ni la structure ni le
 repérage HTML ne lit est dite (`; champs non lus : date : ambigu : …`), et un `prix` sans aucun candidat ni aucun
 symbole monétaire dans le texte visible dit « le prix n'est pas dans le HTML ». Aucun code, aucun test changé.
+
+## 2026-12-17 15:20 — Vinted, plafond 2 mesuré avec le protocole v9 et la façade corrigée : verdict « non démontré », `api.TRAVAUX_DEFAUT` reste 4 (core, carte `t_6a00b401`)
+
+**Mesuré** : sonde `ecosysteme-hermes/outils/sondes-wisp/sonde_vinted_v9.py` (copie de `sonde_vinted_v8.py` :
+protocole v9, `delai_defi_s` 30 s, défis passés = `Reponse` dont l'étape `défi` > 1 000 ms dits à part,
+sorties `ecosysteme-hermes/cache/regime-rapide-v9-2026-12-17/`). `liste --moteur navigateur` relue une fois
+avant les bras : 96 adresses en 56,78 s (code 0). 16 passes (8 blocs de 12, alternance 4 → 8 / 8 → 4, un
+Chrome neuf et un sous-processus neuf par passe, `api.lire_pages(urls, workers=w, delai_defi_s=30)` de la
+copie `wt/t_6a00b401`, commit `14f54a5`), 344 s en tout. **0 `DefiNonPasse`**, 0 `Reponse` 403, 20 `Reponse`
+429 sur 192 (19 à `workers=8` : bloc 1 → 12/12 en 429 et 0 fiche lue, bloc 2 → 7/12), 73 défis passés
+(étape `défi` 10–8 074 ms ; 44 à `workers=8`, 29 à 4), 94/96 fiches lues à `workers=4` (97,92 %) contre
+77/96 à 8 (80,21 %), 0 erreur. Vitesse moyenne 0,789 fiches/s à 4 (19,73 s la passe) contre 0,658 à 8
+(22,86 s). IC 95 % (bootstrap 8 blocs appariés, 2 000 tirages, graine 20261213) : vitesse **−0,1304 fiches/s
+[−0,4469 ; +0,2077]**, 429 **+18,75 points [−2,0833 ; +45,8333]**, 403 0 [0 ; 0], exactitude **−17,71 points
+[−43,75 ; +2,0833]**. Règle écrite d'avance : gain non (IC contient 0), sans perte non (429 au-dessus de +1
+point, exactitude en dessous de −1) → **verdict « non démontré »**.
+
+**Fait** : rapport généré `docs/essais/regime-rapide-v9-2026-12-17.md` (sonde v9, jamais retouché à la main) ;
+commentaire et docstring de `src/wisp/api.py` (`TRAVAUX_DEFAUT` reste 4, le changement 4 → 8 est annulé),
+`scripts/mesure_regime_rapide.py` (commentaire), `docs/regles.md` (ligne 2). Aucun comportement changé.
+**Leçon** : la vérification Cloudflare de la rafale initiale passe seule (défis passés comptés à part) ; à
+`workers=8`, le site oppose un 429 (blocs 1 et 2 : la porte resserrée à 1 ne suffit pas à rendre la vitesse) —
+l'écart de vitesse est négatif en moyenne mais l'IC traverse 0 : ni gain ni perte démontrés. Une mesure sur un
+seul moment et un seul site ; `delai_defi_s` reste 30 s.
+**Tests** : `tests/test_api_lot.py` + `tests/test_api_detail.py` 78 verts (3,61 s) ; `ruff check`,
+`ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD) **3 860 passés,
+0 échec** (890,82 s).
