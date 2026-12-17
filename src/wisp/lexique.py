@@ -110,6 +110,10 @@ CONCEPTS: dict[str, Concept] = {
             ("lieu", "salle", "endroit", "venue", "salle de spectacle", "lieu de spectacle", "salle de concert"),
             ("lieu", "venue", "salle", "hall", "endroit", "salle de spectacle", "salle de concert"),
             ("location", "localisation", "place", "address", "adresse"),
+            # Un identifiant n'est pas le nom du lieu (Eventbrite, 17/12/2026 : `primary_venue_id` à « 297424707 »
+            # lu à la place de `primary_venue.name`). Le jeton `id` écarte la clé ; l'objet `primary_venue`, lui,
+            # se lit par sa sous-clé `name`.
+            ("id", "uuid"),
         ),
         Concept(
             "lien",

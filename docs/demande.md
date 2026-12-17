@@ -182,7 +182,8 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    les **listes d'objets** qu'il porte — le premier élément de la liste porte la clé du champ par son nom ou son
    concept (`tickets[0].priceFrom` : le `priceTo`, écarté par le lexique, n'est pas le prix). Une seule liste
    candidate, sinon rien ; un `name` n'est jamais un titre (`name` désigne le `nom`), et `timeZoneInfoId` n'est jamais
-   une date. Mesure sur la réponse réelle de l'API Live Nation (`docs/essais/champs-imbriques-2026-12-16.md`) : avant,
+   une date. Le jeton `id` écarte une clé d'un texte : `primary_venue_id` n'est pas le lieu (Eventbrite, 17/12/2026 :
+   `primary_venue.name` est lu, comme `venue.name` de Live Nation). Mesure sur la réponse réelle de l'API Live Nation (`docs/essais/champs-imbriques-2026-12-16.md`) : avant,
    la liste choisie était celle des villes des agrégations (64) et la complétude 25 % ; après, `documents` (20 événements),
    `lieu`, `ville` et 90 % des `prix` lus, 47,5 % (`titre` et `date` restent vides : la raison est dite).
 
