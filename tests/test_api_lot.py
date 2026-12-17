@@ -186,6 +186,52 @@ class FaussePageAsync:
             self._registre.fermer(self)
 
 
+class FausseRequeteAsync:
+    """La requête d'une réponse de navigation asynchrone : `is_navigation_request()` et sa `frame`."""
+
+    def __init__(self, cadre: object = None) -> None:
+        self.frame = cadre
+
+    def is_navigation_request(self) -> bool:
+        return True
+
+
+class FausseReponseAsyncAvecRequete(FausseReponseAsync):
+    """Une réponse de navigation (`reponse.request`) pour l'évènement `response` d'un onglet asynchrone."""
+
+    def __init__(self, *args: Any, cadre: object = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.request = FausseRequeteAsync(cadre=cadre)
+
+
+class FaussePageAsyncQuiPasseDefi(FaussePageAsync):
+    """Une vérification Cloudflare (`403` + `cf-mitigated: challenge`, « Un instant… ») qui recharge en 200
+    après deux attentes : la nouvelle réponse de navigation est émise sur `response`, comme le Chrome réel
+    (Vinted, 17/12 : ~3 s, `cf_clearance` posée ; la façade la disait « non passée » après 30 s)."""
+
+    def __init__(self, url: str, registre: Registre, **reglages: Any) -> None:
+        super().__init__(url, registre, **reglages)
+        self.statut = 403
+        self.entetes_reponse = {"cf-mitigated": "challenge", "server": "cloudflare"}
+        self.titre = "Un instant…"
+        self.html = "<html><head><title>Un instant…</title></head><body><p>Please wait</p></body></html>"
+        self._ecouteurs: dict[str, list] = {}
+
+    def on(self, evenement: str, ecouteur) -> None:
+        self._ecouteurs.setdefault(evenement, []).append(ecouteur)
+
+    async def wait_for_timeout(self, ms: int) -> None:
+        await super().wait_for_timeout(ms)
+        if len(self.poses) >= 2:
+            self.titre = "Fiche"
+            self.html = HTML_OK
+            reponse = FausseReponseAsyncAvecRequete(
+                200, url=self.url, corps=HTML_OK.encode(), entetes={"content-type": "text/html"}
+            )
+            for ecouteur in self._ecouteurs.get("response", []):
+                ecouteur(reponse)
+
+
 class Registre:
     """Ce que le faux moteur a vu : fenêtres lancées, contextes ouverts, onglets ouverts et refermés.
 
@@ -909,6 +955,20 @@ def test_un_retry_after_trop_long_ne_relance_pas() -> None:
     assert isinstance(resultats[1], Reponse) and resultats[1].statut == 200
     assert site.visites[urls[0]] == 1  # pas de second envoi : 900 s n'est pas attendu
     assert duree < 1.0
+
+
+def test_un_defi_cloudflare_qui_recharge_est_lu_en_asynchrone() -> None:
+    """`_lire_detail_async` : `403` + `cf-mitigated: challenge` (« Un instant… »), la page recharge en 200
+    après deux attentes — le défi est passé, la `Reponse` est celle de la page relue, pas celle du défi
+    (Vinted, 17/12 : ~3 s ; la façade la disait « non passée » après 30 s)."""
+    registre = Registre()
+    page = FaussePageAsyncQuiPasseDefi("https://www.vinted.fr/items/1", registre)
+    registre.ouvrir(page)
+    detail = asyncio.run(api._lire_detail_async(page, "https://www.vinted.fr/items/1", 30, False))
+    assert detail.statut == 200
+    assert detail.entetes == {"content-type": "text/html"}
+    assert detail.html == HTML_OK
+    assert page.poses[:2] == [1000, 1000]  # deux regards, pas les trente du budget
 
 
 def test_la_porte_resserree_ne_se_rouvre_pas() -> None:
