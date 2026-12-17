@@ -627,7 +627,9 @@ def _juger(
         return Verdict("defi", f"page de défi ({nature})", None if nature == "arena" else nature)
     # Le widget d'un formulaire sur une page pleine est écarté, et le verdict le dit : c'est un widget de formulaire
     # (reCAPTCHA v3 invisible sur billetweb, 7 641 caractères visibles), pas une page de vérification.
-    ecarte = f" (widget {nature} écarté : la page est pleine, {len(visible_page)} caractères visibles)" if pleine else ""
+    ecarte = (
+        f" (widget {nature} écarté : la page est pleine, {len(visible_page)} caractères visibles)" if pleine else ""
+    )
 
     # Un 429 (ou un 503 qui porte Retry-After) est une limite de débit, quelle que soit la signature que son corps
     # porte : le respect du rythme prime sur la détection d'un défi. Le script de mesure Cloudflare d'une page

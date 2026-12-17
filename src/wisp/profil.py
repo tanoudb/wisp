@@ -601,9 +601,7 @@ def _observer(observateur: Observateur, adresse: str, comparaison: Comparaison, 
     except Exception as erreur:  # noqa: BLE001 — le relevé est un bonus : son échec se dit, le profil reste
         return ProfilApi(selecteur=cliquer, erreur=f"{type(erreur).__name__}: {erreur}")
     gardees, charges = _sans_les_charges_d_une_autre_page(adresse, releve.reponses)
-    api = ProfilApi(
-        au_chargement=gardees, autres_hotes=releve.autres_hotes, selecteur=cliquer, charges_autres=charges
-    )
+    api = ProfilApi(au_chargement=gardees, autres_hotes=releve.autres_hotes, selecteur=cliquer, charges_autres=charges)
     if cliquer is None:
         return api
     return _cliquer(observateur, adresse, comparaison, api, cliquer)

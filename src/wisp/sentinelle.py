@@ -80,7 +80,8 @@ def defi_retenu(nature: str | None, contenu_attendu: bool, page_pleine: bool = F
     """La règle unique (`blocage.juger` et `Sentinelle.examiner`) : un widget turnstile, recaptcha ou hcaptcha est celui
     d'un formulaire, pas un défi, quand la page de succès porte le contenu attendu de son type, ou quand c'est une
     page pleine (`page_pleine` : texte visible ≥ 600 caractères, `blocage.TEXTE_COURT` : le widget est sur une vraie
-    page, pas sur une page de vérification). Toute autre nature de défi, ou un widget sans l'un ni l'autre, en est un."""
+    page, pas sur une page de vérification). Toute autre nature de défi, ou un widget sans l'un ni l'autre, en est
+    un."""
     return nature is not None and (nature not in NATURES_WIDGET or not (contenu_attendu or page_pleine))
 
 
@@ -293,13 +294,7 @@ class Sentinelle:
             return Alerte("hors_site", f"redirection vers un autre hôte : {hote or adresse_finale}", adresse, statut)
         defi = detecter_defi(html, entetes) if html is not None else None
         pleine = False
-        if (
-            defi in NATURES_WIDGET
-            and html
-            and statut is not None
-            and 200 <= statut < 300
-            and not contenu_attendu
-        ):
+        if defi in NATURES_WIDGET and html and statut is not None and 200 <= statut < 300 and not contenu_attendu:
             from .blocage import page_pleine  # `blocage` importe ce module : import tardif
 
             pleine = page_pleine(statut, html)

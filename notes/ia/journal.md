@@ -3782,3 +3782,29 @@ portent un `lastmod` sont lues d'abord, les autres gardent leur ordre — un sit
 aucune page fixe ; sans `lastmod`, l'ordre du fichier est gardé). Banc des 21 sites factices inchangé.
 **Tests** : `test_sitemap_echantillon.py` 2 passés ; `test_cle_json_audit.py`, `test_fabrique_banc.py`,
 `test_boucle_banc.py`, `test_sitemap_site.py`, `test_sitemap_borne_essai.py`, `test_plan_banc.py` : 69 passés.
+
+## 2026-12-17 — billetweb : la date ambiguë et le prix absent d'une fiche sont dits (core, carte `t_8563e022`, points 2 et 3)
+
+Mesure sur la cible réelle (lecture publique `--essai --oui --robots`, pages gardées dans `outputs/billet-m5a/pages`) :
+chaque fiche porte son `Event` en `ld+json` (`name` → `titre`, lu par la structure) ; la `date` reste vide :
+`var.atc_date_start` (2027-02-26 20:30) et `var.atc_date_end` (2027-03-14 17:30) sont à 1.00 tous les deux avec des
+valeurs différentes (le JSON-LD porte aussi `startDate`/`endDate`, un par représentation) — `Vide` disait déjà
+« ambigu : var.atc_date_start et var.atc_date_end sont aussi probables l'un que l'autre (1.00 et 1.00) » mais le
+journal ne le disait pas : la structure préférée rendait la main sans les raisons. Le `prix` n'est nulle part dans le
+HTML (`€` 0, `price` 0, `offers` 0 ; un `$` dans un script jQuery et « Europe/Paris » dans le texte ne font pas un
+prix) : son `Vide` disait seulement « aucun élément de la page ne ressemble à ce champ ». Après : le motif de M5 dit
+`données structurées ld+json (objet Event) : titre ← name ; champs non lus : date : ambigu : var.atc_date_start et
+var.atc_date_end sont aussi probables l'un que l'autre (1.00 et 1.00) avec des valeurs différentes ; prix : aucun
+symbole monétaire (€, $, £…) ni devise dans le texte de la page : le prix n'est pas dans le HTML` ; 6 enregistrements,
+titre 100 %, lien 100 %, date 0 %, prix 0 %, 8 pages, 1,59 s (inchangé : ni seuil ni critère de jugement).
+**Changement** : `src/wisp/plan.py` (`_lire_fiches` : quand la structure est préférée, les `Vide` des champs
+qu'elle ne lit pas sont dits dans `resultat.fiches` — `; champs non lus : …` ; import `Vide`) ;
+`src/wisp/reperage.py` (`_sans_monnaie`, `reperer` : un `prix`/`loyer` sans aucun candidat et sans aucun symbole
+monétaire ni devise dans le texte visible — `blocage._texte_visible` — dit « le prix n'est pas dans le HTML ») ;
+mise en forme de `src/wisp/profil.py`, `src/wisp/blocage.py`, `src/wisp/sentinelle.py`, `tests/test_blocage.py`
+(E501 et ruff format des commits précédents). Tests neufs : `tests/test_plan_causes.py` (la structure lit `titre`,
+la date ambiguë et le prix absent sont dits), `tests/test_reperage.py::test_un_prix_absent_du_html_dit_qu_aucun_symbole_monetaire_n_y_est`.
+**Point 2** : la date demandée (début ou fin ?) reste **vide en le disant** ; la prise (prendre le début par une règle
+du lexique ou du repérage, ou laisser vide) est une décision d'Ethan : carte « Décision humaine » créée.
+**Tests** : `test_plan_causes.py`, `test_reperage.py`, `test_sitemap_echantillon.py`, `test_fiches_structurees.py` :
+28 passés ; `ruff check`, `ruff format --check`, `pyright` : 0 erreur.

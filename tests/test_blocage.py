@@ -117,7 +117,10 @@ def test_le_widget_recaptcha_d_un_formulaire_sur_une_page_pleine_n_est_pas_un_de
     le widget d'un formulaire ; une page courte garde le défi, et le motif dit le widget écarté."""
     pleine = (
         "<html><head><title>Concerts</title></head><body>"
-        + "".join(f"<article><h2>Concert {i}</h2><p>Un descriptif de spectacle assez long ({i}).</p></article>" for i in range(40))
+        + "".join(
+            f"<article><h2>Concert {i}</h2><p>Un descriptif de spectacle assez long ({i}).</p></article>"
+            for i in range(40)
+        )
         + '<script src="https://www.google.com/recaptcha/api.js?render=explicit"></script>'
         + '<div class="grecaptcha-badge"></div></body></html>'
     )
@@ -126,7 +129,7 @@ def test_le_widget_recaptcha_d_un_formulaire_sur_une_page_pleine_n_est_pas_un_de
     # une page du même genre sans le widget reste un verdict ordinaire, sans mention du widget
     assert "widget" not in juger(200, {}, pleine.replace("recaptcha", "x")).motif
     courte = (
-        '<html><head><title>Vérification</title></head><body><p>Vérification en cours.</p>'
+        "<html><head><title>Vérification</title></head><body><p>Vérification en cours.</p>"
         '<script src="https://www.google.com/recaptcha/api.js?render=explicit"></script></body></html>'
     )
     assert juger(200, {}, courte).etat == "defi"
