@@ -3880,3 +3880,35 @@ seul moment et un seul site ; `delai_defi_s` reste 30 s.
 **Tests** : `tests/test_api_lot.py` + `tests/test_api_detail.py` 78 verts (3,61 s) ; `ruff check`,
 `ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD) **3 860 passés,
 0 échec** (890,82 s).
+## 2026-12-17 15:30 — Live Nation : un vide n'est pas une valeur, un fuseau n'est pas une date, la cause d'un champ JSON non lu est dite ; le titre (`name`) et la date (six clés à égalité) sont une décision (core, carte `t_ca289a9e`)
+
+Suite de `t_29698366` (champs imbriqués, `docs/essais/champs-imbriques-2026-12-16.md`) : sur l'API Live Nation
+gardée du 16/12 (`documents` 20 événements), `titre` et `date` restent vides (47,5 %, mesuré hors ligne avec la
+sonde `mesure.py`). **Ce que la mesure a trouvé** : `name` n'est pas un jeton « contre » du concept `titre`
+(`contre` est vide) : c'est un **indice faible** (`proches`), et un mot direct du concept `nom` ; il est rempli
+20/20 et `localizations[0].name` l'égale 20/20. Six clés portent le jeton `date` (`announceDateUtc`, `eventDate` =
+`eventDateTo`, `eventDateUtc` = `eventDateToUtc` = `eventSortDateUtc`), et quatre autres étaient candidates avant :
+`curfewTime`, `doorTime`, `showTime` (vides) et `ianaTimeZone` (« Europe/Paris ») — 10 en tout, pas six.
+**Essais annulés (mesurés)** : départage « la clé la plus courte » → **6 tests en échec** (dont
+`test_deux_cles_voisines_de_meme_type_ne_sont_pas_departagees`) ; le même pour la date seule → 2 échecs ;
+`name` indice fort de `titre` → 3 échecs (`test_cle_json_par_la_forme_ambigu_reste_vide`,
+`test_le_titre_ne_se_devine_pas_dans_une_liste_d_objets`, `test_la_meilleure_liste_choisit_les_evenements_et_non_les_villes`).
+**Gardé (sûr, un changement à la fois)** : (1) `plan._cle_json_brute` / `_candidats_du_concept` : un vide
+(`""`, `null`) n'est pas une valeur du champ (`_plein` des exemples) → candidates de `date` 10 → 7 ;
+(2) `lexique` : `contre` du concept `date` = `zone`, `timezone` (un fuseau horaire n'est pas une date) → 7 → 6 ;
+(3) `plan.cause_non_lu_json`, appelé par l'avertissement de `fabrique._champs_json` : la cause est dite
+(« aucune clé du concept dans le JSON (« title », « titre », « headline »…) ; indice faible seulement (« name ») :
+rien n'est deviné » ; « 6 clés du concept à égalité (…) : aucune n'est devinée ») au lieu d'« aucune clé de ce nom
+dans le JSON, non lu ». Mesure après sur la même réponse : complétude inchangée **47,5 %** (titre 0 %, date 0 %,
+lieu 100 %, ville 100 %, prix 90 %) ; la recette écrite par `_champs_json` sur les 20 événements : `venue.name`,
+`venue.city`, `tickets[0].priceFrom` inchangés, les deux avertissements ci-dessus.
+**Décision** : carte « Décision humaine : API Live Nation — le `name` d'un objet comme titre, et la date (le jour,
+l'instant UTC ou l'annonce) » (`t_aa82dc0c`, bloquée) : la recette écrite à la main lisait `localizations[0].name`
+et `eventDate` (le jour) ; les options et leur coût en tests sont écrits dans la carte. Aucun seuil changé.
+**Tests** : `tests/test_cle_json_imbrique.py` 13 → **17 verts** (vide, fuseau, six clés à égalité, cause dite,
+avertissement de la recette ; sur `HEAD` : `ImportError` sur `cause_non_lu_json`, et `_cle_json(DATE, …)` rendait
+`None` pour `curfewTime` et `ianaTimeZone` face à `eventDate`, `eventDate` après) ; sélection de non-régression
+(18 fichiers JSON, plan, fabrique, repérage, nextdata, fiches, réparation, demande, boucle) **204 verts** (17 s) ;
+`ruff check`, `ruff format --check` (487 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur
+le SSD) **3 874 passés, 0 échec** (14 min 12 ; 3 870 avant + 4 neufs). Rapport
+`docs/essais/livenation-titre-date-2026-12-17.md` ; `docs/demande.md` (§ 5, un vide pas une valeur, la cause dite).
