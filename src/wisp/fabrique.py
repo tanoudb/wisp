@@ -66,6 +66,7 @@ from .plan import (
     en_centimes,
     lignes_structurees,
     lire_les_fiches,
+    listes_des_sections,
 )
 from .qualite import SpecChamp
 from .recettes import CORPS_POST_MAX, Recette, RecetteInvalide, corps_avec_valeur, extraire, lire_texte
@@ -164,6 +165,8 @@ def _chemins_de_listes(
         dicts = [e for e in valeur if isinstance(e, dict)]
         if dicts:
             yield elements, dicts
+            for cle, liste in listes_des_sections(dicts):
+                yield f"{elements}.{cle}[*]", liste  # une liste de sections (`buckets[*].events[*]`)
             noeuds = [e["node"] for e in dicts if isinstance(e.get("node"), dict)]
             if noeuds and len(noeuds) == len(valeur):
                 yield f"{elements}.node", noeuds  # une connexion GraphQL (`edges[*].node`)

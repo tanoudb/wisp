@@ -1108,12 +1108,37 @@ def appliquer_le_modele(lignes: list[dict[str, Any]], elements: list[Any], appri
     return [f"lien : {dite} ({nb} annonce(s))" for dite, nb in alertes.items()]
 
 
+def listes_des_sections(sections: list[dict[str, Any]]) -> Iterator[tuple[str, list[dict[str, Any]]]]:
+    """Les listes de dicts qu'une liste de **sections** porte sous une même clé (`buckets[*].events` : les 10
+    sections portent leurs événements, 68 en tout). Une section est un conteneur : elle ne porte pas elle-même les
+    champs des événements. Seule une clé portée par au moins deux sections compte (une seule section est déjà lue
+    comme une liste à part par le parcours ordinaire) ; les clés à la forme simple seulement. Rend (clé, éléments
+    réunis dans l'ordre des sections)."""
+    cles: dict[str, list[dict[str, Any]]] = {}
+    sections_par_cle: dict[str, int] = {}
+    for section in sections:
+        for cle, valeur in section.items():
+            if not isinstance(cle, str) or not re.fullmatch(r"[^.\[\]\s]+", cle) or not isinstance(valeur, list):
+                continue
+            dicts = [e for e in valeur if isinstance(e, dict)]
+            if not dicts:
+                continue
+            cles.setdefault(cle, []).extend(dicts)
+            sections_par_cle[cle] = sections_par_cle.get(cle, 0) + 1
+    for cle, dicts in cles.items():
+        if sections_par_cle[cle] >= 2:
+            yield cle, dicts
+
+
 def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str, Any]]]:
     if profondeur > 6:
         return
     if isinstance(valeur, list):
         if any(isinstance(e, dict) for e in valeur):
-            yield [e for e in valeur if isinstance(e, dict)]
+            dicts = [e for e in valeur if isinstance(e, dict)]
+            yield dicts
+            for _cle, liste in listes_des_sections(dicts):
+                yield liste  # une liste de sections (`buckets[*].events`) : tous ses événements ensemble
             noeuds = [e["node"] for e in valeur if isinstance(e, dict) and isinstance(e.get("node"), dict)]
             if noeuds and len(noeuds) == len(valeur):
                 yield noeuds  # une connexion GraphQL (`edges[*].node`) : les données sont dans les nœuds

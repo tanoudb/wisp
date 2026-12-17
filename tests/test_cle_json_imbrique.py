@@ -9,9 +9,17 @@ Structure inventée d'après la réponse réelle de `https://www.livenation.fr/_
 
 from __future__ import annotations
 
+from wisp import json_embarque
 from wisp.demande import comprendre
-from wisp.fabrique import _champs_json
-from wisp.plan import _cle_json, _lignes_json, _meilleure_liste, cause_non_lu_json, chemin_json
+from wisp.fabrique import _champs_json, _chemin_de_la_liste, _chemins_de_listes
+from wisp.plan import (
+    _cle_json,
+    _lignes_json,
+    _meilleure_liste,
+    cause_non_lu_json,
+    chemin_json,
+    listes_des_sections,
+)
 from wisp.qualite import SpecChamp, completude_par_champ
 
 TITRE = SpecChamp("titre", "texte", True)
@@ -203,3 +211,72 @@ def test_le_lieu_n_est_plus_un_mot_inconnu_de_la_demande() -> None:
         ("lieu", "texte"),
         ("prix", "nombre"),
     ]
+
+
+# ── Les événements de toutes les sections (`buckets[*].events`, 17/12/2026) ────────────────────────────────────
+
+
+def _page_a_sections() -> dict:
+    """Structure d'après la page Eventbrite gardée le 17/12/2026 : trois sections portent chacune leurs événements
+    (2, 3, 1), la dernière n'en porte pas ; les villes du pied de page sont un leurre (titre seul)."""
+
+    def evenement(i: int) -> dict:
+        return {
+            "id": f"200339199839{i}",
+            "name": f"Concert {i}",
+            "published": f"2026-11-0{i % 9 + 1}T10:00:00Z",
+            "primary_venue_id": f"29742470{i}",
+            "primary_venue": {"id": f"29742470{i}", "name": f"Reflet Médicis {i}", "address": {"city": "Paris"}},
+        }
+
+    return {
+        "buckets": [
+            {"name": "Après 20 h", "events": [evenement(0), evenement(1)]},
+            {"name": "Événements populaires", "events": [evenement(2), evenement(3), evenement(4)]},
+            {"name": "Ce week-end", "events": [evenement(5)]},
+            {"name": "Recherches du moment"},
+        ],
+        "footerLinks": {
+            "thirdFooterColumn": [
+                {"pk": i, "link": "/d/france--ville/", "title": f"Événements Ville {i}"} for i in range(5)
+            ]
+        },
+    }
+
+
+def test_les_evenements_de_tous_les_buckets_sont_lus_ensemble() -> None:
+    page = _page_a_sections()
+    champs = [TITRE, DATE, LIEU, PRIX]
+    # Une section seule porte 1 champ (`events[0].published`) et 2 ou 3 événements ; les sections réunies portent
+    # plus d'événements et 2 champs (`published` et `primary_venue.name`) : elles gagnent.
+    liste = _meilleure_liste(page, champs)
+    assert len(liste) == 6
+    assert [e["id"] for e in liste] == [f"200339199839{i}" for i in range(6)]
+    assert list(listes_des_sections(page["buckets"])) == [("events", liste)]
+    lignes = _lignes_json(liste, champs, "https://www.eventbrite.fr/d/France--Paris/", 20)
+    assert len(lignes) == 6
+    assert completude_par_champ(lignes, champs) == {"titre": 0.0, "date": 1.0, "lieu": 1.0, "prix": 0.0}
+    assert lignes[0] == {
+        "titre": None,
+        "date": "2026-11-01T10:00:00Z",
+        "lieu": "Reflet Médicis 0",
+        "prix": None,
+    }
+    assert lignes[-1]["lieu"] == "Reflet Médicis 5"
+
+
+def test_la_recette_ecrit_le_chemin_de_toutes_les_sections() -> None:
+    page = _page_a_sections()
+    champs = [TITRE, DATE, LIEU, PRIX]
+    chemin, elements = _chemin_de_la_liste(page, champs, None)
+    assert chemin == "buckets[*].events[*]"
+    assert len(elements) == 6
+    assert json_embarque.evaluer(page, chemin) == elements
+    assert ("buckets[*].events[*]", elements) in list(_chemins_de_listes(page))
+
+
+def test_une_seule_section_n_est_pas_aplatie() -> None:
+    # Une seule section portant ses événements est déjà lue comme une liste à part : rien à aplatir.
+    page = {"buckets": [{"name": "Après 20 h", "events": [{"published": "2026-11-01T10:00:00Z"}]}]}
+    assert list(listes_des_sections(page["buckets"])) == []
+    assert len(_meilleure_liste(page, [DATE, LIEU])) == 1
