@@ -4036,3 +4036,37 @@ ciblés (`test_cle_json_imbrique`, `test_fiches_json`, `test_plan`, `test_repara
 repris seul 1 passé (4,37 s). `docs/demande.md` (§ 5 JSON, « Sections réunies » ; marque de conflit `>>>>>>> hermes-dev`
 retirée au passage), rapport `docs/essais/eventbrite-complet-2026-12-17.md`. Commit Wisp et fusion `--no-ff` dans
 `hermes-dev` (copie détachée, dossier principal sale), copie retirée, aucun `git push`.
+
+
+## 2026-12-17 — Viagogo : le squelette de chargement comptait pour un élément, les dates de billetterie n'étaient pas lues (core, carte `t_5da2e367`)
+
+Suite des essais réels sur les billetteries (`docs/essais/billetteries-drop-2026-12-16.md`, verdict viagogo : M7,
+68 cartes, `titre` 59 %, `date` 0 %, `prix` 0 %, `lieu` 0 %, 15 %). **Mesuré** sur la page `https://www.viagogo.fr/`
+gardée le 17/12 (une lecture publique, `--essai --oui --robots --garder-pages`, proxy local, 298 173 o rendus par
+Chrome ; hors dépôt `ecosysteme-hermes/cache/viagogo-mesure-2026-12-17/`), puis rejouée hors ligne
+(`--rejouer-pages`, aucun réseau, aucun Chrome).
+
+- **Avant** (code `9b2127c`) : `blocs_pour_champs` rend **68** blocs = 40 cartes d'artiste + **28 squelettes** (`div` à
+  largeur `70%`/`50%`, aucun texte, sous un ancêtre `<div aria-hidden="true">`, même liste de classes `bway-jTBMCa …
+  group`) ; 68 lignes (28 vides), `titre` 40/68 = **59 %**, `date` **0 %**, complétude **15 %**.
+- **Cause 1** : `reperage._groupes_notes` notait `nombre × contenu moyen` (les huit premiers blocs, des cartes) : le
+  groupe de 68 (68 × c) battait celui des 40 cartes (40 × c).
+- **Changement 1** : `_groupes_notes` écarte d'un groupe les blocs **sans aucune cellule** (`comptes[id(g)] == 0`) et un
+  groupe qui tombe sous `BLOCS_MIN` blocs. Mesuré : 68 → **40** blocs/lignes, `titre` **40/40 (100 %)**.
+- **Cause 2** : `_DATE` exigeait un seul motif complet ; les 40 dates réelles sont une **plage** (`05 May 2027 -
+  09 May 2027`, `18 Dec - 28 Dec`), un **jour de semaine** devant (`Tue, 16 Mar`), une heure après `•` (`Fri, 02 Apr •
+  18:00`), un **mois nommé** français ou anglais, l'année facultative.
+- **Changement 2** : `_DATE` (`_JOUR_DE_SEMAINE`, `_DATE_SIMPLE`, `_MOIS_DATE` : mois français et anglais, `re.I`) ;
+  mesuré : `date` 0 → **40/40 (100 %)** (`p.bway-govlJg:nth-of-type(1)`, motif de date, confiance 0,75) ; complétude
+  **50 %** — essai toujours arrêté « lieu 0% : champ trop vide » (code 1, aucune recette) : la page d'accueil ne porte
+  aucun prix et 4 cartes sur 40 seulement une salle (même classe que la date). Aucun seuil changé.
+- **Tests** : `tests/test_squelettes_et_dates.py` **22 verts** (sur `HEAD` : 8 échecs) ; sélection (repérage, réparation,
+  plan, fabrique, fiches, nextdata, demande, boucle, liste_fiches, JSON, pagination, qualité, marchands, CLI)
+  **645 verts** (6 min 36, `-n 4`) ; `ruff check`, `ruff format --check` (2 fichiers), `pyright` 0 erreur ; suite
+  complète `-n 12` (temporaires sur le SSD) **3 903 passés, 1 échec** en 18 min 22 — budget de temps sous charge
+  (`tests/test_api_etapes.py::test_une_etape_lente_est_dite_au_journal_avec_sa_pile`, `api.py` non touché), **15
+  passés seuls** (2,92 s).
+- **Reste** : cartes `t_e35e012c` (essai sur une page d'événements de Viagogo : salle et prix) et `t_7a41b168`
+  (`sans_recette.typer` : une date de billetterie anglaise ou en plage n'est pas typée « date »). Rapport
+  `docs/essais/viagogo-cartes-2026-12-17.md` ; `docs/demande.md` (§ repérage : bloc sans contenu, motif de date).
+  Commit et fusion `--no-ff` dans `hermes-dev` (copie détachée, dossier principal sale), copie retirée, aucun `git push`.
