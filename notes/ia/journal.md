@@ -4001,5 +4001,8 @@ l'essai public `wisp "titre, prix et lien de chaque sneaker" https://www.goat.co
   cycle à 16:16 pendant que je mesurais la réunion `buckets[*].events[*]` (patch essayé puis retiré de ma copie,
   conservé hors dépôt `…/scratch/eventbrite-liste-sections/`) : rien de commité pour cette carte ici.
 **Tests** : `tests/test_goat_bandeau.py` 3 verts (0,14 s) ; sélection (JSON, plan, fabrique, repérage,
-nextdata, fiches, réparation, boucle, marchands) **167 verts** (37,5 s) ; suite complète `-n 12` : voir
-`PROGRESSION.md` / rapport. `ruff check`, `ruff format --check` à lancer.
+nextdata, fiches, réparation, boucle, marchands) **407 verts** (21,7 s) ; `ruff check`, `ruff format --check`
+(488 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD) **3 875 passés, 2 échecs**
+en 15 min 29 : `test_api_etapes::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` et
+`test_json_inventaire::test_inventaire_d_une_page_hostile_reste_borne` (budgets de temps sous charge, verts
+seuls 0,29 s). Fusion `--no-ff` `948c4f1` dans `hermes-dev` (copie détachée), copie de fusion retirée.
