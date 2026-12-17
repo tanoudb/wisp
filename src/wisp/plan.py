@@ -40,7 +40,7 @@ from .fiches_structurees import lire as lire_structure
 from .fiches_structurees import prefere as prefere_la_structure
 from .hotes import hotes_du_site, meme_domaine
 from .json_embarque import evaluer, lire_bloc, vide_dans_la_source
-from .lexique import CONCEPTS, jeton, jetons
+from .lexique import CONCEPTS, Concept, jeton, jetons
 from .lien_fiche import (
     IDENTIFIANTS_MIN,
     Modele,
@@ -715,42 +715,95 @@ def _cle_json_brute(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] 
     concept = CONCEPTS.get(champ.nom)  # le mot de l'autre langue (`text` pour `texte`) : un mot direct d'abord
     if concept is None:
         return None
+    trouvees = _candidats_du_concept(champ, concept, [str(c) for c in cles], exemples)
+    if not trouvees and exemples and champ.type == "texte":
+        # Aucune clé par le nom : on cherche par la forme des valeurs — un texte lisible par un humain qui varie
+        # d'un élément à l'autre (un titre), jamais un code, un nombre ni une adresse. Les clés que le concept
+        # exclut restent écartées. Une seule clé, sinon rien.
+        ecartes = {jeton(c) for c in concept.contre}
+
+        def humains(cle: str) -> list[Any]:
+            return [e[cle] for e in exemples if cle in e and _plein(e[cle])]
+
+        candidates = [
+            str(c)
+            for c in cles
+            if not (ecartes & set(jetons(str(c))))
+            and len(humains(str(c))) >= 2
+            and all(_texte_humain(v) for v in humains(str(c)))
+            and len(set(humains(str(c)))) >= 2
+        ]
+        if len(candidates) == 1:
+            return candidates[0]
+    return trouvees[0] if len(trouvees) == 1 else None
+
+
+def _candidats_du_concept(
+    champ: SpecChamp, concept: Concept, cles: list[str], exemples: list[dict[str, Any]] | None = None
+) -> list[str]:
+    """Les clés candidates d'un champ par son concept : le mot direct (`price` pour `prix`, `title` pour `titre`),
+    sinon les jetons de ses indices (`priceNet`), sans les jetons qui l'excluent (`oldPrice`) ; quand plusieurs clés
+    en portent un, celle qui porte le plus de jetons du concept est la plus précise (`first_publication_date`).
+    Avec `exemples` : une clé en booléen, vide ou dont les valeurs n'ont pas le type demandé est écartée (un nombre
+    écrit en texte reste une candidate si rien n'est mieux typé)."""
     directs = {_norm(mot) for mot in concept.mots}
-    trouvees = [str(cle) for cle in cles if _norm(str(cle)) in directs]  # `price`, `title` : le mot même du concept
+    trouvees = [c for c in cles if _norm(c) in directs]  # `price`, `title` : le mot même du concept
     if not trouvees:  # le repli par jetons : `priceNet`, `product_title`
         voulus = {jeton(i) for i in concept.indices}
         ecartes = {jeton(c) for c in concept.contre}
-        trouvees = [str(cle) for cle in cles if voulus & set(jetons(str(cle))) and not ecartes & set(jetons(str(cle)))]
-        if (
-            len(trouvees) > 1
-        ):  # la clé qui porte le plus de jetons du concept est la plus précise (`first_publication_date`)
+        trouvees = [c for c in cles if voulus & set(jetons(c)) and not ecartes & set(jetons(c))]
+        if len(trouvees) > 1:
             points = {c: len(voulus & set(jetons(c))) for c in trouvees}
             meilleur = max(points.values())
             trouvees = [c for c in trouvees if points[c] == meilleur]
     if exemples:
 
         def valeurs(cle: str) -> list[Any]:
-            return [e[cle] for e in exemples if cle in e and e[cle] is not None]
+            return [e[cle] for e in exemples if cle in e and _plein(e[cle])]
 
+        # Un vide (`""`, un `null`) n'est pas une valeur du champ : une clé dont tous les exemples sont vides n'est
+        # pas une candidate (`curfewTime`, `doorTime`, `showTime` de l'API Live Nation, 17/12/2026).
+        trouvees = [c for c in trouvees if valeurs(c)]
         sans_booleen = [c for c in trouvees if not any(isinstance(v, bool) for v in valeurs(c))]
         du_type = [c for c in sans_booleen if any(_du_type(v, champ.type) for v in valeurs(c))]
         trouvees = du_type or sans_booleen  # un nombre écrit en texte reste une candidate si rien n'est mieux typé
-        if not trouvees and champ.type == "texte":
-            # Aucune clé par le nom : on cherche par la forme des valeurs — un texte lisible par un humain qui varie
-            # d'un élément à l'autre (un titre), jamais un code, un nombre ni une adresse. Les clés que le concept
-            # exclut (`name` pour `titre`) restent écartées. Une seule clé, sinon rien.
-            ecartes = {jeton(c) for c in concept.contre}
-            candidates = [
-                c
-                for c in cles
-                if not (ecartes & set(jetons(str(c))))
-                and len(valeurs(c)) >= 2
-                and all(_texte_humain(v) for v in valeurs(c))
-                and len(set(valeurs(c))) >= 2
-            ]
-            if len(candidates) == 1:
-                return candidates[0]
-    return trouvees[0] if len(trouvees) == 1 else None
+    return trouvees
+
+
+def cause_non_lu_json(champ: SpecChamp, elements: list[dict[str, Any]]) -> str:
+    """Pourquoi `chemin_json` ne lit pas le champ dans les éléments, dit en quelques mots (l'avertissement de la
+    recette) : plusieurs clés du concept à égalité (l'API Live Nation, 17/12 : six clés de date), une clé dont la
+    valeur ne se lit pas, ou aucune clé du concept (un indice faible seulement : `name` pour `titre`). Jamais un
+    choix : le champ reste vide."""
+    dicts = [e for e in elements[:3] if isinstance(e, dict)]
+    if not dicts:
+        return "aucun élément JSON où le lire"
+    concept = CONCEPTS.get(champ.nom)
+    if concept is None:
+        return f"aucune clé de ce nom dans le JSON ({_forme_json(dicts[0])})"
+    cles = [str(c) for c in dicts[0].keys()]
+    trouvees = _candidats_du_concept(champ, concept, cles, dicts)
+    if len(trouvees) > 1:
+        noms = ", ".join(f"« {c} »" for c in trouvees[:3])
+        reste = " …" if len(trouvees) > 3 else ""
+        return f"{len(trouvees)} clés du concept à égalité ({noms}{reste}) : aucune n'est devinée"
+    if len(trouvees) == 1:
+        if champ.type == "lien":  # la clé est lue, mais ses valeurs ne sont pas des pages du site (`_cle_json`)
+            return f"la clé « {trouvees[0]} » ne donne pas des pages du site : aucun lien"
+        return f"la clé « {trouvees[0]} » porte un objet ou une liste, pas une valeur `{champ.type}`"
+    proches = {jeton(p) for p in concept.proches}
+    faibles = [
+        c
+        for c in cles
+        if proches & set(jetons(c))
+        and all(j in proches for j in jetons(c))  # le nom entier de la clé (`name`), pas `encodedName`
+        and any(_plein(e.get(c)) and _du_type(e.get(c), champ.type) for e in dicts if c in e)
+    ]
+    mots = ", ".join(f"« {m} »" for m in concept.indices[:3])
+    dit = f"aucune clé du concept dans le JSON ({mots}…)"
+    if faibles:
+        dit += f" ; indice faible seulement ({', '.join(f'« {c} »' for c in faibles[:2])})"
+    return dit + " : rien n'est deviné"
 
 
 _SOUS_CLES = (

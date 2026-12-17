@@ -59,6 +59,7 @@ from .plan import (
     _meme_hote,
     _racine,
     apprendre_le_lien,
+    cause_non_lu_json,
     champs_a_completer,
     charger_seuils,
     chemin_json,
@@ -199,7 +200,9 @@ def _champs_json(
     for champ in champs:
         trouve = next((c for e in elements[:3] if (c := chemin_json(champ, e, base)) is not None), None)
         if trouve is None or not re.fullmatch(r"[^\s]+", trouve[0]):
-            avertissements.append(f"champ « {champ.nom} » : aucune clé de ce nom dans le JSON, non lu")
+            # La cause est dite : clés du concept à égalité, indice faible seulement, aucune clé du concept…
+            cause = cause_non_lu_json(champ, [e for e in elements[:3] if isinstance(e, dict)])
+            avertissements.append(f"champ « {champ.nom} » : non lu, {cause}")
             continue
         chemin, tous = trouve
         detail: dict[str, Any] = {"json": chemin, **_format(champ)}
