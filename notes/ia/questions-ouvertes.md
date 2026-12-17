@@ -97,9 +97,12 @@ seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque 
 5. **Blocage réel (coût)** : le taux de 403 par le lot des 43 cibles (`docs/audit-anti-blocage-2026-12-09.md`) ne se
    mesure que sur simulations ou faux site ; un compte réel, un achat ou un contournement de CAPTCHA = carte « Décision
    humaine » bloquée.
-6. **Banc voie `api` après le geste 429 (mesuré le 16/12, carte `t_b783e138`, suite `t_a40f10fb`)** : à HEAD (`ca69371`),
-   une passe sur `hote-1205` jour 0 (40 fiches, `workers=8`) prend **56,97 s** (33 403 + 7 429) et `hote-1206` 67,55 s
-   (contre 5,17 s et 4,98 s avec l'`api.py` de `4e174d5` ; 35 hôtes sur 60 ont des 429) : le banc `temoin --voie api` /
-   `plafond 2` passerait d'environ 1 624 + 958 s à ~2 h. Décider : remesurer le plafond 2 avec le protocole v6 sur le
-   code d'aujourd'hui, ou mesurer le réseau réel (Vinted, accord d'Ethan) plutôt que le faux site qui rend des 429 en
-   rafale ; le verdict du 15/12 (gardé, `TRAVAUX_DEFAUT = 8`) sort de l'ancien code.
+6. **Banc voie `api` après le geste 429 — tranché le 17/12 (carte `t_a40f10fb`)** : la voie `api` du banc du régime
+   rapide (plafond 2) se mesure désormais sur le **réseau réel autorisé** (Vinted, accord d'Ethan du 16/12), protocole
+   **v8** écrit d'avance (`docs/ia/objectifs-et-metriques-v8.md`), plus sur le faux site : depuis le geste 429 le faux
+   site rend 429 en rafale (35 hôtes sur 60) et une passe sur `hote-1205` prend ~59 s à `workers=8` comme à 4
+   (58,97 s contre 61,08 s) ; le protocole v6 ne décrit plus le code (`TRAVAUX_DEFAUT = 8`, `plafond_change(2)` sort
+   en `SystemExit`) et son verdict du 15/12 (gardé) sort de l'ancien code. Décision :
+   `docs/essais/banc-api-reseau-reel-2026-12-17.md`. Reste : carte `t_48cd82c2` (mesurer le plafond 2 sur Vinted avec
+   le protocole v8 : 96 adresses en 8 blocs de 12, `workers` 4 contre 8, verdict v6/v8 ; si le verdict n'est pas
+   « gardé », `TRAVAUX_DEFAUT` revient à 4).

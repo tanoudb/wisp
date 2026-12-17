@@ -89,6 +89,11 @@ PLAFONDS: dict[int, tuple[str, str, int, int]] = {
     4: ("lecture d'avance", "wisp.parcours.LECTURE_AVANCE_MAX", 4, 8),
     5: ("sitemap", "wisp.parcours.SITEMAP_FACTEUR_PAGES", 10, 20),
 }
+# Plafond 2 : depuis le 17/12/2026, la voie `api` ne se joue plus sur le faux site — le geste 429
+# (`wisp.api._attente_de_limite`, `_Porte`) y rend 429 en rafale et resserre la porte à 1 : une passe sur
+# `hote-1205` est passée de 5,2 s à ~59 s à `workers=8` comme à 4. La voie `api` se mesure sur le réseau
+# réel (Vinted, accord d'Ethan du 16/12), protocole v8 (`docs/ia/objectifs-et-metriques-v8.md`), décision
+# `docs/essais/banc-api-reseau-reel-2026-12-17.md`. Ce script garde le garde-fou `plafond_change` (v6).
 PLAFOND_API = 2  # fiches M9 en parallèle : `api.lire_pages(workers=…)`, `api.TRAVAUX_DEFAUT` 4 → 8
 PLAFONDS_API: dict[int, tuple[str, str, int, int]] = {
     PLAFOND_API: ("fiches M9 en parallèle", "wisp.api.TRAVAUX_DEFAUT", 4, 8),
