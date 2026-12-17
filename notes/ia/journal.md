@@ -3654,3 +3654,56 @@ en prêtes ; carte neuve pour le manque 4 des essais billetteries (`billetweb.fr
 date début/fin ambiguë, prix absent du HTML, références numériques du `<loc>` coupées par `urldefrag`, charge Nuxt
 `_payload.json` d'une autre page prise pour une API, widget reCAPTCHA dit défi) ; commentaire sur la décision humaine
 `t_3e021d01` (la fusion ne touche pas ses fichiers ; la décision reste ouverte). Aucun `git push`.
+
+## 2026-12-17 11:20 — Banc du régime rapide, voie `api` sur le réseau réel : mesure du plafond 2 sur Vinted (protocole v8) — verdict « annulé » (core, carte `t_48cd82c2`)
+
+**Protocole** : `docs/ia/objectifs-et-metriques-v8.md` (écrit d'avance) ; décision :
+`docs/essais/banc-api-reseau-reel-2026-12-17.md`. Sonde neuve :
+`ecosysteme-hermes/outils/sondes-wisp/sonde_vinted_v8.py` (venv de Stok, `PYTHONPATH` de la copie ; sorties
+sous le SSD `ecosysteme-hermes/cache/regime-rapide-v8-2026-12-17/`). Rapport généré (jamais retouché à la
+main) : `docs/essais/regime-rapide-v8-2026-12-17.md`.
+
+**Mesuré** :
+- **Liste** : `vinted-liste.yaml --pages-max 1` en HTTP seul → code 1, 403 avec `cf-ray` (WAF probable,
+  arrêt du moteur, 0 adresse) ; lue en `navigateur` (même recette livrée) : 96 adresses en 53,35 s, 0 échec,
+  0 alerte (`adresses.json`, 96 adresses uniques).
+- **16 passes** (8 blocs de 12, alternance 4 → 8 / 8 → 4, un Chrome par passe, sous-processus et
+  `WISP_RACINE` neufs, `TMPDIR` sous le SSD) : 655 s au total. `workers=4` : 0,285 fiches/s, 8/12 fiches
+  lues, 4 défis par passe ; `workers=8` : 0,311 fiches/s, 4/12 fiches lues, 8 défis par passe.
+- **Ce qui est arrivé** : dans chaque passe, la rafale initiale (exactement `workers` adresses) reste une page
+  de défi Cloudflare ; `lire_pages` attend 30 s (`DefiNonPasse`, « contenu (cloudflare) ») et rend l'exception ;
+  les adresses suivantes sont des `Reponse` 200, toutes des fiches lues (`ld+json` Product, titre et prix non
+  vides). 96 défis en tout (96 exceptions `DefiNonPasse`, 0 `Reponse` 403/429, 0 blocage, 0 `Reponse` d'un
+  autre statut) ; comptés comme 429 dans le tableau (protocole v8 : « compté comme 429/403 et dit à part »).
+- **IC 95 %** (bootstrap sur 8 blocs appariés, 2 000 tirages, graine 20261213) : vitesse +0,0267 fiches/s
+  [+0,0054 ; +0,0554] (gain) ; 429 +33,33 points [+33,33 ; +33,33] ; 403 0 [0 ; 0] ; exactitude
+  −33,33 points [−33,33 ; −33,33] → **verdict « annulé »** (perte démontrée : exactitude et défis/429). Le
+  gain de vitesse vient de ce que le bras à 8 ne lit que 4 fiches après le défi, contre 8 à `workers=4` ; si
+  les défis comptaient comme 403, l'écart de 403 serait le même +33,33 points : même verdict.
+- **Suite** : le changement 4 → 8 est annulé par un commit séparé : `api.TRAVAUX_DEFAUT` revient à 4
+  (commentaire et docstring de `lire_pages`, `tests/test_api_lot.py`, `docs/regles.md`) ; le geste 429 reste
+  en place ; `scripts/mesure_regime_rapide.py` refuse toujours `plafond 2` (la voie `api` ne se mesure plus
+  sur le faux site).
+
+**Limites** : un seul hôte réel (Vinted) et une seule liste (page 1 d'une recherche) ; le défi Cloudflare
+touche la rafale initiale de chaque passe neuve (profil Chrome neuf), ce n'est pas mesuré pour un autre site
+ni pour une identité connue ; aucun compte réel, aucun CAPTCHA contourné.
+**Fichiers** : `docs/essais/regime-rapide-v8-2026-12-17.md`, `notes/ia/journal.md` ; puis (commit séparé)
+`src/wisp/api.py`, `tests/test_api_lot.py`, `docs/regles.md`, `scripts/mesure_regime_rapide.py`.
+
+## 2026-12-17 12:05 — Revert : `api.TRAVAUX_DEFAUT` revient à 4 après le verdict « annulé » du protocole v8 (core, carte `t_48cd82c2`)
+
+Suite de la mesure du 17/12 sur le réseau réel (Vinted, protocole v8) : verdict « annulé » — le changement
+4 → 8 du 15/12 (protocole v6, faux site) est annulé. `api.TRAVAUX_DEFAUT = 4` ; commentaire et docstring de
+`lire_pages` (« défaut 4 », verdict annulé, la rafale initiale de 8 adresses reste une page de défi
+Cloudflare à `workers=8` : 4/12 fiches lues contre 8/12 à 4) ; `tests/test_api_lot.py` (assertion du
+défaut) ; `docs/regles.md` (ligne du plafond 2) ; `scripts/mesure_regime_rapide.py` refuse `plafond 2` (la
+voie `api` se mesure sur le réseau réel, protocole v8 ; plus sur le faux site). Le geste 429 reste en place.
+Rapport généré : `docs/essais/regime-rapide-v8-2026-12-17.md`.
+
+**Tests** : `tests/test_api_lot.py` **46 passés** (2,17 s) ; `ruff check`, `ruff format --check`, `pyright`
+**0 erreur** ; suite complète `-n 12` : **3 841 passés, 1 échec** —
+`tests/test_json_inventaire.py::test_lire_bloc_d_une_page_hostile_reste_borne_et_le_dit` (budget de temps
+sous charge, 0,62 s pour 0,2 s), **isolé vert en 0,16 s** (pas une régression).
+
+**Commit** : revert séparé du commit de la mesure (`daa73e2`).

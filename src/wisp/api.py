@@ -149,11 +149,12 @@ async def _indice_de_suite_async(page) -> bool:
 
 
 # Les lectures menées à la fois par `lire_pages` (une par onglet) : borné, et documenté plutôt que subi.
-# Mesuré le 15/12/2026 (protocole v6, plafond 2, `scripts/mesure_regime_rapide.py`, voie `api`) : 4 → 8 sur
-# les 60 hôtes de test, 40 fiches par passe, un Chrome par passe — +3,06 pages/s (IC 95 % [+3,01 ; +3,10]),
-# défis −0,01 point [−0,04 ; 0,00], 403 +0,08 point [0,00 ; +0,21], exactitude −0,04 point [−0,11 ; 0,00] ;
-# rapport `docs/essais/regime-rapide-2026-12-15.md`.
-TRAVAUX_DEFAUT = 8
+# Le changement 4 → 8 du 15/12/2026 (protocole v6, faux site) est annulé le 17/12/2026 par la mesure sur le
+# réseau réel (Vinted, protocole v8, `docs/essais/regime-rapide-v8-2026-12-17.md`) : verdict « annulé » —
+# à `workers=8`, la rafale initiale de 8 adresses reste une page de défi Cloudflare : 4/12 fiches lues contre
+# 8/12 à `workers=4`, +33,33 points de défis/429 et −33,33 points d'exactitude. Le défaut reste 4 ; le geste
+# 429 reste en place.
+TRAVAUX_DEFAUT = 4
 
 # Un HTTP 429 (limite de débit) sur une adresse du lot : la même réponse est redemandée après l'attente
 # (`Retry-After` s'il est donné, sinon `delai_backoff` du cran rapide : 2 s, puis 4 s, avec gigue), au plus
@@ -1753,14 +1754,16 @@ def lire_pages(
     """Lit N adresses dans UN Chrome (une fenêtre, un onglet par adresse) et rend N résultats.
 
     Le même geste que `lire_page_detail`, une page à la fois en apparence : une seule fenêtre est lancée, un
-    onglet par adresse, et `workers` lectures sont menées de front (défaut 8). Le coût d'une page n'est plus
+    onglet par adresse, et `workers` lectures sont menées de front (défaut 4). Le coût d'une page n'est plus
     celui d'un lancement de navigateur : mesuré le 13/12 sur le serveur local des sondes, 3 pages en 1670 ms
     au lieu de 1360-1670 ms la page seule (557 ms la page, et 251 ms la page à `workers=8` sur 8 pages) ;
-    153 annonces ≈ 38 s à `workers=8` au lieu de 238 s un Chrome par page. Le défaut passe de 4 à 8 le
-    15/12/2026 (protocole v6, plafond 2) : +3,06 pages/s (IC 95 % [+3,01 ; +3,10]) sur 60 hôtes de test,
-    40 fiches par passe, un Chrome par passe, sans hausse des défis ni des 403 et sans perte d'exactitude
-    (`docs/essais/regime-rapide-2026-12-15.md`). `workers` se règle (au moins 1) : il borne les onglets
-    ouverts à la fois, et c'est la mémoire de la machine qui le conseille, pas une valeur cachée.
+    153 annonces ≈ 38 s à `workers=8` au lieu de 238 s un Chrome par page. Le défaut reste 4 : le changement
+    4 → 8 du 15/12/2026 (protocole v6, faux site) est annulé le 17/12/2026 par la mesure sur le réseau réel
+    (Vinted, protocole v8, `docs/essais/regime-rapide-v8-2026-12-17.md`) : verdict « annulé » — à `workers=8`,
+    la rafale initiale de 8 adresses reste une page de défi Cloudflare : 4/12 fiches lues contre 8/12 à
+    `workers=4`, +33,33 points de défis/429 et −33,33 points d'exactitude. `workers` se règle (au moins 1) : il
+    borne les onglets ouverts à la fois, et c'est la mémoire de la machine qui le conseille, pas une valeur
+    cachée.
 
     Un résultat par adresse, dans l'ordre de `urls` : la `Reponse` de cette adresse, ou l'exception qui l'a
     empêchée (`DefiNonPasse`, `AttenteDepassee`, panne réseau) — une adresse en échec n'emporte pas les

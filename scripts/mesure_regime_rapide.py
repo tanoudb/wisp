@@ -93,7 +93,9 @@ PLAFONDS: dict[int, tuple[str, str, int, int]] = {
 # (`wisp.api._attente_de_limite`, `_Porte`) y rend 429 en rafale et resserre la porte à 1 : une passe sur
 # `hote-1205` est passée de 5,2 s à ~59 s à `workers=8` comme à 4. La voie `api` se mesure sur le réseau
 # réel (Vinted, accord d'Ethan du 16/12), protocole v8 (`docs/ia/objectifs-et-metriques-v8.md`), décision
-# `docs/essais/banc-api-reseau-reel-2026-12-17.md`. Ce script garde le garde-fou `plafond_change` (v6).
+# `docs/essais/banc-api-reseau-reel-2026-12-17.md` : mesurée le 17/12, verdict « annulé »
+# (`docs/essais/regime-rapide-v8-2026-12-17.md`, `api.TRAVAUX_DEFAUT` revenu à 4). `plafond_change` refuse
+# le plafond 2 : ce script (protocole v6) ne le mesure plus.
 PLAFOND_API = 2  # fiches M9 en parallèle : `api.lire_pages(workers=…)`, `api.TRAVAUX_DEFAUT` 4 → 8
 PLAFONDS_API: dict[int, tuple[str, str, int, int]] = {
     PLAFOND_API: ("fiches M9 en parallèle", "wisp.api.TRAVAUX_DEFAUT", 4, 8),
@@ -244,6 +246,12 @@ def plafond_change(numero: int | None):
     """Applique le seul changement du plafond `numero` (aucun autre réglage ne bouge) ; rendu à la sortie."""
     changees: list[tuple[Any, str, Any]] = []
     if numero is not None:
+        if numero == PLAFOND_API:
+            raise SystemExit(
+                "Plafond 2 : la voie `api` du banc se mesure sur le réseau réel (Vinted), protocole v8 "
+                "(`docs/ia/objectifs-et-metriques-v8.md`) — plus sur le faux site "
+                "(`docs/essais/banc-api-reseau-reel-2026-12-17.md`)"
+            )
         if numero not in TOUS_LES_PLAFONDS:
             raise SystemExit(f"Plafond {numero} : mesuré par une autre carte (voir PLAFONDS, PLAFONDS_API)")
         _nom, cible, aujourdhui, demain = TOUS_LES_PLAFONDS[numero]

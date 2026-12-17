@@ -103,6 +103,10 @@ seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque 
    site rend 429 en rafale (35 hôtes sur 60) et une passe sur `hote-1205` prend ~59 s à `workers=8` comme à 4
    (58,97 s contre 61,08 s) ; le protocole v6 ne décrit plus le code (`TRAVAUX_DEFAUT = 8`, `plafond_change(2)` sort
    en `SystemExit`) et son verdict du 15/12 (gardé) sort de l'ancien code. Décision :
-   `docs/essais/banc-api-reseau-reel-2026-12-17.md`. Reste : carte `t_48cd82c2` (mesurer le plafond 2 sur Vinted avec
-   le protocole v8 : 96 adresses en 8 blocs de 12, `workers` 4 contre 8, verdict v6/v8 ; si le verdict n'est pas
-   « gardé », `TRAVAUX_DEFAUT` revient à 4).
+   `docs/essais/banc-api-reseau-reel-2026-12-17.md`. **Mesuré le 17/12 (carte `t_48cd82c2`)** : liste lue en
+   `navigateur` (le HTTP seul a rendu un 403 avec `cf-ray`, WAF probable ; 96 adresses, 53,35 s), 16 passes (8 blocs
+   de 12, alternance, un Chrome par passe) : dans chaque passe, la rafale initiale (`workers` adresses) reste une
+   page de défi Cloudflare (`DefiNonPasse` après 30 s) ; `workers=4` lit 8/12 fiches, `workers=8` 4/12 ; 96 défis,
+   0 `Reponse` 429 ni 403 ; IC 95 % de l'écart de vitesse +0,0267 fiches/s [+0,0054 ; +0,0554], exactitude
+   −33,33 points [−33,33 ; −33,33], 429 +33,33 points → **verdict « annulé »** : `api.TRAVAUX_DEFAUT` revient à 4
+   (commit séparé) ; rapport `docs/essais/regime-rapide-v8-2026-12-17.md`.
