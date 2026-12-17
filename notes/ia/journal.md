@@ -3763,3 +3763,22 @@ page courte → défi, défi de fournisseur entier sur page pleine → défi).
 `test_defis.py`, `test_defis_par_defaut.py`, `test_pages_defi.py`, `test_sentinelle_navigation.py`,
 `test_alertes_403.py` : 206 passés ; `test_escalade.py`, `test_profil_etude_reelle.py`, `test_profil_api.py`,
 `test_godmode.py` : 76 passés ; corpus réel `tests/corpus_blocage/manifeste.json` : 0 écart.
+
+## 2026-12-17 — billetweb : l'échantillon du sitemap (M5) lit d'abord les adresses qui changent (core, carte `t_8563e022`, point 1)
+
+Mesure sur la cible réelle (lecture publique `--essai --oui --robots`) : avant, `plan._sitemap` lisait les 3 puis 6
+premières adresses du sitemap = les pages fixes `/fr/`, `/fr/fonctionnalités`, `/fr/acheteur`, `/fr/inscription`,
+`/fr/identification`, `/fr/tarifs` (5 en 301, 1 seule en 200) → **1 ligne à 50 %** (« Identification », titre 100 %,
+lien 100 %, date 0 %, prix 0 %), 8 pages, 0,98 s ; « aucune fiche lisible sur 3 adresses lues (statuts 301) ».
+Après : les 6 adresses lues sont les 6 premières fiches qui changent (`/bon-cadeau-test`, `/troupe-scene-hic`,
+`/bon-cadeau230`, `/solidaire-les-fantomes-ecrire-avec-sophie-calle`, `/quand-janine-s-en-mele`,
+`/forum-economico-internazionale`, toutes 200) → **6 enregistrements** (titre 100 %, lien 100 %, date 0 %, prix 0 %),
+même 50 % (le seuil n'est pas atteint : la date est ambiguë et le prix absent du HTML, points 2 et 3), 8 pages,
+1,26 s ; le journal dit `données structurées ld+json (objet Event) : titre ← name`.
+**Changement** : `src/wisp/plan.py` (`_sitemap` : après le filtre des liens de la page de départ, les adresses qui
+portent un `lastmod` sont lues d'abord, les autres gardent leur ordre — un sitemap range ses pages fixes sans
+`lastmod` en tête et ses fiches qui changent derrière : 90 pages fixes puis 6 290 fiches sur billetweb) ; test neuf
+`tests/test_sitemap_echantillon.py` (6 pages fixes en 301 puis 6 fiches avec `lastmod` → M5 lit les 6 fiches,
+aucune page fixe ; sans `lastmod`, l'ordre du fichier est gardé). Banc des 21 sites factices inchangé.
+**Tests** : `test_sitemap_echantillon.py` 2 passés ; `test_cle_json_audit.py`, `test_fabrique_banc.py`,
+`test_boucle_banc.py`, `test_sitemap_site.py`, `test_sitemap_borne_essai.py`, `test_plan_banc.py` : 69 passés.

@@ -1876,6 +1876,11 @@ def _sitemap(
     adresses = [e.adresse for e in lu.entrees if _meme_hote(e.adresse, etape.adresse)]
     du_site = len(adresses)
     adresses = _qui_ressemblent_aux_fiches_de_la_liste(adresses, etape.depart, mesure)
+    # Un sitemap range souvent ses pages fixes en tête (sans `lastmod`) et ses fiches derrière (avec `lastmod`, elles
+    # changent : relevé sur billetweb, 90 pages fixes puis 6 290 fiches) : une page fixe lue en tête ne dit pas ce
+    # que sont les fiches. Les adresses qui changent sont lues d'abord ; les autres gardent leur ordre.
+    changeantes = {e.adresse for e in lu.entrees if e.lastmod}
+    adresses = [a for a in adresses if a in changeantes] + [a for a in adresses if a not in changeantes]
     if du_site and not adresses:
         mesure.dire(f"sitemap : {du_site} adresses, aucune ne ressemble aux liens de fiche de la page de départ")
     elif not adresses:
