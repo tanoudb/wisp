@@ -3738,3 +3738,28 @@ M5 retenue (50 %), M6, M9, M8 impossible.
 et après le clic ; seule une charge d'une autre page ne fait pas recommander api).
 **Tests** : `test_profil_api.py` 14 passés ; `test_profil.py`, `test_plan.py`, `test_bouton_auto.py`,
 `test_profil_sans_geste.py` ensemble : 90 passés.
+
+## 2026-12-17 — billetweb : le widget reCAPTCHA d'un formulaire sur une page pleine n'est plus un défi (core, carte `t_8563e022`, point 5b)
+
+Mesure sur la cible réelle (`wisp profiler … --navigateur --robots`, 20–28 s) : avant, la page rendue était jugée
+**defi** (« widget recaptcha dans la page ») parce que le widget invisible de reCAPTCHA v3 du site (`api.js?render=explicit`,
+`.grecaptcha-badge`, `anchor?…size=invisible`) est dans le DOM rendu (la page HTTP n'a pas le script : verdict `ok`) ;
+le plan ajoutait alors **M8 navigateur avec identité** (impossible sans `--identite`) : 7 641 / 5 346 caractères
+visibles, 64 / 62 liens — la page a son contenu (le contenu apparaît avec le navigateur : non). Après : la page rendue
+est **ok** — « aucun signe de blocage (widget recaptcha écarté : la page est pleine, 7641 caractères visibles) » ;
+`essai --navigateur` : M1 (rejetée), M5 (retenue, 50 %), M6, M9 — plus de M8.
+**Règle** : un widget reCAPTCHA, hCaptcha ou Turnstile est celui d'un formulaire, pas un défi, quand la page de
+succès porte le contenu attendu de son type (`contenu_attendu`), ou quand c'est une **page pleine** (texte visible
+≥ `TEXTE_COURT` = 600 caractères, `blocage.page_pleine` : lu sur la page entière, bornée à `TAILLE_SELECTEURS_MAX` —
+le découpage `borne` peut couper un `<style>`). Une page de vérification est courte : le corpus réel (`hcaptcha_200`,
+`recaptcha_200`, `turnstile_200` : 13 à 60 caractères visibles) et les pages des tests restent des défis ; le défi de
+fournisseur entier (`challenge-form`, Cloudflare, AWS WAF, Kasada) n'est jamais écarté.
+**Changement** : `src/wisp/sentinelle.py` (`defi_retenu(nature, contenu_attendu, page_pleine=False)`,
+`Sentinelle.examiner` calcule `page_pleine` seulement pour un widget d'une page 2xx sans contenu attendu, import
+tardif de `blocage`) ; `src/wisp/blocage.py` (`page_pleine`, `_juger` calcule `pleine` pour un widget, `ecarte` dit
+le widget écarté dans le motif `ok`) ; `tests/test_blocage.py` (2 tests neufs : page pleine avec widget → ok et motif,
+page courte → défi, défi de fournisseur entier sur page pleine → défi).
+**Tests** : `test_blocage.py`, `test_blocage_etude_reelle.py`, `test_blocage_structure.py`, `test_defi_depart.py`,
+`test_defis.py`, `test_defis_par_defaut.py`, `test_pages_defi.py`, `test_sentinelle_navigation.py`,
+`test_alertes_403.py` : 206 passés ; `test_escalade.py`, `test_profil_etude_reelle.py`, `test_profil_api.py`,
+`test_godmode.py` : 76 passés ; corpus réel `tests/corpus_blocage/manifeste.json` : 0 écart.

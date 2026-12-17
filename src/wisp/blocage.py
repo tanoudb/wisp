@@ -13,7 +13,9 @@ Trois couches, de la plus sûre à la plus fragile :
    la page, car une page de refus peut être noyée dans une grande page ; quelques signatures, trop répandues sur des
    pages ordinaires, sont « faibles » (`FAIBLES`) et ne comptent que sur une page courte ou en erreur ; un widget
    reCAPTCHA, hCaptcha ou Turnstile compte seul, sauf si le contenu attendu de la recette est là (c'est alors le widget
-   d'un formulaire). Le texte cité dans un bloc `<pre>` ou `<code>` n'est jamais une signature ;
+   d'un formulaire), ou si la page est une page pleine (texte visible ≥ `TEXTE_COURT` : le widget est celui d'un
+   formulaire sur une vraie page, pas une page de vérification). Le texte cité dans un bloc `<pre>` ou `<code>` n'est
+   jamais une signature ;
 3. les mots génériques (`MOTS`) seulement sur une page courte ou en erreur, puis un contrôle d'intégrité pour les
    blocages silencieux : contenu attendu de la recette absent, ou coquille vide (pas de corps, presque aucun texte,
    aucun élément de contenu).
@@ -346,6 +348,16 @@ def _est_json(corps: str) -> bool:
     return True
 
 
+def page_pleine(statut: int | None, html: str | None) -> bool:
+    """Vrai si une page de succès (2xx) est une page pleine : son texte visible atteint `TEXTE_COURT` (lu sur la page
+    entière, bornée comme les sélecteurs). Un widget reCAPTCHA, hCaptcha ou Turnstile sur une page pleine est celui
+    d'un formulaire, pas un défi (relevé sur billetweb, Nuxt : widget invisible de reCAPTCHA v3 sous 7 641 caractères
+    visibles)."""
+    if statut is None or not 200 <= statut < 300 or not html:
+        return False
+    return len(_texte_visible(html[:TAILLE_SELECTEURS_MAX])) >= TEXTE_COURT
+
+
 def _selecteurs_valides(attendu: Iterable[str] | str | None) -> list[str]:
     if attendu is None:
         return []
@@ -601,12 +613,21 @@ def _juger(
     sans_contenu_attendu = contenu is False
 
     nature = detecter_defi(borne, en) if corps else None
+    # Le texte visible d'une page qui porte un widget : lu sur la page entière (le découpage `borne` peut couper un
+    # `<style>` en deux et prendre sa CSS pour du texte), borné comme les sélecteurs.
+    visible_page = (
+        _texte_visible(corps[:TAILLE_SELECTEURS_MAX]) if nature in NATURES_WIDGET and succes and not contenu else ""
+    )
+    pleine = len(visible_page) >= TEXTE_COURT
     if defi_retenu(
-        nature, bool(succes and contenu)
-    ):  # le widget d'un formulaire, devant le contenu attendu, n'en est pas un
+        nature, bool(succes and contenu), pleine
+    ):  # le widget d'un formulaire, devant le contenu attendu ou sur une page pleine, n'en est pas un
         if nature in NATURES_WIDGET:
             return Verdict("defi", f"widget {nature} dans la page", nature)
         return Verdict("defi", f"page de défi ({nature})", None if nature == "arena" else nature)
+    # Le widget d'un formulaire sur une page pleine est écarté, et le verdict le dit : c'est un widget de formulaire
+    # (reCAPTCHA v3 invisible sur billetweb, 7 641 caractères visibles), pas une page de vérification.
+    ecarte = f" (widget {nature} écarté : la page est pleine, {len(visible_page)} caractères visibles)" if pleine else ""
 
     # Un 429 (ou un 503 qui porte Retry-After) est une limite de débit, quelle que soit la signature que son corps
     # porte : le respect du rythme prime sur la détection d'un défi. Le script de mesure Cloudflare d'une page
@@ -674,4 +695,4 @@ def _juger(
         motif = _structure(corps, taille)
         if motif is not None:
             return Verdict("vide", motif)
-    return Verdict("ok", "aucun signe de blocage")
+    return Verdict("ok", "aucun signe de blocage" + ecarte)
