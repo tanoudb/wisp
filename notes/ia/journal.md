@@ -3962,3 +3962,44 @@ est répondue (commentaire : fermer sans autre changement).
 SSD) **3 876 passés, 0 échec** (896,53 s) après fusion de `hermes-dev` (conflit `docs/demande.md` résolu).
 Rapport `docs/essais/eventbrite-egalite-2026-12-17.md` ; `docs/demande.md` (§ 5, le jeton `id`). Commit Wisp
 `a535f50`, fusion `--no-ff` dans `hermes-dev` (copie détachée, dossier principal sale), aucun `git push`.
+## 2026-12-17 16:50 — GOAT : le faux positif du bandeau et de la constante de configuration est mesuré ; le prix n'est plus lu dans `MAX_BID_AMOUNT` (core, carte `t_652c7e5b`)
+
+**Mesuré** (hors dépôt : `ecosysteme-hermes/cache/goat-mesure-2026-12-17/`, page du 17/12 lue une fois par
+l'essai public `wisp "titre, prix et lien de chaque sneaker" https://www.goat.com/fr-fr --essai --oui --robots
+--autorisation …`, 2 requêtes, puis rejouée hors ligne `--rejouer-pages`) : `next_data` 280 828 caractères ;
+`props.cmsBanners` 3 bandeaux ; `runtimeConfig` 34 clés dont `MAX_BID_AMOUNT` 29 023 ;
+`props.pageProps.discoverTabFeed.sections` 49 sections.
+
+- **Avant** (essai du 16/12, `outputs/drops/goat/essai.json`, code d'avant `2dd49f9`) : M4, 1 enregistrement,
+  `titre` / `prix` / `lien` 100 % (`prix` = 29 023.0), `de_la_fiche: ["prix"]` (objet « runtimeConfig »),
+  récolte 1 ligne, **« Verdict : ACCEPTÉ »**.
+- **Après** (code du 17/12 `8d8ba38`) : M4 gardée, 3 enregistrements, `titre` 100 %, `prix` **0 %**, `lien`
+  100 % ; `de_la_fiche: []` — « fiches (1 lues) : aucun objet de leur bloc ne porte prix rempli » ; essai arrêté
+  « prix 0% : champ trop vide » (**code 1, aucune recette**).
+- **Cause du prix** : `MAX_BID_AMOUNT` a les jetons `max`, `bid`, `amount` ; `max` est dans `_NEGATIFS_PRIX`
+  depuis `2dd49f9` (16/12 21:33, champs imbriqués) → `plan.chemin_json(PRIX, runtimeConfig)` = `None` ; sans
+  `max` dans `contre` il rend `("MAX_BID_AMOUNT", False)` (test neuf). La cause dite est « aucune clé du concept
+  dans le JSON (« price », « prix », « preis »…) : rien n'est deviné ».
+- **Pourquoi `props.cmsBanners[*]`** : `_meilleure_liste` note `(champs trouvés dans 3 éléments, longueur)` :
+  bandeaux 2 champs (`title` → `titre`, `buttonLink` → `lien`), longueur 3 = `(2, 3)` ; sections
+  `discoverTabFeed.sections[*]` `title` seul, longueur 49 = `(1, 49)` → les bandeaux gagnent ; la vraie liste de
+  sneakers n'est pas dans le `next_data` (chargée par JavaScript).
+- **Contrôle** : avec 1 ligne et `prix` vide (100 %), `_juger` rejette (`obligatoire_rejet` 0,50) — « prix 0% :
+  champ trop vide » ; un champ obligatoire vide sur 1 ligne ne bloquerait pas (`lignes_minimum_pour_bloquer` 10)
+  → alerte « (seulement 1 lignes : trop peu pour bloquer) », « ACCEPTÉ avec avertissements ». Aucun seuil changé.
+- **Reste (mesuré)** : demande sans prix (`"titre et lien de chaque sneaker"`, rejeu hors ligne) → M4 retenue
+  3 enregistrements, 100 %, recette écrite, récolte **1 ligne** `{"titre": "Livraison avant les fêtes", "lien":
+  "https://www.goat.com/collections/instant"}` et **« Verdict : ACCEPTÉ »** (code 0). M6 / M9 (si M4 ne suffit
+  pas) lisent le menu : 5 enregistrements, `titre` 100 % (`HeaderNavigationDesktop__Title-sc-1sl4j5`), `lien`
+  100 %, `prix` 0 %. Un bandeau et le menu ne sont pas une liste de données : **carte « Décision humaine :
+  GOAT — le bandeau de page (`props.cmsBanners[*]`) et le menu sont lus comme liste de données pour « titre et
+  lien » »** (`t_44e219d0`, bloquée). Aucune heuristique mesurée ne les écarte sans risque.
+- **Changement** : aucun code (corrigé par `2dd49f9`), aucun seuil. Test neuf `tests/test_goat_bandeau.py`
+  (3 tests : la constante n'est plus un prix et le redevient sans `max` ; le bandeau lu sans prix est rejeté ; le
+  bandeau reste accepté pour une demande sans prix) ; rapport `docs/essais/goat-bandeau-2026-12-17.md` ;
+  commentaire sur `t_652c7e5b`. Note : la carte `t_a91f3e16` (Eventbrite, 68 événements) a été prise par un autre
+  cycle à 16:16 pendant que je mesurais la réunion `buckets[*].events[*]` (patch essayé puis retiré de ma copie,
+  conservé hors dépôt `…/scratch/eventbrite-liste-sections/`) : rien de commité pour cette carte ici.
+**Tests** : `tests/test_goat_bandeau.py` 3 verts (0,14 s) ; sélection (JSON, plan, fabrique, repérage,
+nextdata, fiches, réparation, boucle, marchands) **167 verts** (37,5 s) ; suite complète `-n 12` : voir
+`PROGRESSION.md` / rapport. `ruff check`, `ruff format --check` à lancer.
