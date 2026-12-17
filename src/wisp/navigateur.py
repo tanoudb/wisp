@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -45,6 +46,7 @@ from .recettes import Chargement, Recette, _est_local
 from .reglages import Reglages
 
 NOM = "navigateur"
+ATTENTE_ELEMENT_S = 8.0  # `attendre` d'un type de page : le sélecteur est attendu au plus 8 s, jamais bloquant
 CHARGE_DE_LUI_MEME = (
     "sous-ressources de n'importe quel hôte (images, scripts, polices, CDN, widgets) : chargées par Chrome, "
     "hors de la règle « hôte de la recette » ; redirections : suivies par Chrome, garde du cadre principal "
@@ -154,6 +156,7 @@ class MoteurNavigateur(MoteurDriver):
         super().__init__(driver, NOM)
         self.recette = recette  # ses `chargement` (défilement, bouton « voir plus ») sont joués après chaque navigation
         self.chargements: list[dict[str, Any]] = []  # ce que chacun a fait, pour le compte rendu
+        self.attentes: list[dict[str, Any]] = []  # le `attendre` du type de page : présent ou non, secondes
         self._chargement_demande: Chargement | None = None  # celui d'un essai de la fabrique (`lire_charge`)
         self.hotes_recette = tuple(hotes_recette)
         self._empecher_veille = empecher_veille
@@ -250,12 +253,15 @@ class MoteurNavigateur(MoteurDriver):
             self._chargement_demande = None
 
     def _apres_navigation(self, adresse: str, navigation: Any) -> None:
-        """Le `chargement` du type de page : la liste se complète (défilement ou clic) avant d'être lue. Jamais sur une
-        page refusée (statut hors 2xx) ni sans aucun élément (page vide, défi) : rien n'est alors défilé ni cliqué."""
+        """Ce que le moteur fait de la page chargée avant de la lire : le `attendre` du type de page (le sélecteur est
+        attendu dans la page rendue, au plus `ATTENTE_ELEMENT_S`), puis `chargement` (défilement ou clic) : la liste se
+        complète avant d'être lue. Jamais sur une page refusée (statut hors 2xx) ; le `chargement` jamais sans aucun
+        élément (page vide, défi) : rien n'est alors défilé ni cliqué."""
         if not (navigation.status and 200 <= navigation.status < 300):
             return
         nom, regle = "essai", self._chargement_demande
         element = regle.element if regle is not None else None
+        page = None
         if regle is None and self.recette is not None:
             try:
                 nom = type_de_page(self.recette, adresse)
@@ -264,6 +270,8 @@ class MoteurNavigateur(MoteurDriver):
             page = self.recette.pages[nom]
             regle = page.chargement
             element = (regle.element or page.requis) if regle is not None else None
+        if page is not None and page.attendre and not isinstance(self.driver, DriverRejeu):
+            self._attendre_le_selecteur(adresse, nom, page.attendre)
         if regle is None or element is None:
             return
         if self._pilote.compter(element) == 0:
@@ -278,6 +286,25 @@ class MoteurNavigateur(MoteurDriver):
                 "elements": bilan.elements,
                 "arret": bilan.raison,
                 "secondes": round(bilan.secondes, 1),
+            }
+        )
+
+    def _attendre_le_selecteur(self, adresse: str, nom: str, selecteur: str) -> None:
+        """Le `attendre` du type de page : si la page rendue ne porte pas encore l'élément (`compter` 0), le navigateur
+        l'attend au plus `ATTENTE_ELEMENT_S` secondes (`wait_for_element`) avant la lecture. Un sélecteur déjà là
+        n'attend pas et n'écrit rien. S'il n'apparaît pas, la page est lue quand même et l'attente le dit
+        (`present: false`) : aucune valeur n'est devinée. Rien en rejeu hors ligne (le HTML gardé est celui d'alors)."""
+        if self._pilote.compter(selecteur) > 0:
+            return
+        debut = time.monotonic()
+        texte = self._pilote.wait_for_element(selecteur, timeout_ms=int(ATTENTE_ELEMENT_S * 1000))
+        self.attentes.append(
+            {
+                "adresse": adresse,
+                "type": nom,
+                "selecteur": selecteur,
+                "present": texte is not None,
+                "secondes": round(time.monotonic() - debut, 1),
             }
         )
 
@@ -299,6 +326,7 @@ class MoteurNavigateur(MoteurDriver):
                 "hotes_recette": list(self.hotes_recette),
                 "charge_de_lui_meme": CHARGE_DE_LUI_MEME,
                 "chargements": list(self.chargements),
+                "attentes": list(self.attentes),
             }
         )
         return description

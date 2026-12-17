@@ -73,7 +73,7 @@ Chaque entrée de `pages` porte le nom du type (minuscules, chiffres, `_`) et :
 | `statuts_de_fin` | Statuts (403, 404, 410) qui ferment une suite sans alerte (voir « En-têtes de recette »). |
 | `chargement` | Défilement infini ou bouton « voir plus » d'une page rendue : le navigateur défile ou clique jusqu'à ce qu'aucun élément nouveau n'arrive. Voir « Défilement infini et bouton « voir plus » ». |
 | `revisiter` | `toujours`, `jamais` ou `7j` : quand relire une page déjà lue pendant une passe suivante. Par défaut `toujours` si le type a des `suivre` (une liste change), `jamais` sinon. |
-| `attendre` | Sélecteur CSS accepté par la recette, **mais pas branché** : rien n'attend encore cet élément. |
+| `attendre` | Sélecteur CSS que la page rendue doit porter avant de la lire (`moteur: navigateur`) : Wisp l'attend au plus 8 s (`navigateur.ATTENTE_ELEMENT_S`), puis lit la page — s'il n'apparaît pas, la page est lue quand même et `resume.json` (clé `attentes`, `present: false`) le dit. Un sélecteur déjà là n'attend pas et n'écrit rien. Voir « Attendre un élément (`attendre`) ». | |
 
 ## Enregistrements et champs
 
@@ -576,6 +576,34 @@ exact : la commande préfère l'API quand le profil la voit.
 **Écrit par la commande.** Pour une page rendue sans lien « page suivante », la fabrique essaie, dans l'ordre, le bouton
 « voir plus » reconnu (`load more`, `voir plus`, `show more`…) puis le défilement, sur 3 lots d'essai. Elle n'écrit le
 `chargement` que si des éléments de plus arrivent ; sinon elle dit que ni l'un ni l'autre n'a apporté d'éléments.
+
+## Attendre un élément (`attendre`)
+
+Une page rendue par Chrome (`moteur: navigateur`) qui remplit sa liste après un appel de données ou un délai (React,
+liste chargée en JavaScript) porte son conteneur au chargement ; la lire aussitôt ne rend rien. Le `attendre` du type de
+page demande au navigateur d'**attendre le sélecteur** avant de lire la page :
+
+```yaml
+moteur: navigateur
+pages:
+  liste:
+    url: '^/liste$'
+    requis: "#liste"
+    attendre: "#liste .el"     # CSS attendu (au plus 8 s), puis la page est lue
+    enregistrements: [...]
+```
+
+Si la page rendue porte déjà le sélecteur (`compter` > 0), rien n'attend. Sinon le navigateur le cherche
+(`wait_for_element`, élément attaché au DOM) au plus `ATTENTE_ELEMENT_S` = 8 s (`navigateur.py`), puis la page est lue,
+`chargement` compris. `resume.json` (clé `attentes`) et `description()` du moteur disent, par page : adresse, type,
+sélecteur, `present`, secondes. Un sélecteur qui n'apparaît pas au bout du délai **ne lève pas** : la page est lue
+quand même (`present: false`), et l'extraction laisse les champs vides (alerte du contrôle de qualité) — aucune valeur
+n'est devinée. Une page refusée (statut hors 2xx) n'attend pas ; un rejeu hors ligne (`--rejouer-pages`) n'attend pas
+non plus (le HTML gardé est celui d'alors). Avec `moteur: http`, rien n'attend : le HTML servi n'a pas de JavaScript à
+attendre. Mesuré le 17/12 sur le faux site `/retard` (vrai Chrome, liste rendue 2,5 s après la page) : sans `attendre`,
+1 page et 0 enregistrement, passe en 0,9 s ; avec, 1 page et 1 enregistrement (« Élément 1 »), passe en 2,8 s,
+`attentes[0]` : sélecteur `#liste .el`, `present: true`, 1,8 s. Tests : `tests/test_attendre.py` (faux pilote),
+`tests/test_attendre_chrome.py` (Chrome, `integration`).
 
 ## Liens à suivre
 

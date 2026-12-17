@@ -30,6 +30,10 @@ Chrome persistant d'une identité garde d'un lancement à l'autre ; sinon 403, s
 règles (`cf-ray` en `standard`) pour que le moteur `auto` monte jusqu'au cran de l'identité. `journal_rc` : (instant,
 chemin, statut, octets) de chaque requête `/rc/` ; `verite_regles_cachees()` : les enregistrements attendus.
 
+Liste tardive (`/retard`) : sa page ne porte rien au chargement ; son élément `#liste .el` (« Élément 1 ») est écrit par
+JavaScript `DELAI_ATTENTE_MS` (2,5 s) après : le `attendre` d'un type de page le trouve avant la lecture, sans lui la
+page est lue avant et ne porte aucun élément.
+
 Lancé seul, il sert de site de démonstration pour `exemples/annonces.yaml` (port 8765) :
 `uv run python tests/site_factice.py` (Ctrl-C pour l'arrêter).
 """
@@ -86,6 +90,13 @@ PAGE_ATTENTE_DEFI = (
 PAGE_APRES_DEFI = (
     '<html><head><title>Catalogue</title></head><body><ul><li class="annonce">T2 Lyon</li></ul>'
     "<p>La vraie page, arrivée après le défi.</p></body></html>"
+)
+DELAI_ATTENTE_MS = 2500  # `/retard` : sa liste arrive 2,5 s après le chargement de la page (`attendre`)
+PAGE_RETARD = (
+    '<html><head><title>Liste tardive</title></head><body><h1>Liste tardive</h1><ul id="liste"></ul>'
+    "<script>setTimeout(function(){document.getElementById('liste').innerHTML = "
+    '`<li class="el"><span class="text">Élément 1</span></li>`;}, '
+    f"{DELAI_ATTENTE_MS});</script></body></html>"
 )
 
 
@@ -998,6 +1009,8 @@ pages:
             return 403, "text/html; charset=utf-8", PAGE_ATTENTE_DEFI, {"cf-mitigated": "challenge"}
         if morceaux.path in ("/defil", "/plus", "/defil/lot"):
             return 200, *self.page_par_lots(morceaux.path, parse_qs(morceaux.query))
+        if morceaux.path == "/retard":  # liste rendue 2,5 s après le chargement (`attendre` d'un type de page)
+            return 200, "text/html; charset=utf-8", PAGE_RETARD
         if morceaux.path.startswith("/profil/"):
             profil = self.page_profil(morceaux.path.removeprefix("/profil/"))
             if profil is None:
