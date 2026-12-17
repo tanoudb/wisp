@@ -181,11 +181,23 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    désigne** comme son lieu (`venue` pour « lieu », `location` pour « ville » : `venue.name`, `venue.city`), puis dans
    les **listes d'objets** qu'il porte — le premier élément de la liste porte la clé du champ par son nom ou son
    concept (`tickets[0].priceFrom` : le `priceTo`, écarté par le lexique, n'est pas le prix). Une seule liste
-   candidate, sinon rien ; un `name` n'est jamais un titre (`name` désigne le `nom`), et `timeZoneInfoId` n'est jamais
-   une date. Le jeton `id` écarte une clé d'un texte : `primary_venue_id` n'est pas le lieu (Eventbrite, 17/12/2026 :
-   `primary_venue.name` est lu, comme `venue.name` de Live Nation). Mesure sur la réponse réelle de l'API Live Nation (`docs/essais/champs-imbriques-2026-12-16.md`) : avant,
-   la liste choisie était celle des villes des agrégations (64) et la complétude 25 % ; après, `documents` (20 événements),
-   `lieu`, `ville` et 90 % des `prix` lus, 47,5 % (`titre` et `date` restent vides : la raison est dite).
+   candidate, sinon rien ; un `name` n'est jamais un titre par le nom (`name` est un indice faible du `titre`, un mot
+   direct du `nom`), et `timeZoneInfoId` n'est jamais une date. Le jeton `id` écarte une clé d'un texte :
+   `primary_venue_id` n'est pas le lieu (Eventbrite, 17/12/2026 : `primary_venue.name` est lu, comme `venue.name` de
+   Live Nation). Mesure sur la réponse réelle de l'API Live Nation
+   (`docs/essais/champs-imbriques-2026-12-16.md`) : avant, la liste choisie était celle des villes des agrégations (64)
+   et la complétude 25 % ; après, `documents` (20 événements), `lieu`, `ville` et 90 % des `prix` lus, 47,5 %
+   (`titre` et `date` restent vides : la raison est dite).
+   **Un vide n'est pas une valeur** (17/12) : une clé dont tous les exemples sont vides (`""`, `null`) n'est pas une
+   candidate (`curfewTime`, `doorTime`, `showTime` de l'API Live Nation), et un fuseau horaire n'est pas une date
+   (`ianaTimeZone` : le jeton `time` de `TimeZone` ne la désigne pas ; `contre` du concept `date`) ; les six clés de
+   date qui restent (`announceDateUtc`, `eventDate`, `eventDateUtc`, `eventDateTo`, `eventDateToUtc`,
+   `eventSortDateUtc`) sont à égalité : aucune n'est devinée. **La cause est dite** quand un champ JSON n'est pas lu
+   (`fabrique._champs_json` → `plan.cause_non_lu_json`) : `aucune clé du concept dans le JSON (« title »…) ; indice
+   faible seulement (« name ») : rien n'est deviné`, ou `6 clés du concept à égalité (« … » …) : aucune n'est devinée`.
+   Décision humaine : le `name` d'un objet d'API comme titre, et laquelle des six clés de date
+   (`docs/essais/livenation-titre-date-2026-12-17.md`).
+>>>>>>> hermes-dev
 
 ## Le banc des sites d'entraînement réels
 

@@ -199,6 +199,9 @@ CONCEPTS: dict[str, Concept] = {
             ("date", "jour", "date de publication", "publie le", "published", "datum", "fecha", "posted"),
             ("date", "datum", "fecha", "published", "publication", "posted", "datetime", "time", "jour", "when"),
             ("created", "updated", "ago", "modifie", "mise"),
+            # Un fuseau horaire n'est pas une date (`ianaTimeZone` de l'API Live Nation, 17/12/2026) : le jeton
+            # `time` de `TimeZone` n'y désigne pas la date.
+            ("zone", "timezone"),
         ),
         Concept(
             "annee",

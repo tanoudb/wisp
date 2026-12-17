@@ -10,7 +10,8 @@ Structure inventée d'après la réponse réelle de `https://www.livenation.fr/_
 from __future__ import annotations
 
 from wisp.demande import comprendre
-from wisp.plan import _cle_json, _lignes_json, _meilleure_liste, chemin_json
+from wisp.fabrique import _champs_json
+from wisp.plan import _cle_json, _lignes_json, _meilleure_liste, cause_non_lu_json, chemin_json
 from wisp.qualite import SpecChamp, completude_par_champ
 
 TITRE = SpecChamp("titre", "texte", True)
@@ -125,8 +126,58 @@ def test_le_titre_ne_se_devine_pas_dans_une_liste_d_objets() -> None:
 def test_la_date_ne_se_devine_pas_dans_un_objet_ou_une_liste() -> None:
     assert chemin_json(DATE, {"venue": {"timeZoneInfoId": "Europe/Paris"}}) is None
     assert chemin_json(DATE, {"tickets": [{"validFromUtc": "2026-12-17T00:00:00Z"}]}) is None
-    # Sept clés de date à plat (`eventDate`, `eventDateUtc`, `announceDateUtc`…) : rien n'est deviné.
+    # Six clés de date à plat (`eventDate`, `eventDateUtc`, `announceDateUtc`…) : rien n'est deviné.
     assert chemin_json(DATE, EVENEMENT) is None
+
+
+def test_un_vide_n_est_pas_une_valeur_du_champ() -> None:
+    # `curfewTime`, `doorTime`, `showTime` sont vides sur l'API Live Nation : ce ne sont pas des candidates de la date.
+    assert (
+        _cle_json(DATE, ["curfewTime", "eventDate"], [{"curfewTime": "", "eventDate": "2026-12-17T00:00:00Z"}])
+        == "eventDate"
+    )
+    assert _cle_json(DATE, ["curfewTime", "showTime"], [{"curfewTime": "", "showTime": ""}]) is None
+    # Le fuseau horaire (`ianaTimeZone`) n'est pas une date : le jeton `time` de `TimeZone` ne la désigne pas.
+    assert (
+        _cle_json(
+            DATE, ["ianaTimeZone", "eventDate"], [{"ianaTimeZone": "Europe/Paris", "eventDate": "2026-12-17T00:00:00Z"}]
+        )
+        == "eventDate"
+    )
+
+
+def test_les_six_cles_de_date_a_egalite_ne_sont_pas_departagees() -> None:
+    # Le départage par la clé la plus courte casserait `test_deux_cles_voisines_de_meme_type_ne_sont_pas_departagees`
+    # (`priceWithoutFees` l'emporterait sur `pricePerSquareMeter`) : les six clés restent à égalité.
+    assert _cle_json(DATE, EVENEMENT.keys(), [EVENEMENT]) is None
+
+
+def test_la_cause_d_un_champ_json_non_lu_est_dite() -> None:
+    assert cause_non_lu_json(TITRE, [EVENEMENT]) == (
+        "aucune clé du concept dans le JSON (« title », « titre », « headline »…) ; "
+        "indice faible seulement (« name ») : rien n'est deviné"
+    )
+    assert cause_non_lu_json(DATE, [EVENEMENT]) == (
+        "6 clés du concept à égalité (« announceDateUtc », « eventDate », « eventDateUtc » …) : aucune n'est devinée"
+    )
+    assert cause_non_lu_json(LIEU, [{"venue": {"foo": "Zénith"}}]) == (
+        "la clé « venue » porte un objet ou une liste, pas une valeur `texte`"
+    )
+    assert cause_non_lu_json(TITRE, [{"id": 1}]) == (
+        "aucune clé du concept dans le JSON (« title », « titre », « headline »…) : rien n'est deviné"
+    )
+
+
+def test_l_avertissement_de_la_recette_dit_la_cause() -> None:
+    avertissements: list[str] = []
+    ecrits = _champs_json([EVENEMENT], [TITRE, DATE, LIEU], avertissements)
+    assert ecrits == {"lieu": {"json": "venue.name"}}
+    assert avertissements == [
+        "champ « titre » : non lu, aucune clé du concept dans le JSON (« title », « titre », « headline »…) ; "
+        "indice faible seulement (« name ») : rien n'est deviné",
+        "champ « date » : non lu, 6 clés du concept à égalité (« announceDateUtc », « eventDate », "
+        "« eventDateUtc » …) : aucune n'est devinée",
+    ]
 
 
 # ── Le choix de la liste et la demande ──────────────────────────────────────────────────────────────────────────

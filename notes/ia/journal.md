@@ -3880,3 +3880,85 @@ seul moment et un seul site ; `delai_defi_s` reste 30 s.
 **Tests** : `tests/test_api_lot.py` + `tests/test_api_detail.py` 78 verts (3,61 s) ; `ruff check`,
 `ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD) **3 860 passés,
 0 échec** (890,82 s).
+## 2026-12-17 15:30 — Live Nation : un vide n'est pas une valeur, un fuseau n'est pas une date, la cause d'un champ JSON non lu est dite ; le titre (`name`) et la date (six clés à égalité) sont une décision (core, carte `t_ca289a9e`)
+
+Suite de `t_29698366` (champs imbriqués, `docs/essais/champs-imbriques-2026-12-16.md`) : sur l'API Live Nation
+gardée du 16/12 (`documents` 20 événements), `titre` et `date` restent vides (47,5 %, mesuré hors ligne avec la
+sonde `mesure.py`). **Ce que la mesure a trouvé** : `name` n'est pas un jeton « contre » du concept `titre`
+(`contre` est vide) : c'est un **indice faible** (`proches`), et un mot direct du concept `nom` ; il est rempli
+20/20 et `localizations[0].name` l'égale 20/20. Six clés portent le jeton `date` (`announceDateUtc`, `eventDate` =
+`eventDateTo`, `eventDateUtc` = `eventDateToUtc` = `eventSortDateUtc`), et quatre autres étaient candidates avant :
+`curfewTime`, `doorTime`, `showTime` (vides) et `ianaTimeZone` (« Europe/Paris ») — 10 en tout, pas six.
+**Essais annulés (mesurés)** : départage « la clé la plus courte » → **6 tests en échec** (dont
+`test_deux_cles_voisines_de_meme_type_ne_sont_pas_departagees`) ; le même pour la date seule → 2 échecs ;
+`name` indice fort de `titre` → 3 échecs (`test_cle_json_par_la_forme_ambigu_reste_vide`,
+`test_le_titre_ne_se_devine_pas_dans_une_liste_d_objets`, `test_la_meilleure_liste_choisit_les_evenements_et_non_les_villes`).
+**Gardé (sûr, un changement à la fois)** : (1) `plan._cle_json_brute` / `_candidats_du_concept` : un vide
+(`""`, `null`) n'est pas une valeur du champ (`_plein` des exemples) → candidates de `date` 10 → 7 ;
+(2) `lexique` : `contre` du concept `date` = `zone`, `timezone` (un fuseau horaire n'est pas une date) → 7 → 6 ;
+(3) `plan.cause_non_lu_json`, appelé par l'avertissement de `fabrique._champs_json` : la cause est dite
+(« aucune clé du concept dans le JSON (« title », « titre », « headline »…) ; indice faible seulement (« name ») :
+rien n'est deviné » ; « 6 clés du concept à égalité (…) : aucune n'est devinée ») au lieu d'« aucune clé de ce nom
+dans le JSON, non lu ». Mesure après sur la même réponse : complétude inchangée **47,5 %** (titre 0 %, date 0 %,
+lieu 100 %, ville 100 %, prix 90 %) ; la recette écrite par `_champs_json` sur les 20 événements : `venue.name`,
+`venue.city`, `tickets[0].priceFrom` inchangés, les deux avertissements ci-dessus.
+**Décision** : carte « Décision humaine : API Live Nation — le `name` d'un objet comme titre, et la date (le jour,
+l'instant UTC ou l'annonce) » (`t_aa82dc0c`, bloquée) : la recette écrite à la main lisait `localizations[0].name`
+et `eventDate` (le jour) ; les options et leur coût en tests sont écrits dans la carte. Aucun seuil changé.
+**Tests** : `tests/test_cle_json_imbrique.py` 13 → **17 verts** (vide, fuseau, six clés à égalité, cause dite,
+avertissement de la recette ; sur `HEAD` : `ImportError` sur `cause_non_lu_json`, et `_cle_json(DATE, …)` rendait
+`None` pour `curfewTime` et `ianaTimeZone` face à `eventDate`, `eventDate` après) ; sélection de non-régression
+(18 fichiers JSON, plan, fabrique, repérage, nextdata, fiches, réparation, demande, boucle) **204 verts** (17 s) ;
+`ruff check`, `ruff format --check` (487 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur
+le SSD) **3 874 passés, 0 échec** (14 min 12 ; 3 870 avant + 4 neufs). Rapport
+`docs/essais/livenation-titre-date-2026-12-17.md` ; `docs/demande.md` (§ 5, un vide pas une valeur, la cause dite).
+
+## 2026-12-17 16:07 — Eventbrite : l'égalité de `objet_des_fiches` sur les fiches est confirmée (garde-fou, aucun changement) ; le lieu n'est plus lu dans un identifiant (`primary_venue_id`) → `primary_venue.name` (core, `t_b1e0cb92`, cycle `t_dc71c7ed`)
+
+**Question (carte `t_b1e0cb92`)** : l'essai réel du 16/12 sur `https://www.eventbrite.fr/d/France--Paris/`
+refusait les fiches — « deux objets de leur bloc portent date, lieu, prix à égalité (« buckets[0].events[0] »,
+« buckets[0].events[1] ») : rien n'est deviné » ; que portent vraiment ces objets (identité, champs), pourquoi
+l'égalité dans le score `[identité, nombre de champs]`, et un critère de plus (tous les champs, plus profond, plus
+court) tranche-t-il sans deviner ? La page a changé de forme depuis (17/12, lue une fois par le proxy local
+`http://192.168.1.201:8888`, robots.txt respecté, autorisation écrite de l'essai) : **la liste du 16/12 était le
+pied de page** (`footerLinks.thirdFooterColumn`, 10 éléments `{pk, link, title}` — « Événements Paris », « Événements
+Lyon », …), et les 6 fiches étaient les **pages de ville** `/d/france--<ville>/events/` (200, bloc
+`etat:__SERVER_DATA__` 209–275 Ko, pages gardées `outputs/eventbrite-objet/ville-*.html`).
+
+**Mesuré (hors ligne, pages gardées + rejeu du code d'avant)** :
+- les deux objets à égalité sont **deux événements différents** du premier bucket (« Après 20 h ») :
+  `buckets[0].events[0]`, `[1]`, `[2]` ; **identité 0** (aucun ne redit le lien de la fiche ; l'élément de la liste
+  porte `pk`, pas une clé à jeton `id`) ;
+- code d'avant les champs imbriqués (`d31b7b0`) : chaque événement ne porte que `date` = `published` (la date de
+  **publication**, `2026-10-14T07:15:51Z`…) → score `[0, 6]` (1 champ × 6 fiches), égalité ; le message nomme les
+  trois champs manquants (« date, lieu, prix »), pas ce que chacun porte ;
+- code d'aujourd'hui (`3c2daa6`) : chaque événement porte aussi `lieu` = `primary_venue_id` (« 297424707 », un
+  identifiant en texte) → `[0, 12]` ; `prix` vide, `titre` vide (`name` écarté) ;
+- **aucun critère de plus ne tranche** : « le premier objet qui porte tous les champs » ne choisit rien (aucun objet ne
+  porte `prix`, `titre` vide) ; même profondeur, même longueur, valeurs différentes : choisir serait deviner lequel
+  de ces événements est « celui de la fiche ». **Garde-fou confirmé**, aucun changement dans `objet_des_fiches` ; test
+  `tests/test_fiches_json.py::test_deux_evenements_sans_identite_ne_sont_pas_departages` (3 fiches, 2 événements par
+  bucket → « à égalité », chemins cités).
+
+**Changement isolé (le lieu)** : `src/wisp/lexique.py`, concept `lieu`, `contre = ("id", "uuid")` — une clé à jeton
+`id` n'est pas la valeur du lieu ; l'objet `primary_venue` est lu par sa sous-clé `name` (`primary_venue.name`,
+comme `venue.name` de Live Nation). Mesure (`outputs/eventbrite-objet/mesure_lieu.py`, 45 événements Eventbrite +
+5 documents Live Nation gardés, aucun réseau) : page Eventbrite 27 exemples — avant 27/27 `primary_venue_id` (24
+identifiants numériques + 3 « None » d'événements en ligne) → après 24/27 `primary_venue.name` (« Reflet Médicis »,
+« Conservatoire Serge Rachmaninoff de Paris », « Chez Prince Saint-Germain »…) + 3 vides ; pages de ville 18 exemples
+— avant 18/18 identifiants → après 18/18 noms ; Live Nation 5/5 `venue.name` inchangé. Effet mesuré sur la liste :
+`_meilleure_liste` notait les 10 sections `buckets` 2 champs (date + lieu via `events[0].primary_venue_id`, longueur
+10) et ne lit plus qu'1 champ (date) : `buckets[1].events` (8 événements, 2 champs) gagne → **essai réel** (`wisp
+"titre, date, lieu et prix de chaque concert" … --essai --oui --robots --autorisation "…"`, proxy local, 9 pages,
+1,74 s, code 1) : avant 5 enregistrements (`lieu` = identifiant), après **6 enregistrements** (8 événements de
+`buckets[1].events`, `titre` 100 % par la structure des 6 fiches, `date` 100 % `published`, `lieu` 100 % noms, `prix`
+0 %) — même 75 %, `date` reste `published` (décision `t_aa82dc0c`, commentaire ajouté). **Reste** : M4 ne lit qu'un
+bucket (8 événements sur 68 : `buckets[*].events`, `ld+json` ItemList 68) → carte `t_a91f3e16` ; la carte `t_b1e0cb92`
+est répondue (commentaire : fermer sans autre changement).
+
+**Tests** : `tests/test_cle_json_imbrique.py` +1 (`test_le_lieu_ne_se_lit_pas_dans_un_identifiant`),
+`tests/test_fiches_json.py` +1 ; 120 verts (fichiers JSON, plan, fiches, immbriqué, vide dans la source, 0,96 s) ;
+`ruff check`, `ruff format --check` (487 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le
+SSD) **3 876 passés, 0 échec** (896,53 s) après fusion de `hermes-dev` (conflit `docs/demande.md` résolu).
+Rapport `docs/essais/eventbrite-egalite-2026-12-17.md` ; `docs/demande.md` (§ 5, le jeton `id`). Commit Wisp
+`a535f50`, fusion `--no-ff` dans `hermes-dev` (copie détachée, dossier principal sale), aucun `git push`.
