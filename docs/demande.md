@@ -169,6 +169,11 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    p.price_color (confiance 1.00 : motif monétaire, classe « price_color »)`). **Sous 0,60** (`SEUIL_CONFIANCE`), ou quand deux
    candidats typés (prix, nombre, date) sont à moins de 0,08 l'un de l'autre avec des valeurs différentes, le champ reste
    **vide** et la raison est dite. Les seuils sont écrits dans le code, jamais ajustés après une mesure.
+   **Cause dite même avec la structure** (17/12, billetweb) : quand la structure lit une partie des champs, les champs que
+   ni elle ni le repérage HTML ne lisent gardent leur raison dans le journal (`; champs non lus : date : ambigu : …`) ; un
+   `prix` sans un seul candidat et sans aucun symbole monétaire ni devise dans le texte visible (un `$` dans un script,
+   « Europe/Paris » dans un texte : pas un prix) dit « aucun symbole monétaire (€, $, £…) ni devise dans le texte de la
+   page : le prix n'est pas dans le HTML ».
 5. **JSON** (API, `var data`, `ld+json`) : la clé est celle du champ ou son synonyme d'une autre langue (`title` pour
    « titre », `text` pour « texte »), s'il n'y en a qu'une ; un objet est lu par une sous-clé de texte (`author.name`), une
    liste seulement pour un champ qui en attend une (`tags[*]`). Deux clés possibles : aucune n'est devinée.

@@ -3846,3 +3846,10 @@ rapport `docs/essais/regime-rapide-v9-<date>.md`).
 (temporaires sur le SSD) **3 859 passés, 1 échec** — `tests/test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne`
 (`_vu_le` à une seconde d'écart entre la reprise et l'original, 13:35:33 contre 13:35:32 ; hors de ce
 changement), **isolé vert en 56,93 s**.
+
+## 2026-12-17 — billetweb : la documentation du guide dit l'échantillon du sitemap et la cause des champs vides (core, carte `t_8563e022`)
+
+`docs/plan.md` (§ M5) : l'échantillon du sitemap lit d'abord les adresses qui changent (avec `lastmod`), puis les
+autres dans leur ordre. `docs/demande.md` (§ 4, confiance et refus) : la cause d'un champ que ni la structure ni le
+repérage HTML ne lit est dite (`; champs non lus : date : ambigu : …`), et un `prix` sans aucun candidat ni aucun
+symbole monétaire dans le texte visible dit « le prix n'est pas dans le HTML ». Aucun code, aucun test changé.

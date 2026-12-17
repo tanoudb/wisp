@@ -24,6 +24,10 @@ Ordre : M4 → M1/M2 → M3 → M5 → M6 → M9 → M7 → M8, en sautant ce qu
 **M5 n'est jamais proposée pour une page de recherche ou une liste filtrée** (paramètres `text=`, `q=`, `query=`, `search=`,
 `category=`, `filter=`… ou un chemin `/recherche`, `/search`, `/resultats`) : les fiches du sitemap n'ont aucun rapport avec
 la recherche. Une adresse du site entier (accueil, liste sans filtre) garde M5.
+**L'échantillon du sitemap lit d'abord les adresses qui changent** (17/12, billetweb) : un sitemap range souvent ses
+pages fixes en tête (sans `<lastmod>`) puis ses fiches derrière (avec `<lastmod>`) ; les adresses qui portent un `lastmod`
+sont lues d'abord, les autres gardent leur ordre (sans `lastmod`, l'ordre du fichier ne change pas). Une page fixe lue en
+tête ne dit pas ce que sont les fiches.
 
 ## Utiliser
 
