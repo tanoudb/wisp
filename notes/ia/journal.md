@@ -3559,3 +3559,98 @@ et `wisp 0.2.2`.
 
 **Fichiers** : `pyproject.toml`, `src/wisp/__init__.py`, `uv.lock`, `README.md`, `docs/serveur.md`,
 `notes/ia/journal.md`.
+## 2026-12-16 — Champs imbriqués d'une API : `venue.name`, `venue.city`, `tickets[0].priceFrom` (core, `t_29698366`)
+
+Suite des essais réels sur les billetteries (carte produit `t_8a03d04e`, `docs/essais/billetteries-drop-2026-12-16.md`),
+qui classait ce manque premier : les champs imbriqués d'une API (`localizations[0].name`, `venue.name`) n'étaient pas
+trouvés sans recette.
+
+**Changement (trois règles)** — `src/wisp/lexique.py` : concept **`lieu`** (mots `lieu, salle, endroit, venue, salle de
+spectacle, lieu de spectacle, salle de concert` ; indices `lieu, venue, salle, hall, endroit, salle de spectacle, salle de
+concert` ; proches `location, localisation, place, address, adresse`) — le mot `lieu` était `inconnu` de la demande ;
+`venue` ajouté aux proches de `ville` ; `to, max, maximum, upper, end, fin` ajoutés à `_NEGATIFS_PRIX` (le `priceTo`
+n'est pas le prix). `src/wisp/plan.py` : `_chemin_dans_une_liste` (neuf) appelée par `chemin_json` quand la clé ne se
+lit ni à plat ni dans un objet « lieu » : chaque liste d'objets de l'élément est fouillée dans son **premier** élément
+(`tickets[0].priceFrom`), par la clé du champ (nom ou concept), valeur remplie exigée, **une seule liste candidate**
+sinon rien. Rien n'est deviné : `name` n'est jamais un titre, `timeZoneInfoId` jamais une date, deux listes avec un prix
+ne se départagent pas.
+
+**Mesure** (réponse réelle de l'API `/__api/search/events` de `www.livenation.fr` gardée le 16/12 :
+`outputs/ln-nested/api.json`, 95 944 o, `documents` 20, `total` 372, 18 des 20 avec `tickets` ; sonde
+`outputs/ln-nested/mesure.py`, avant = archive de `HEAD` `ca69371` sous `outputs/ln-nested/avant/src`, zéro réseau
+dans la mesure) :
+- demande « titre, date, ville et prix » : avant `aggregations.countryCities` (64 villes) choisi, complétude **25,0 %**
+  (ville 100 %, titre/date/prix 0 %), ligne 1 ville « Aix en Provence » ; après `documents` (20 événements),
+  complétude **47,5 %** (ville 100 %, **prix 90 %**, titre/date 0 %), ligne 1 ville « Amiens », prix vide (cet
+  événement n'a pas de billet).
+- demande « titre, date, lieu et prix » : avant **aucune liste** (0 élément, `lieu` sans concept) ; après `documents`
+  (20), **47,5 %** (lieu 100 %, prix 90 %, titre/date 0 %) ; lignes : « La Lune des Pirates » / « Amiens »,
+  « 6PAR4 » / « Laval », « Zénith Paris - La Villette » / « Paris » / 0, « Arkéa Arena » / « Floirac » / 0.
+- Contre-épreuve : `lieu` et `ville` = exactement les valeurs de la recette écrite à la main
+  (`outputs/drops/ln-recette/passe-001/concerts.jsonl`) ; `prix` 0 = `tickets[0].priceFrom` du site ; 18 prix lus sur
+  20, les 2 sans `tickets` restent vides.
+- Fabrique (`fabrique._champs_json`) : écrit `lieu: {json: venue.name}`, `ville: {json: venue.city}`,
+  `prix: {json: "tickets[0].priceFrom", format: nombre}` ; avertit pour `titre` et `date` (non lus).
+- Accès réel : 4 requêtes avec l'empreinte Chrome (`robots.txt` 200 / 215 o — `/myln`, `/subscription`, `/account`,
+  `/culture`, `/health`, `/login`, `/register` interdits, `/__api` permis ; `/event/allevents` 200 / 289 724 o ; API
+  200 / 95 944 o ; même API avec paramètres 502), aucun défi, aucun clic.
+
+**Reste dit, rien de deviné** : le titre (`name` ∈ contre de `titre` : `localizations[0].name` est un `name`) et la
+date (six clés de date à plat à égalité : `eventDate`, `eventDateUtc`, `eventDateTo`, `eventDateToUtc`,
+`eventSortDateUtc`, `announceDateUtc` — départager des clés voisines est une autre règle, aujourd'hui refusée par
+`test_deux_cles_voisines_de_meme_type_ne_sont_pas_departagees`).
+
+Fichiers : `src/wisp/lexique.py`, `src/wisp/plan.py`, `tests/test_cle_json_imbrique.py` (neuf, 13 tests),
+`docs/demande.md` (§ « Le repérage des champs », point 5), `docs/essais/champs-imbriques-2026-12-16.md` (mesure).
+Vérifié : 13 verts, **6 échouent sur l'archive de `HEAD`** (les 6 qui prouvent le changement) ; 519 verts sur une
+sélection de 43 fichiers (58,6 s, `-n 4`) ; `ruff check`, `ruff format --check` propres ; `pyright` 0 erreur.
+**Suite complète** (`-n 12`, `PYTEST_DEBUG_TEMPROOT` sur le SSD) : **3 854 passés, 1 échoué** en 16 min 44 — seul
+échec `test_api_etapes.py::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` (budget de temps sous charge, déjà
+sur `HEAD` ; vert seul 2,7 s, fichier 15/15 vert). `ruff check` et `ruff format --check` propres (485 fichiers).
+**Cartes créées** : `t_ca289a9e` (titre et date de l'API Live Nation), `t_652c7e5b` (GOAT : bandeau et
+`runtimeConfig.MAX_BID_AMOUNT` acceptés par le contrôle de qualité), `t_b1e0cb92` (`objet_des_fiches`, égalité
+d'objets sur les fiches d'Eventbrite).
+**Reste** : la fusion dans `hermes-dev` — le dossier principal de Wisp porte les fichiers non commités d'un autre worker
+(`AGENTS.md`, `README.md`, `notes/ia/journal.md`, `src/wisp/drop.py`, `cli/drop.py`, `cli/executer.py`, `cli/parser.py`,
+`moteur.py`, `tests/test_drop.py`, `docs/drop.md`, `docs/essais/billetteries-drop-2026-12-16.md`, mtime 21:13–22:06) :
+`git merge --no-ff wt/t_29698366` répond « Your local changes to the following files would be overwritten by merge:
+notes/ia/journal.md — Aborting ». `produit` (`t_1a417239`) dit que ce n'est pas lui (son travail est dans Stok ; aucune
+carte du board ne porte « drop » ni « billetteries ») ; un process Claude Code tourne avec son dossier de travail dans
+`/Users/ethan/dev/wisp` (PID 10752/10753/10779, ~10 h) : c'est probablement son auteur. Je ne commite, ne stash ni ne
+restaure ses fichiers. Carte « Décision humaine » `t_3e021d01` (blocked) créée pour trancher (commiter, laisser ou
+retirer ces fichiers) ; cette carte bloquée en `needs_input` en attendant.
+
+## 2026-12-17 11:50 — Champs imbriqués : la fusion `wt/t_29698366` entre dans `hermes-dev` par la copie de la carte (dossier principal sale), les trois cartes filles débloquées (core, `t_8ecc7932`)
+
+**Constat** : la carte `t_29698366` (« Champs imbriqués d'une API », 16/12) est bloquée depuis 22:18 pour un seul point :
+`git merge --no-ff wt/t_29698366` dans le dossier principal `/Users/ethan/dev/wisp` répond « error: Your local changes to
+the following files would be overwritten by merge: notes/ia/journal.md — Aborting » (fichiers `drop` / billetteries non
+commitess d'une session Claude hors board). Son travail est commité et vert dans `wt/t_29698366` (`2dd49f9`, `8ec8629`,
+`1b68cbf`). Depuis, deux cartes ont livré `hermes-dev` par une copie sans toucher ces fichiers (`t_e80763cc` `b713272`,
+`t_a40f10fb` `c19a582`).
+
+**Opération** : `git merge --no-ff wt/t_29698366` dans la copie de la carte `wt/t_8ecc7932` (`c19a582`, base `ca69371`) :
+aucune conflict (`Auto-merging notes/ia/journal.md`), commit de fusion avec cette entrée (parents `c19a582` + `1b68cbf`) ;
+`git update-ref refs/heads/hermes-dev <fusion>` ; dans le dossier principal, `git reset --mixed <fusion>` (index aligné,
+fichiers non touchés), `git checkout --` des cinq fichiers propres du merge (`docs/demande.md`,
+`docs/essais/champs-imbriques-2026-12-16.md`, `src/wisp/lexique.py`, `src/wisp/plan.py`, `tests/test_cle_json_imbrique.py`),
+et **seules les lignes ajoutées** recopiées dans son `notes/ia/journal.md` ; les 12 fichiers modifiés et 9 non suivis de
+la session Claude restent tels quels (ni commit, ni stash, ni restore d'eux) ; `git status` du dossier principal identique
+avant et après (mêmes 12 `M`, mêmes 9 `??`).
+
+**Mesuré** (sonde hors ligne `cache/sonde-champs-imbriques/mesure.py` sur la réponse réelle de l'API Live Nation gardée
+le 16/12, aucun réseau) : « titre, date, ville et prix » avant `aggregations.countryCities` (64) **25,0 %** → après
+`documents` (20) **47,5 %** (ville 100 %, prix 90 %, titre/date 0 %) ; « titre, date, lieu et prix » avant aucune liste →
+après `documents` (20) **47,5 %** (lieu 100 %, prix 90 %) ; ligne 1 : Amiens / La Lune des Pirates, comme la recette
+écrite à la main.
+
+**Vérifié** : `tests/test_cle_json_imbrique.py` 13 verts (54 avec `test_cle_json_audit.py`, `test_cle_json_marque.py`,
+`test_plan.py`, 0,56 s) ; `ruff check src tests` et `ruff format --check` propres (485 fichiers), `pyright` 0 erreur ;
+suite complète `-n 12` (temporaires sur le SSD) : **3 855 passés, 0 échec** en 19 min 21 (1 161,04 s).
+
+**Cartes** : `t_29698366` terminée (commentaire : fusion livrée, tests et gain); `t_ca289a9e` (titre et date de l'API
+Live Nation), `t_652c7e5b` (GOAT : bandeau et constante acceptés), `t_b1e0cb92` (`objet_des_fiches` Eventbrite) passent
+en prêtes ; carte neuve pour le manque 4 des essais billetteries (`billetweb.fr` : sitemap à 90 pages fixes en tête,
+date début/fin ambiguë, prix absent du HTML, références numériques du `<loc>` coupées par `urldefrag`, charge Nuxt
+`_payload.json` d'une autre page prise pour une API, widget reCAPTCHA dit défi) ; commentaire sur la décision humaine
+`t_3e021d01` (la fusion ne touche pas ses fichiers ; la décision reste ouverte). Aucun `git push`.

@@ -64,6 +64,12 @@ _NEGATIFS_PRIX = (
     "msrp",
     "rrp",
     "compare",
+    "to",
+    "max",
+    "maximum",
+    "upper",
+    "end",
+    "fin",
 )
 
 CONCEPTS: dict[str, Concept] = {
@@ -96,7 +102,14 @@ CONCEPTS: dict[str, Concept] = {
             "texte",
             ("ville", "commune", "localite", "city", "town", "locality", "stadt", "ciudad"),
             ("ville", "city", "commune", "town", "locality", "localite", "stadt", "ciudad", "citta", "addresslocality"),
-            ("location", "lieu", "localisation", "place", "address", "adresse"),
+            ("location", "lieu", "localisation", "place", "address", "adresse", "venue"),
+        ),
+        Concept(
+            "lieu",
+            "texte",
+            ("lieu", "salle", "endroit", "venue", "salle de spectacle", "lieu de spectacle", "salle de concert"),
+            ("lieu", "venue", "salle", "hall", "endroit", "salle de spectacle", "salle de concert"),
+            ("location", "localisation", "place", "address", "adresse"),
         ),
         Concept(
             "lien",

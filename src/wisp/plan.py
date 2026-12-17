@@ -816,7 +816,7 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any], base: str = "") -> tu
         if exacte is not None:
             return exacte, False
     if cle is None:
-        return _chemin_dans_un_lieu(champ, element)
+        return _chemin_dans_un_lieu(champ, element) or _chemin_dans_une_liste(champ, element)
     valeur = element[cle]
     concept = CONCEPTS.get(champ.nom)
     if isinstance(valeur, dict):
@@ -846,6 +846,28 @@ def chemin_json(champ: SpecChamp, element: dict[str, Any], base: str = "") -> tu
                 return f"{cle}[0]", False
         return None
     return cle, False
+
+
+def _chemin_dans_une_liste(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
+    """Le champ que l'élément ne porte ni à plat ni dans un objet « lieu », cherché dans les **listes d'objets** qu'il
+    porte (`tickets[0].priceFrom` pour le prix : le premier élément de la liste porte la clé du champ par son nom ou
+    son concept, et sa valeur est remplie). Une seule liste candidate, sinon rien : un `priceFrom` et un `priceTo` ne
+    se départagent pas (le `priceTo`, écarté par le lexique, n'est pas le prix). Une liste de scalaires (des
+    étiquettes, un prix en liste) n'est pas fouillée ici : c'est l'affaire de la clé à plat."""
+    trouves: list[str] = []
+    for cle, sous in element.items():
+        if not isinstance(sous, list) or not sous or not isinstance(sous[0], dict):
+            continue
+        if not re.fullmatch(r"[^.\[\]\s]+", str(cle)):
+            continue
+        premier = sous[0]
+        sous_cle = _cle_json(champ, premier.keys(), [premier])
+        if sous_cle is None or not re.fullmatch(r"[^.\[\]\s]+", sous_cle):
+            continue
+        valeur = premier.get(sous_cle)
+        if isinstance(valeur, (str, int, float)) and not isinstance(valeur, bool) and _plein(valeur):
+            trouves.append(f"{cle}[0].{sous_cle}")
+    return (trouves[0], False) if len(trouves) == 1 else None
 
 
 def _chemin_dans_un_lieu(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
