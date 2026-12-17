@@ -56,6 +56,20 @@ def test_le_lieu_plat_gagne_sur_l_objet_venue() -> None:
     assert chemin_json(LIEU, {"lieu": "Zénith Paris"}) == ("lieu", False)
 
 
+def test_le_lieu_ne_se_lit_pas_dans_un_identifiant() -> None:
+    # Eventbrite (page gardée le 17/12/2026) : `primary_venue_id` (« 297424707 ») est un identifiant, pas le lieu ;
+    # le lieu est `primary_venue.name` (même objet que `venue` de Live Nation). Un événement en ligne, sans lieu,
+    # porte `primary_venue_id: "None"` : la valeur reste vide, rien n'est deviné.
+    evenement = {
+        "id": "2003391998397",
+        "primary_venue_id": "297424707",
+        "primary_venue": {"id": "297424707", "name": "Reflet Médicis", "address": {"city": "Paris"}},
+    }
+    assert chemin_json(LIEU, evenement) == ("primary_venue.name", False)
+    assert chemin_json(LIEU, {"primary_venue_id": "297424707"}) is None
+    assert chemin_json(LIEU, {"primary_venue_id": "None"}) is None
+
+
 def test_la_ville_se_lit_dans_venue_city() -> None:
     assert chemin_json(VILLE, EVENEMENT) == ("venue.city", False)
     assert chemin_json(VILLE, {"venue": {"name": "La Lune des Pirates", "city": "Amiens"}}) == ("venue.city", False)

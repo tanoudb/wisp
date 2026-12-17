@@ -3912,3 +3912,53 @@ avertissement de la recette ; sur `HEAD` : `ImportError` sur `cause_non_lu_json`
 `ruff check`, `ruff format --check` (487 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur
 le SSD) **3 874 passés, 0 échec** (14 min 12 ; 3 870 avant + 4 neufs). Rapport
 `docs/essais/livenation-titre-date-2026-12-17.md` ; `docs/demande.md` (§ 5, un vide pas une valeur, la cause dite).
+
+## 2026-12-17 16:07 — Eventbrite : l'égalité de `objet_des_fiches` sur les fiches est confirmée (garde-fou, aucun changement) ; le lieu n'est plus lu dans un identifiant (`primary_venue_id`) → `primary_venue.name` (core, `t_b1e0cb92`, cycle `t_dc71c7ed`)
+
+**Question (carte `t_b1e0cb92`)** : l'essai réel du 16/12 sur `https://www.eventbrite.fr/d/France--Paris/`
+refusait les fiches — « deux objets de leur bloc portent date, lieu, prix à égalité (« buckets[0].events[0] »,
+« buckets[0].events[1] ») : rien n'est deviné » ; que portent vraiment ces objets (identité, champs), pourquoi
+l'égalité dans le score `[identité, nombre de champs]`, et un critère de plus (tous les champs, plus profond, plus
+court) tranche-t-il sans deviner ? La page a changé de forme depuis (17/12, lue une fois par le proxy local
+`http://192.168.1.201:8888`, robots.txt respecté, autorisation écrite de l'essai) : **la liste du 16/12 était le
+pied de page** (`footerLinks.thirdFooterColumn`, 10 éléments `{pk, link, title}` — « Événements Paris », « Événements
+Lyon », …), et les 6 fiches étaient les **pages de ville** `/d/france--<ville>/events/` (200, bloc
+`etat:__SERVER_DATA__` 209–275 Ko, pages gardées `outputs/eventbrite-objet/ville-*.html`).
+
+**Mesuré (hors ligne, pages gardées + rejeu du code d'avant)** :
+- les deux objets à égalité sont **deux événements différents** du premier bucket (« Après 20 h ») :
+  `buckets[0].events[0]`, `[1]`, `[2]` ; **identité 0** (aucun ne redit le lien de la fiche ; l'élément de la liste
+  porte `pk`, pas une clé à jeton `id`) ;
+- code d'avant les champs imbriqués (`d31b7b0`) : chaque événement ne porte que `date` = `published` (la date de
+  **publication**, `2026-10-14T07:15:51Z`…) → score `[0, 6]` (1 champ × 6 fiches), égalité ; le message nomme les
+  trois champs manquants (« date, lieu, prix »), pas ce que chacun porte ;
+- code d'aujourd'hui (`3c2daa6`) : chaque événement porte aussi `lieu` = `primary_venue_id` (« 297424707 », un
+  identifiant en texte) → `[0, 12]` ; `prix` vide, `titre` vide (`name` écarté) ;
+- **aucun critère de plus ne tranche** : « le premier objet qui porte tous les champs » ne choisit rien (aucun objet ne
+  porte `prix`, `titre` vide) ; même profondeur, même longueur, valeurs différentes : choisir serait deviner lequel
+  de ces événements est « celui de la fiche ». **Garde-fou confirmé**, aucun changement dans `objet_des_fiches` ; test
+  `tests/test_fiches_json.py::test_deux_evenements_sans_identite_ne_sont_pas_departages` (3 fiches, 2 événements par
+  bucket → « à égalité », chemins cités).
+
+**Changement isolé (le lieu)** : `src/wisp/lexique.py`, concept `lieu`, `contre = ("id", "uuid")` — une clé à jeton
+`id` n'est pas la valeur du lieu ; l'objet `primary_venue` est lu par sa sous-clé `name` (`primary_venue.name`,
+comme `venue.name` de Live Nation). Mesure (`outputs/eventbrite-objet/mesure_lieu.py`, 45 événements Eventbrite +
+5 documents Live Nation gardés, aucun réseau) : page Eventbrite 27 exemples — avant 27/27 `primary_venue_id` (24
+identifiants numériques + 3 « None » d'événements en ligne) → après 24/27 `primary_venue.name` (« Reflet Médicis »,
+« Conservatoire Serge Rachmaninoff de Paris », « Chez Prince Saint-Germain »…) + 3 vides ; pages de ville 18 exemples
+— avant 18/18 identifiants → après 18/18 noms ; Live Nation 5/5 `venue.name` inchangé. Effet mesuré sur la liste :
+`_meilleure_liste` notait les 10 sections `buckets` 2 champs (date + lieu via `events[0].primary_venue_id`, longueur
+10) et ne lit plus qu'1 champ (date) : `buckets[1].events` (8 événements, 2 champs) gagne → **essai réel** (`wisp
+"titre, date, lieu et prix de chaque concert" … --essai --oui --robots --autorisation "…"`, proxy local, 9 pages,
+1,74 s, code 1) : avant 5 enregistrements (`lieu` = identifiant), après **6 enregistrements** (8 événements de
+`buckets[1].events`, `titre` 100 % par la structure des 6 fiches, `date` 100 % `published`, `lieu` 100 % noms, `prix`
+0 %) — même 75 %, `date` reste `published` (décision `t_aa82dc0c`, commentaire ajouté). **Reste** : M4 ne lit qu'un
+bucket (8 événements sur 68 : `buckets[*].events`, `ld+json` ItemList 68) → carte `t_a91f3e16` ; la carte `t_b1e0cb92`
+est répondue (commentaire : fermer sans autre changement).
+
+**Tests** : `tests/test_cle_json_imbrique.py` +1 (`test_le_lieu_ne_se_lit_pas_dans_un_identifiant`),
+`tests/test_fiches_json.py` +1 ; 120 verts (fichiers JSON, plan, fiches, immbriqué, vide dans la source, 0,96 s) ;
+`ruff check`, `ruff format --check` (487 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le
+SSD) **3 876 passés, 0 échec** (896,53 s) après fusion de `hermes-dev` (conflit `docs/demande.md` résolu).
+Rapport `docs/essais/eventbrite-egalite-2026-12-17.md` ; `docs/demande.md` (§ 5, le jeton `id`). Commit Wisp
+`a535f50`, fusion `--no-ff` dans `hermes-dev` (copie détachée, dossier principal sale), aucun `git push`.

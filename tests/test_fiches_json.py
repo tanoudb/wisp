@@ -205,6 +205,41 @@ def test_deux_objets_sans_lien_ni_identifiant_ne_sont_pas_departages():
     assert isinstance(trouve, str) and "deux" in trouve
 
 
+def test_deux_evenements_sans_identite_ne_sont_pas_departages():
+    # Eventbrite (pages gardées le 17/12/2026) : la fiche d'une page de ville (`/d/france--paris/events/`) porte des
+    # buckets d'événements. Deux événements d'un même bucket portent la date et le lieu à des valeurs différentes,
+    # même profondeur, même longueur ; aucun ne redit le lien de la fiche ni un identifiant de l'élément de la liste
+    # (`pk`) : rien n'est deviné (le premier n'est pas « celui de la fiche »).
+    date, lieu = SpecChamp("date", "texte", True), SpecChamp("lieu", "texte", True)
+    fiches = []
+    for i in range(3):
+        bloc = {
+            "buckets": [
+                {
+                    "name": f"Après 20 h {i}",
+                    "events": [
+                        {
+                            "id": f"1{i}",
+                            "start_date": f"2026-12-1{i + 7}",
+                            "primary_venue_id": "297424707",
+                            "primary_venue": {"name": f"Reflet Médicis {i}"},
+                        },
+                        {
+                            "id": f"2{i}",
+                            "start_date": f"2026-12-2{i}",
+                            "primary_venue_id": "295624942",
+                            "primary_venue": {"name": f"Chez Prince Saint-Germain {i}"},
+                        },
+                    ],
+                }
+            ]
+        }
+        fiches.append(_fiche(i, bloc, adresse=f"{BASE}/d/france--paris/events/"))
+    trouve = objet_des_fiches(fiches, [date, lieu])
+    assert isinstance(trouve, str) and "à égalité" in trouve
+    assert "buckets[0].events[0]" in trouve and "buckets[0].events[1]" in trouve
+
+
 def test_la_meme_annonce_a_deux_chemins_du_bloc_prend_le_chemin_le_plus_stable():
     fiches = []
     for i in range(3):
