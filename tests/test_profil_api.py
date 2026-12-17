@@ -163,6 +163,41 @@ def test_le_texte_et_le_json_d_un_profil_api_sont_surs(site, capsys):
     assert profil.recommandation == "api"
 
 
+def test_la_charge_nuxt_d_une_autre_page_n_est_pas_une_api_de_la_page(site):
+    """Relevé sur billetweb (Nuxt) : les charges `_payload.json` de toutes les pages du menu sont préchargées ;
+    seule la charge de la page elle-même est ses données, celle d'une autre page est écartée et comptée."""
+    autre = reponse_json(f"{site.racine}/profil/autre/_payload.json?b=1")
+    propre = reponse_json(f"{site.racine}/profil/texte/_payload.json?b=1")
+    profil = profil_avec(site, "/profil/texte", Faux([Releve((autre, propre))]))
+    assert profil.api is not None
+    assert [r.adresse for r in profil.api.au_chargement] == [propre.adresse]
+    assert profil.api.charges_autres == 1
+    assert profil.recommandation == "api" and profil.api_adresse == propre.adresse
+    ecrit = texte(profil)
+    assert "1 charge(s) Nuxt `_payload.json` d'une autre page" in ecrit
+    assert "écartée(s), pas une API de la page" in ecrit
+    assert autre.adresse not in ecrit
+
+
+def test_seule_la_charge_nuxt_d_une_autre_page_ne_fait_pas_recommander_api(site):
+    autre = reponse_json(f"{site.racine}/profil/autre/_payload.json?b=1")
+    profil = profil_avec(site, "/profil/texte", Faux([Releve((autre,))]))
+    assert profil.api is not None and profil.api.charges_autres == 1 and profil.api.au_chargement == ()
+    assert profil.recommandation == "http"
+    assert "charge(s) Nuxt `_payload.json` d'une autre page" in texte(profil)
+
+
+def test_la_charge_nuxt_d_une_autre_page_apres_le_clic_est_ecartee_aussi(site):
+    propre = reponse_json(f"{site.racine}/profil/texte/_payload.json?b=2")
+    autre = reponse_json(f"{site.racine}/profil/autre/_payload.json?b=2")
+    faux = Faux([Releve(), Releve((autre, propre))])
+    profil = profil_avec(site, "/profil/texte", faux, cliquer="#charger")
+    assert profil.api is not None and profil.api.clic == "fait"
+    assert [r.adresse for r in profil.api.apres_clic] == [propre.adresse]
+    assert profil.api.charges_autres == 1
+    assert profil.recommandation == "api" and profil.api_adresse == propre.adresse
+
+
 # --- la ligne de commande ----------------------------------------------------------------------------------------
 
 

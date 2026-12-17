@@ -175,6 +175,9 @@ class ProfilApi:
     apres_clic: tuple[ReponseJson, ...] = ()
     autres_hotes_apres_clic: int = 0
     erreur: str | None = None
+    # Charges Nuxt `_payload.json` d'une autre page (préchargées pour la navigation par Nuxt) : comptées, jamais
+    # listées ni prises pour une API de la page
+    charges_autres: int = 0
 
 
 class Observateur(Protocol):
@@ -561,18 +564,49 @@ def _part_lastmod(s: ProfilSitemap) -> str:
     return f"{round(100 * (s.avec_lastmod or 0) / s.adresses)} % avec lastmod ({s.avec_lastmod} sur {s.adresses})"
 
 
+def _page_de_la_charge_nuxt(adresse: str) -> str | None:
+    """Le chemin de la page dont `adresse` est la charge Nuxt (`<page>/_payload.json?<build>`), ou None si ce n'est
+    pas une charge `_payload.json`."""
+    chemin = urlsplit(adresse).path
+    if not chemin.endswith("/_payload.json"):
+        return None
+    return chemin[: -len("_payload.json")]  # garde le « / » de la page
+
+
+def _sans_les_charges_d_une_autre_page(
+    adresse: str, reponses: tuple[ReponseJson, ...]
+) -> tuple[tuple[ReponseJson, ...], int]:
+    """Les réponses gardées, et le nombre des charges Nuxt `_payload.json` d'une AUTRE page : Nuxt précharge la charge
+    de toutes les pages du menu pour la navigation, pas les données de la page (`raison` le dit). La charge de la page
+    elle-même reste : c'est ses données."""
+    page = urlsplit(adresse).path.rstrip("/")
+    gardees: list[ReponseJson] = []
+    autres = 0
+    for r in reponses:
+        origine = _page_de_la_charge_nuxt(r.adresse)
+        if origine is not None and origine.rstrip("/") != page:
+            autres += 1
+            continue
+        gardees.append(r)
+    return tuple(gardees), autres
+
+
 def _observer(observateur: Observateur, adresse: str, comparaison: Comparaison, cliquer: str | None) -> ProfilApi:
     """Le relevé des réponses JSON de la page rendue, puis (si demandé) d'UN clic et de ce qu'il déclenche. Le clic
-    n'a pas lieu si la page rendue est un défi, un refus ou une limite ; un clic refusé ou raté se dit, rien d'autre."""
+    n'a pas lieu si la page rendue est un défi, un refus ou une limite ; un clic refusé ou raté se dit, rien d'autre.
+    Une charge Nuxt `_payload.json` d'une autre page n'est pas une API de la page : écartée et comptée."""
     hote = urlsplit(adresse).hostname or ""
     try:
         releve = observateur.releve_json(hote)
     except Exception as erreur:  # noqa: BLE001 — le relevé est un bonus : son échec se dit, le profil reste
         return ProfilApi(selecteur=cliquer, erreur=f"{type(erreur).__name__}: {erreur}")
-    api = ProfilApi(au_chargement=releve.reponses, autres_hotes=releve.autres_hotes, selecteur=cliquer)
+    gardees, charges = _sans_les_charges_d_une_autre_page(adresse, releve.reponses)
+    api = ProfilApi(
+        au_chargement=gardees, autres_hotes=releve.autres_hotes, selecteur=cliquer, charges_autres=charges
+    )
     if cliquer is None:
         return api
-    return _cliquer(observateur, hote, comparaison, api, cliquer)
+    return _cliquer(observateur, adresse, comparaison, api, cliquer)
 
 
 def _racine_html(html: str) -> Any:
@@ -582,9 +616,10 @@ def _racine_html(html: str) -> Any:
 
 
 def _cliquer(
-    observateur: Observateur, hote: str, comparaison: Comparaison, api: ProfilApi, selecteur: str, auto: bool = False
+    observateur: Observateur, adresse: str, comparaison: Comparaison, api: ProfilApi, selecteur: str, auto: bool = False
 ) -> ProfilApi:
     """UN clic sur `selecteur` et le relevé de ce qu'il déclenche, ajoutés à `api`."""
+    hote = urlsplit(adresse).hostname or ""
     api = replace(api, selecteur=selecteur, clic_auto=auto)
     verdict = comparaison.verdict_navigateur
     if verdict in ("defi", "bloque", "limite"):
@@ -597,7 +632,14 @@ def _cliquer(
         apres = observateur.releve_json(hote)
     except Exception as erreur:  # noqa: BLE001
         return replace(api, clic="fait", erreur=f"{type(erreur).__name__}: {erreur}")
-    return replace(api, clic="fait", apres_clic=apres.reponses, autres_hotes_apres_clic=apres.autres_hotes)
+    gardees, charges = _sans_les_charges_d_une_autre_page(adresse, apres.reponses)
+    return replace(
+        api,
+        clic="fait",
+        apres_clic=gardees,
+        autres_hotes_apres_clic=apres.autres_hotes,
+        charges_autres=api.charges_autres + charges,
+    )
 
 
 def _pertinence(r: ReponseJson, champs: tuple[str, ...]) -> tuple[int, int, int]:
@@ -758,7 +800,7 @@ def profiler(
             # (texte, rôle), cliqué une fois, et on regarde ce qui arrive ; `--cliquer` garde la priorité.
             bouton = bouton_de_chargement(_racine_html(html_rendu)) if html_rendu else None
             if bouton is not None:
-                api = _cliquer(observateur, urlsplit(adresse).hostname or "", comparaison, api, bouton[0], auto=True)
+                api = _cliquer(observateur, adresse, comparaison, api, bouton[0], auto=True)
     porteuse = _reponse_a_donnees(api, champs)
     if porteuse is not None and recommandation != "arret":
         forme = (
@@ -821,6 +863,11 @@ def _lignes_api(api: ProfilApi) -> list[str]:
         api.autres_hotes,
         "aucune : la page ne fait aucun appel JSON au chargement",
     )
+    if api.charges_autres:
+        lignes.append(
+            f"  {api.charges_autres} charge(s) Nuxt `_payload.json` d'une autre page (préchargées pour la "
+            "navigation) : écartée(s), pas une API de la page"
+        )
     if api.selecteur is not None:
         qui = "Bouton « voir plus » trouvé seul" if api.clic_auto else "Clic demandé"
         lignes.append(f"{qui} sur « {api.selecteur} » : {api.clic or 'non fait'}")

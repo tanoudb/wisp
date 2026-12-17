@@ -3720,3 +3720,21 @@ adresses sont décodées (`/fr/fonctionnalités`, `/es/características`, `/es/i
 hexadécimales `&#xE9;` en un seul passage avec les cinq entités ; une référence hors Unicode — > U+10FFFF, demi-codet,
 zéro — reste telle quelle ; CDATA inchangé) ; test neuf `tests/test_sitemap.py::test_references_numeriques_decodees_comme_les_entites_de_base`.
 **Tests** : `tests/test_sitemap.py` 22 passés.
+
+## 2026-12-17 — billetweb : la charge Nuxt `_payload.json` d'une autre page n'est pas une API de la page (core, carte `t_8563e022`, point 5a)
+
+Mesure sur la cible réelle (lecture publique `--navigateur --robots`, pages gardées dans `outputs/billet-nav/pages`,
+gros fichiers sur le SSD) : avant, le profil relevait 20 réponses JSON (21 charges `_payload.json` du menu, toutes
+pages confondues, + la build `_nuxt/builds/meta/…json`) et recommandait **api** sur
+`/fr-fr/qui-sommes-nous/_payload.json` (tableau de 3 002 éléments, 150 427 o) : la plus grosse charge, mais pas la
+page. `essai --navigateur` essayait M1 deux fois (rejetées, 0 %). Après : 18 charges d'autres pages écartées et
+comptées (`x charge(s) Nuxt _payload.json d'une autre page (préchargées pour la navigation) : écartée(s), pas une API
+de la page`), gardées la charge de la page (`/fr-fr/concerts-spectacles/_payload.json?a8ee3985…`, 810 éléments,
+36 603 o) et la build ; recommandation **api** sur la charge de la page ; `essai --navigateur` : M1 une fois (rejetée),
+M5 retenue (50 %), M6, M9, M8 impossible.
+**Changement** : `src/wisp/profil.py` (`_page_de_la_charge_nuxt`, `_sans_les_charges_d_une_autre_page`,
+`ProfilApi.charges_autres`, `_observer`, `_cliquer` prend l'adresse de la page, `_lignes_api` dit les charges
+écartées) ; tests neufs dans `tests/test_profil_api.py` (charge d'une autre page écartée et comptée au chargement
+et après le clic ; seule une charge d'une autre page ne fait pas recommander api).
+**Tests** : `test_profil_api.py` 14 passés ; `test_profil.py`, `test_plan.py`, `test_bouton_auto.py`,
+`test_profil_sans_geste.py` ensemble : 90 passés.
