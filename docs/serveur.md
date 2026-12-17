@@ -87,7 +87,7 @@ page lourde. `--ipc=host` convient aussi.
 ## Le registre privé `pypi.internal`
 
 Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
-s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.1`** : la
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.2`** : la
 première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` a ajouté au contrat
 public (`wisp.api`) la lecture des `robots.txt` (`LecteurRobots`, `LectureRobots`) et les dossiers du moteur (`racine()`,
 `outputs()`, `seuils()`, `racine_d_etat()`, `est_installe()`), que la migration des projets posera (`wisp>=0.1.1`). La
@@ -98,10 +98,20 @@ roue `0.2.0` ajoute les correctifs des essais réels : la page de vérification 
 (`WISP_SEUILS`, `racine_sessions()` sous `WISP_RACINE`) ; le Chromium de Patchright se lit sur le SSD ; l'agent sans
 interface ne dit plus `HeadlessChrome`. La roue `0.2.1` ajoute au contrat public la lecture des sitemaps
 (`lire_sitemap`, `Resultat`, `Entree`, `Fichier`, `decompresser`) : la Veille la lisait par `wisp.sitemap`, hors
-contrat de la façade, et les trois projets n'importent plus que `wisp.api`. Le registre rend le paquet local dès qu'il
-existe et ne relaie PyPI que sinon
+contrat de la façade, et les trois projets n'importent plus que `wisp.api`. La roue `0.2.2` ajoute les correctifs
+mesurés du 15–16/12 : un HTTP 429 sur une adresse d'un lot (`lire_pages`) attend (`Retry-After`, sinon 2 s puis 4 s ;
+deux essais au plus) et relit l'adresse dans un onglet neuf, la porte du lot resserrée à une lecture pour le reste du
+lot au premier 429 ; `TRAVAUX_DEFAUT` passe de 4 à 8 et la lecture d'avance de 4 à 8 (`LECTURE_AVANCE_MAX`) ; la pose
+après-chargement ne se fait plus sans indice de suite (`POSE_SEULEMENT_SANS_SUITE`) ; un blocage Cloudflare (`403`/`429`
+« Attention Required! », « You have been blocked », erreur 1020/1015) est dit « blocage » tout de suite au lieu d'attendre
+le délai de défi (30 s), et un 403 sans signe de WAF ne monte plus au navigateur (`SANS_MONTEE_403_MUET`) ; un site
+local se lit sans geste de visiteur ; Chrome chaud (`wisp recolte veiller --cycles N`) garde une seule fenêtre entre les
+passes d'une même commande ; le sélecteur du bloc porte ses conditions d'attribut (`[data-testid^="product-item-id-"]`) :
+le carrousel « closet » de Vinted n'est plus pris ; lecture et fermeture sont chronométrées et dites au journal
+`wisp.moteur` (étape au-delà de 3 s, lecture au-delà de 12 s, fermeture annoncée à 3 s). Le registre rend le paquet
+local dès qu'il existe et ne relaie PyPI que sinon
 (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le paquet homonyme `wisp` de PyPI est en `0.0.8b0`,
-une pré-version plus basse, donc `0.2.1` passe devant même si un client lit les deux.
+une pré-version plus basse, donc `0.2.2` passe devant même si un client lit les deux.
 
 ```bash
 uv build                                                              # la roue et l'archive dans dist/
@@ -150,6 +160,18 @@ des sitemaps (`lire_sitemap`, `Resultat`, `Entree`, `Fichier`, `decompresser`, l
 `~/.local/state/wisp`), `wisp --version` = `wisp 0.2.1` ; sonde hors du dépôt : `lire_sitemap` lit un index de trois
 sitemaps (4 adresses, 2 adresses d'un autre hôte écartées, les `lastmod` lus), un fichier gzip se lit, et
 `decompresser` rend les octets du fichier. Le script `bash scripts/publier_pypi_internal.sh --verifier` dit tout cela.
+
+Mesuré le 17/12/2026, roue `0.2.2` : `wisp-0.2.2-py3-none-any.whl` (840,8 Kio, 10 seuils livrés) publiée
+(`sha256=17df4431…`) ; la page d'index la liste, après `0.1.0`, `0.1.1`, `0.2.0` et `0.2.1` ; installation **hors du
+dépôt** (`uv run --no-project --index http://pypi.internal/simple/ --with wisp`) : version `0.2.2`, `wisp.api` porte ses
+30 noms, les 10 seuils lus sous `site-packages/wisp/seuils`, `est_installe()` vrai (la racine lue est
+`~/.local/state/wisp`), `wisp --version` = `wisp 0.2.2` ; sonde hors du dépôt (14 vérifications, code 0) :
+`TRAVAUX_DEFAUT` 8, `ESSAIS_LIMITE` 2, `POSE_SEULEMENT_SANS_SUITE` vrai, `SANS_MONTEE_403_MUET` vrai,
+`LECTURE_AVANCE_MAX` 8, `SEUIL_ETAPE_S` 3 s (moteur et façade), `SEUIL_LECTURE_S` 12 s au moteur et 5 s à la façade,
+`detecter_blocage` dit « statut 403, titre « Attention Required! | Cloudflare » » et `None` sur « Just a moment… »,
+les indices de suite (`rel=next` vrai, page seule faux) et les attributs du sélecteur
+(`[data-testid^="product-item-id-"]` lu, vide sans attribut). Le script `bash scripts/publier_pypi_internal.sh --verifier`
+dit tout cela.
 
 ## Limites
 
