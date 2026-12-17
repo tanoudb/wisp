@@ -3488,3 +3488,43 @@ Fichiers (copie, `outputs/` non versionné) : `outputs/sonde-api/sonde.py`, `cau
 (`4e174d5`), `ancien-w8{,-b2,-c8,-w4-c4}.jsonl`, journaux `.log`, `cause-pilote.log` ; copie retirée avec ses
 `outputs/` (non versionnés, non gardés).
 PROGRESSION.md de l'écosystème : ligne ajoutée à côté du commit. Aucun code touché : pas de suite lancée.
+
+## 2026-12-17 10:10 — Cap produit `0.2.2` : la roue est publiée sur `pypi.internal` (core, carte `t_e80763cc`)
+
+**Pourquoi** : depuis la roue `0.2.1` (`42d204e`, 14/12 22:45), 46 commits ont changé le moteur (15–16/12) — le
+geste 429 du lot (`lire_pages`), le sélecteur de bloc par attributs (`data-testid`), le blocage Cloudflare dit tout
+de suite, le 403 muet sans montée, Chrome chaud, la pose seulement avec indice de suite, le site local sans geste,
+`TRAVAUX_DEFAUT` 4 → 8, `LECTURE_AVANCE_MAX` 4 → 8, la lecture et la fermeture chronométrées — et aucun projet ne
+peut les recevoir : seule la roue publiée s'installe (la Veille `wisp>=0.2.0` a 0.2.1 ; Stok et eWRC épinglent
+encore `wisp>=0.1.1,<0.2`). Le contrat `wisp.api` garde ses 30 noms : rien de cassé pour les projets.
+
+**Version** : `0.2.2` (`pyproject.toml`, `src/wisp/__init__.py`, `uv.lock`) ; `docs/serveur.md` § « Le registre
+privé `pypi.internal` » dit la version et ce que la roue 0.2.2 ajoute ; README cite `wisp-0.2.2-py3-none-any.whl`
+et `wisp 0.2.2`.
+
+**Mesuré** :
+- `bash scripts/publier_pypi_internal.sh --garder` (7 étapes, code 0) : roue `wisp-0.2.2-py3-none-any.whl`
+  (860 928 o, 840,8 Kio, 10 seuils livrés, sha256 `17df443162068fb68eef8a3e06b46590434b3cdebdf06e5cdb490c10cb25dd9f`)
+  et archive `wisp-0.2.2.tar.gz` (892 321 o) ; la page d'index la liste, après `0.1.0`, `0.1.1`, `0.2.0` et
+  `0.2.1` ; installation hors du dépôt : version `0.2.2`, `wisp.api`, 10 seuils sous `site-packages/wisp/seuils`,
+  `est_installe()` vrai (racine lue `~/.local/state/wisp`), `wisp --version` = `wisp 0.2.2`.
+- `bash scripts/publier_pypi_internal.sh --verifier` (5 étapes, code 0) : la roue déjà publiée se relit et
+  s'installe hors du dépôt.
+- Sonde hors du dépôt (14 vérifications, code 0, `UV_NO_CACHE=1 uv run --no-project --index
+  http://pypi.internal/simple/ --with wisp`) : `TRAVAUX_DEFAUT` 8, `ESSAIS_LIMITE` 2, `POSE_SEULEMENT_SANS_SUITE`
+  vrai, `SANS_MONTEE_403_MUET` vrai, `LECTURE_AVANCE_MAX` 8, `SEUIL_ETAPE_S` 3 s (moteur et façade),
+  `SEUIL_LECTURE_S` 12 s au moteur et 5 s à la façade, `sentinelle.detecter_blocage` → « statut 403, titre
+  « Attention Required! | Cloudflare » » et `None` sur « Just a moment… », `api._indice_de_suite_dans` (`rel=next`
+  vrai, page seule faux), `analyseur._attributs_du_selecteur` (`[data-testid^="product-item-id-"]` lu, vide sans
+  attribut).
+- Tests : `tests/test_pypi_internal.py`, `tests/test_embarquement_paquet.py`, `tests/test_installation.py`
+  **29 verts** (3,1 s) ; `ruff check` et `ruff format --check` propres (484 fichiers), `pyright` **0 erreur** ;
+  suite complète `-n 12` : **3 842 passés, 0 échec** en 882,51 s (14 min 42).
+
+**Limites** : la roue 0.2.2 ne change pas le contrat (`wisp.api`, 30 noms) ; Stok et eWRC épinglent encore
+`wisp>=0.1.1,<0.2` : la roue ne s'installe chez eux qu'avec la borne relevée (`wisp>=0.2.2`) ; la Veille
+(`>=0.2.0`) la peut tout de suite (`uv lock --upgrade-package wisp`) — cartes `produit` créées. Les fichiers
+`dist/` du build ne sont pas versionnés (hors git, non commités).
+
+**Fichiers** : `pyproject.toml`, `src/wisp/__init__.py`, `uv.lock`, `README.md`, `docs/serveur.md`,
+`notes/ia/journal.md`.
