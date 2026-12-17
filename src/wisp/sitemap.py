@@ -6,8 +6,10 @@ un `<sitemapindex>` (d'autres fichiers de sitemap, lus à leur tour, imbriqués)
 
 **Aucun analyseur XML** : un fichier de sitemap vient du site visé, donc il est hostile par hypothèse (entités externes,
 « milliard de rires »). On cherche à la main, en un seul passage, les balises `<url>`/`<sitemap>` puis leur `<loc>` et
-`<lastmod>`. Seules les cinq entités de base sont décodées (`&amp; &lt; &gt; &quot; &apos;`, en un seul passage :
-`&amp;lt;` donne `&lt;`) et le bloc `<![CDATA[…]]>` ; un DOCTYPE, une entité déclarée ne sont jamais interprétés, et un
+`<lastmod>`. Seules les cinq entités de base (`&amp; &lt; &gt; &quot; &apos;`) et les références numériques de
+caractère (`&#xE9;`, `&#233;`) sont décodées, en un seul passage : `&amp;lt;` donne `&lt;`, `&amp;#xE9;` donne
+`&#xE9;`, et une référence hors d'Unicode (`&#x110000;`, un demi-codet) reste telle quelle ; le bloc
+`<![CDATA[…]]>` est déballé. Un DOCTYPE, une entité déclarée ne sont jamais interprétés, et un
 commentaire est ignoré (son contenu ne compte pas).
 
 Bornes (celles de sitemaps.org, plus celles d'un fichier hostile) :
@@ -47,7 +49,10 @@ _RE_OUVERTURE = re.compile(r"<(urlset|sitemapindex)(?=[\s>/])")
 # Un seul passage : les sections CDATA sont reconnues (et gardées) avant les commentaires, donc un `<!--` écrit dans
 # un CDATA n'ouvre aucun commentaire.
 _RE_COMMENTAIRE = re.compile(r"<!\[CDATA\[.*?(?:\]\]>|\Z)|<!--.*?(?:-->|\Z)", re.DOTALL)
-_RE_ENTITE = re.compile(r"&(amp|lt|gt|quot|apos);")
+# Les cinq entités de base et les références numériques de caractère (décimales `&#233;`, hexadécimales `&#xE9;`) :
+# un seul passage, comme les entités de base (`&amp;#xE9;` donne `&#xE9;`). Une référence qui n'est pas un caractère
+# Unicode valide (hors des codets, demi-codet, zéro) reste telle quelle, jamais une erreur.
+_RE_ENTITE = re.compile(r"&(amp|lt|gt|quot|apos);|&#(?:[xX]([0-9a-fA-F]{1,8})|([0-9]{1,9}));")
 _ENTITES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
 _RE_CDATA = re.compile(r"\s*<!\[CDATA\[(.*?)\]\]>\s*", re.DOTALL)
 _RE_LASTMOD = re.compile(r"\d{4}-\d{2}-\d{2}(?:[Tt ][0-9:.,+\-Zz]{0,30})?")
@@ -137,12 +142,24 @@ def decompresser(corps: bytes, limite: int = OCTETS_MAX) -> tuple[bytes, str | N
     return donnees, None
 
 
+def _entite(m: re.Match[str]) -> str:
+    """Ce que vaut une entité de base ou une référence numérique ; une référence hors Unicode reste telle quelle."""
+    nom, hexadecimal, decimal = m.group(1), m.group(2), m.group(3)
+    if nom is not None:
+        return _ENTITES[nom]
+    codet = int(hexadecimal, 16) if hexadecimal is not None else int(decimal)
+    if codet == 0 or codet > 0x10FFFF or 0xD800 <= codet <= 0xDFFF:
+        return m.group(0)
+    return chr(codet)
+
+
 def _texte(valeur: str) -> str:
-    """Le texte d'un élément : CDATA déballé, sinon entités de base décodées, espaces autour retirés."""
+    """Le texte d'un élément : CDATA déballé, sinon entités de base et références numériques décodées en un seul
+    passage, espaces autour retirés."""
     cdata = _RE_CDATA.fullmatch(valeur)
     if cdata is not None:
         return cdata.group(1).strip()
-    return _RE_ENTITE.sub(lambda m: _ENTITES[m.group(1)], valeur).strip()
+    return _RE_ENTITE.sub(_entite, valeur).strip()
 
 
 def _element(bloc: str, nom: str) -> str | None:

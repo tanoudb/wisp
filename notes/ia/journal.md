@@ -3707,3 +3707,16 @@ Rapport généré : `docs/essais/regime-rapide-v8-2026-12-17.md`.
 sous charge, 0,62 s pour 0,2 s), **isolé vert en 0,16 s** (pas une régression).
 
 **Commit** : revert séparé du commit de la mesure (`daa73e2`).
+
+## 2026-12-17 — billetweb : références numériques du `<loc>` décodées (core, carte `t_8563e022`, point 4/5)
+
+Mesure sur le sitemap réel gardé (`outputs/billet-base/pages/007-profil-www.billetweb.fr.xml`, 6 380 `<loc>`,
+1 072 709 o) : avant, `sitemap.lire_sitemap` ne décodait que les cinq entités de base ; trois adresses portaient une
+référence numérique (`/fr/fonctionnalit&#xE9;s`, `/es/caracter&#xED;sticas`, `/es/identificaci&#xF3;n`) et sortaient
+coupées à `&` par `urldefrag` (`/fr/fonctionnalit&`, `/es/caracter&`, `/es/identificaci&`). Après : les trois
+adresses sont décodées (`/fr/fonctionnalités`, `/es/características`, `/es/identificación`), 0 adresse avec `&`,
+0 invalide sur les 6 380.
+**Changement** : `src/wisp/sitemap.py` (`_RE_ENTITE`, `_entite`, `_texte` : références décimales `&#233;` et
+hexadécimales `&#xE9;` en un seul passage avec les cinq entités ; une référence hors Unicode — > U+10FFFF, demi-codet,
+zéro — reste telle quelle ; CDATA inchangé) ; test neuf `tests/test_sitemap.py::test_references_numeriques_decodees_comme_les_entites_de_base`.
+**Tests** : `tests/test_sitemap.py` 22 passés.

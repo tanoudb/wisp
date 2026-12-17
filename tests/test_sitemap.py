@@ -185,6 +185,35 @@ def test_entites_de_base_decodees_rien_d_autre():
     assert "root:" not in repr(resultat)
 
 
+def test_references_numeriques_decodees_comme_les_entites_de_base():
+    """`&#xE9;` et `&#233;` sont des `é` (relevé sur billetweb : trois `<loc>` coupées à `&` par `urldefrag`) ;
+    en un seul passage comme les entités de base, et jamais une référence hors d'Unicode."""
+    corps = (
+        b"<urlset>"
+        b"<url><loc>https://exemple.test/fr/fonctionnalit&#xE9;s</loc></url>"
+        b"<url><loc>https://exemple.test/es/caracter&#xED;sticas</loc></url>"
+        b"<url><loc>https://exemple.test/es/identificaci&#xF3;n</loc></url>"
+        b"<url><loc>https://exemple.test/b?q=&#233;&#xE0;&#XCA;</loc></url>"
+        b"<url><loc>https://exemple.test/c?a=1&amp;#xE9;</loc></url>"  # un seul passage : &amp; garde « #xE9; »
+        b"<url><loc>https://exemple.test/d?e=&#x110000;&#xD800;&#0;</loc></url>"  # hors Unicode : tel quel
+        b"<url><loc>https://exemple.test/f?x=&amp;&#38;#38;</loc></url>"  # `&#38;` est un `&`, sans second décodage
+        b"<url><loc><![CDATA[https://exemple.test/g?x=&#xE9;]]></loc></url>"  # CDATA : rien n'est décodé
+        b"</urlset>"
+    )
+    resultat, _ = lire({f"{RACINE}/sitemap.xml": corps})
+    assert [e.adresse for e in resultat.entrees] == [
+        "https://exemple.test/fr/fonctionnalités",
+        "https://exemple.test/es/características",
+        "https://exemple.test/es/identificación",
+        "https://exemple.test/b?q=éàÊ",
+        # une référence restée littérale porte un `#` : `urldefrag` coupe là (comme sur billetweb)
+        "https://exemple.test/c?a=1&",
+        "https://exemple.test/d?e=&",
+        "https://exemple.test/f?x=&&",
+        "https://exemple.test/g?x=&",
+    ]
+
+
 @pytest.mark.budget
 def test_commentaire_et_balises_jamais_fermees_ignores_sans_ralentir():
     corps = b"<urlset><!-- <url><loc>https://exemple.test/cache</loc></url> --><url><loc>https://exemple.test/ok</loc></url>"
