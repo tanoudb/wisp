@@ -110,3 +110,11 @@ seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque 
    0 `Reponse` 429 ni 403 ; IC 95 % de l'écart de vitesse +0,0267 fiches/s [+0,0054 ; +0,0554], exactitude
    −33,33 points [−33,33 ; −33,33], 429 +33,33 points → **verdict « annulé »** : `api.TRAVAUX_DEFAUT` revient à 4
    (commit séparé) ; rapport `docs/essais/regime-rapide-v8-2026-12-17.md`.
+   **Corrigé le 17/12 (carte `t_effff457`)** : ces « défis » étaient des vérifications Cloudflare passées en
+   ~2–5 s et mal jugées — l'en-tête `cf-mitigated: challenge` de la première réponse, gardé à chaque tour par
+   `_attendre_fin_du_defi`, la disait « non passée » après 30 s (`docs/essais/banc-api-vinted-defi-2026-12-17.md`) ;
+   le HTTP seul rend 403 `cf-mitigated: challenge` (vérification, pas blocage WAF). **Décision** : pas de profil
+   persistant ni d'échauffement, le Chrome neuf reste ; la façade suit le document courant
+   (`_suivre_le_document`, la `Reponse` est celle de la page relue) ; le plafond 2 se mesure avec le protocole v9
+   écrit d'avance (`docs/ia/objectifs-et-metriques-v9.md`, liste page 1 relue en navigateur une fois avant les
+   bras) ; `TRAVAUX_DEFAUT` reste 4 en attendant la mesure v9 (gardé → 8, sinon reste 4).

@@ -67,6 +67,10 @@ class FaussePage:
         self.lu = False
         self._ecouteurs: dict[str, list] = {}
 
+    def _emettre(self, evenement: str, valeur: object) -> None:
+        for ecouteur in self._ecouteurs.get(evenement, []):
+            ecouteur(valeur)
+
     def goto(self, url: str, timeout: int = 0):
         self.url = url if self._reponse is None else self._reponse.url
         for demandee in (url, *self.demandes):
@@ -93,6 +97,25 @@ class FaussePage:
     def inner_text(self, _sel: str) -> str:
         self.lu = True
         return self._texte
+
+
+class FausseRequeteDeNavigation:
+    """La requête d'une réponse de navigation : `is_navigation_request()` et sa `frame` (`None` ici)."""
+
+    def __init__(self, cadre: object = None, navigation: bool = True) -> None:
+        self.frame = cadre
+        self._navigation = navigation
+
+    def is_navigation_request(self) -> bool:
+        return self._navigation
+
+
+class FausseReponseAvecRequete(FausseReponse):
+    """Une réponse de navigation (`reponse.request`) pour l'évènement `response` de la page."""
+
+    def __init__(self, *args, cadre: object = None, navigation: bool = True, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.request = FausseRequeteDeNavigation(cadre=cadre, navigation=navigation)
 
 
 def test_la_facade_expose_le_detail_et_le_type() -> None:
@@ -395,17 +418,35 @@ def test_l_erreur_1015_est_un_blocage_meme_sans_titre_attention_required() -> No
 
 
 class FausseVerificationQuiPasse(FaussePage):
-    """Une vérification qui cesse de l'être après `secondes` attentes : le titre revient, la page arrive."""
+    """Une vérification qui cesse de l'être après `secondes` attentes : le titre revient, la page arrive.
 
-    def __init__(self, secondes: int = 2) -> None:
+    Quand elle passe, la page se recharge : une nouvelle réponse de navigation (200, sans en-tête de défi)
+    est émise sur `response`, comme le Chrome réel (`cf-mitigated: challenge` reste sur la 1re réponse).
+    """
+
+    def __init__(
+        self,
+        secondes: int = 2,
+        entetes: dict[str, str] | None = None,
+        demandes: tuple[str, ...] = (),
+        titre: str | None = None,
+        html: str | None = None,
+        texte: str | None = None,
+    ) -> None:
         super().__init__(
-            FausseReponse(403, entetes=ENTETES_BLOCAGE),
-            titre="Just a moment...",
+            FausseReponseAvecRequete(
+                403,
+                entetes=ENTETES_BLOCAGE if entetes is None else entetes,
+            ),
+            titre="Just a moment..." if titre is None else titre,
             html=(
                 '<html><head><title>Just a moment...</title></head><body><form id="challenge-form" '
                 'action="/a?__cf_chl_f_tk=zz"></form></body></html>'
-            ),
-            texte="Just a moment...",
+            )
+            if html is None
+            else html,
+            texte="Just a moment..." if texte is None else texte,
+            demandes=demandes,
         )
         self.secondes = secondes
 
@@ -415,16 +456,95 @@ class FausseVerificationQuiPasse(FaussePage):
             self.titre = "Fiche"
             self._html = DOM
             self._texte = "cellule"
+            self._reponse = FausseReponseAvecRequete(
+                200, entetes={"Content-Type": "text/html; charset=utf-8"}, corps=DOM.encode()
+            )
+            self._emettre("response", self._reponse)
 
 
 def test_une_verification_qui_passe_garde_son_budget_et_est_lue() -> None:
     """Une vérification (« Just a moment… ») garde `delai_defi_s` : elle cesse en 2 s, la page est lue."""
     page = FausseVerificationQuiPasse(secondes=2)
     detail = api._lire_detail(page, "https://exemple.fr/fiche", 30, False)
-    assert detail.statut == 403  # la réponse de navigation, telle quelle
+    assert detail.statut == 200  # la page relue, pas la vérification (403)
+    assert "cf-mitigated" not in detail.entetes  # les en-têtes du document courant, pas ceux du défi
     assert detail.html == DOM
     assert page.attendus[:2] == [1000, 1000]  # deux regards, pas les trente du budget (le 3e est la pose)
     assert page.lu
+
+
+def test_un_defi_cloudflare_qui_se_recharge_est_lu_en_2_s() -> None:
+    """`403` + `cf-mitigated: challenge` (« Un instant… ») puis la page recharge en 200 sans l'en-tête :
+    la vérification est passée (Vinted, 17/12 : ~3 s, `cf_clearance` posée ; la façade la disait « non passée »
+    après 30 s, voir `docs/essais/banc-api-vinted-defi-2026-12-17.md`)."""
+    entetes_defi = {
+        "Content-Type": "text/html; charset=utf-8",
+        "server": "cloudflare",
+        "cf-mitigated": "challenge",
+    }
+    page = FausseVerificationQuiPasse(secondes=2, entetes=entetes_defi, titre="Un instant…")
+    detail = api._lire_detail(page, "https://www.vinted.fr/items/1", 30, False)
+    assert detail.statut == 200
+    assert detail.entetes == {"content-type": "text/html; charset=utf-8"}
+    assert detail.corps == DOM.encode()
+    assert detail.html == DOM
+    assert page.attendus[:2] == [1000, 1000]
+
+
+def test_un_en_tete_de_defi_qui_dure_ne_juge_pas_le_document_suivant() -> None:
+    """Le titre est anodin, seul l'en-tête `cf-mitigated: challenge` dit le défi : la page recharge en
+    200 sans l'en-tête, et la réponse relue ne garde pas l'en-tête du défi (il ne juge plus le document)."""
+    entetes_defi = {
+        "Content-Type": "text/html; charset=utf-8",
+        "server": "cloudflare",
+        "cf-mitigated": "challenge",
+    }
+    page = FausseVerificationQuiPasse(
+        secondes=2,
+        entetes=entetes_defi,
+        titre="Accueil",
+        html="<html><head><title>Accueil</title></head><body><p>Chargement…</p></body></html>",
+        texte="Chargement…",
+    )
+    detail = api._lire_detail(page, "https://exemple.fr/fiche", 30, False)
+    assert detail.statut == 200
+    assert "cf-mitigated" not in detail.entetes
+    assert detail.html == DOM
+    assert page.attendus[:2] == [1000, 1000]
+
+
+def test_une_sous_ressource_de_defi_ne_juge_pas_le_document_suivant() -> None:
+    """La page de vérification a demandé `challenges.cloudflare.com` : la demande ne reste pas après la
+    recharge, sinon le document suivant serait dit « contenu (sous-ressource demandée) » à chaque tour."""
+    demandes = ("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1",)
+    page = FausseVerificationQuiPasse(
+        secondes=2,
+        titre="Accueil",
+        html="<html><head><title>Accueil</title></head><body><p>Chargement…</p></body></html>",
+        texte="Chargement…",
+        demandes=demandes,
+    )
+    detail = api._lire_detail(page, "https://exemple.fr/fiche", 30, False)
+    assert detail.statut == 200
+    assert detail.html == DOM
+    assert page.attendus[:2] == [1000, 1000]
+
+
+def test_seule_une_reponse_de_navigation_change_le_document() -> None:
+    """`_suivre_le_document` : une sous-ressource (image, appel de données) ne remplace ni les en-têtes ni
+    les demandes ; une réponse de navigation les remplace et vide les demandes du document précédent."""
+    page = FaussePage(FausseReponseAvecRequete(403, entetes={"cf-mitigated": "challenge"}))
+    entetes = {"cf-mitigated": "challenge"}
+    demandes = ["https://exemple.fr/a"]
+    reponses = api._suivre_le_document(page, entetes, demandes)
+    page._emettre("response", FausseReponseAvecRequete(200, entetes={"content-type": "image/png"}, navigation=False))
+    assert entetes == {"cf-mitigated": "challenge"} and demandes == ["https://exemple.fr/a"]
+    assert reponses == [None]
+    nouvelle = FausseReponseAvecRequete(200, entetes={"Content-Type": "text/html", "server": "cloudflare"})
+    page._emettre("response", nouvelle)
+    assert entetes == {"content-type": "text/html", "server": "cloudflare"}
+    assert demandes == []
+    assert reponses == [nouvelle]
 
 
 def test_une_page_200_au_titre_attention_required_n_est_pas_un_blocage() -> None:
