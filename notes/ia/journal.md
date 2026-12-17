@@ -3595,3 +3595,20 @@ touche la rafale initiale de chaque passe neuve (profil Chrome neuf), ce n'est p
 ni pour une identité connue ; aucun compte réel, aucun CAPTCHA contourné.
 **Fichiers** : `docs/essais/regime-rapide-v8-2026-12-17.md`, `notes/ia/journal.md` ; puis (commit séparé)
 `src/wisp/api.py`, `tests/test_api_lot.py`, `docs/regles.md`, `scripts/mesure_regime_rapide.py`.
+
+## 2026-12-17 12:05 — Revert : `api.TRAVAUX_DEFAUT` revient à 4 après le verdict « annulé » du protocole v8 (core, carte `t_48cd82c2`)
+
+Suite de la mesure du 17/12 sur le réseau réel (Vinted, protocole v8) : verdict « annulé » — le changement
+4 → 8 du 15/12 (protocole v6, faux site) est annulé. `api.TRAVAUX_DEFAUT = 4` ; commentaire et docstring de
+`lire_pages` (« défaut 4 », verdict annulé, la rafale initiale de 8 adresses reste une page de défi
+Cloudflare à `workers=8` : 4/12 fiches lues contre 8/12 à 4) ; `tests/test_api_lot.py` (assertion du
+défaut) ; `docs/regles.md` (ligne du plafond 2) ; `scripts/mesure_regime_rapide.py` refuse `plafond 2` (la
+voie `api` se mesure sur le réseau réel, protocole v8 ; plus sur le faux site). Le geste 429 reste en place.
+Rapport généré : `docs/essais/regime-rapide-v8-2026-12-17.md`.
+
+**Tests** : `tests/test_api_lot.py` **46 passés** (2,17 s) ; `ruff check`, `ruff format --check`, `pyright`
+**0 erreur** ; suite complète `-n 12` : **3 841 passés, 1 échec** —
+`tests/test_json_inventaire.py::test_lire_bloc_d_une_page_hostile_reste_borne_et_le_dit` (budget de temps
+sous charge, 0,62 s pour 0,2 s), **isolé vert en 0,16 s** (pas une régression).
+
+**Commit** : revert séparé du commit de la mesure (`daa73e2`).
