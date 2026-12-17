@@ -154,9 +154,11 @@ async def _indice_de_suite_async(page) -> bool:
 # Mais le verdict v8 reposait sur un faux négatif de la façade (17/12 : la vérification Cloudflare de la
 # rafale initiale passe seule en ~3 s et pose `cf_clearance` ; l'en-tête `cf-mitigated: challenge` de la
 # première réponse, gardé à chaque tour, la disait « non passée » après 30 s —
-# `docs/essais/banc-api-vinted-defi-2026-12-17.md`). Le défaut reste 4 tant que le protocole v9
-# (`docs/ia/objectifs-et-metriques-v9.md`) n'a pas mesuré le plafond 2 avec la façade corrigée ; le geste
-# 429 reste en place.
+# `docs/essais/banc-api-vinted-defi-2026-12-17.md`). Avec la façade corrigée (`_suivre_le_document`), la
+# mesure v9 du 17/12/2026 (`docs/essais/regime-rapide-v9-2026-12-17.md`) rend « non démontré » : écart de
+# vitesse −0,13 fiches/s [−0,45 ; +0,21], 429 +18,75 points [−2,08 ; +45,83] (19/96 à `workers=8`, tous aux
+# blocs 1 et 2, contre 1/96 à `workers=4`), exactitude −17,71 points [−43,75 ; +2,08]. Le défaut reste 4
+# (le changement 4 → 8 est annulé) ; le geste 429 reste en place.
 TRAVAUX_DEFAUT = 4
 
 # Un HTTP 429 (limite de débit) sur une adresse du lot : la même réponse est redemandée après l'attente
@@ -1825,8 +1827,10 @@ def lire_pages(
     passe seule en ~3 s et pose `cf_clearance` ; l'en-tête `cf-mitigated: challenge` de la première réponse,
     gardé à chaque tour, la disait « non passée » après 30 s (`docs/essais/banc-api-vinted-defi-2026-12-17.md`).
     La façade suit maintenant le document courant (`_suivre_le_document` : la `Reponse` est celle de la page
-    relue) ; le plafond 2 se mesure avec le protocole v9 (`docs/ia/objectifs-et-metriques-v9.md`), avec le
-    Chrome neuf, sans profil persistant ni échauffement. `workers` se règle (au moins 1) : il
+    relue) ; le plafond 2 a été mesuré avec le protocole v9 (`docs/ia/objectifs-et-metriques-v9.md`), le
+    Chrome neuf, sans profil persistant ni échauffement : verdict « non démontré »
+    (`docs/essais/regime-rapide-v9-2026-12-17.md` — écart de vitesse −0,13 fiches/s [−0,45 ; +0,21], 429
+    +18,75 points [−2,08 ; +45,83]), le défaut reste donc 4. `workers` se règle (au moins 1) : il
     borne les onglets ouverts à la fois, et c'est la mémoire de la machine qui le conseille, pas une valeur
     cachée.
 

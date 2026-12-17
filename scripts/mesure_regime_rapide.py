@@ -96,8 +96,11 @@ PLAFONDS: dict[int, tuple[str, str, int, int]] = {
 # v8 avec la façade corrigée : la vérification Cloudflare passe seule, la `Reponse` est la page relue), décision
 # `docs/essais/banc-api-vinted-defi-2026-12-17.md` : v8 mesurée le 17/12, verdict « annulé »
 # (`docs/essais/regime-rapide-v8-2026-12-17.md`, `api.TRAVAUX_DEFAUT` revenu à 4) — v8 reposait sur un faux
-# négatif de la façade (en-tête `cf-mitigated: challenge` gardé à chaque tour). `plafond_change` refuse
-# le plafond 2 : ce script (protocole v6) ne le mesure plus.
+# négatif de la façade (en-tête `cf-mitigated: challenge` gardé à chaque tour). La mesure v9 du 17/12 avec la
+# façade corrigée (`docs/essais/regime-rapide-v9-2026-12-17.md`) rend « non démontré » : écart de vitesse
+# −0,13 fiches/s [−0,45 ; +0,21], 429 +18,75 points [−2,08 ; +45,83], exactitude −17,71 points [−43,75 ;
+# +2,08] ; `TRAVAUX_DEFAUT` reste 4. `plafond_change` refuse le plafond 2 : ce script (protocole v6) ne le
+# mesure plus.
 PLAFOND_API = 2  # fiches M9 en parallèle : `api.lire_pages(workers=…)`, `api.TRAVAUX_DEFAUT` 4 → 8
 PLAFONDS_API: dict[int, tuple[str, str, int, int]] = {
     PLAFOND_API: ("fiches M9 en parallèle", "wisp.api.TRAVAUX_DEFAUT", 4, 8),
