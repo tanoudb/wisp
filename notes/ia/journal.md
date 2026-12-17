@@ -4006,3 +4006,33 @@ nextdata, fiches, réparation, boucle, marchands) **407 verts** (21,7 s) ; `ruff
 en 15 min 29 : `test_api_etapes::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` et
 `test_json_inventaire::test_inventaire_d_une_page_hostile_reste_borne` (budgets de temps sous charge, verts
 seuls 0,29 s). Fusion `--no-ff` `948c4f1` dans `hermes-dev` (copie détachée), copie de fusion retirée.
+
+## 2026-12-17 — Eventbrite : les 68 événements de toutes les sections (carte `t_a91f3e16`, cycle `t_dc71c7ed`)
+
+M4 ne choisissait qu'un bucket : `buckets[1].events` (8 événements, score 2) battait les 10 sections `buckets`
+(score 1, longueur 10) ; la page gardée du 17/12 porte 68 événements dans `buckets[*].events` (4, 8 × 8, 0) et
+le `ld+json` un `ItemList` de 68. **Changement isolé** : `plan.listes_des_sections(sections)` réunit les listes
+de dicts qu'une liste de sections porte sous une même clé quand au moins deux sections la portent ;
+`plan._listes_de_dicts` rend la liste réunie (`buckets[*].events[*]`), donc `_meilleure_liste` la note, et
+`fabrique._chemins_de_listes` écrit le même chemin (la réparation le voit aussi). Aucun seuil changé, aucun nom de
+champ codé (`titre` = `name` écarté et `date` = `published` : décision `t_aa82dc0c`). **Mesuré hors ligne** sur
+la page gardée (`outputs/eventbrite-complet/mesure_liste.py`, `mesure_fabrique.py`, aucun réseau) : avant
+`buckets[1].events` 8 événements, 8 lignes ; après `_meilleure_liste` **68 événements** (score 2), `_lignes_json`
+(maximum 20) **20 lignes** (première : `published` 2026-10-14T07:15:51Z, « Reflet Médicis »), `_chemin_de_la_liste`
+→ `buckets[*].events[*]` avec 68 éléments, `evaluer` 68 ; `buckets` (10 sections) et `footerLinks.thirdFooterColumn`
+(10 villes) ne gagnent plus ; `buckets[*].events[*]` est le chemin écrit par la fabrique (le `ItemList` `jsonld`
+reste à score 0). **Essai réel** (même commande, proxy local `http://192.168.1.201:8888`, `--essai --oui --robots
+--autorisation "…"`, 9 pages, 1,78 s, code 1) : M4 retenue, **6 enregistrements** (6 fiches lues), `titre` 100 %
+(structure), `date` 100 % (`published`), `lieu` 100 % (structure et HTML), `prix` 0 % — complétude 75 %,
+`liste_lue` **20 lignes** (avant 8 ; `outputs/eventbrite-complet/essai-apres/essai.json`). **Tests** :
+`tests/test_cle_json_imbrique.py` +3 (`test_les_evenements_de_tous_les_buckets_sont_lus_ensemble`,
+`test_la_recette_ecrit_le_chemin_de_toutes_les_sections`, `test_une_seule_section_n_est_pas_aplatie`) ; fichiers
+ciblés (`test_cle_json_imbrique`, `test_fiches_json`, `test_plan`, `test_reparation`, `test_cle_json_audit`,
+`test_nextdata`) 152 passés ; banc 21 sites factices + boucle + marchands (`test_boucle_banc`, `test_plan_banc`,
+`test_marchands_banc`) 12 passés ; `test_fabrique_reel`, `test_reperage_json`, `test_liste_fiches`,
+`test_plan_motifs` 28 passés ; `ruff check`, `ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12`
+(temporaires sur le SSD) **3 878 passés, 1 échec de temps sous charge**
+(`test_api_lot_reel.py::test_une_page_statique_ne_paie_plus_la_pose_entiere`, Chrome 7,3 s, `api.py` non touché),
+repris seul 1 passé (4,37 s). `docs/demande.md` (§ 5 JSON, « Sections réunies » ; marque de conflit `>>>>>>> hermes-dev`
+retirée au passage), rapport `docs/essais/eventbrite-complet-2026-12-17.md`. Commit Wisp et fusion `--no-ff` dans
+`hermes-dev` (copie détachée, dossier principal sale), copie retirée, aucun `git push`.

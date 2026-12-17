@@ -197,7 +197,12 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    faible seulement (« name ») : rien n'est deviné`, ou `6 clés du concept à égalité (« … » …) : aucune n'est devinée`.
    Décision humaine : le `name` d'un objet d'API comme titre, et laquelle des six clés de date
    (`docs/essais/livenation-titre-date-2026-12-17.md`).
->>>>>>> hermes-dev
+   **Sections réunies** (17/12) : quand une liste d'objets est une liste de **sections** qui portent chacune une liste
+   d'objets sous la même clé (`buckets[*].events`, Eventbrite), les listes des sections sont réunies en une seule
+   (`plan.listes_des_sections`, au moins deux sections) : les 68 événements d'Eventbrite sont choisis ensemble au lieu
+   d'un seul bucket de 8 ; la recette écrit le chemin `buckets[*].events[*]` (`fabrique._chemins_de_listes`), que
+   `json_embarque.evaluer` lit en entier. Une seule section portant sa liste n'est pas aplatie (elle est déjà lue
+   comme une liste à part).
 
 ## Le banc des sites d'entraînement réels
 
