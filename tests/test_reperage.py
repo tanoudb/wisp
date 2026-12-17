@@ -107,6 +107,27 @@ def test_un_prix_sans_nom_mais_avec_une_monnaie_est_lu():
     ]
 
 
+def test_un_prix_absent_du_html_dit_qu_aucun_symbole_monetaire_n_y_est():
+    """Relevé sur une fiche de billetweb (17/12) : aucun `€`, aucun `price`, aucun `offers`. Un `$` dans un script
+    (jQuery) ou « Europe/Paris » dans le texte visible ne fait pas un prix ; une page qui en porte un garde la raison
+    ordinaire."""
+    html = (
+        "<ul>"
+        + "".join(f"<li><h3>Concert {i}</h3><a href='/c/{i}'>voir</a><p>Le {i} à la salle.</p></li>" for i in range(5))
+        + "</ul>"
+        + "<script>var x = $(this).attr('href') + '$1'; var tz = 'Europe/Paris';</script>"
+    )
+    reperes = reperer(blocs_repetes(Selector(text=html).root), comprendre("titre, prix et lien").champs)
+    assert isinstance(reperes["prix"], Vide)
+    assert (
+        "aucun symbole monétaire" in reperes["prix"].raison
+        and "le prix n'est pas dans le HTML" in reperes["prix"].raison
+    )
+    avec = html.replace("<p>Le ", "<p>20 € — le ")
+    autres = reperer(blocs_repetes(Selector(text=avec).root), comprendre("titre, prix et lien").champs)
+    assert "aucun symbole monétaire" not in getattr(autres["prix"], "raison", "")
+
+
 def test_deux_prix_aussi_probables_ne_sont_pas_departages():
     html = (
         "<div>"

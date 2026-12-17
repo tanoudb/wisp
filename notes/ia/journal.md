@@ -3708,6 +3708,106 @@ sous charge, 0,62 s pour 0,2 s), **isolé vert en 0,16 s** (pas une régression)
 
 **Commit** : revert séparé du commit de la mesure (`daa73e2`).
 
+## 2026-12-17 — billetweb : références numériques du `<loc>` décodées (core, carte `t_8563e022`, point 4/5)
+
+Mesure sur le sitemap réel gardé (`outputs/billet-base/pages/007-profil-www.billetweb.fr.xml`, 6 380 `<loc>`,
+1 072 709 o) : avant, `sitemap.lire_sitemap` ne décodait que les cinq entités de base ; trois adresses portaient une
+référence numérique (`/fr/fonctionnalit&#xE9;s`, `/es/caracter&#xED;sticas`, `/es/identificaci&#xF3;n`) et sortaient
+coupées à `&` par `urldefrag` (`/fr/fonctionnalit&`, `/es/caracter&`, `/es/identificaci&`). Après : les trois
+adresses sont décodées (`/fr/fonctionnalités`, `/es/características`, `/es/identificación`), 0 adresse avec `&`,
+0 invalide sur les 6 380.
+**Changement** : `src/wisp/sitemap.py` (`_RE_ENTITE`, `_entite`, `_texte` : références décimales `&#233;` et
+hexadécimales `&#xE9;` en un seul passage avec les cinq entités ; une référence hors Unicode — > U+10FFFF, demi-codet,
+zéro — reste telle quelle ; CDATA inchangé) ; test neuf `tests/test_sitemap.py::test_references_numeriques_decodees_comme_les_entites_de_base`.
+**Tests** : `tests/test_sitemap.py` 22 passés.
+
+## 2026-12-17 — billetweb : la charge Nuxt `_payload.json` d'une autre page n'est pas une API de la page (core, carte `t_8563e022`, point 5a)
+
+Mesure sur la cible réelle (lecture publique `--navigateur --robots`, pages gardées dans `outputs/billet-nav/pages`,
+gros fichiers sur le SSD) : avant, le profil relevait 20 réponses JSON (21 charges `_payload.json` du menu, toutes
+pages confondues, + la build `_nuxt/builds/meta/…json`) et recommandait **api** sur
+`/fr-fr/qui-sommes-nous/_payload.json` (tableau de 3 002 éléments, 150 427 o) : la plus grosse charge, mais pas la
+page. `essai --navigateur` essayait M1 deux fois (rejetées, 0 %). Après : 18 charges d'autres pages écartées et
+comptées (`x charge(s) Nuxt _payload.json d'une autre page (préchargées pour la navigation) : écartée(s), pas une API
+de la page`), gardées la charge de la page (`/fr-fr/concerts-spectacles/_payload.json?a8ee3985…`, 810 éléments,
+36 603 o) et la build ; recommandation **api** sur la charge de la page ; `essai --navigateur` : M1 une fois (rejetée),
+M5 retenue (50 %), M6, M9, M8 impossible.
+**Changement** : `src/wisp/profil.py` (`_page_de_la_charge_nuxt`, `_sans_les_charges_d_une_autre_page`,
+`ProfilApi.charges_autres`, `_observer`, `_cliquer` prend l'adresse de la page, `_lignes_api` dit les charges
+écartées) ; tests neufs dans `tests/test_profil_api.py` (charge d'une autre page écartée et comptée au chargement
+et après le clic ; seule une charge d'une autre page ne fait pas recommander api).
+**Tests** : `test_profil_api.py` 14 passés ; `test_profil.py`, `test_plan.py`, `test_bouton_auto.py`,
+`test_profil_sans_geste.py` ensemble : 90 passés.
+
+## 2026-12-17 — billetweb : le widget reCAPTCHA d'un formulaire sur une page pleine n'est plus un défi (core, carte `t_8563e022`, point 5b)
+
+Mesure sur la cible réelle (`wisp profiler … --navigateur --robots`, 20–28 s) : avant, la page rendue était jugée
+**defi** (« widget recaptcha dans la page ») parce que le widget invisible de reCAPTCHA v3 du site (`api.js?render=explicit`,
+`.grecaptcha-badge`, `anchor?…size=invisible`) est dans le DOM rendu (la page HTTP n'a pas le script : verdict `ok`) ;
+le plan ajoutait alors **M8 navigateur avec identité** (impossible sans `--identite`) : 7 641 / 5 346 caractères
+visibles, 64 / 62 liens — la page a son contenu (le contenu apparaît avec le navigateur : non). Après : la page rendue
+est **ok** — « aucun signe de blocage (widget recaptcha écarté : la page est pleine, 7641 caractères visibles) » ;
+`essai --navigateur` : M1 (rejetée), M5 (retenue, 50 %), M6, M9 — plus de M8.
+**Règle** : un widget reCAPTCHA, hCaptcha ou Turnstile est celui d'un formulaire, pas un défi, quand la page de
+succès porte le contenu attendu de son type (`contenu_attendu`), ou quand c'est une **page pleine** (texte visible
+≥ `TEXTE_COURT` = 600 caractères, `blocage.page_pleine` : lu sur la page entière, bornée à `TAILLE_SELECTEURS_MAX` —
+le découpage `borne` peut couper un `<style>`). Une page de vérification est courte : le corpus réel (`hcaptcha_200`,
+`recaptcha_200`, `turnstile_200` : 13 à 60 caractères visibles) et les pages des tests restent des défis ; le défi de
+fournisseur entier (`challenge-form`, Cloudflare, AWS WAF, Kasada) n'est jamais écarté.
+**Changement** : `src/wisp/sentinelle.py` (`defi_retenu(nature, contenu_attendu, page_pleine=False)`,
+`Sentinelle.examiner` calcule `page_pleine` seulement pour un widget d'une page 2xx sans contenu attendu, import
+tardif de `blocage`) ; `src/wisp/blocage.py` (`page_pleine`, `_juger` calcule `pleine` pour un widget, `ecarte` dit
+le widget écarté dans le motif `ok`) ; `tests/test_blocage.py` (2 tests neufs : page pleine avec widget → ok et motif,
+page courte → défi, défi de fournisseur entier sur page pleine → défi).
+**Tests** : `test_blocage.py`, `test_blocage_etude_reelle.py`, `test_blocage_structure.py`, `test_defi_depart.py`,
+`test_defis.py`, `test_defis_par_defaut.py`, `test_pages_defi.py`, `test_sentinelle_navigation.py`,
+`test_alertes_403.py` : 206 passés ; `test_escalade.py`, `test_profil_etude_reelle.py`, `test_profil_api.py`,
+`test_godmode.py` : 76 passés ; corpus réel `tests/corpus_blocage/manifeste.json` : 0 écart.
+
+## 2026-12-17 — billetweb : l'échantillon du sitemap (M5) lit d'abord les adresses qui changent (core, carte `t_8563e022`, point 1)
+
+Mesure sur la cible réelle (lecture publique `--essai --oui --robots`) : avant, `plan._sitemap` lisait les 3 puis 6
+premières adresses du sitemap = les pages fixes `/fr/`, `/fr/fonctionnalités`, `/fr/acheteur`, `/fr/inscription`,
+`/fr/identification`, `/fr/tarifs` (5 en 301, 1 seule en 200) → **1 ligne à 50 %** (« Identification », titre 100 %,
+lien 100 %, date 0 %, prix 0 %), 8 pages, 0,98 s ; « aucune fiche lisible sur 3 adresses lues (statuts 301) ».
+Après : les 6 adresses lues sont les 6 premières fiches qui changent (`/bon-cadeau-test`, `/troupe-scene-hic`,
+`/bon-cadeau230`, `/solidaire-les-fantomes-ecrire-avec-sophie-calle`, `/quand-janine-s-en-mele`,
+`/forum-economico-internazionale`, toutes 200) → **6 enregistrements** (titre 100 %, lien 100 %, date 0 %, prix 0 %),
+même 50 % (le seuil n'est pas atteint : la date est ambiguë et le prix absent du HTML, points 2 et 3), 8 pages,
+1,26 s ; le journal dit `données structurées ld+json (objet Event) : titre ← name`.
+**Changement** : `src/wisp/plan.py` (`_sitemap` : après le filtre des liens de la page de départ, les adresses qui
+portent un `lastmod` sont lues d'abord, les autres gardent leur ordre — un sitemap range ses pages fixes sans
+`lastmod` en tête et ses fiches qui changent derrière : 90 pages fixes puis 6 290 fiches sur billetweb) ; test neuf
+`tests/test_sitemap_echantillon.py` (6 pages fixes en 301 puis 6 fiches avec `lastmod` → M5 lit les 6 fiches,
+aucune page fixe ; sans `lastmod`, l'ordre du fichier est gardé). Banc des 21 sites factices inchangé.
+**Tests** : `test_sitemap_echantillon.py` 2 passés ; `test_cle_json_audit.py`, `test_fabrique_banc.py`,
+`test_boucle_banc.py`, `test_sitemap_site.py`, `test_sitemap_borne_essai.py`, `test_plan_banc.py` : 69 passés.
+
+## 2026-12-17 — billetweb : la date ambiguë et le prix absent d'une fiche sont dits (core, carte `t_8563e022`, points 2 et 3)
+
+Mesure sur la cible réelle (lecture publique `--essai --oui --robots`, pages gardées dans `outputs/billet-m5a/pages`) :
+chaque fiche porte son `Event` en `ld+json` (`name` → `titre`, lu par la structure) ; la `date` reste vide :
+`var.atc_date_start` (2027-02-26 20:30) et `var.atc_date_end` (2027-03-14 17:30) sont à 1.00 tous les deux avec des
+valeurs différentes (le JSON-LD porte aussi `startDate`/`endDate`, un par représentation) — `Vide` disait déjà
+« ambigu : var.atc_date_start et var.atc_date_end sont aussi probables l'un que l'autre (1.00 et 1.00) » mais le
+journal ne le disait pas : la structure préférée rendait la main sans les raisons. Le `prix` n'est nulle part dans le
+HTML (`€` 0, `price` 0, `offers` 0 ; un `$` dans un script jQuery et « Europe/Paris » dans le texte ne font pas un
+prix) : son `Vide` disait seulement « aucun élément de la page ne ressemble à ce champ ». Après : le motif de M5 dit
+`données structurées ld+json (objet Event) : titre ← name ; champs non lus : date : ambigu : var.atc_date_start et
+var.atc_date_end sont aussi probables l'un que l'autre (1.00 et 1.00) avec des valeurs différentes ; prix : aucun
+symbole monétaire (€, $, £…) ni devise dans le texte de la page : le prix n'est pas dans le HTML` ; 6 enregistrements,
+titre 100 %, lien 100 %, date 0 %, prix 0 %, 8 pages, 1,59 s (inchangé : ni seuil ni critère de jugement).
+**Changement** : `src/wisp/plan.py` (`_lire_fiches` : quand la structure est préférée, les `Vide` des champs
+qu'elle ne lit pas sont dits dans `resultat.fiches` — `; champs non lus : …` ; import `Vide`) ;
+`src/wisp/reperage.py` (`_sans_monnaie`, `reperer` : un `prix`/`loyer` sans aucun candidat et sans aucun symbole
+monétaire ni devise dans le texte visible — `blocage._texte_visible` — dit « le prix n'est pas dans le HTML ») ;
+mise en forme de `src/wisp/profil.py`, `src/wisp/blocage.py`, `src/wisp/sentinelle.py`, `tests/test_blocage.py`
+(E501 et ruff format des commits précédents). Tests neufs : `tests/test_plan_causes.py` (la structure lit `titre`,
+la date ambiguë et le prix absent sont dits), `tests/test_reperage.py::test_un_prix_absent_du_html_dit_qu_aucun_symbole_monetaire_n_y_est`.
+**Point 2** : la date demandée (début ou fin ?) reste **vide en le disant** ; la prise (prendre le début par une règle
+du lexique ou du repérage, ou laisser vide) est une décision d'Ethan : carte « Décision humaine » créée.
+**Tests** : `test_plan_causes.py`, `test_reperage.py`, `test_sitemap_echantillon.py`, `test_fiches_structurees.py` :
+28 passés ; `ruff check`, `ruff format --check`, `pyright` : 0 erreur.
 ## 2026-12-17 13:22 — Vinted, défi Cloudflare : la vérification passe seule en ~2–5 s ; le `DefiNonPasse` après 30 s était la façade (core, carte `t_effff457`)
 
 **Constat (mesuré)** : sur Vinted, `curl_cffi` (3 empreintes, liste et fiche) rend **403 `cf-mitigated:
@@ -3746,3 +3846,10 @@ rapport `docs/essais/regime-rapide-v9-<date>.md`).
 (temporaires sur le SSD) **3 859 passés, 1 échec** — `tests/test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne`
 (`_vu_le` à une seconde d'écart entre la reprise et l'original, 13:35:33 contre 13:35:32 ; hors de ce
 changement), **isolé vert en 56,93 s**.
+
+## 2026-12-17 — billetweb : la documentation du guide dit l'échantillon du sitemap et la cause des champs vides (core, carte `t_8563e022`)
+
+`docs/plan.md` (§ M5) : l'échantillon du sitemap lit d'abord les adresses qui changent (avec `lastmod`), puis les
+autres dans leur ordre. `docs/demande.md` (§ 4, confiance et refus) : la cause d'un champ que ni la structure ni le
+repérage HTML ne lit est dite (`; champs non lus : date : ambigu : …`), et un `prix` sans aucun candidat ni aucun
+symbole monétaire dans le texte visible dit « le prix n'est pas dans le HTML ». Aucun code, aucun test changé.

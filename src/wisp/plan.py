@@ -85,7 +85,7 @@ from .qualite import (
 )
 from .recettes import chemin_et_parametres
 from .reglages import message_sans_seuils, seuils
-from .reperage import Repere, corps_de, lignes_de_pages, reperer
+from .reperage import Repere, Vide, corps_de, lignes_de_pages, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
@@ -1624,8 +1624,15 @@ def _lire_fiches(
         lignes = lignes_structurees(
             structure, [(h, b) for h, (_, b) in zip(htmls, pages, strict=True)], champs, reperes
         )
+        # Les champs que ni la structure ni le repérage HTML ne lisent : leur cause est dite (date ambiguë, prix
+        # absent du HTML : une fiche de billetweb, 17/12) — jamais un champ vide sans raison.
+        raisons = _raisons_du_reperage(
+            {nom: r for nom, r in reperes.items() if nom not in structure.chemins and isinstance(r, Vide)}
+        )
         if resultat is not None:
-            resultat.fiches = structure.decrire()
+            resultat.fiches = structure.decrire() + (f" ; champs non lus : {raisons}" if raisons else "")
+        elif mesure is not None and pages and raisons:
+            mesure.dire(f"champs non lus dans les fiches : {raisons}")
         sortie.extend(lignes)
         return
     if mesure is not None and pages and _raisons_du_reperage(reperes):
@@ -1876,6 +1883,11 @@ def _sitemap(
     adresses = [e.adresse for e in lu.entrees if _meme_hote(e.adresse, etape.adresse)]
     du_site = len(adresses)
     adresses = _qui_ressemblent_aux_fiches_de_la_liste(adresses, etape.depart, mesure)
+    # Un sitemap range souvent ses pages fixes en tête (sans `lastmod`) et ses fiches derrière (avec `lastmod`, elles
+    # changent : relevé sur billetweb, 90 pages fixes puis 6 290 fiches) : une page fixe lue en tête ne dit pas ce
+    # que sont les fiches. Les adresses qui changent sont lues d'abord ; les autres gardent leur ordre.
+    changeantes = {e.adresse for e in lu.entrees if e.lastmod}
+    adresses = [a for a in adresses if a in changeantes] + [a for a in adresses if a not in changeantes]
     if du_site and not adresses:
         mesure.dire(f"sitemap : {du_site} adresses, aucune ne ressemble aux liens de fiche de la page de départ")
     elif not adresses:

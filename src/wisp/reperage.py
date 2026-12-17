@@ -1125,6 +1125,16 @@ def reperer(
             ids = {id(n) for n in rejetees}
             notes = [n for n in notes if id(n) not in ids]
         choix = _choisir(champ, notes, fiche)
+        if isinstance(choix, Vide) and not notes and champ.nom in ("prix", "loyer") and _sans_monnaie(premier):
+            # Le prix n'est pas dans le HTML : aucun symbole monétaire ni devise dans le texte visible (relevé sur une
+            # fiche de billetweb, 17/12 : aucun `€`, aucun `price`, aucun `offers` — la billetterie se charge par
+            # script). Le dire, ne jamais l'inventer.
+            choix = Vide(
+                champ.nom,
+                "aucun symbole monétaire (€, $, £…) ni devise dans le texte de la page : le prix n'est pas dans le "
+                "HTML",
+                choix.score,
+            )
         if du_site and isinstance(choix, Vide):
             pire_du_site = max(du_site, key=lambda n: n.score)
             choix = Vide(
@@ -1147,6 +1157,16 @@ def reperer(
         resultat[champ.nom] = choix
         budget[0] += reserve
     return resultat
+
+
+def _sans_monnaie(premier: Any) -> bool:
+    """Vrai si le texte visible de la page ne porte aucun symbole monétaire ni devise (aucun €, $, £, EUR, USD…) : le
+    prix n'est pas dans le HTML. Un script ou une feuille de style (jQuery, `Europe/Paris`) ne compte pas : le texte
+    visible se lit comme `blocage._texte_visible` (ses balises `script` et `style` retirées)."""
+    from .blocage import _texte_visible  # `blocage` importe `sentinelle`, qui n'importe pas ce module
+
+    racine = premier.getroottree().getroot()
+    return _MONNAIE.search(_texte_visible(Selector(root=racine).get() or "")) is None
 
 
 def _texte_a_lire(champ: SpecChamp) -> bool:

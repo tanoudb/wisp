@@ -111,6 +111,41 @@ def test_le_widget_d_un_formulaire_est_ecarte_seulement_quand_le_contenu_attendu
     assert juger(200, {}, page, attendu=[".absent"]).etat == "defi"
 
 
+def test_le_widget_recaptcha_d_un_formulaire_sur_une_page_pleine_n_est_pas_un_defi():
+    """Relevé sur billetweb (Nuxt, 17/12) : le widget invisible de reCAPTCHA v3 du site est dans la page rendue ;
+    sans contenu attendu (profil) il était jugé défi. Une page pleine (texte visible ≥ 600 caractères) dit que c'est
+    le widget d'un formulaire ; une page courte garde le défi, et le motif dit le widget écarté."""
+    pleine = (
+        "<html><head><title>Concerts</title></head><body>"
+        + "".join(
+            f"<article><h2>Concert {i}</h2><p>Un descriptif de spectacle assez long ({i}).</p></article>"
+            for i in range(40)
+        )
+        + '<script src="https://www.google.com/recaptcha/api.js?render=explicit"></script>'
+        + '<div class="grecaptcha-badge"></div></body></html>'
+    )
+    verdict = juger(200, {}, pleine)
+    assert verdict.etat == "ok" and "widget recaptcha écarté" in verdict.motif and "page est pleine" in verdict.motif
+    # une page du même genre sans le widget reste un verdict ordinaire, sans mention du widget
+    assert "widget" not in juger(200, {}, pleine.replace("recaptcha", "x")).motif
+    courte = (
+        "<html><head><title>Vérification</title></head><body><p>Vérification en cours.</p>"
+        '<script src="https://www.google.com/recaptcha/api.js?render=explicit"></script></body></html>'
+    )
+    assert juger(200, {}, courte).etat == "defi"
+
+
+def test_une_page_pleine_garde_son_defi_de_fournisseur_entier():
+    """Seul le widget d'un formulaire est écarté sur une page pleine : une signature de fournisseur entier reste un
+    défi, même page pleine."""
+    page = (
+        "<html><head><title>x</title></head><body>"
+        + "".join(f"<p>Un texte de page assez long ({i}).</p>" for i in range(60))
+        + '<form id="challenge-form"></form></body></html>'
+    )
+    assert juger(200, {}, page).etat == "defi"
+
+
 def test_un_defi_de_page_entiere_n_est_jamais_ecarte_par_le_contenu_attendu():
     page = (
         '<html><body><ul><li class="annonce">A</li></ul>'
