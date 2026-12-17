@@ -58,9 +58,25 @@ _ATTRIBUTS_UTILES = (
 _MONNAIE = re.compile(r"[€$£¥]|\b(?:eur|euros?|usd|gbp|chf|dollars?)\b", re.IGNORECASE)
 _RE_RESTE_MONTANT = re.compile(r"[\d\s.,  €$£¥]|\b(?:eur|euros?|usd|gbp|chf|ttc|ht|hc|cc)\b", re.IGNORECASE)
 _UNITE_SURFACE = re.compile(r"\d\s*(?:m²|m2|m²|sqm|sq\.?\s?ft|km²|km2|ha)\b", re.IGNORECASE)
+# Un mois écrit en toutes lettres (français ou anglais, abrégé ou non) : « 05 May 2027 », « 18 déc. ». Une date de
+# billetterie s'écrit souvent sans l'année (« 18 Dec - 28 Dec ») : le mois est alors nommé, pas un mot quelconque
+# (« 3 chambres » n'est pas une date).
+_MOIS_DATE = (
+    r"(?:janv|janvier|january|jan|f[ée]vr|f[ée]vrier|fevrier|february|f[ée]v|fev|feb|mars|march|mar|avril|april|avr|apr"
+    r"|mai|may|juin|june|jun|juillet|july|juil|jul|ao[uû]t|august|aug|septembre|september|sept|sep|octobre|october|oct"
+    r"|novembre|november|nov|d[ée]cembre|decembre|december|d[ée]c|dec)\.?"
+)
+_JOUR_DE_SEMAINE = r"(?:[A-Za-z]{3,9}\.?,?\s+)?"  # « Tue, » (viagogo), « mar. »
+_DATE_SIMPLE = (
+    r"(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?(?:Z|[+-]\d{2}:?\d{2})?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}"
+    r"|\d{1,2}\s+" + _MOIS_DATE + r"(?:\s+\d{4})?|" + _MOIS_DATE + r"\s+\d{1,2},?\s+\d{4})"
+)
+# Une date, une plage de dates (« 05 May 2027 - 09 May 2027 », « 18 Dec - 28 Dec ») ou une séance (« Fri, 02 Apr •
+# 18:00 » : le jour de la semaine devant, l'heure après le point médian) : les formes d'une carte de billetterie.
 _DATE = re.compile(
-    r"^\s*(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?(?:Z|[+-]\d{2}:?\d{2})?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}"
-    r"|\d{1,2}\s+(?:\w{3,10})\.?\s+\d{4}|(?:\w{3,10})\.?\s+\d{1,2},?\s+\d{4})\s*$"
+    r"^\s*" + _JOUR_DE_SEMAINE + _DATE_SIMPLE + r"(?:\s*[-–—]\s*" + _JOUR_DE_SEMAINE + _DATE_SIMPLE + r")?"
+    r"(?:\s*[•·]\s*\d{1,2}[:h]\d{2})?\s*$",
+    re.IGNORECASE,
 )
 _CODE_POSTAL = re.compile(r"\b\d{5}\b|\(\d{2,3}\)\s*$")
 _UNITES_DE_COMPTE = {
@@ -240,11 +256,15 @@ def _note_de_groupe(groupe: list[Any], comptes: dict[int, int], contenu_min: int
 
 def _groupes_notes(racine: Any, contenu_min: int) -> list[tuple[float, float, list[Any]]]:
     """Les groupes de blocs candidats avec leur (score, contenu total), du meilleur au moins bon ; ceux sans score sont
-    écartés."""
+    écartés. Un bloc sans contenu (aucune cellule : un squelette de chargement, des `div` vides, viagogo 17/12) n'est
+    pas un élément de la liste : il ne compte ni dans le nombre, ni comme ligne vide du repérage."""
     notes: list[tuple[float, float, list[Any]]] = []
     vus: set[tuple[int, ...]] = set()
     comptes = _comptes_de(racine)
     for groupe in _candidats_de_blocs(racine):
+        groupe = [g for g in groupe if comptes.get(id(g), 0) > 0]
+        if len(groupe) < BLOCS_MIN:
+            continue
         cle = tuple(map(id, groupe))
         if cle in vus:
             continue

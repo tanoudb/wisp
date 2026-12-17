@@ -155,7 +155,9 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
 
 1. **Blocs répétés** (`blocs_repetes`) : frères de même forme, ou éléments de même balise et de même classe n'importe où dans
    la page ; le groupe qui porte le plus de contenu ; le plus fin quand un bloc en contient d'autres (la ligne de trois pays
-   n'est pas le pays). Sans bloc, la page est une fiche (une ligne par page, les champs cherchés sur plusieurs fiches).
+   n'est pas le pays). **Un bloc sans contenu n'est pas un élément** (aucune cellule : un squelette de chargement, des `div`
+   vides, viagogo 17/12 : 68 blocs dont 28 squelettes → 40 blocs, `titre` 59 % → 100 %, `date` 0 % → 100 % après le
+   motif ci-dessous). Sans bloc, la page est une fiche (une ligne par page, les champs cherchés sur plusieurs fiches).
 2. **Candidats** : dans un bloc, chaque élément et chaque source (texte, `href`, `title`, `src`, `content`, `datetime`,
    `data-*`, mot de classe) ; le sélecteur relatif au bloc est le plus court qui désigne l'élément seul
    (`p.price_color`, `h3 a`), sans classes de mise en page (`col-2`). Il est relu dans 40 blocs au plus.
@@ -163,7 +165,10 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    surface (unité m², indice), nombre (indice ou unité de compte : pièces, chambres), titre (h1 à h4, attribut `title`
    plus complet que le texte coupé « … »), lien (adresse propre à chaque bloc, autour du titre), image, date (motif, balise
    `time`), note (nombre, `4,5/5`, ou mot de classe « star-rating Three » avec table), texte (indice), liste (`a.tag`
-   répété : `tous: true`). Les indices (`itemprop` 1,0 ; classe 0,85 ; `id`, `data-*` 0,7) viennent du lexique, comparés par
+   répété : `tous: true`). Le motif d'une date (`_DATE`, 17/12) lit aussi les formes d'une carte de billetterie : une
+   **plage** (« 05 May 2027 - 09 May 2027 », « 18 Dec - 28 Dec »), le **jour de la semaine** devant (« Tue, 16 Mar »),
+   l'heure après un point médian (« Fri, 02 Apr • 18:00 ») et un **mois nommé** en français ou en anglais, l'année
+   facultative — un mot quelconque n'est pas un mois (« 3 chambres » reste une phrase : viagogo, 17/12). Les indices (`itemprop` 1,0 ; classe 0,85 ; `id`, `data-*` 0,7) viennent du lexique, comparés par
    jeton (`price_color` = price + color).
 4. **Confiance et refus** : score de 0 à 1 et raison écrits dans la recette et à l'écran (`repérage : « prix » lu par
    p.price_color (confiance 1.00 : motif monétaire, classe « price_color »)`). **Sous 0,60** (`SEUIL_CONFIANCE`), ou quand deux
