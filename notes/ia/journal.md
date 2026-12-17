@@ -4036,3 +4036,24 @@ ciblés (`test_cle_json_imbrique`, `test_fiches_json`, `test_plan`, `test_repara
 repris seul 1 passé (4,37 s). `docs/demande.md` (§ 5 JSON, « Sections réunies » ; marque de conflit `>>>>>>> hermes-dev`
 retirée au passage), rapport `docs/essais/eventbrite-complet-2026-12-17.md`. Commit Wisp et fusion `--no-ff` dans
 `hermes-dev` (copie détachée, dossier principal sale), copie retirée, aucun `git push`.
+
+## 2026-12-17 18:25 — `attendre` d'un type de page : le sélecteur est attendu dans la page rendue avant de la lire (core, cycle `t_34e08623`)
+
+`docs/recettes.md` le disait « accepté mais pas branché » : rien ne lisait `page.attendre`. Mesure sur le faux site local
+`/retard` (`tests/site_factice.py`, vrai Chrome, `moteur: navigateur`, `#liste .el` écrit par JavaScript 2,5 s après la
+page ; aucun réseau hors de la machine) : **sans `attendre`**, 1 page, **0 enregistrement**, passe 0,9 s (code 0) ;
+**avec `attendre: "#liste .el"`**, 1 page, **1 enregistrement** (« Élément 1 »), passe 2,8 s, `attentes[0]` = sélecteur
+`#liste .el`, `present: true`, 1,8 s.
+**Changement** : `src/wisp/navigateur.py` (`ATTENTE_ELEMENT_S` = 8 s, `MoteurNavigateur.attentes`,
+`_apres_navigation` appelle `_attendre_le_selecteur` après une page 2xx avant le `chargement` ; l'attente n'est jouée que si
+`compter(selecteur) == 0`, par `wait_for_element` ; un sélecteur qui n'arrive pas est dit `present: false` sans lever, la
+page est lue quand même ; rien en rejeu hors ligne ni sur une page refusée ; `attentes` dans `description()`) ;
+`src/wisp/parcours/bilan.py` (`resume.json`, clé `attentes`) ; `docs/recettes.md` (table du type de page et section
+« Attendre un élément (`attendre`) ») ; `tests/test_attendre.py` (5 tests, faux pilote), `tests/test_attendre_chrome.py`
+(2 tests, Chrome, `integration`), `tests/site_factice.py` (`/retard`, `DELAI_ATTENTE_MS`).
+**Tests** : `tests/test_attendre.py` 5 verts (0,38 s) ; `tests/test_attendre_chrome.py` 2 verts (6,25 s) ; sélection
+(attendre, chargement, profil, boucle, recettes JSON et champs) **209 verts** en 5 min 30 (`-n 4`), `ruff check`,
+`ruff format --check` (490 fichiers) et `pyright` 0 erreur.
+**Reste** : la fabrique M7 n'écrit pas `attendre` (carte `t_a399fbf3`, core) ; `fnacspectacles.com` : la page de catégorie
+`/events/concerts-festivals-93/` répond 403 Akamai (`Reference #`) en HTTP et en Chrome le 17/12 17:35, alors que l'essai
+du 16/12 l'avait lue (M7, 10 cartes) — aucun contournement, mesure reportée.

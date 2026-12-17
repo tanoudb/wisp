@@ -247,6 +247,9 @@ class _Bilan(Socle):
         chargements = getattr(self.moteur, "chargements", None)
         if chargements:  # moteur `navigateur` : ce que le défilement ou le bouton « voir plus » a chargé, page par page
             resume["chargements"] = list(chargements)
+        attentes = getattr(self.moteur, "attentes", None)
+        if attentes:  # moteur `navigateur` : le `attendre` du type de page, présent ou non, page par page
+            resume["attentes"] = list(attentes)
         if self._plan is not None:
             resume["lecture_humaine"] = {
                 "relectures": len(self._relectures),
