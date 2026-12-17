@@ -3808,3 +3808,41 @@ la date ambiguë et le prix absent sont dits), `tests/test_reperage.py::test_un_
 du lexique ou du repérage, ou laisser vide) est une décision d'Ethan : carte « Décision humaine » créée.
 **Tests** : `test_plan_causes.py`, `test_reperage.py`, `test_sitemap_echantillon.py`, `test_fiches_structurees.py` :
 28 passés ; `ruff check`, `ruff format --check`, `pyright` : 0 erreur.
+## 2026-12-17 13:22 — Vinted, défi Cloudflare : la vérification passe seule en ~2–5 s ; le `DefiNonPasse` après 30 s était la façade (core, carte `t_effff457`)
+
+**Constat (mesuré)** : sur Vinted, `curl_cffi` (3 empreintes, liste et fiche) rend **403 `cf-mitigated:
+challenge`** avec `cf-ray` : vérification Cloudflare, pas blocage WAF (`probe_http.py`). Un Chrome neuf
+(`probe.py`, contexte neuf, un onglet) reçoit `403` + « Un instant… » ; la page passe **seule en ~3 s** et pose
+`cf_clearance` ; l'onglet suivant et 3 onglets ensuite rendent 200. La façade (`lire_page_detail`,
+`delai_defi_s=8`) lève `DefiNonPasse` « contenu (cloudflare) » : `_attendre_fin_du_defi` passait les `entetes`
+de la réponse initiale (403 `cf-mitigated: challenge`) à chaque tour, et `detecter_defi` rend `cloudflare` sur
+cet en-tête même sur la page passée (`detecter_defi(html, {})` = None) ; même mécanisme pour `demandes`
+(`challenges.cloudflare.com` d'une vérification jamais effacé) ; `Reponse.statut` restait 403 (Stok
+`lire_fiches` : « HTTP 403 », fiche écartée). Les 96 « défis » de v8 étaient des vérifications passées mal
+jugées (la rafale initiale de `workers` onglets passe en ~3 s, les adresses suivantes rendent 200 avec le
+cookie). Sonde et sorties : `ecosysteme-hermes/cache/sonde-vinted-v9-2026-12-17/` (`constats.md`, `sonde.txt`,
+`probe_bug.py`, `probe_bug2.py`, `probe_http.py`, `probe_fix.py`).
+
+**Fait** : `src/wisp/api.py` : `_suivre_le_document` (branché sur `response` avant `goto` : dernière réponse
+de navigation du cadre principal, en-têtes remplacés, demandes du document vidées) ; `_lire_detail` et
+`_lire_detail_async` le passent à `_attendre_fin_du_defi`/`_async` et prennent la `Reponse` sur la dernière
+réponse de navigation (statut, en-têtes, adresse, corps de la page relue, pas 403 de la vérification) ;
+commentaire et docstring (`TRAVAUX_DEFAUT` reste 4, `delai_defi_s` reste 30 s). Tests : `tests/test_api_detail.py`
+(4 neufs : `cf-mitigated: challenge` qui recharge en 2 s, en-tête qui dure, sous-ressource, `_suivre_le_document`),
+`tests/test_api_lot.py` (le même cas en asynchrone). Vérifié sur Vinted avec la façade corrigée
+(`probe_fix.py`, `workers=4`) : 1 adresse → 5,13 s, 404 (fiche retirée) ; 8 adresses → 14,46 s, 7 fiches lues
+(200, `ld+json`), 1 404, **0 `DefiNonPasse`** ; étape `défi` 4,1–4,8 s pour la rafale, 0,3–0,5 s ensuite.
+
+**Décidé** : pas de profil persistant ni d'échauffement — le Chrome neuf garde la voie `api`, la vérification
+passe seule. Décision `docs/essais/banc-api-vinted-defi-2026-12-17.md` ; protocole v9 écrit d'avance
+`docs/ia/objectifs-et-metriques-v9.md` (même jeu, liste page 1 relue en navigateur une fois avant les bras,
+même règle de verdict ; gardé → `TRAVAUX_DEFAUT = 8`, sinon reste 4) ; `docs/regles.md` (ligne 2) ; questions
+n° 6. **Reste** : carte de mesure `t_6a00b401` (core : sonde v9, `liste` relu avant `mesurer`, 16 passes,
+rapport `docs/essais/regime-rapide-v9-<date>.md`).
+
+**Tests** : `tests/test_api_detail.py` + `tests/test_api_lot.py` **78 verts** (3,26 s) ; `test_defis.py`,
+`test_transport_nu.py`, `test_blocage_etude_reelle.py` (`-m "not integration"`) **132 verts** (8,98 s) ;
+`ruff check src tests`, `ruff format --check src tests`, `pyright` **0 erreur** ; suite complète `-n 12`
+(temporaires sur le SSD) **3 859 passés, 1 échec** — `tests/test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne`
+(`_vu_le` à une seconde d'écart entre la reprise et l'original, 13:35:33 contre 13:35:32 ; hors de ce
+changement), **isolé vert en 56,93 s**.

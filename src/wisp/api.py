@@ -150,9 +150,12 @@ async def _indice_de_suite_async(page) -> bool:
 
 # Les lectures menées à la fois par `lire_pages` (une par onglet) : borné, et documenté plutôt que subi.
 # Le changement 4 → 8 du 15/12/2026 (protocole v6, faux site) est annulé le 17/12/2026 par la mesure sur le
-# réseau réel (Vinted, protocole v8, `docs/essais/regime-rapide-v8-2026-12-17.md`) : verdict « annulé » —
-# à `workers=8`, la rafale initiale de 8 adresses reste une page de défi Cloudflare : 4/12 fiches lues contre
-# 8/12 à `workers=4`, +33,33 points de défis/429 et −33,33 points d'exactitude. Le défaut reste 4 ; le geste
+# réseau réel (Vinted, protocole v8, `docs/essais/regime-rapide-v8-2026-12-17.md`) : verdict « annulé ».
+# Mais le verdict v8 reposait sur un faux négatif de la façade (17/12 : la vérification Cloudflare de la
+# rafale initiale passe seule en ~3 s et pose `cf_clearance` ; l'en-tête `cf-mitigated: challenge` de la
+# première réponse, gardé à chaque tour, la disait « non passée » après 30 s —
+# `docs/essais/banc-api-vinted-defi-2026-12-17.md`). Le défaut reste 4 tant que le protocole v9
+# (`docs/ia/objectifs-et-metriques-v9.md`) n'a pas mesuré le plafond 2 avec la façade corrigée ; le geste
 # 429 reste en place.
 TRAVAUX_DEFAUT = 4
 
@@ -446,6 +449,49 @@ def _demandes_de(page, avant: Iterable[str] = ()) -> list[str]:
     except Exception:  # noqa: BLE001 — une page sans événements n'est pas une page illisible
         return demandes
     return demandes
+
+
+def _suivre_le_document(page, entetes: dict[str, str], demandes: list[str]) -> list[Any]:
+    """Le document courant de `page` : dernière réponse de navigation, ses en-têtes et ses demandes.
+
+    `entetes` (remplacés) et `demandes` (vidées) suivent la page quand elle se recharge : les en-têtes
+    `cf-mitigated: challenge` et la sous-ressource `challenges.cloudflare.com` de la page de vérification
+    ne jugent plus le document suivant. Mesuré le 17/12/2026 sur Vinted : la vérification (« Un instant… »,
+    `403` + `cf-mitigated: challenge`) passe seule en ~3 s et pose `cf_clearance`, mais la façade la disait
+    « contenu (cloudflare) » après 30 s (`docs/essais/banc-api-vinted-defi-2026-12-17.md`). Branché sur
+    `response` AVANT `goto` ; rend une liste d'un élément : la dernière réponse de navigation (`None` avant
+    `goto`) — la `Reponse` rendue est celle de la page relue, pas celle de la vérification.
+    """
+
+    def noter(entetes_a_garder: dict[str, str], nouvelles: Mapping[str, Any]) -> None:
+        entetes_a_garder.clear()
+        entetes_a_garder.update({str(cle).lower(): str(valeur) for cle, valeur in nouvelles.items()})
+
+    derniere: list[Any] = [None]
+    brancher = getattr(page, "on", None)
+    if not callable(brancher):
+        return derniere
+
+    def sur_reponse(reponse) -> None:
+        try:
+            requete = reponse.request
+            if not requete.is_navigation_request():
+                return
+            cadre = getattr(requete, "frame", None)
+            principal = getattr(page, "main_frame", None)
+            if cadre is not None and principal is not None and cadre != principal:
+                return
+        except Exception:  # noqa: BLE001 — une réponse sans requête ne change pas le document
+            return
+        noter(entetes, getattr(reponse, "headers", None) or {})
+        demandes.clear()
+        derniere[0] = reponse
+
+    try:
+        brancher("response", sur_reponse)
+    except Exception:  # noqa: BLE001 — une page sans événements n'est pas une page illisible
+        return derniere
+    return derniere
 
 
 def _html_et_texte_de(page) -> tuple[str, str | None]:
@@ -751,7 +797,12 @@ def _lire_detail(
     `DefiNonPasse` **tout de suite**, le message dit « blocage » (statut, titre), et le délai de défi n'est pas
     consommé (mesuré le 14/12/2026 : 35,2 s → 0–1 s, voir `docs/essais/defi-par-defaut-2026-12-14.md`). Une
     vérification qui passe (« Just a moment… », formulaire, Turnstile) garde `delai_defi_s` : elle cesse en
-    quelques secondes (faux site du banc, `tests/banc_methodes.py`).
+    quelques secondes (faux site du banc, `tests/banc_methodes.py`). Elle se recharge alors en une nouvelle
+    réponse de navigation : `_suivre_le_document` remplace les en-têtes et vide les demandes du document
+    précédent, et la `Reponse` est celle de la page relue (statut, en-têtes, corps) — mesuré le 17/12/2026 sur
+    Vinted : `403` + `cf-mitigated: challenge`, « Un instant… », la page passe seule en ~3 s et pose
+    `cf_clearance` ; l'en-tête de la première réponse la disait « non passée » après 30 s
+    (`docs/essais/banc-api-vinted-defi-2026-12-17.md`).
 
     `proxy` : l'adresse qui a servi au lancement (`http://hote:port`), nommée dans `ProxyInjoignable` quand elle
     ne répond pas — sans elle, l'erreur Playwright brute (`net::ERR_PROXY_CONNECTION_FAILED`, « Call log ») ne
@@ -770,6 +821,8 @@ def _lire_detail(
     chrono = _Chrono() if chrono is None else chrono
     debut = time.perf_counter()
     demandes = _demandes_de(page)  # branché AVANT la navigation : la sous-ressource s'y voit
+    entetes_courants: dict[str, str] = {}
+    reponses = _suivre_le_document(page, entetes_courants, demandes)  # le document courant, AVANT `goto`
     chrono.marquer("préparation")
     try:
         reponse = page.goto(url, timeout=45000)
@@ -779,12 +832,15 @@ def _lire_detail(
             raise
         raise traduction from erreur
     chrono.marquer("goto")
-    entetes_reponse = getattr(reponse, "headers", None) or {}
+    if reponses[0] is None:  # une page simulée ne signale pas ses réponses : `goto` seule
+        reponses[0] = reponse
+        entetes_reponse = getattr(reponse, "headers", None) or {}
+        entetes_courants.update({str(cle).lower(): str(valeur) for cle, valeur in entetes_reponse.items()})
     passe, nature = _attendre_fin_du_defi(
         page,
         delai_defi_s,
         statut=getattr(reponse, "status", None),
-        entetes={str(cle).lower(): str(valeur) for cle, valeur in entetes_reponse.items()},
+        entetes=entetes_courants,
         demandes=demandes,
         controle=controle,
     )
@@ -808,7 +864,7 @@ def _lire_detail(
             _poser_la_page(page, delai_pose_s)  # laisse la page (React) finir de se poser
         chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
-    statut, adresse, entetes, location, corps = _etat_de(reponse, page, url)
+    statut, adresse, entetes, location, corps = _etat_de(reponses[0], page, url)
     chrono.marquer("état")
     contenu = (page.inner_text("body") if rendu else page.content()) if passe else ""
     chrono.marquer("lecture")
@@ -1330,6 +1386,8 @@ async def _lire_detail_async(
     chrono = _Chrono() if chrono is None else chrono
     debut = time.perf_counter()
     demandes = _demandes_de(page)  # branché AVANT la navigation : la sous-ressource s'y voit
+    entetes_courants: dict[str, str] = {}
+    reponses = _suivre_le_document(page, entetes_courants, demandes)  # le document courant, AVANT `goto`
     chrono.marquer("préparation")
     try:
         reponse = await page.goto(url, timeout=45000)
@@ -1339,12 +1397,15 @@ async def _lire_detail_async(
             raise
         raise traduction from erreur
     chrono.marquer("goto")
-    entetes_reponse = getattr(reponse, "headers", None) or {}
+    if reponses[0] is None:  # une page simulée ne signale pas ses réponses : `goto` seule
+        reponses[0] = reponse
+        entetes_reponse = getattr(reponse, "headers", None) or {}
+        entetes_courants.update({str(cle).lower(): str(valeur) for cle, valeur in entetes_reponse.items()})
     passe, nature = await _attendre_fin_du_defi_async(
         page,
         delai_defi_s,
         statut=getattr(reponse, "status", None),
-        entetes={str(cle).lower(): str(valeur) for cle, valeur in entetes_reponse.items()},
+        entetes=entetes_courants,
         demandes=demandes,
         controle=controle,
     )
@@ -1368,7 +1429,7 @@ async def _lire_detail_async(
             await _poser_la_page_async(page, delai_pose_s)  # laisse la page (React) finir de se poser
         chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
-    statut, adresse, entetes, location, corps = await _etat_de_async(reponse, page, url)
+    statut, adresse, entetes, location, corps = await _etat_de_async(reponses[0], page, url)
     chrono.marquer("état")
     contenu = (await page.inner_text("body") if rendu else await page.content()) if passe else ""
     chrono.marquer("lecture")
@@ -1759,9 +1820,13 @@ def lire_pages(
     au lieu de 1360-1670 ms la page seule (557 ms la page, et 251 ms la page à `workers=8` sur 8 pages) ;
     153 annonces ≈ 38 s à `workers=8` au lieu de 238 s un Chrome par page. Le défaut reste 4 : le changement
     4 → 8 du 15/12/2026 (protocole v6, faux site) est annulé le 17/12/2026 par la mesure sur le réseau réel
-    (Vinted, protocole v8, `docs/essais/regime-rapide-v8-2026-12-17.md`) : verdict « annulé » — à `workers=8`,
-    la rafale initiale de 8 adresses reste une page de défi Cloudflare : 4/12 fiches lues contre 8/12 à
-    `workers=4`, +33,33 points de défis/429 et −33,33 points d'exactitude. `workers` se règle (au moins 1) : il
+    (Vinted, protocole v8, `docs/essais/regime-rapide-v8-2026-12-17.md`) : verdict « annulé ». Mais ce
+    verdict reposait sur un faux négatif de la façade : la vérification Cloudflare de la rafale initiale
+    passe seule en ~3 s et pose `cf_clearance` ; l'en-tête `cf-mitigated: challenge` de la première réponse,
+    gardé à chaque tour, la disait « non passée » après 30 s (`docs/essais/banc-api-vinted-defi-2026-12-17.md`).
+    La façade suit maintenant le document courant (`_suivre_le_document` : la `Reponse` est celle de la page
+    relue) ; le plafond 2 se mesure avec le protocole v9 (`docs/ia/objectifs-et-metriques-v9.md`), avec le
+    Chrome neuf, sans profil persistant ni échauffement. `workers` se règle (au moins 1) : il
     borne les onglets ouverts à la fois, et c'est la mémoire de la machine qui le conseille, pas une valeur
     cachée.
 
