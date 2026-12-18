@@ -511,14 +511,27 @@ class MoteurRapide:
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
 
-    def _rejouer(self, adresse: str, corps_post: Any | None, *, borne: int | None = None) -> Reponse:
+    def _rejouer(
+        self,
+        adresse: str,
+        corps_post: Any | None,
+        *,
+        borne: int | None = None,
+        entetes: Mapping[str, str] | None = None,
+    ) -> Reponse:
         """Rejeu hors ligne (`pages_gardees`) : la page vient du dossier gardé, jamais du réseau ; absente, elle est
         refusée (`PageAbsente`). Un POST se retrouve par l'empreinte de son corps (`""` : POST sans corps, même
-        méthode, aucune empreinte)."""
+        méthode, aucune empreinte) et par celle des en-têtes de recette (`entetes`) : deux lectures du même POST avec
+        des en-têtes différents ne se confondent pas."""
         rejeu = pages_gardees.rejeu()
         assert rejeu is not None
-        page = rejeu.trouver(adresse, moteur=pages_gardees.HTTP, methode="POST" if corps_post is not None else "GET",
-                             corps_post=corps_post)  # fmt: skip
+        page = rejeu.trouver(
+            adresse,
+            moteur=pages_gardees.HTTP,
+            methode="POST" if corps_post is not None else "GET",
+            corps_post=corps_post,
+            entetes=entetes,
+        )
         entetes = {"content-type": page.type_contenu} if page.type_contenu else {}
         if page.location:
             entetes["location"] = page.location
@@ -531,8 +544,17 @@ class MoteurRapide:
             return Reponse(page.statut, adresse, texte[:4000], 0.0, page.location, entetes, corps, tronque)
         return Reponse(page.statut, adresse, texte, 0.0, page.location, entetes)
 
-    def _noter(self, adresse: str, rendue: Reponse, corps_post: Any | None, *, corps: bytes | None = None) -> None:
-        """Garde la page lue (`--garder-pages`) ; sans garde active, ne fait rien."""
+    def _noter(
+        self,
+        adresse: str,
+        rendue: Reponse,
+        corps_post: Any | None,
+        *,
+        corps: bytes | None = None,
+        entetes: Mapping[str, str] | None = None,
+    ) -> None:
+        """Garde la page lue (`--garder-pages`) ; sans garde active, ne fait rien. `entetes` : les en-têtes de recette
+        envoyés, dont l'empreinte est gardée dans l'index (jamais leurs valeurs)."""
         pages_gardees.noter(
             adresse,
             moteur=pages_gardees.HTTP,
@@ -542,14 +564,22 @@ class MoteurRapide:
             location=rendue.location,
             methode="POST" if corps_post is not None else "GET",
             corps_post=corps_post,
+            entetes=entetes,
             tronquee_a_la_source=rendue.tronque,
         )
 
-    def _envoyer(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
+    def _envoyer(
+        self,
+        adresse: str,
+        conditionnel: Mapping[str, str] | None,
+        corps_post: Any | None,
+        *,
+        entetes: Mapping[str, str] | None = None,
+    ) -> Reponse:
         if pages_gardees.rejeu() is not None:
-            return self._rejouer(adresse, corps_post)
+            return self._rejouer(adresse, corps_post, entetes=entetes)
         rendue = self._envoyer_reseau(adresse, conditionnel, corps_post)
-        self._noter(adresse, rendue, corps_post)
+        self._noter(adresse, rendue, corps_post, entetes=entetes)
         return rendue
 
     def _envoyer_reseau(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
@@ -590,7 +620,9 @@ class MoteurRapide:
         envoyé, jamais l'objet vide `{}` : mesuré sur Viagogo le 18/12, `{}` rend la page HTML) ; sans lui (`None`),
         toujours un GET. `entetes` : les en-têtes de recette du type de page, envoyés avec la requête (le conditionnel
         l'emporte) — aussi avec un POST (`corps_post`), jamais sans ; ils entrent dans la
-        clé de la mémoire des pages : la même adresse lue avec d'autres en-têtes peut répondre autrement."""
+        clé de la mémoire des pages et dans celle des pages gardées (une empreinte, jamais leurs valeurs) : la même
+        adresse lue avec d'autres en-têtes peut répondre autrement (mesuré sur Viagogo le 18/12 : `accept-language`
+        change la date rendue par un POST), et le rejeu rend la page de SA demande."""
         verifier_url(adresse, self.hotes_autorises)
         cle = None
         supplementaires = {**(entetes or {}), **(conditionnel or {})}
@@ -603,7 +635,7 @@ class MoteurRapide:
                 if self.compteur is not None:
                     self.compteur.evitee()
                 return gardee
-        rendue = self._envoyer(adresse, supplementaires or None, corps_post)
+        rendue = self._envoyer(adresse, supplementaires or None, corps_post, entetes=entetes)
         if cle is not None and self.cache is not None:
             self.cache.garder(cle, rendue)
         return rendue

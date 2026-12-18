@@ -4784,3 +4784,35 @@ page `https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets` (Chrome M7,
 - **Vérification** : `uv run python -m pytest tests/test_documents_decision.py -q` → **11 passés** (0,40 s) ;
   `uv run ruff check src tests` → 0 erreur ; `uv run ruff format --check src tests` → 501 fichiers déjà
   formatés ; changement de documentation seule, commit local, fusion `--no-ff` dans `hermes-dev` ; aucun git push.
+## 2026-12-18 22:58 — Wisp : pages gardées — un POST gardé se retrouve par son corps seul ; l'empreinte des en-têtes de recette (`entetes`) entre dans l'index et la recherche (core, carte `t_d070567f`, suite de `t_a5aa27bb`)
+
+Suite de la carte `t_a5aa27bb` (les en-têtes de recette partent avec un POST, commit `418d5af`) : `pages_gardees.noter`
+n'avait pas de paramètre `entetes` (l'index portait `adresse`, `methode`, `corps_requete`) et `Rejeu.trouver` prenait le
+premier fichier de même adresse, même méthode et même empreinte de corps. Sur Viagogo, un POST rend `23/02/2027` avec
+`accept-language: fr-FR` et `02/23/2027` avec le défaut : deux lectures du même POST gardées avec des `entetes`
+différents tombaient sur le même fichier, et le rejeu rendait la première, pas celle demandée.
+
+- **Mesure hors ligne** (aucun réseau, aucun Chrome ; faux site local 127.0.0.1, sonde
+  `ecosysteme-hermes/cache/entetes-post-2026-12-18/pages_gardees_entetes.py`, résultats `pages-gardees-avant.json`,
+  `pages-gardees-apres.json`) : `/api/recherche` en POST (`post: {}`) rend la date selon `accept-language` ; deux passes
+  gardées dans le même dossier (fr-FR puis sans en-tête, puis l'ordre inverse), rejeu hors ligne (socket coupé) avec
+  chaque recette. **Avant** : 2 rejeux faux sur 4 (la première page gardée rendue quelle que soit la demande), index sans
+  `entetes_requete`, aucune valeur `fr-FR` dans l'index. **Changement isolé** : `pages_gardees.empreinte_des_entetes`
+  (noms en minuscules et triés, valeurs telles quelles, SHA-256 tronqué à 16, comme la forme de `empreinte_du_corps` ;
+  aucun en-tête : aucune empreinte), `Gardeur.noter` / `pages_gardees.noter` écrivent `entetes_requete` (jamais les
+  valeurs), `Rejeu.trouver(..., entetes=)` filtre sur cette empreinte ; `rapide.lire` transmet `entetes` à `_envoyer`,
+  `_envoyer` à `_rejouer` et `_noter` (les en-têtes envoyés ne changent pas : `supplementaires` inchangé).
+  **Après** : 0 rejeu faux sur 4, deux ordres justes, index avec `entetes_requete` et sans `fr-FR`.
+- **Aucun seuil changé, aucune valeur devinée** : une page gardée sans en-tête ne se rend jamais pour un type qui en
+  envoie (`PageAbsente`), et un dossier ancien sans `entetes_requete` se relit sans en-tête.
+- **Tests** : `tests/test_pages_gardees.py` **+3 verts** (deux POST même corps, en-têtes différents → chacune sa page,
+  autres en-têtes ou sans en-tête refusés ; page gardée sans en-tête jamais rendue pour des en-têtes ; empreinte stable
+  à l'ordre et à la casse), `tests/test_entetes_post.py` **+1 vert** (`test_le_rejeu_d_un_post_rend_la_page_de_ses_entetes` :
+  deux passes gardées puis rejeu hors ligne, réseau coupé, les deux ordres ; faux site `langue=True`). Les 4 neufs
+  échouent sur HEAD, 45 verts avec le changement (10,15 s). Sélection 19 fichiers `-n 4` : 221 verts (3 min 09).
+  4 mutations rétablies (SHA-256 identiques) : filtre de `Rejeu.trouver` 3 échecs, écriture de `entetes_requete` 2,
+  `rapide.lire` sans `entetes` 1, `rapide._rejouer` sans `entetes` 1. `ruff check`, `ruff format --check` (500 fichiers),
+  `pyright` 0 erreur. Suite complète `-n 12` (temporaires sur le SSD, 12 min 52) : **4 005 passés, 0 échec**.
+- **Docs** : `docs/recettes.md` (En-têtes de recette : paragraphe « Pages gardées et rejeu ») ; journal ; PROGRESSION.
+- **Reste** : le plan M3 écrit par la commande n'écrit toujours pas d'en-tête relevé pour un POST (inchangé) ; aucune
+  décision ouverte sur cette carte.
