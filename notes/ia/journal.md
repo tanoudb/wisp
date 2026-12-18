@@ -4376,3 +4376,39 @@ Suite de `t_6ef1f078` : `blocs_pour_champs` rend 9 `li` et `fabrique._selecteur_
 pour la page 10). Touchés : `docs/essais/viagogo-clic-2026-12-18.md` (lignes 12 et 91) et cette entrée.
 `tests/test_documents_decision.py` : 6 dossiers verts. Aucun code ni seuil changé ; la carte `t_a51047b6`
 reste finie.
+
+
+## 2026-12-18 17:50 — Viagogo : l'API `POST ?method=GetPerformerSeoTableRows` — réponse gardée, essais du POST sans corps et de GET ; un changement annulé (core, cycle `t_7577166e`)
+
+Suite de `docs/essais/viagogo-pagination-2026-12-18.md` : la carte `t_6047113a` demandait de garder la réponse JSON
+du POST (20 lignes, 14 021 o), d'essayer le POST sans corps avec et sans jeton, de vérifier GET, de compter les
+lignes et la suite, puis d'écrire une recette M3 pour un POST à corps vide. **Collision** : `t_6047113a` (même
+étape) a été prise par un autre cycle à 16:13 pendant la mesure ; son changement (`post` sans corps, `post: {}`) est
+le bon.
+
+- **Mesuré** (lecture publique, une page, Chrome, autorisation, `--robots`, proxy local) : page 200 (numérotée
+  175 184 o ; « Afficher plus » 242 105 o après JS, 9 cartes) ; POST `post_data` et `post_data_buffer` **`None`**
+  (aucun corps), `x-csrf-token` 107 car. = `input#x-csrf-token[value]` ; réponse 200 `application/json` 14 021 o,
+  20 lignes (`formattedDate` 23/02 → 15/05/2027, `name` « U2 », `venueName`, `formattedVenueLocation`, `cityUrl`,
+  `url`) ; premiers POST 403 DataDome 781 o puis 200 ; autres appels : `GetCarouselItems` 200 JSON 15 695 o,
+  `jsa/v1/events` 43 o, `crowdcontrol` 231 o.
+- **Essais depuis la page** (`essais-api.json`, `essais-corps-json.json`) : POST sans corps + jeton 200 JSON 20
+  lignes ; **sans jeton** 200 JSON 20 lignes (le jeton n'est pas exigé) ; GET (avec ou sans jeton) 200
+  `text/html` 183 821 o (la page) ; POST corps `{}` sans type (`text/plain`) 200 JSON 20 lignes ; **POST corps `{}`
+  + `content-type: application/json` → 200 `text/html` 182 226 o (la page HTML, pas le JSON)** ; POST corps `[]` en
+  `application/json` 200 JSON 20 lignes ; `&page=2` 200 JSON les mêmes 20 lignes ; CDN `stubhub-performer` :
+  `i({method: "GetPerformerSeoTableRows", params: []})`, `staleTime: Infinity` ; « 60 événements » = la grille
+  (10 pages de 6 cartes), pas 3 POST × 20 : l'API donne 20 lignes.
+- **Leçon (changement annulé)** : `3bcaa37` (plan M3 avec `Etape.corps = "{}"` + `post: {corps: {}}` ; moteur
+  `corps_requete = ""` ; tests, 48 verts) est annulé par `cf7039e` : l'objet vide envoyé en `application/json`
+  rend la page HTML, donc la recette ne lirait jamais le JSON ; c'est le changement de `t_6047113a` (`post` sans
+  corps) qu'il faut garder. Aucun code ni test changé ici ; l'arbre est celui de `hermes-dev` (`9817914`).
+- Suite complète lancée avant l'annulation (`-n 12`, 17 min 05) : 3 971 passés, 5 échecs de budget de temps sous
+  charge, les 5 verts seuls (`test_api_etapes.py` ×2, `test_api_lot_reel.py`, `test_reperage_lourd.py`,
+  `test_renouvellement_navigateur.py`).
+- **Cartes de suite créées** (core, `worktree:wisp`) : `t_61b566a1` (`ville` = `cityUrl`, `lieu` à 3 clés à
+  égalité) ; `t_604c43fe` (M3 par le client HTTP refusé, 403 DataDome 781 o). Le clic « Afficher plus » reste
+  `t_4d51fcfb`.
+- **Rapport** : `docs/essais/viagogo-api-2026-12-18.md`. Hors dépôt (SSD) : `ecosysteme-hermes/cache/viagogo-api-2026-12-18/`
+  (`sonde_reponse_api.py`, `sonde_api_essais.py`, `sonde_requetes.py`, `sonde_corps_json.py`, `reponses/`,
+  `essais-api.json`, `essais-corps-json.json`).
