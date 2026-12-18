@@ -1,8 +1,10 @@
 """Trouver le bouton « voir plus » d'une page : par son texte (français et anglais), son rôle (`a`, `button`, un
 élément `role="button"`, un `input` de type bouton). Sert au profil (cliquer une fois, sans `--cliquer`) et à la
 fabrique (prouver un chargement par lots). Le sélecteur rendu est sûr : balise et identifiant, sinon balise et
-classes, sinon balise et `data-testid` ; sans l'un des trois, le bouton n'est pas rendu (jamais un sélecteur
-inventé)."""
+`data-testid`, sinon balise et classes ; sans l'un des trois, le bouton n'est pas rendu (jamais un sélecteur
+inventé). Le `data-testid` passe avant les classes : c'est le nom que le site donne à l'élément pour ses tests,
+tandis qu'une classe est souvent un jeton haché (`bway-bedJrB` du bouton « Afficher plus » de Viagogo, mesuré le
+17/12/2026 : sept jetons hachés, et le bouton porte `data-testid="restGrid-see-more"`)."""
 
 from __future__ import annotations
 
@@ -53,10 +55,10 @@ def _selecteur_de(element: Any) -> str | None:
     testid = (element.get("data-testid") or "").strip()
     if identifiant and _RE_CLASSE.fullmatch(identifiant):
         return f"{balise}#{identifiant}"
-    if classes:
-        return balise + "".join(f".{c}" for c in classes)
     if testid and re.fullmatch(r"[\w-]+", testid):
         return f'{balise}[data-testid="{testid}"]'
+    if classes:
+        return balise + "".join(f".{c}" for c in classes)
     return None
 
 
