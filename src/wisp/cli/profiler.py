@@ -153,7 +153,7 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                 regles = lecteur.lire(origine).robots(AGENT_PROFIL) if args.robots else None
                 acces = Acces(
                     http=http.lire,
-                    post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
+                    post=lambda url, corps: http.lire(url, corps_post="" if corps == "" else json.loads(corps)),
                     rendu=navigateur.lire if navigateur is not None else None,
                     rendu_charge=navigateur.lire_charge if navigateur is not None else None,
                 )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)

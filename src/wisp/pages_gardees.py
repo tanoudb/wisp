@@ -89,8 +89,9 @@ def masquer_adresse(adresse: str) -> str:
 
 
 def empreinte_du_corps(corps_post: Any | None) -> str | None:
-    """Une empreinte du corps d'un POST (jamais le corps) : sert à retrouver la même requête au rejeu."""
-    if corps_post is None:
+    """Une empreinte du corps d'un POST (jamais le corps) : sert à retrouver la même requête au rejeu. `""` : un POST
+    sans corps (aucun corps envoyé) : aucune empreinte, retrouvé par sa méthode seule."""
+    if corps_post is None or corps_post == "":
         return None
     texte = json.dumps(corps_post, sort_keys=True, ensure_ascii=True, default=str)
     return hashlib.sha256(texte.encode()).hexdigest()[:16]
@@ -194,8 +195,9 @@ class Gardeur:
             "type": type_contenu,
             "octets": taille,
         }
-        if corps_post is not None:
-            entree["corps_requete"] = empreinte_du_corps(corps_post)
+        empreinte_corps = empreinte_du_corps(corps_post)
+        if empreinte_corps is not None:
+            entree["corps_requete"] = empreinte_corps
         if location:
             entree["location"] = masquer_adresse(location)
         texte = ecrits.decode("utf-8", errors="replace") if not ecrits.startswith(b"\x1f\x8b") else ""

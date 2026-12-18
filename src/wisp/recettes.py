@@ -640,18 +640,20 @@ def corps_avec_valeur(corps: Any, variable: VariablePost, valeur: str) -> Any:
 
 
 class PostJson(_Modele):
-    """L'API de ce type de page se lit en POST JSON : `corps` est le corps de la requête, écrit dans la recette (jamais
-    deviné), envoyé tel quel avec `Content-Type: application/json`. Une seule requête par adresse de départ, sauf si
-    `variable` dit où la page suivante met sa valeur (pagination par le corps : curseur GraphQL, numéro de page) et si
-    une règle `suivre: suite` de même `parametre` la fournit."""
+    """L'API de ce type de page se lit en POST : `corps` est le corps de la requête, écrit dans la recette (jamais
+    deviné), envoyé tel quel avec `Content-Type: application/json`. **Sans `corps`** (`post: {}`) : le POST part
+    **sans corps** (aucun corps envoyé ; mesuré sur Viagogo le 18/12 : un POST sans corps rend le JSON, l'objet
+    vide `{}` envoyé en JSON rend la page HTML). Une seule requête par adresse de départ, sauf si `variable` dit
+    où la page suivante met sa valeur (pagination par le corps : curseur GraphQL, numéro de page) et si une règle
+    `suivre: suite` de même `parametre` la fournit (ce qui demande un corps, un objet JSON)."""
 
-    corps: dict[str, Any] | list[Any]
+    corps: dict[str, Any] | list[Any] | None = None
     variable: VariablePost | None = None
 
     @field_validator("corps")
     @classmethod
-    def corps_borne(cls, valeur: dict[str, Any] | list[Any]) -> dict[str, Any] | list[Any]:
-        if len(json.dumps(valeur, ensure_ascii=False)) > CORPS_POST_MAX:
+    def corps_borne(cls, valeur: dict[str, Any] | list[Any] | None) -> dict[str, Any] | list[Any] | None:
+        if valeur is not None and len(json.dumps(valeur, ensure_ascii=False)) > CORPS_POST_MAX:
             raise ValueError(f"post.corps : {CORPS_POST_MAX} caractères au plus")
         return valeur
 

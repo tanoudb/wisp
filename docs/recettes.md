@@ -287,9 +287,11 @@ pages:
   HTML. Une valeur absente, `null` ou vide est la fin de la liste ; une valeur qui n'est pas un texte donne une alerte.
   `garder_si` ne se combine pas avec `json`. Une règle `suivre` a `liens` (page HTML) **ou** `json`, jamais les deux.
 - Le moteur `http` suffit (les moteurs `navigateur` et `auto` ne conviennent qu'aux pages ; voir le README).
-- **API en POST JSON** : `post: {corps: {…}}` sur un type `reponse: json` envoie une requête POST avec `Content-Type:
-  application/json` et ce corps, **écrit dans la recette** (jamais deviné : sans `post`, la lecture reste un GET). Pour
-  une recherche GraphQL ou Elasticsearch :
+- **API en POST** : `post: {corps: {…}}` sur un type `reponse: json` envoie une requête POST avec `Content-Type:
+  application/json` et ce corps, **écrit dans la recette** (jamais deviné : sans `post`, la lecture reste un GET).
+  **Sans corps** (`post: {}`) : la requête part en POST **sans aucun corps** (aucun `corps`, aucun `Content-Type`) —
+  mesuré sur Viagogo le 18/12 : un POST sans corps rend le JSON, l'objet vide `{}` envoyé en JSON rend la page HTML.
+  Pour une recherche GraphQL ou Elasticsearch :
 
   ```yaml
   pages:
@@ -323,7 +325,9 @@ pages:
   La première page envoie le corps tel qu'écrit ; les suivantes, une copie où `chemin` vaut la valeur lue (un nombre
   reste un nombre). `wisp "<demande>" <adresse>` écrit cette forme tout seul quand le corps relevé porte `after`,
   `cursor`, `page` ou `offset`, que la réponse donne la suite, et que la page suivante apporte des éléments neufs.
-  Les connexions GraphQL (`edges[*].node`) sont reconnues.
+  Les connexions GraphQL (`edges[*].node`) sont reconnues. Un POST **sans corps** (le navigateur n'a vu ni texte ni
+  octets envoyés : Viagogo, 18/12) s'écrit `post: {}` : aucun corps n'est envoyé, jamais l'objet vide `{}` (mesuré :
+  `post: {corps: {}}` envoie `{}` en JSON et le site rend la page HTML).
 
   Limites : sans `post.variable`, une requête par adresse de départ ; avec lui, une seule variable de page, un seul
   corps relevé (pas de requêtes enchaînées dont le corps dépend de la réponse autrement que par cette valeur), et les

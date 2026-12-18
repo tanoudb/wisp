@@ -686,23 +686,29 @@ def _api_post(
     post: Callable[[str, str], Reponse] | None,
     n: list[int],
 ) -> _Plan:
-    """M3 : l'API en POST JSON dont le corps a été relevé. Le corps est écrit tel que relevé ; si une de ses valeurs
-    porte la page (curseur GraphQL `after`, `page`, `offset`), que la réponse donne la suite et que la page suivante,
-    demandée ainsi, apporte des éléments neufs, la suite est écrite (`post.variable` et `suivre: suite`)."""
+    """M3 : l'API en POST dont le corps a été relevé, ou un POST **sans corps** (`etape.corps` vide / absent : aucun
+    corps n'est envoyé, mesuré sur Viagogo le 18/12 ; l'objet vide `{}` envoyé en JSON rend la page HTML). Le corps
+    relevé est écrit tel qu'il l'est ; si une de ses valeurs porte la page (curseur GraphQL `after`, `page`,
+    `offset`), que la réponse donne la suite et que la page suivante, demandée ainsi, apporte des éléments neufs,
+    la suite est écrite (`post.variable` et `suivre: suite`). Un POST sans corps n'a ni variable ni suite."""
     assert etape.adresse is not None
     if post is None:
         raise Infabricable(
             "l'API est en POST : la fabrique ne peut pas la rappeler pour la vérifier (accès POST absent)"
         )
     texte = etape.corps or ""
-    try:
-        corps = json.loads(texte)
-    except ValueError:
-        corps = None
-    if not isinstance(corps, dict):
-        raise Infabricable("le corps relevé de l'API en POST n'est pas un objet JSON : il n'est pas rejoué")
-    if len(json.dumps(corps, ensure_ascii=False)) > CORPS_POST_MAX:
-        raise Infabricable(f"le corps relevé de l'API en POST dépasse {CORPS_POST_MAX} caractères")
+    post_vide = not texte.strip()
+    corps: dict[str, Any] = {}
+    if not post_vide:
+        try:
+            lu = json.loads(texte)
+        except ValueError:
+            lu = None
+        if not isinstance(lu, dict):
+            raise Infabricable("le corps relevé de l'API en POST n'est pas un objet JSON : il n'est pas rejoué")
+        corps = lu
+        if len(json.dumps(corps, ensure_ascii=False)) > CORPS_POST_MAX:
+            raise Infabricable(f"le corps relevé de l'API en POST dépasse {CORPS_POST_MAX} caractères")
     reponse = _poster(post, etape.adresse, texte, n)
     valeur = _json_de(reponse)
     if valeur is None:
@@ -773,7 +779,7 @@ def _api_post(
         return pages
 
     pages = [(etape.adresse, reponse.html)]
-    post_ecrit: dict[str, Any] = {"corps": corps}
+    post_ecrit: dict[str, Any] = {} if post_vide else {"corps": corps}
     suivre: list[dict[str, Any]] = []
     reconnue = False
     for chemin_variable, _genre, _valeur in variables_de_page(corps):

@@ -100,23 +100,26 @@ class _Http(Socle):
         return self._sentinelle.noter(page.type, "ok", page.adresse)
 
     def _corps_post_de(self, type_page: str, adresse: str) -> tuple[Any | None, str]:
-        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, avec l'adresse à demander ; (None,
-        adresse) pour une lecture en GET, comme toujours : jamais un POST deviné. Un moteur qui ne sait pas rappeler une
-        API est refusé. Avec `post.variable`, la valeur du paramètre virtuel de l'adresse est écrite dans le corps, et
-        ce paramètre est retiré de l'adresse demandée : le site ne le voit jamais."""
+        """Le corps JSON que la recette écrit pour l'API en POST de ce type de page, avec l'adresse à demander ;
+        (None, adresse) pour une lecture en GET, comme toujours : jamais un POST deviné. `post: {}` (sans corps) :
+        `""` est rendu, le POST part sans corps (`""` n'est jamais un corps JSON). Un moteur qui ne sait pas
+        rappeler une API est refusé. Avec `post.variable`, la valeur du paramètre virtuel de l'adresse est écrite
+        dans le corps, et ce paramètre est retiré de l'adresse demandée : le site ne le voit jamais."""
         post = self.recette.pages[type_page].post
         if post is None:
             return None, adresse
         if not getattr(self.moteur, "accepte_post", False):
             raise RefusParcours("post (API en POST JSON) demande le moteur http ou auto")
+        corps = post.corps if post.corps is not None else ""
         variable = post.variable
         if variable is None:
-            return post.corps, adresse
+            return corps, adresse
+        assert isinstance(post.corps, dict)  # `variable` exige un corps objet (Recette)
         morceaux = urlsplit(adresse)
         parametres = parse_qsl(morceaux.query, keep_blank_values=True)
         valeur = next((v for k, v in parametres if k == variable.parametre), None)
         if valeur is None:
-            return post.corps, adresse  # première page : le corps de la recette, tel qu'écrit
+            return corps, adresse  # première page : le corps de la recette, tel qu'écrit
         gardes = [(k, v) for k, v in parametres if k != variable.parametre]
         reelle = urlunsplit(morceaux._replace(query=urlencode(gardes), fragment=""))
         return corps_avec_valeur(post.corps, variable, valeur), reelle

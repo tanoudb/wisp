@@ -213,7 +213,7 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
             rendu_charge = http.en_cadence(navigateur.lire_charge) if navigateur is not None else None
             acces = Acces(
                 http=lire_http,
-                post=lambda url, corps: http.lire(url, corps_post=json.loads(corps)),
+                post=lambda url, corps: http.lire(url, corps_post="" if corps == "" else json.loads(corps)),
                 rendu=rendu,
                 rendu_charge=rendu_charge,
                 lire_entetes=lambda url, entetes: http.lire(url, entetes=entetes),

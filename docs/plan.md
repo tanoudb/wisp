@@ -11,7 +11,7 @@ installée : `wisp/seuils/` ; on ne les change pas après avoir vu un résultat 
 |---|---|---|
 | M1 | API GET du même hôte | réponse JSON relevée au rendu (`--navigateur`) |
 | M2 | API GET d'un sous-domaine du site | idem, `sous_domaine` |
-| M3 | API POST JSON | requête POST relevée **avec son corps** (rejoué tel quel, jamais inventé) |
+| M3 | API POST | requête POST relevée (corps rejoué tel quel, jamais inventé ; **sans corps** vu : POST sans corps, jamais l'objet vide `{}`) |
 | M4 | JSON embarqué | bloc `ld+json`, `next_data`, `etat:`, `variable:` assez gros |
 | M5 | sitemap comme source d'adresses, puis les fiches | sitemap annoncé, page lisible en HTTP |
 | M6 | HTML servi en HTTP | texte visible suffisant, pas de signe de JavaScript |
@@ -54,5 +54,7 @@ passe si la complétude globale des champs obligatoires est **≥ 90 %** et qu'a
 - Le HTML se lit par le **nom du champ** (classe, `itemprop`, `data-champ`) ; un site dont les classes ne portent pas les
   noms demandés donnera une complétude basse, jamais une valeur devinée. Le lexique de `sans_recette` (annonces) n'y est
   pas branché.
-- M3 : la commande rejoue le POST relevé ; sans corps relevé, pas de M3.
+- M3 : la commande rejoue le POST relevé ; un POST sans corps vu (le navigateur n'a vu ni texte ni octets envoyés)
+  est rejoué **sans corps** (`post: {}` dans la recette) ; un corps binaire ou trop long, ou un POST dont le corps
+  n'est pas lisible (`corps_requete` `None`), n'est pas rejoué (pas de M3).
 - Le banc (`tests/banc_methodes.py`) simule ce que Chrome rend et relève : aucun vrai navigateur dans les tests.
