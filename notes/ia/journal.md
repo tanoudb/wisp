@@ -4567,3 +4567,50 @@ seuil 3 000 ms ; lecture 6 336 ms, seuil 5 000 ms) — trois lectures : `défi` 
 - **Reste** : `SEUIL_ETAPE_S` 3 s reste proche des `goto` Vinted (1 102–4 218 ms) — un `goto` > 3 s est dit
   (1 sur 11 lectures mesurées) ; `DefiNonPasse` sur eWRC après 1 (vérification Cloudflare non passée en 30 s,
   événement du réseau).
+
+## 2026-12-18 20:55 — Viagogo : la page de billets — le prix est dans le HTML rendu (`prix` 100 %), et une classe écrite deux fois comptait chaque carte deux fois (core, cycle `t_df119854`, décision `t_3a50cc96`)
+
+La décision `t_3a50cc96` (la salle et le prix de la page d'événements, `ld+json`) demande d'abord de mesurer une
+**page de billets** (option C) : `wisp "titre, date, prix et lieu de chaque billet"
+https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets/E-162353257 --essai --oui --robots --garder-pages
+<SSD>/ecosysteme-hermes/cache/viagogo-billet-2026-12-18/pages --autorisation "Essai de lecture publique demandé par
+l'équipe (échantillon de 5 lignes, robots.txt respecté)"` (Chrome, proxy `192.168.1.201:8888`, 18/12 20:31) ;
+`robots.txt` 200 (13 594 o, 504 règles, aucun `Crawl-delay`, aucune règle ne touche ce chemin) ; HTTP nu 403 773 o
+(DataDome), Chrome 200 244 019 o.
+
+- **Essai** (1 page, 19,92 s) : M7 retenue, **20 enregistrements**, `titre` 100 %, **`prix` 100 %**, `date` 0 %,
+  `lieu` 0 %, complétude 50 %, code 1 (`date 0 % : champ trop vide`) ; M8 impossible ; plan M7/M8 seulement
+  (aucune API relevée) ; journal `lecture lente … 16 802 ms (goto 903 ms, interaction 15 850 ms, défi 49 ms)`. Rejeu
+  hors ligne (`--rejouer-pages`, aucun réseau) : même résultat (0,89 s).
+- **La page** : 10 cartes `a.ensemble_listingCard__root` (`data-listing-id` unique — `15175131250`, `15206049229`, …,
+  `aria-label` « Section NA 18, Rangée 19, 91 € »), un `h3` par carte (« 91 € », « 115 € », « 94 € », « 91 € », « 103 € »,
+  « 123 € », « 129 € », « 117 € », « 187 € », « 99 € ») → **`prix` 100 %** par le motif monétaire (sur la page
+  d'événements, aucun « € » dans les cartes). Aucune date ni salle dans les cartes : `<title>` « Billets U2 Estadio GNP
+  Seguros Mexico City (formerly Foro Sol) Mexico City | Tue 23 Feb 2027 - viagogo », `h1` « viagogo » ; 3 `ld+json` :
+  `MusicEvent` (`name` « U2 », `startDate` `2027-02-23T21:00:00`, `location.name` « Estadio GNP Seguros Mexico City
+  (formerly Foro Sol) », `offers` = `AggregateOffer` **`price` 0.0**, `lowPrice` 0.0, `highPrice` 0.0) + `WebSite` +
+  `Organization`. **Pour la décision** : lire `offers.price` ne donne pas le prix réel de cette page (0.0) — le prix est
+  dans le HTML rendu ; la salle reste `location.name` (une valeur) ; `date` vide.
+- **Défaut mesuré** : chaque carte porte `bway-jQrWBx` **deux fois** dans son `class` (29 jetons, 28 distincts) →
+  `_candidats_de_blocs` (`par_classe`) rangeait la carte deux fois dans le groupe `(a, bway-jQrWBx)` → `blocs_repetes`
+  rendait **20 blocs pour 10 cartes** (10 `id` distincts), le sélecteur du bloc 25 classes hachées, et 20 lignes ;
+  contrôle de qualité (clé = champs obligatoires) : **11 doublons sur 20 (55 %) → BLOQUÉ**.
+- **Changement** : `src/wisp/reperage.py` `_classes` rend les classes dans l'ordre et **sans doublon**
+  (`dict.fromkeys`) — `class` est un ensemble de jetons. **Après** (rejeu hors ligne) : `blocs_repetes` **10** (10
+  distincts), sélecteur `a.ensemble_listingCard__root`, `titre` `h3.bway-cjDPbm` (« Section NA 18 », confiance 0,90,
+  niveau h3 ; avant `div.…TicketDetails__row:nth-of-type(1) p` « 2 billets ensemble », 0,80), `prix` `div.bway-jciJBV`
+  inchangé, **10 enregistrements**, `titre` 100 %, `prix` 100 %, `date` 0 %, `lieu` 0 %, 50 % (0,75 s) ; doublons
+  1 sur 10 (10 %) : deux billets de même section et de même prix (« Section NA 18 », 91 €, rangées 19 et 21) →
+  BLOQUÉ aussi (hors de ce changement).
+- **Tests** : `tests/test_classes_dupliquees.py` **5 verts** (3 échouent sur `HEAD`) ; ciblés (7 fichiers) **50 verts**
+  (17,81 s, `-n 8`) ; `ruff check`, `ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12` (temporaires
+  sur le SSD, 11 min 25) : **3 992 passés, 0 échec**.
+- **Docs** : `docs/demande.md` (point 1 « Blocs répétés » : une classe écrite deux fois est une seule classe) ;
+  rapport `docs/essais/viagogo-billet-2026-12-18.md` ; journal ; PROGRESSION.
+- **Cartes** : commentaire sur `t_3a50cc96` (la mesure pour la décision : prix dans le HTML, `offers.price` 0.0,
+  `location.name`) ; cartes neuves pour core : `t_8c353c16` (la clé des enregistrements — `data-listing-id` unique,
+  le doublon de « Section NA 18 » à 91 €) et `t_297c6a61` (le `titre` lu est la section, `date`/`lieu` vides :
+  mesurer le `ld+json` `MusicEvent` et le `<title>` hors ligne).
+- **Reste** : décisions `t_aa82dc0c` (`name` comme titre, la clé de date) et `t_3a50cc96` (salle et prix) ; le titre
+  de l'événement (`U2`) n'est pas lu sur la page de billets (la section l'est) ; la clé par `data-listing-id`
+  (`t_8c353c16`).
