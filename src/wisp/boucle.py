@@ -487,6 +487,7 @@ def _produire(
                 autorisation=cible.autorisation,
                 lire=acces.http,
                 post=acces.post,
+                post_entetes=acces.post_entetes,
                 rendu=acces.rendu,
                 rendu_charge=acces.rendu_charge,
                 lire_entetes=acces.lire_entetes,

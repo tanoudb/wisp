@@ -154,6 +154,9 @@ def _profiler(args: argparse.Namespace, reglages: Reglages) -> int:
                 acces = Acces(
                     http=http.lire,
                     post=lambda url, corps: http.lire(url, corps_post="" if corps == "" else json.loads(corps)),
+                    post_entetes=lambda url, corps, entetes: http.lire(
+                        url, corps_post="" if corps == "" else json.loads(corps), entetes=entetes
+                    ),
                     rendu=navigateur.lire if navigateur is not None else None,
                     rendu_charge=navigateur.lire_charge if navigateur is not None else None,
                 )  # pas de navigateur à identité ici : M8 reste « impossible » (l'escalade de la récolte la gère)

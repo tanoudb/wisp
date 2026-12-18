@@ -427,10 +427,7 @@ def _entetes_de_l_api(
             f"la page de départ {page_depart} répond {page.statut} : les en-têtes de l'API ne s'y relèvent pas"
         )
         return None
-    preuves = prouver_les_entetes(appel, page_depart, page.html, lire_avec, bon, sans_deja_refuse=True)
-    if preuves is not None:
-        avertissements.extend(preuves.dit)
-    return preuves
+    return prouver_les_entetes(appel, page_depart, page.html, lire_avec, bon, sans_deja_refuse=True, dit=avertissements)
 
 
 def _lien_depuis_l_identifiant(
@@ -679,18 +676,60 @@ def _poster(post: Callable[[str, str], Reponse], adresse: str, corps: str, compt
     return post(adresse, corps)
 
 
+def _entetes_de_l_api_post(
+    etape: Etape,
+    page_depart: str,
+    corps: str,
+    lire: Callable[[str], Reponse],
+    post_entetes: Callable[[str, str, dict[str, str]], Reponse],
+    n: list[int],
+    avertissements: list[str],
+) -> EntetesProuves | None:
+    """L'API en POST est refusée sans en-tête, mais la page l'appelle avec les en-têtes de son script : essai
+    `post_entetes(adresse, corps, en-têtes)` avec tous (et le `referer` de la page), puis retrait de ceux dont
+    l'API se passe, puis origine de chaque valeur dans la page de départ. `None` (avec la raison aux
+    avertissements) si l'API ne rend pas du JSON même ainsi, ou si une valeur nécessaire ne se retrouve pas dans
+    la page."""
+    assert etape.adresse is not None and etape.entetes
+    appel = AppelHtmx(etape.adresse, "", etape.entetes.en_dict())
+
+    def bon(reponse: Reponse) -> bool:
+        return _json_de(reponse) is not None
+
+    def lire_avec(adresse: str, entetes: dict[str, str]) -> Reponse:
+        n[0] += 1
+        return post_entetes(adresse, corps, entetes)
+
+    page = _lire(lire, page_depart, n)
+    if page.statut is None or not 200 <= page.statut < 300:
+        avertissements.append(
+            f"la page de départ {page_depart} répond {page.statut} : les en-têtes du POST ne s'y relèvent pas"
+        )
+        return None
+    return prouver_les_entetes(appel, page_depart, page.html, lire_avec, bon, sans_deja_refuse=True, dit=avertissements)
+
+
 def _api_post(
     etape: Etape,
     champs: list[SpecChamp],
     collection: str,
     post: Callable[[str, str], Reponse] | None,
     n: list[int],
+    *,
+    post_entetes: Callable[[str, str, dict[str, str]], Reponse] | None = None,
+    lire: Callable[[str], Reponse] | None = None,
+    page_depart: str | None = None,
 ) -> _Plan:
     """M3 : l'API en POST dont le corps a été relevé, ou un POST **sans corps** (`etape.corps` vide / absent : aucun
     corps n'est envoyé, mesuré sur Viagogo le 18/12 ; l'objet vide `{}` envoyé en JSON rend la page HTML). Le corps
     relevé est écrit tel qu'il l'est ; si une de ses valeurs porte la page (curseur GraphQL `after`, `page`,
     `offset`), que la réponse donne la suite et que la page suivante, demandée ainsi, apporte des éléments neufs,
-    la suite est écrite (`post.variable` et `suivre: suite`). Un POST sans corps n'a ni variable ni suite."""
+    la suite est écrite (`post.variable` et `suivre: suite`). Un POST sans corps n'a ni variable ni suite.
+
+    Les en-têtes que le script de la page ajoute à son POST (`etape.entetes`) : le POST seul ne rend pas le JSON,
+    mais la page l'appelle avec eux — ils sont essayés (`post_entetes`), ceux dont l'API se passe retirés un à un,
+    l'origine de chaque valeur retrouvée dans la page de départ, et la recette les écrit (`entetes`) : une valeur
+    fixe (`accept-language`…) telle quelle, un jeton par sa source (`script`, `cle`, `adresse`), jamais sa valeur."""
     assert etape.adresse is not None
     if post is None:
         raise Infabricable(
@@ -711,10 +750,28 @@ def _api_post(
             raise Infabricable(f"le corps relevé de l'API en POST dépasse {CORPS_POST_MAX} caractères")
     reponse = _poster(post, etape.adresse, texte, n)
     valeur = _json_de(reponse)
-    if valeur is None:
-        raise Infabricable(f"l'API {etape.adresse} ne répond plus en JSON")
-    chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
     avertissements: list[str] = []
+    entetes_ecrits: dict[str, Any] = {}
+    if valeur is None and etape.entetes and post_entetes is not None and lire is not None and page_depart is not None:
+        preuves = _entetes_de_l_api_post(etape, page_depart, texte, lire, post_entetes, n, avertissements)
+        if preuves is not None and preuves.sources:
+            valeurs = dict(preuves.valeurs)
+            avec_entetes = lambda a, corps_texte: post_entetes(a, corps_texte, valeurs)  # noqa: E731
+            post = avec_entetes  # la suite de la fabrique et la vérification envoient les en-têtes prouvés
+            reponse = _poster(avec_entetes, etape.adresse, texte, n)
+            valeur = _json_de(reponse)
+            entetes_ecrits = {
+                nom: source
+                if isinstance(source, str)
+                else source.model_copy(update={"adresse": page_depart}).model_dump(exclude_none=True)
+                for nom, source in preuves.sources.items()
+            }
+    if valeur is None:
+        raise Infabricable(
+            f"l'API {etape.adresse} ne répond plus en JSON"
+            + (f" ({' ; '.join(avertissements)})" if avertissements else "")
+        )
+    chemin, elements = _chemin_de_la_liste(valeur, champs, etape.liste)
     ecrits = _champs_json(elements, champs, avertissements, etape.adresse or "")
     hote_api = urlsplit(etape.adresse).hostname or ""
     enregistrement = {
@@ -827,6 +884,8 @@ def _api_post(
     }
     if suivre:
         page_ecrite["suivre"] = suivre
+    if entetes_ecrits:
+        page_ecrite["entetes"] = entetes_ecrits
     return _Plan(
         {"url": etape.adresse, "type": "api"},
         [hote_api],
@@ -1852,6 +1911,7 @@ def fabriquer(
     rythme: str | None = None,
     concurrence: int | None = None,
     post: Callable[[str, str], Reponse] | None = None,
+    post_entetes: Callable[[str, str, dict[str, str]], Reponse] | None = None,
     transport: Choix | None = None,
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
     rendu_identite: Callable[[str], Reponse] | None = None,
@@ -1886,7 +1946,9 @@ def fabriquer(
             etape, champs, collection, lire, n, lire_entetes=lire_entetes, page_depart=adresse, rendu=rendu
         )
     elif m is Methode.M3:
-        preparation = _api_post(etape, champs, collection, post, n)
+        preparation = _api_post(
+            etape, champs, collection, post, n, post_entetes=post_entetes, lire=lire, page_depart=adresse
+        )
     elif m is Methode.M4:
         preparation = _json_embarque(etape, champs, collection, lire, n, seuils)
     elif m is Methode.M5:

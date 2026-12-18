@@ -130,7 +130,7 @@ class Etape:
     liste: str | None = None  # chemin des éléments dans une réponse JSON (`results[*]`)
     corps: str | None = None  # POST : le corps relevé ; "" : le POST part sans corps
     bloc: str | None = None  # M4 : la désignation du bloc JSON
-    # M1, M2 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
+    # M1, M2, M3 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
     entetes: Any = field(default=None, repr=False)
     plateforme: Plateforme | None = None  # M1 : la plateforme marchande reconnue (Shopify, WooCommerce)
     depart: str | None = None  # la page de départ du profil : la page de liste, où lire les liens des fiches d'une API
@@ -276,7 +276,10 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
             else f"la page appelle une API en POST sans corps : {r.adresse} ; le POST sans corps est rejoué tel quel, "
             "jamais un corps inventé"
         )
-        ajouter(Methode.M3, raison, adresse=r.adresse, liste=r.liste, corps=r.corps_requete)
+        ajouter(
+            Methode.M3, raison, adresse=r.adresse, liste=r.liste, corps=r.corps_requete,
+            entetes=r.entetes_requete,
+        )  # fmt: skip
 
     js, page = profil.js, profil.page
     lisible = (
@@ -347,6 +350,9 @@ class Acces:
 
     http: Callable[[str], Reponse]
     post: Callable[[str, str], Reponse] | None = None
+    # Une API en POST avec les en-têtes de recette (ceux que le script de la page ajoute à son appel) :
+    # (adresse, corps, en-têtes) → réponse
+    post_entetes: Callable[[str, str, dict[str, str]], Reponse] | None = None
     rendu: Callable[[str], Reponse] | None = None
     rendu_identite: Callable[[str], Reponse] | None = None
     # La page rendue après un chargement par lots (défilement, bouton) : (adresse, `chargement` de recette) → page
@@ -398,15 +404,16 @@ def sous_garde(acces: Acces, permis: Callable[[str], bool]) -> Acces:
         return garde
 
     return Acces(
-        gardee(acces.http),  # type: ignore[arg-type]
-        gardee(acces.post),
-        gardee(acces.rendu),
-        gardee(acces.rendu_identite),
-        gardee(acces.rendu_charge),
-        gardee(acces.lire_entetes),
-        gardee(acces.rendu_fiche),
-        acces.pourquoi_sans_fiche,
-        acces.pause_fiches_s,
+        http=gardee(acces.http),  # type: ignore[arg-type]
+        post=gardee(acces.post),
+        post_entetes=gardee(acces.post_entetes),
+        rendu=gardee(acces.rendu),
+        rendu_identite=gardee(acces.rendu_identite),
+        rendu_charge=gardee(acces.rendu_charge),
+        lire_entetes=gardee(acces.lire_entetes),
+        rendu_fiche=gardee(acces.rendu_fiche),
+        pourquoi_sans_fiche=acces.pourquoi_sans_fiche,
+        pause_fiches_s=acces.pause_fiches_s,
     )
 
 
@@ -472,9 +479,24 @@ class _Mesure:
     def peut_envoyer_des_entetes(self) -> bool:
         return self._acces.lire_entetes is not None
 
+    def peut_envoyer_des_entetes_en_post(self) -> bool:
+        return self._acces.post_entetes is not None
+
     def post(self, adresse: str, corps: str) -> Reponse:
         assert self._acces.post is not None
         return self._appel("post", adresse, corps, lambda: self._acces.post(adresse, corps))  # type: ignore[misc]
+
+    def post_avec_entetes(self, adresse: str, corps: str, entetes: dict[str, str]) -> Reponse:
+        """Un POST avec les en-têtes de recette (ceux que le script de la page ajoute à son appel) : même
+        corps, mêmes en-têtes, une seule requête."""
+        assert self._acces.post_entetes is not None
+        noms = ",".join(sorted(entetes))
+        return self._appel(
+            "post-entetes",
+            adresse,
+            corps + "\n" + noms,
+            lambda: self._acces.post_entetes(adresse, corps, entetes),  # type: ignore[misc]
+        )
 
     def rendu(self, adresse: str) -> Reponse:
         assert self._acces.rendu is not None
@@ -1801,10 +1823,16 @@ def _api(
         else:
             mesure.dire(_cause_sans_json(reponse))
         return
-    if valeur is None and etape.entetes and etape.methode is not Methode.M3 and mesure.peut_envoyer_des_entetes():
-        # L'appel est refusé tel quel : la page l'envoie avec des en-têtes de son script, la lecture les rejoue
-        reponse = mesure.avec_entetes(etape.adresse, etape.entetes.en_dict())
-        valeur = _json_de(reponse)
+    if valeur is None and etape.entetes:
+        if etape.methode is Methode.M3:
+            if mesure.peut_envoyer_des_entetes_en_post():
+                # Le POST est refusé tel quel : la page l'envoie avec des en-têtes de son script, l'essai les rejoue
+                reponse = mesure.post_avec_entetes(etape.adresse, etape.corps or "", etape.entetes.en_dict())
+                valeur = _json_de(reponse)
+        elif mesure.peut_envoyer_des_entetes():
+            # L'appel est refusé tel quel : la page l'envoie avec des en-têtes de son script, la lecture les rejoue
+            reponse = mesure.avec_entetes(etape.adresse, etape.entetes.en_dict())
+            valeur = _json_de(reponse)
     if valeur is None:
         mesure.dire(_cause_sans_json(reponse))
         return
