@@ -4756,3 +4756,31 @@ Suite de la carte `t_df119854` (rapport `docs/essais/viagogo-billet-2026-12-18.m
 - **Reste** : verdict BLOQUÉ pour `date`/`lieu` obligatoires vides (champs optionnels = décision humaine
   séparée, non prise) ; `recolte lancer` sans `--rejouer-pages` ; décisions `t_aa82dc0c`, `t_3a50cc96`,
   `t_297c6a61` ouvertes.
+
+## 2026-12-18 22:53 — Viagogo : le clic « Afficher plus » relu une fois (22:53) : encore la variante numérotée, aucun clic joué (carte `t_6d4f7626`, suite de `t_4d51fcfb`)
+
+Suite de `t_4d51fcfb` (rapport `docs/essais/viagogo-clic-plus-2026-12-18.md` § 3) : relecture publique d'**une**
+page `https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets` (Chrome M7, robots.txt respecté, autorisation
+écrite, proxy `http://192.168.1.201:8888`), puis `lire_charge` avec
+`{"cliquer": 'button[data-testid="restGrid-see-more"]', "element": "li.performerEventGridListItem__listItem", "lots_max": 3}`.
+
+- **Mesure** : robots.txt 200, 13 594 o, sortie direct, aucun `Crawl-delay`, chemin permis ; statut **200**,
+  `CloudFront`, 234 782 o (page rendue), 20,7 s (moteur : 18,1 s, `goto` 1,3 s, interaction 16,7 s), aucun défi,
+  même adresse (aucune redirection).
+- **Page reçue = variante numérotée** : 9 cartes (`h3` « U2 » ×9), `button[data-testid="restGrid-see-more"]`
+  **0** (actif 0), 5 boutons numérotés (`restGrid-1` à `restGrid-4`, puis `restGrid-` suivi de `10`), « Page suivante » 1,
+  « Page précédente » 1. `PiloteJournal` a **refusé le clic avant de le tenter** (`cliquer_refuse`, aucun appel à
+  `DriverWisp.cliquer`) ; `moteur.chargements` : `lots` 0, `avant` 9, `elements` 9, arrêt « le bouton n'est plus là ».
+- **Réponses** : aucun lot (0 clic, 9 → 9) ; **9 cartes** en tout ; le bouton n'était pas là avant tout lot (donc
+  rien ne dit s'il survit à un lot) ; `lots_max` (3) non atteint. Aucune valeur devinée.
+- **Non mesuré** : le clic lui-même (variante « Afficher plus » pas servie), la variante numérotée non suivie, la
+  cause de la variante non mesurée. Trois lectures publiques à des heures différentes (14:25, 18:04, 22:50) ont reçu
+  la variante numérotée ; celle de 15:17 avait reçu « Afficher plus » : « deux variantes qui alternent » n'est pas
+  confirmée. Une page = une lecture, aucune relance en boucle ; aucune carte de suite (condition non remplie).
+- **Aucun code ni seuil changé** (`bouton._selecteur_de`, `fabrique._chargement_prouve` inchangés) ; rapport
+  `docs/essais/viagogo-clic-plus-2-2026-12-18.md` ; hors dépôt (SSD, non gardés) :
+  `ecosysteme-hermes/cache/viagogo-clic-plus-2-2026-12-18/` (`sonde_clic_plus.py`, `sonde.json`, `sonde.txt`,
+  `apres-clic.html`).
+- **Vérification** : `uv run python -m pytest tests/test_documents_decision.py -q` → **11 passés** (0,40 s) ;
+  `uv run ruff check src tests` → 0 erreur ; `uv run ruff format --check src tests` → 501 fichiers déjà
+  formatés ; changement de documentation seule, commit local, fusion `--no-ff` dans `hermes-dev` ; aucun git push.
