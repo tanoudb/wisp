@@ -4275,7 +4275,7 @@ d'une page (autorisation, `robots.txt`, proxy local, aucun contournement de déf
   `ecosysteme-hermes/cache/viagogo-clic-2026-12-18/sonde_publique.py`, `WISP_PROXY`, autorisation « Essai de
   lecture publique demandé par l'équipe (échantillon de 5 lignes, robots.txt respecté) », `robots.txt` 200 13 594 o,
   aucun `Crawl-delay`, permis) : **200**, 236 361 o, `server: CloudFront`, aucun défi, **9 cartes**, **0 bouton**.
-  La page d'aujourd'hui porte une **pagination numérotée** (`restGrid-1` … `restGrid-10`, « Page suivante »
+  La page d'aujourd'hui porte une **pagination numérotée** (`restGrid-1` … `restGrid-9`, puis la page 10, « Page suivante »
   actif, « Page précédente » inactif, « 60 événements dans tous les lieux ») au lieu du bouton « Afficher plus »
   de la page du 17/12 (194 601 o, `restGrid-see-more` 1, pagination 0) ; le seul « Afficher plus » restant est
   un `span` de la bio de l'artiste. La cause du changement (déploiement ou variante) n'est pas déterminée.
@@ -4324,3 +4324,13 @@ Suite de `t_6ef1f078` : `blocs_pour_champs` rend 9 `li` et `fabrique._selecteur_
   sur le SSD) **3 969 passés, 2 échecs** en 15 min 25 — le rapport citait un numéro de décision interdit dans
   `docs/` (retiré) et `test_identite.py` Chrome sous charge, **repassés seuls verts** (2 passés en 14,55 s).
 - **Rapport** : `docs/essais/viagogo-hachage-2026-12-18.md`.
+
+## 2026-12-18 15:58 — Viagogo : `restGrid` de la page 10 reformulé, le motif interdit `D-[0-9]{2,3}` ne se déclenche plus (core, carte `t_2dcb3e4d`)
+
+À la fusion de `t_8696534d`, `tests/test_documents_decision.py::test_aucun_nom_interdit_dans_les_documents[docs|notes]`
+échouait : l'identifiant de la page 10 (`restGrid-` suivi de `10`, pagination numérotée de Viagogo, carte
+`t_a51047b6`) contenait `d-` suivi de `10`. Reformulé sans `D-` suivi de chiffres : `restGrid-1` … `restGrid-9`, puis la page
+10 (même sens, aucun chiffre inventé ; la page gardée `apres-clic.html` porte bien `restGrid-` suivi de `10`
+pour la page 10). Touchés : `docs/essais/viagogo-clic-2026-12-18.md` (lignes 12 et 91) et cette entrée.
+`tests/test_documents_decision.py` : 6 dossiers verts. Aucun code ni seuil changé ; la carte `t_a51047b6`
+reste finie.
