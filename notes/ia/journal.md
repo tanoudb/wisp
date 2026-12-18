@@ -4206,3 +4206,32 @@ un bouton « Afficher plus » (`button[data-testid="restGrid-see-more"]`, 1 él�
 - **Cartes de suite** : `t_a51047b6` (mesurer le clic « Afficher plus » : combien de cartes de plus ?) ; `t_8696534d`
   (le sélecteur du bloc garde `bway-epUWUS`, un jeton haché : mesurer s'il faut le retirer). Décisions humaines
   inchangées (`t_3a50cc96`, `t_50513c11`).
+## 2026-12-18 12:50 — Viagogo : `sans_recette.typer` lit les dates de billetterie anglaises et en plage (core, carte `t_7a41b168`)
+
+Suite de `t_5da2e367` : `reperage._DATE` lit les dates de la page gardée de `https://www.viagogo.fr/`, mais
+`sans_recette.typer` n'en typait aucune (`_RE_DATE_FR` : jour, mois français, année, rien d'autre).
+
+- **Mesuré hors ligne** (page gardée du 17/12, `ecosysteme-hermes/cache/viagogo-mesure-2026-12-17/pages/003-…html`,
+  ancien `HEAD` et code neuf côte à côte, `typer-avant-apres.txt`) : viagogo 50 cellules texte qui matchent `_DATE` :
+  **0/50 → 50/50** typées `date_publication` ; attributs `href`/`data-*` 1 050 : 20 typés avant, 20 après (aucun de date,
+  `_compter_cellules` inchangé) ; page `data-date="2027-05-05"` 3/3 avant et après (ISO déjà lu) ; page
+  `data-date="05 May 2027 - 09 May 2027"` **0/3 → 3/3** (ligne `date_publication: 2027-05-05`), de même `Sat, 12 Jun 2027
+  • 19:00` → `2027-06-12`, `18 Dec - 28 Dec` et `18 Dec` → `--12-18`.
+- **Changement** (`src/wisp/sans_recette.py`) : `_RE_DATE_FR` remplacé par `_RE_DATE_NOMMEE` (mois français et anglais,
+  abrégés et en toutes lettres ; jour de semaine devant ; heure après `•`/`·` ; plage), `_RE_DATE_NOMMEE_SEULE`,
+  `_MOIS_MOT`, `_JOURS_DE_SEMAINE`, `_MOIS_NOMS`/`_mois_nomme`, `_typage_date_nommee` ; boucle dans `typer` avant
+  `_RE_DATE_ISO`. `reperage._DATE` non touché, aucun seuil changé.
+- **Décisions dites** : une plage garde **le début** (`05 May 2027 - 09 May 2027` → `2027-05-05`, la fin n'est pas
+  gardée) ; sans année, aucune année devinée → `--MM-JJ` (`18 Dec` → `--12-18`, 31 avril refusé, 29 février permis) ;
+  l'année de la fin d'une plage ne remplit pas le début (`19 Dec - 16 Mar 2027` → `--12-19`) ; l'heure après `•` n'entre
+  pas dans la date ; un mois seul (`3 chambres`, `mai 2027`) n'est pas une date.
+- **Tests** : `tests/test_sans_recette_typer_dates.py` **32 verts** ; sélection (sans recette, étude réelle, LLM, CLI
+  réparation, repérage lourd, déploiement Linux, squelettes et dates, rappel) **99 verts** ; `ruff check`,
+  `ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD) **3 950 passés,
+  7 échecs** en 18 min 29 — six échecs de budget de temps sous charge (`test_budget_exclusif`, `test_moteur_etapes`,
+  `test_api_etapes`, `test_blocage` × 3, fichiers non touchés) repassés seuls verts (109 passés) ; le septième
+  (`test_budget_exclusif::test_un_second_budget_attend_la_fin_du_premier`, verrou de 0,6 s) repassé seul **4 verts**
+  trois fois sur trois ; `test_ia_criteres::test_un_verdict_fait_contre_une_autre_version_active_est_perime`
+  repassé seul vert.
+- **Rapport** : `docs/essais/viagogo-typer-2026-12-18.md` ; sorties hors dépôt dans
+  `ecosysteme-hermes/cache/viagogo-mesure-2026-12-17/typer-avant-apres.txt`.
