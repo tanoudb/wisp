@@ -13,6 +13,11 @@ index.jsonl                         une ligne par page : n, adresse, étape, mot
 NNN-<étape>-<hôte>.<ext>            le corps (html, json, xml, txt)
 ```
 
+Une lecture en POST porte aussi l'empreinte de son corps (`corps_requete`) et celle des en-têtes de recette du type
+de page (`entetes_requete`, comme `CachePages.cle`) : deux lectures du même POST avec des en-têtes différents (mesuré
+sur Viagogo le 18/12 : `accept-language: fr-FR` rend `23/02/2027`, le défaut `02/23/2027`) ne se confondent
+pas au rejeu.
+
 Ce qui n'est jamais écrit : un cookie, un en-tête, un jeton. Dans une adresse, la valeur d'un paramètre dont le nom dit
 un secret (`token`, `key`, `auth`, `session`, `sig`…) est masquée (`***`) dans l'index, dans le nom de fichier et
 dans la clé de recherche du rejeu. Bornes : 200 pages, 5 Mo par page (coupée et notée `tronquee`), 100 Mo au
@@ -30,7 +35,7 @@ import json
 import re
 import threading
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -94,6 +99,15 @@ def empreinte_du_corps(corps_post: Any | None) -> str | None:
     if corps_post is None or corps_post == "":
         return None
     texte = json.dumps(corps_post, sort_keys=True, ensure_ascii=True, default=str)
+    return hashlib.sha256(texte.encode()).hexdigest()[:16]
+
+
+def empreinte_des_entetes(entetes: Mapping[str, str] | None) -> str | None:
+    """Une empreinte des en-têtes de recette d'une requête (`entetes`), jamais leurs valeurs : la même règle que
+    `CachePages.cle` (noms en minuscules, triés, valeurs telles quelles). `None` : aucun en-tête de recette."""
+    if not entetes:
+        return None
+    texte = json.dumps(sorted((str(k).lower(), str(v)) for k, v in entetes.items()), ensure_ascii=True)
     return hashlib.sha256(texte.encode()).hexdigest()[:16]
 
 
@@ -179,6 +193,7 @@ class Gardeur:
         location: str | None = None,
         methode: str = "GET",
         corps_post: Any | None = None,
+        entetes: Mapping[str, str] | None = None,
         tronquee_a_la_source: bool = False,
     ) -> None:
         octets = corps.encode("utf-8", errors="replace") if isinstance(corps, str) else bytes(corps)
@@ -198,6 +213,9 @@ class Gardeur:
         empreinte_corps = empreinte_du_corps(corps_post)
         if empreinte_corps is not None:
             entree["corps_requete"] = empreinte_corps
+        empreinte_entetes = empreinte_des_entetes(entetes)
+        if empreinte_entetes is not None:
+            entree["entetes_requete"] = empreinte_entetes
         if location:
             entree["location"] = masquer_adresse(location)
         texte = ecrits.decode("utf-8", errors="replace") if not ecrits.startswith(b"\x1f\x8b") else ""
@@ -227,7 +245,8 @@ class Gardeur:
 
 
 class Rejeu:
-    """Relit un dossier de pages gardées. Une adresse absente (même méthode, même corps de POST) est refusée."""
+    """Relit un dossier de pages gardées. Une adresse absente (même méthode, même corps de POST, mêmes en-têtes de
+    recette) est refusée."""
 
     def __init__(self, dossier: Path) -> None:
         self.dossier = Path(dossier)
@@ -247,14 +266,24 @@ class Rejeu:
         return len(self._entrees)
 
     def trouver(
-        self, adresse: str, *, moteur: str | None = None, methode: str = "GET", corps_post: Any | None = None
+        self,
+        adresse: str,
+        *,
+        moteur: str | None = None,
+        methode: str = "GET",
+        corps_post: Any | None = None,
+        entetes: Mapping[str, str] | None = None,
     ) -> PageGardee:
         masque = masquer_adresse(adresse)
         empreinte = empreinte_du_corps(corps_post)
+        empreinte_entetes = empreinte_des_entetes(entetes)
         candidates = [
             e
             for e in self._entrees
-            if e["adresse"] == masque and e.get("methode", "GET") == methode and e.get("corps_requete") == empreinte
+            if e["adresse"] == masque
+            and e.get("methode", "GET") == methode
+            and e.get("corps_requete") == empreinte
+            and e.get("entetes_requete") == empreinte_entetes
         ]
         if moteur is not None:
             memes = [e for e in candidates if e["moteur"] == moteur]
@@ -370,10 +399,12 @@ def noter(
     location: str | None = None,
     methode: str = "GET",
     corps_post: Any | None = None,
+    entetes: Mapping[str, str] | None = None,
     tronquee_a_la_source: bool = False,
 ) -> None:
     """Appelé par les moteurs après chaque lecture. Sans garde active : rien. Une erreur d'écriture ne casse jamais la
-    commande (la trace est un plus)."""
+    commande (la trace est un plus). `entetes` : les en-têtes de recette du type de page, dont l'empreinte (jamais
+    leurs valeurs) est écrite dans l'index pour retrouver la page au rejeu."""
     g = _gardeur
     if g is None or corps is None:
         return
@@ -387,5 +418,6 @@ def noter(
             location=location,
             methode=methode,
             corps_post=corps_post,
+            entetes=entetes,
             tronquee_a_la_source=tronquee_a_la_source,
         )

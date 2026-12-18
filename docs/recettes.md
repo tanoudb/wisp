@@ -473,6 +473,13 @@ masquées). Un jeton calculé dans le script (introuvable dans la page servie) n
 fabriquée. Pour un appel `POST`, la commande n'écrit pas d'en-tête relevé (le corps relevé suffit) ; un type de page
 écrit **à la main** avec `post` et `entetes` envoie ses en-têtes avec chaque POST, avec ou sans corps (mesuré le 18/12).
 
+**Pages gardées et rejeu (`--garder-pages`, `--rejouer-pages`).** Une page gardée porte l'empreinte de son corps de
+POST (`corps_requete`) et celle des en-têtes de recette envoyés (`entetes_requete`, noms en minuscules et triés comme
+la clé de la mémoire des pages ; jamais leurs valeurs) : deux lectures du même POST avec des en-têtes différents
+(mesuré sur Viagogo le 18/12 : `accept-language: fr-FR` rend `23/02/2027`, le défaut `02/23/2027`) ne se confondent
+pas. Le rejeu rend la page gardée de SA demande (mêmes méthode, corps de POST et en-têtes) ; il refuse (`PageAbsente`)
+celle qui n'a pas été gardée ainsi, et une page gardée sans en-tête ne se rend jamais pour un type qui en envoie.
+
 **Écrite par la commande.** `wisp "<demande>" <adresse>` reconnaît ces formes (`pagination.py`) : une adresse suivante dans
 le corps (`next`, `links.next`, `_links.next.href`), un curseur (`nextPageToken`, `nextCursor`, `endCursor`), un décalage
 (`offset`, `skip`, `start`, avec `limit`, `rows`, `size`), un numéro de page (`page`, `p`, `pg`…) et le signe de fin

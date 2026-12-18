@@ -7,13 +7,14 @@ en-tête pour un POST, et le POST de l'API en rendait la page HTML sans la langu
 from __future__ import annotations
 
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from wisp import cli
+from wisp import cli, pages_gardees
 
 JETON_PAGE = "jeton-page-7"
 LISTE = (
@@ -58,8 +59,9 @@ class Site:
     """`/liste` : jeton dans `<script id=appData>` ; `/api/recherche` en POST : le JSON seulement si les deux en-têtes
     arrivent (`x-langue` fixe et `x-jeton` relevé), sinon un JSON à `hits` vide. Chaque POST reçu est gardé."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, langue: bool = False) -> None:
         self.posts: list[tuple[str, dict[str, str], bytes]] = []
+        self.langue = langue  # True : répond selon `accept-language` (M3 en POST, Viagogo le 18/12)
         site = self
 
         class H(BaseHTTPRequestHandler):
@@ -85,8 +87,12 @@ class Site:
                 corps = self.rfile.read(longueur)
                 entetes = {k.lower(): v for k, v in self.headers.items()}
                 site.posts.append((self.path, entetes, corps))
-                bon = entetes.get("x-langue") == "fr-FR" and entetes.get("x-jeton") == JETON_PAGE
-                donnees = {"hits": [{"id": 1, "texte": "titre 1"}]} if bon else {"hits": []}
+                if site.langue:
+                    texte = "23/02/2027" if entetes.get("accept-language") == "fr-FR" else "02/23/2027"
+                    donnees = {"hits": [{"id": 1, "texte": texte}]}
+                else:
+                    bon = entetes.get("x-langue") == "fr-FR" and entetes.get("x-jeton") == JETON_PAGE
+                    donnees = {"hits": [{"id": 1, "texte": "titre 1"}]} if bon else {"hits": []}
                 return self._rendre(200, "application/json", json.dumps(donnees).encode())
 
             def log_message(self, *args: object) -> None:
@@ -106,8 +112,8 @@ class Site:
 def site():
     ouverts: list[Site] = []
 
-    def faire() -> Site:
-        ouverts.append(Site())
+    def faire(**options: bool) -> Site:
+        ouverts.append(Site(**options))
         return ouverts[-1]
 
     yield faire
@@ -159,3 +165,71 @@ def test_sans_entetes_de_recette_le_post_n_en_porte_aucun(site, tmp_path):
     _, entetes, _ = s.posts[0]
     assert "x-langue" not in entetes and "x-jeton" not in entetes
     assert lignes == []  # le faux site ne rend le JSON qu'avec les en-têtes : aucune ligne, aucun en-tête ajouté
+
+
+# ── Pages gardées : le rejeu d'un POST rend la page de ses entêtes ────────────────────────────────────────────────────
+
+ENTETES_LANGUE = "    entetes:\n      accept-language: fr-FR\n"
+
+
+def garder(tmp_path: Path, site: Site, pages: Path, *, avec_fr: bool) -> None:
+    """Une passe gardée (`--garder-pages`) dans `pages` : avec `accept-language: fr-FR`, ou sans en-tête de recette."""
+    pages_gardees.activer_garde(pages)
+    try:
+        lignes = recolter(
+            tmp_path / ("avec-fr" if avec_fr else "sans-fr"), site, moteur="http", transport="empreinte",
+            post="{}", entetes=ENTETES_LANGUE if avec_fr else "",
+        )  # fmt: skip
+    finally:
+        pages_gardees.desactiver()
+    assert [(c["id"], c["texte"]) for c in lignes] == [(1, "23/02/2027" if avec_fr else "02/23/2027")]
+
+
+def rejouer(tmp_path: Path, racine: str, pages: Path, *, avec_fr: bool) -> list[tuple[int, str]]:
+    """Le rejeu hors ligne (`--rejouer-pages`, réseau coupé) de la même recette : la page de SES entêtes."""
+    dossier = tmp_path / ("rejeu-avec-fr" if avec_fr else "rejeu-sans-fr")
+    fichier = dossier / "recette.yaml"
+    dossier.mkdir(parents=True, exist_ok=True)
+    fichier.write_text(
+        RECETTE.format(
+            moteur="http", transport="empreinte", racine=racine, post="{}", entetes=ENTETES_LANGUE if avec_fr else ""
+        ),
+        encoding="utf-8",
+    )
+    connecter = socket.socket.connect
+
+    def interdit(self, adresse, *reste):
+        raise AssertionError(f"requête réseau pendant un rejeu hors ligne : {adresse}")
+
+    socket.socket.connect = interdit
+    pages_gardees.activer_rejeu(pages)
+    try:
+        code = cli.main(["recolte", "lancer", str(fichier), "--sortie", str(dossier / "s")])
+    finally:
+        pages_gardees.desactiver()
+        socket.socket.connect = connecter
+    assert code == 0
+    lues: list[dict] = []
+    for f in (dossier / "s").glob("passe-*/citations.jsonl"):
+        lues = [json.loads(ligne) for ligne in f.read_text(encoding="utf-8").splitlines() if ligne.strip()]
+    return [(c["id"], c["texte"]) for c in lues]
+
+
+def test_le_rejeu_d_un_post_rend_la_page_de_ses_entetes(tmp_path, site):
+    """Deux lectures du même POST avec des `entetes` différents (`accept-language: fr-FR` → 23/02/2027, défaut →
+    02/23/2027, mesuré sur Viagogo le 18/12) se gardent chacune dans le même dossier ; le rejeu hors ligne (réseau
+    coupé) rend celle de sa demande, jamais la première gardée, dans les deux ordres de garde."""
+    s = site(langue=True)
+    pages = tmp_path / "pages"
+    garder(tmp_path, s, pages, avec_fr=True)
+    garder(tmp_path, s, pages, avec_fr=False)
+    s.fermer()  # le site est arrêté : le rejeu ne l'atteint pas
+    assert rejouer(tmp_path, s.racine, pages, avec_fr=False) == [(1, "02/23/2027")]
+    assert rejouer(tmp_path, s.racine, pages, avec_fr=True) == [(1, "23/02/2027")]
+    pages_if = tmp_path / "pages-inverse"
+    s2 = site(langue=True)
+    garder(tmp_path / "inverse", s2, pages_if, avec_fr=False)
+    garder(tmp_path / "inverse", s2, pages_if, avec_fr=True)
+    s2.fermer()
+    assert rejouer(tmp_path / "inverse", s2.racine, pages_if, avec_fr=True) == [(1, "23/02/2027")]
+    assert rejouer(tmp_path / "inverse", s2.racine, pages_if, avec_fr=False) == [(1, "02/23/2027")]

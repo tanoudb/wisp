@@ -260,6 +260,68 @@ def test_un_post_sans_corps_se_retrouve_au_rejeu_sans_empreinte(tmp_path):
         r.trouver("https://e.test/api?method=x", moteur="http", methode="POST", corps_post={"q": 1})
 
 
+def test_deux_posts_du_meme_corps_avec_des_entetes_differents_ne_se_confondent_pas(tmp_path):
+    """Deux lectures du même POST avec des `entetes` différents (mesuré sur Viagogo le 18/12 : `accept-language: fr-FR`
+    rend `23/02/2027`, le défaut `02/23/2027`) portent chacune leur empreinte dans l'index (jamais la valeur de
+    l'en-tête) ; le rejeu rend la page de sa demande, jamais la première gardée, et refuse celle qu'il n'a pas."""
+    g = Gardeur(tmp_path)
+    g.noter(
+        "https://e.test/api", moteur="http", statut=200, type_contenu="application/json",
+        corps='{"date": "23/02/2027"}', methode="POST", corps_post="", entetes={"accept-language": "fr-FR"},
+    )  # fmt: skip
+    g.noter(
+        "https://e.test/api", moteur="http", statut=200, type_contenu="application/json",
+        corps='{"date": "02/23/2027"}', methode="POST", corps_post="", entetes={"accept-language": "en-US"},
+    )  # fmt: skip
+    fr, en = index_de(tmp_path)
+    assert fr["entetes_requete"] != en["entetes_requete"]
+    assert "fr-FR" not in (tmp_path / "index.jsonl").read_text(encoding="utf-8")
+    r = Rejeu(tmp_path)
+    assert (
+        r.trouver(
+            "https://e.test/api", moteur="http", methode="POST", corps_post="", entetes={"accept-language": "en-US"}
+        ).corps
+        == b'{"date": "02/23/2027"}'
+    )
+    assert (
+        r.trouver(
+            "https://e.test/api", moteur="http", methode="POST", corps_post="", entetes={"accept-language": "fr-FR"}
+        ).corps
+        == b'{"date": "23/02/2027"}'
+    )
+    with pytest.raises(PageAbsente):  # d'autres en-têtes : aucune page gardée
+        r.trouver(
+            "https://e.test/api", moteur="http", methode="POST", corps_post="", entetes={"accept-language": "de-DE"}
+        )
+    with pytest.raises(PageAbsente):  # sans en-tête : la page gardée avec en-tête ne se rend pas
+        r.trouver("https://e.test/api", moteur="http", methode="POST", corps_post="")
+
+
+def test_une_page_gardee_sans_entetes_ne_se_rend_pas_pour_des_entetes(tmp_path):
+    """Une page gardée sans en-tête de recette (ancien dossier) se retrouve sans en-tête, jamais pour un type qui en
+    envoie : l'empreinte absente ne vaut pas celle d'en-têtes."""
+    g = Gardeur(tmp_path)
+    g.noter("https://e.test/api", moteur="http", statut=200, type_contenu="application/json", corps="{}")
+    (e,) = index_de(tmp_path)
+    assert "entetes_requete" not in e
+    r = Rejeu(tmp_path)
+    assert r.trouver("https://e.test/api", moteur="http").corps == b"{}"
+    with pytest.raises(PageAbsente):
+        r.trouver("https://e.test/api", moteur="http", entetes={"accept-language": "fr-FR"})
+
+
+def test_l_empreinte_des_entetes_ne_depend_ni_de_l_ordre_ni_de_la_casse():
+    """Comme `CachePages.cle` : noms d'en-tête en minuscules et triés, valeurs telles quelles ; aucun en-tête
+    (`None` ou vide) : aucune empreinte."""
+    from wisp.pages_gardees import empreinte_des_entetes
+
+    entetes = {"Accept-Language": "fr-FR", "x-jeton": "abc"}
+    assert empreinte_des_entetes(entetes) == empreinte_des_entetes({"x-jeton": "abc", "accept-language": "fr-FR"})
+    assert empreinte_des_entetes(entetes) != empreinte_des_entetes({"x-jeton": "abc", "accept-language": "en-US"})
+    assert empreinte_des_entetes(entetes) != empreinte_des_entetes({"accept-language": "fr-FR", "x-jeton": "abd"})
+    assert empreinte_des_entetes(None) is None and empreinte_des_entetes({}) is None
+
+
 def test_rejeu_d_un_dossier_sans_index_est_refuse(tmp_path):
     with pytest.raises(PageAbsente, match="pas un dossier de pages gardées"):
         Rejeu(tmp_path)
