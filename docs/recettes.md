@@ -291,6 +291,9 @@ pages:
   application/json` et ce corps, **écrit dans la recette** (jamais deviné : sans `post`, la lecture reste un GET).
   **Sans corps** (`post: {}`) : la requête part en POST **sans aucun corps** (aucun `corps`, aucun `Content-Type`) —
   mesuré sur Viagogo le 18/12 : un POST sans corps rend le JSON, l'objet vide `{}` envoyé en JSON rend la page HTML.
+  Les **en-têtes de recette** (`entetes` du type de page) partent aussi avec ce POST, avec ou sans corps : fixes ou
+  relevés sur la page de départ à chaque passe (voir « En-têtes de recette ») — mesuré le 18/12 : `lire(...,
+  entetes=...)` n'en envoyait aucun pour un POST.
   Pour une recherche GraphQL ou Elasticsearch :
 
   ```yaml
@@ -460,7 +463,8 @@ pages:
 
 Le jeton n'est écrit ni dans la recette, ni dans le rapport, ni dans la sortie `--json` (les valeurs relevées sont
 masquées). Un jeton calculé dans le script (introuvable dans la page servie) n'est pas rejoué : la méthode n'est pas
-fabriquée. Les appels `POST` gardent leur corps relevé et n'envoient pas d'en-tête relevé.
+fabriquée. Pour un appel `POST`, la commande n'écrit pas d'en-tête relevé (le corps relevé suffit) ; un type de page
+écrit **à la main** avec `post` et `entetes` envoie ses en-têtes avec chaque POST, avec ou sans corps (mesuré le 18/12).
 
 **Écrite par la commande.** `wisp "<demande>" <adresse>` reconnaît ces formes (`pagination.py`) : une adresse suivante dans
 le corps (`next`, `links.next`, `_links.next.href`), un curseur (`nextPageToken`, `nextCursor`, `endCursor`), un décalage

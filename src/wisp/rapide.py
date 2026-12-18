@@ -321,13 +321,14 @@ class MoteurRapide:
     def _lire_nu(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         client = self._client()
         debut = time.perf_counter()
+        entetes_http = {"headers": dict(conditionnel)} if conditionnel else {}
         if corps_post is not None:
             if corps_post == "":
-                reponse = client.post(adresse)  # POST sans corps (aucun corps envoyé)
+                reponse = client.post(adresse, **entetes_http)  # POST sans corps (aucun corps envoyé)
             else:
-                reponse = client.post(adresse, json=corps_post)
+                reponse = client.post(adresse, json=corps_post, **entetes_http)
         else:
-            reponse = client.get(adresse, **({"headers": dict(conditionnel)} if conditionnel else {}))
+            reponse = client.get(adresse, **entetes_http)
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
@@ -480,6 +481,7 @@ class MoteurRapide:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
         proxy = self._proxy_de(adresse)
+        plus = proxy | ({"headers": dict(conditionnel)} if conditionnel else {})
         if corps_post is not None and corps_post != "":
             reponse = session.post(
                 adresse,
@@ -487,7 +489,7 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
-                **proxy,
+                **plus,
             )
         elif corps_post == "":
             reponse = session.post(  # POST sans corps : aucun `json=`, aucun corps envoyé (mesuré, Viagogo 18/12)
@@ -495,7 +497,7 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
-                **proxy,
+                **plus,
             )
         else:
             reponse = session.get(
@@ -503,7 +505,7 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
-                **(proxy | ({"headers": dict(conditionnel)} if conditionnel else {})),
+                **plus,
             )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
@@ -586,8 +588,8 @@ class MoteurRapide:
         répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
         recette, d'une API en POST (`Content-Type: application/json`) ; `""` : un POST **sans corps** (aucun corps
         envoyé, jamais l'objet vide `{}` : mesuré sur Viagogo le 18/12, `{}` rend la page HTML) ; sans lui (`None`),
-        toujours un GET. `entetes` : les
-        en-têtes de recette du type de page, envoyés avec la requête (le conditionnel l'emporte) ; ils entrent dans la
+        toujours un GET. `entetes` : les en-têtes de recette du type de page, envoyés avec la requête (le conditionnel
+        l'emporte) — aussi avec un POST (`corps_post`), jamais sans ; ils entrent dans la
         clé de la mémoire des pages : la même adresse lue avec d'autres en-têtes peut répondre autrement."""
         verifier_url(adresse, self.hotes_autorises)
         cle = None

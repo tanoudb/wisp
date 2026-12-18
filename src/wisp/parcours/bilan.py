@@ -56,7 +56,11 @@ class _Bilan(Socle):
                 if reponse is not None:
                     pass  # seule sa première tentative ; une lecture qui n'est pas partie (None) se fait ci-dessous
                 elif corps_post is not None:
-                    reponse = moteur.lire(adresse, corps_post=corps_post)
+                    if entetes and getattr(moteur, "accepte_entetes", False):
+                        # les en-têtes de recette partent aussi avec un POST (M3) : mesuré, Viagogo le 18/12
+                        reponse = moteur.lire(adresse, corps_post=corps_post, entetes=entetes)
+                    else:
+                        reponse = moteur.lire(adresse, corps_post=corps_post)
                 elif borne is not None:
                     reponse = moteur.lire_borne(adresse, borne)
                 elif entetes:

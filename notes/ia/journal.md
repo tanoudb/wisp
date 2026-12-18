@@ -4610,6 +4610,35 @@ pas contourné (aucun solveur, aucun cookie forcé).
   `ecosysteme-hermes/cache/viagogo-m3-cookies-2026-12-18/` (sondes, JSON, réponses gardées ; aucune valeur de
   cookie ni de jeton). Aucun test relancé (documentation seule) ; aucun seuil changé ; aucun fichier de l'autre
   cycle touché.
+
+## 2026-12-18 21:20 — Wisp : les en-têtes de recette (`entetes`) partent aussi avec un POST (M3) (core, cycle `t_a5aa27bb`)
+
+Suite de la mesure de `t_604c43fe` (`docs/essais/viagogo-m3-cookies-2026-12-18.md` § 1.5) : la réponse de l'API
+`POST ?method=GetPerformerSeoTableRows` change de langue selon `accept-language`, et `lire(..., entetes=...)`
+n'envoyait aucun en-tête pour un POST.
+
+- **Mesuré avant / après** (faux site local `127.0.0.1`, aucun réseau, aucun Chrome ; sonde hors dépôt
+  `ecosysteme-hermes/cache/entetes-post-2026-12-18/mesure.py`) : recette `post: {}` + `entetes` (`x-langue: fr-FR`
+  fixe, `x-jeton: {script: appData, cle: jeton, page: liste}` relevé sur `/liste`) ; le faux site `/api/recherche`
+  ne rend le JSON (`hits`) qu'avec ces deux en-têtes. **Avant** (`HEAD` `88ae0e5`) : `http`/`empreinte`,
+  `http`/`nu` et `auto`/`empreinte` → 3 POST sans `x-langue` ni `x-jeton`, **0 ligne**, 1 échec de lecture
+  (`statut 200, décision anormale`). **Après** : 3 POST avec `x-langue: fr-FR` et `x-jeton` (le jeton de la page,
+  relu à chaque passe), **1 ligne** (`titre 1`), 0 essai sans les en-têtes (`avant.json`, `apres.json`).
+- **Changement** : `src/wisp/parcours/bilan.py` `_Bilan._lire_une` (branche `corps_post is not None`) passe
+  `entetes` au moteur s'il existe et qu'il les sait (`accepte_entetes`) — pas de conditionnel avec un POST ;
+  `src/wisp/rapide.py` `_lire_nu` (`httpx`) et `_lire_empreinte` (`curl_cffi`) envoient `headers=` sur les branches
+  POST aussi (POST sans corps, POST JSON, GET) ; `src/wisp/escalade.py` `lire` transmet `entetes` à
+  `_lire_post(adresse, corps_post, entetes)`, qui les donne au cran `rapide` (`accepte_entetes`) ; le plan M3
+  n'écrit toujours pas d'en-tête relevé pour un POST (inchangé), seul un type écrit à la main avec `post` + `entetes`
+  les envoie.
+- **Tests** : `tests/test_entetes_post.py` (neuf, 5 tests : `http`/`empreinte`, `http`/`nu`, `auto`/`empreinte` ;
+  POST à corps JSON ; recette sans `entetes`) **5 verts** (6,4 s) ; sur `HEAD` **4 échouent, 1 passe** ; sélection
+  (en-têtes, POST JSON, fabrique POST, pages gardées, cache, transport nu, options de connexion, Crawl-delay,
+  escalade, cookies auto, profil API, pages lues, lecture en avance) **158 verts** (30,8 s, `-n 4`) ; **cinq
+  mutations** rétablies, SHA-256 identiques (4, 1, 3, 1, 1 échecs) ; `ruff check`, `format --check` (498 fichiers),
+  `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD) **3 992 passés, 0 échec** (14 min 46).
+- **Rapport** : `docs/essais/entetes-post-2026-12-18.md` ; `docs/recettes.md` (§ API en POST, § Appels fetch et
+  XHR).
 ## 2026-12-18 20:55 — Viagogo : la page de billets — le prix est dans le HTML rendu (`prix` 100 %), et une classe écrite deux fois comptait chaque carte deux fois (core, cycle `t_df119854`, décision `t_3a50cc96`)
 
 La décision `t_3a50cc96` (la salle et le prix de la page d'événements, `ld+json`) demande d'abord de mesurer une
