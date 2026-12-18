@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 import threading
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from statistics import fmean, median
@@ -41,6 +42,30 @@ ECART_AMBIGU = 0.08  # deux candidats typés à moins de cet écart, aux valeurs
 ECHANTILLON = 40  # blocs relus pour juger un candidat
 BLOCS_MIN = 3
 _RE_CLASSE = re.compile(r"-?[A-Za-z_][\w-]*")
+# Un jeton de classe qui ressemble à un hachage CSS (critère écrit le 18/12/2026, carte t_8696534d) : le préfixe
+# d'un générateur CSS-in-JS (`bway-` de Viagogo, `sc-` de styled-components), ou un préfixe court et un suffixe
+# court à majuscules mêlées (`bway-epUWUS`, `bway-bedJrB`, `sc-hKFxyK`). Jamais la partie parlante
+# (`performerEventGridListItem__listItem`, `ensemble_eventGridListItemContent__contentPart`, `group`) ni une classe
+# à tirets en minuscules (`responsive-carousel-next`).
+_RE_JETON_HACHE = re.compile(
+    r"^(?:(?:bway|sc)-[A-Za-z0-9]{1,8}(?:-\d+)?"
+    r"|[a-z][a-z0-9]{0,7}-(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{4,10})$"
+)
+
+
+def est_un_jeton_hache(jeton: str) -> bool:
+    """Le jeton de classe ressemble-t-il à un hachage CSS (`bway-epUWUS`, `bway-bedJrB`) ?"""
+    return bool(_RE_JETON_HACHE.fullmatch(jeton))
+
+
+def classes_parlantes(classes: Iterable[str]) -> list[str]:
+    """Les classes sans les jetons hachés. Toutes restent quand aucune n'est parlante (des classes toutes hachées :
+    un sélecteur sans classe prendrait n'importe quoi dans la page)."""
+    liste = list(classes)
+    parlantes = [c for c in liste if not est_un_jeton_hache(c)]
+    return parlantes or liste
+
+
 _BALISES_TITRE = {"h1": 1.0, "h2": 1.0, "h3": 1.0, "h4": 0.85}
 _ATTRIBUTS_UTILES = (
     "href",
@@ -349,12 +374,45 @@ def _signature(bloc: Any) -> Signature:
     return bloc.tag, bloc.get("class") or ""
 
 
+def _signature_parlante(bloc: Any) -> Signature:
+    """La signature sans les jetons de classe hachés (`bway-epUWUS` de Viagogo, 18/12/2026) : la partie parlante
+    (`performerEventGridListItem__listItem`) ; la signature entière quand aucun jeton parlant ne reste."""
+    classes = (bloc.get("class") or "").split()
+    parlantes = classes_parlantes(classes)
+    if len(parlantes) == len(classes):
+        return _signature(bloc)
+    return bloc.tag, " ".join(parlantes)
+
+
+def _signature_du_groupe(groupe: list[Any], notes: list[tuple[float, float, list[Any]]]) -> Signature:
+    """La signature qui retrouve `groupe` dans les pages suivantes : sa partie parlante seulement quand elle désigne
+    ce groupe-ci dans la page (`notes` : les groupes candidats de la page) ; sinon la signature entière, jetons
+    hachés compris. Mesuré le 18/12/2026 : sur la page d'événements de Viagogo,
+    `li.performerEventGridListItem__listItem` désigne le groupe de 9 cartes (les groupes de 6 et de 3 sont
+    dedans) ; sur la page d'accueil, `div.group` désignerait 50 blocs (40 cartes + 10 cartes « Suivi ») au lieu
+    de 40 — la signature garde alors ses jetons hachés."""
+    brute = _signature(groupe[0])
+    parlante = _signature_parlante(groupe[0])
+    if parlante == brute:
+        return brute
+    memes = [g for _score, _total, g in notes if _signature_parlante(g[0]) == parlante]
+    if not memes:
+        return brute
+    plus_grand = max(memes, key=len)
+    if len(plus_grand) == len(groupe) and set(map(id, plus_grand)) == set(map(id, groupe)):
+        return parlante
+    return brute
+
+
 def blocs_pour_champs(racine: Any, champs: list[SpecChamp]) -> tuple[list[Any], Signature | None]:
     """(blocs, signature) : les blocs répétés de la page. Un bloc à un seul texte (un témoignage, un titre) est écarté
     par le plancher de contenu ordinaire (2) quand un autre groupe de la page porte plus de contenu : si les champs
     demandés ne se lisent pas dans les blocs ordinaires, les groupes à un seul texte sont essayés par score
     décroissant, et le premier qui donne davantage de champs est gardé. Sa `signature` sert à retrouver le même groupe
-    dans les pages suivantes (`blocs_comme`) ; `None` : les blocs ordinaires, relus par `blocs_repetes` partout."""
+    dans les pages suivantes (`blocs_comme`) ; `None` : les blocs ordinaires, relus par `blocs_repetes` partout.
+    La signature laisse tomber les jetons de classe hachés quand la partie parlante désigne ce groupe-ci dans la
+    page (`_signature_du_groupe`), sinon elle les garde : `blocs_comme` retrouve alors le groupe même après un
+    déploiement qui change les hachages."""
     blocs = blocs_repetes(racine)
 
     def lus(groupe: list[Any]) -> int:
@@ -363,8 +421,9 @@ def blocs_pour_champs(racine: Any, champs: list[SpecChamp]) -> tuple[list[Any], 
     avant = lus(blocs)
     if not champs or avant >= len(champs):
         return blocs, None
+    notes = _groupes_notes(racine, 1)
     meilleur, signature, a_battre = blocs, None, avant
-    for score, _total, groupe in _groupes_notes(racine, 1)[:GROUPES_ESSAYES]:
+    for score, _total, groupe in notes[:GROUPES_ESSAYES]:
         if score <= 0 or list(map(id, groupe)) == list(map(id, blocs)):
             continue
         nb = lus(groupe)
@@ -372,14 +431,22 @@ def blocs_pour_champs(racine: Any, champs: list[SpecChamp]) -> tuple[list[Any], 
             meilleur, signature, a_battre = groupe, _signature(groupe[0]), nb
         if a_battre >= len(champs):
             break
+    if signature is not None:
+        signature = _signature_du_groupe(meilleur, notes)
     return meilleur, signature
 
 
 def blocs_comme(racine: Any, signature: Signature | None) -> list[Any]:
-    """Les blocs de `racine` qui ont la forme de `signature` (le plus nombreux), ou `blocs_repetes` sans signature."""
+    """Les blocs de `racine` qui ont la forme de `signature` (le plus nombreux), ou `blocs_repetes` sans signature.
+    `signature` est celle de `blocs_pour_champs` : entière, ou sa partie parlante (`_signature_parlante` la
+    retrouve)."""
     if signature is None:
         return blocs_repetes(racine)
-    memes = [g for _s, _t, g in _groupes_notes(racine, 1) if _signature(g[0]) == signature]
+    memes = [
+        g
+        for _s, _t, g in _groupes_notes(racine, 1)
+        if _signature(g[0]) == signature or _signature_parlante(g[0]) == signature
+    ]
     return max(memes, key=len) if memes else []
 
 

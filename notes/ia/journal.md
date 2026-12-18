@@ -4275,7 +4275,7 @@ d'une page (autorisation, `robots.txt`, proxy local, aucun contournement de déf
   `ecosysteme-hermes/cache/viagogo-clic-2026-12-18/sonde_publique.py`, `WISP_PROXY`, autorisation « Essai de
   lecture publique demandé par l'équipe (échantillon de 5 lignes, robots.txt respecté) », `robots.txt` 200 13 594 o,
   aucun `Crawl-delay`, permis) : **200**, 236 361 o, `server: CloudFront`, aucun défi, **9 cartes**, **0 bouton**.
-  La page d'aujourd'hui porte une **pagination numérotée** (`restGrid-1` … `restGrid-4`, `restGrid-` 10, « Page suivante »
+  La page d'aujourd'hui porte une **pagination numérotée** (`restGrid-1` … `restGrid-9`, puis la page 10, « Page suivante »
   actif, « Page précédente » inactif, « 60 événements dans tous les lieux ») au lieu du bouton « Afficher plus »
   de la page du 17/12 (194 601 o, `restGrid-see-more` 1, pagination 0) ; le seul « Afficher plus » restant est
   un `span` de la bio de l'artiste. La cause du changement (déploiement ou variante) n'est pas déterminée.
@@ -4330,3 +4330,49 @@ corps du POST et la variante.
   `plan.dresser_plan`, `bouton._selecteur_de`, `reperage._DATE` inchangés ; aucun `suivre` par clic de page.
   Rapport `docs/essais/viagogo-pagination-2026-12-18.md` ; tests `tests/test_bouton_testid.py` 4 verts,
   `tests/test_sans_recette_typer_dates.py` 32 verts. Aucun `git push`.
+
+## 2026-12-18 15:40 — Viagogo : le sélecteur d'un bloc et la signature laissent tomber les jetons de classe hachés quand la partie parlante désigne les mêmes blocs (core, carte `t_8696534d`)
+
+Suite de `t_6ef1f078` : `blocs_pour_champs` rend 9 `li` et `fabrique._selecteur_du_bloc` écrivait
+`li.bway-epUWUS.performerEventGridListItem__listItem` ; la signature de `blocs_comme` gardait `bway-epUWUS`.
+
+- **Critère écrit avant la mesure** : un jeton de classe est **haché** quand il porte le préfixe d'un générateur
+  CSS-in-JS (`bway-` de Viagogo, `sc-` de styled-components), ou la forme `préfixe-suffixe` à suffixe court à
+  majuscules mêlées (`bway-epUWUS`, `bway-bedJrB`, `sc-hKFxyK`) ; jamais la partie parlante
+  (`performerEventGridListItem__listItem`, `ensemble_eventGridListItemContent__contentPart`, `group`) ni une classe
+  à tirets en minuscules (`responsive-carousel-next`). Limite dite : un jeton haché sans préfixe (`dgPOUG`) n'est
+  pas pris.
+- **Mesuré hors ligne** (`ecosysteme-hermes/cache/viagogo-hachage-2026-12-18/` : `mesure.py`, `avant.json`,
+  `apres.json`) : page d'événements (194 464 car, 792 classes distinctes, 612 hachées) — sélecteur
+  `li.bway-epUWUS.performerEventGridListItem__listItem` → **`li.performerEventGridListItem__listItem`** (9 blocs,
+  9 désignés, `_blocs_du_selecteur` 9, champs `titre` 100 % / `date` 100 %, complétude 50 % inchangée, 0,875 →
+  0,868 s) ; signature `('li', 'performerEventGridListItem__listItem')` : sur la page rehachée (`bway-XhWuCk`),
+  `blocs_comme` 0 → **9**, ancien sélecteur 0 → 9. Page d'accueil (297 962 car, 504 classes distinctes, 384
+  hachées) — garde-fou : `div.group` désigne 50 blocs (40 cartes + 10 « Suivi ») au lieu de 40 (sans garde-fou,
+  `titre` 100 → 0 %, complétude 25 %) → sélecteur et signature gardent leurs 13 jetons hachés, inchangés (40
+  blocs, 50 %, 0,913 → 0,900 s). `suivre: liens` sur l'accueil : `div.bway-…group a` → **`div.group a`**, 50
+  liens et 50 adresses avant comme après. Vinted `data-testid` inchangé (6 blocs du catalogue sur 9).
+  Réparation : sur les pages réelles le sélecteur réécrit vient de `blocs_repetes` (`a.bway-jTBMCa` 22 blocs ;
+  `div.bway-dMMvtG` 41 blocs) — que des jetons hachés, inchangé ; recette réelle d'événements `Irreparable`
+  avant comme après (la réparation reprend les 22 `a` sans `time`) ; au banc (9 `li`) : recette neuve sur page
+  rehachée `SansCasse`, recette à hachage périmé réparée vers `li.performerEventGridListItem__listItem`.
+- **Changement** : `src/wisp/reperage.py` (`_RE_JETON_HACHE`, `est_un_jeton_hache`, `classes_parlantes`,
+  `_signature_parlante`, `_signature_du_groupe`, `blocs_pour_champs`, `blocs_comme`) ; `src/wisp/fabrique.py`
+  (`_selecteur_du_bloc`, `_memes_blocs` : le sélecteur réduit doit désigner exactement `blocs` dans la racine de
+  la page) ; `docs/recettes.md` § « `similaires` ». Aucun seuil changé.
+- **Tests** : `tests/test_selecteur_hache.py` **10 verts** ; banc 12 fichiers (groupes candidats, squelettes et
+  dates, carrousel Vinted, réparation ×4, fabrique, boucle, repérage ×2, blocs attendus) **111 verts** (24,28 s) ;
+  `ruff check`, `ruff format --check` (496 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires
+  sur le SSD) **3 969 passés, 2 échecs** en 15 min 25 — le rapport citait un numéro de décision interdit dans
+  `docs/` (retiré) et `test_identite.py` Chrome sous charge, **repassés seuls verts** (2 passés en 14,55 s).
+- **Rapport** : `docs/essais/viagogo-hachage-2026-12-18.md`.
+
+## 2026-12-18 15:58 — Viagogo : `restGrid` de la page 10 reformulé, le motif interdit `D-[0-9]{2,3}` ne se déclenche plus (core, carte `t_2dcb3e4d`)
+
+À la fusion de `t_8696534d`, `tests/test_documents_decision.py::test_aucun_nom_interdit_dans_les_documents[docs|notes]`
+échouait : l'identifiant de la page 10 (`restGrid-` suivi de `10`, pagination numérotée de Viagogo, carte
+`t_a51047b6`) contenait `d-` suivi de `10`. Reformulé sans `D-` suivi de chiffres : `restGrid-1` … `restGrid-9`, puis la page
+10 (même sens, aucun chiffre inventé ; la page gardée `apres-clic.html` porte bien `restGrid-` suivi de `10`
+pour la page 10). Touchés : `docs/essais/viagogo-clic-2026-12-18.md` (lignes 12 et 91) et cette entrée.
+`tests/test_documents_decision.py` : 6 dossiers verts. Aucun code ni seuil changé ; la carte `t_a51047b6`
+reste finie.
