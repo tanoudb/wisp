@@ -176,8 +176,20 @@ ESSAIS_LIMITE = 2
 # de `SEUIL_ETAPE_S` est dite au journal (`wisp.api`) avec la pile qui l'a attendue, et une lecture entière au-delà
 # de `SEUIL_LECTURE_S` y est dite avec le détail de ses étapes. Un chronomètre ne mesure que le temps (aucune
 # requête, aucune écriture hors journal) : une lecture de 1,6 s ne paie que des appels à `time.perf_counter`.
+#
+# Une attente RÉGLÉE PAR L'APPELANT (`ATTENTES_REGLEES` : `défi` par `delai_defi_s`, `attente` par
+# `delai_attente_s`, `pose` par `delai_pose_s`) sort de ces seuils : son délai lui est propre, et son échec a déjà sa
+# trace (`DefiNonPasse`, `AttenteDepassee`). Mesuré le 18/12/2026 sur la cible réelle (eWRC `/final-results`,
+# Vinted, `wisp 0.2.3`, relais local, carte `t_911aeaec`) : avant, 6/6 lectures réussies disaient « lecture lente »
+# (total 5 876–7 333 ms ; `défi` 487–3 283 ms, `pose` 1 015–2 246 ms ; le `défi` de 2 181–3 201 ms sur la carte
+# `t_52345934` franchissait `SEUIL_ETAPE_S`). Après : 6/6 lectures 200 sans avertissement (total 4 467–6 036 ms ;
+# `défi` 2 142–2 165 ms sur eWRC, 366–373 ms sur Vinted ; `pose` 1 256–1 503 ms), **hors attentes réglées
+# 1 911–3 613 ms** et aucune étape ne dépasse 2 541 ms (`goto`) : les seuils restent 3 s et 5 s
+# (`docs/essais/lecture-lente-defi-2026-12-18.md`). L'étape `indice` (le contenu lu pour l'indice de suite,
+# `page.content()`, mesurée 53–290 ms) est hors du budget de pose et reste jugée par `SEUIL_ETAPE_S`.
 SEUIL_ETAPE_S = 3.0
 SEUIL_LECTURE_S = 5.0
+ATTENTES_REGLEES = frozenset({"défi", "attente", "pose"})
 _JOURNAL = logging.getLogger("wisp.api")
 
 
@@ -197,7 +209,10 @@ class _Chrono:
     `marquer(nom)` note, sous ce nom, le temps écoulé depuis le marque précédent, et le rend. Une étape au-delà de
     `SEUIL_ETAPE_S` est dite au journal (`warning`) avec la pile : une lecture de 30 s muettes laisse désormais
     une trace nommée (`lancement`, `goto`, `pose`, `fermeture`…), au lieu de « une lecture a pris 31 s ».
-    `total_ms` dit le temps jusqu'au dernier marque, `detail()` le détail (« lancement 350 ms, goto 480 ms »).
+    Une attente réglée par l'appelant (`ATTENTES_REGLEES` : `défi`, `attente`, `pose`) n'y est jamais dite : son
+    délai lui est propre (`delai_defi_s`, `delai_attente_s`, `delai_pose_s`). `total_ms` dit le temps jusqu'au
+    dernier marque, `lenteur_ms` le même sans ces attentes (`SEUIL_LECTURE_S` juge celui-là), `detail()` le détail
+    (« lancement 350 ms, goto 480 ms »).
     """
 
     def __init__(self) -> None:
@@ -208,13 +223,14 @@ class _Chrono:
         """Ferme l'étape ouverte sous `nom`, la note dans `etapes_ms` et rend sa durée en millisecondes.
 
         `annoncer` : une étape déjà annoncée pendant qu'elle attend (`_surveiller_la_fermeture`) n'est pas dite deux
-        fois — sa durée reste notée.
+        fois — sa durée reste notée. Une attente réglée par l'appelant (`ATTENTES_REGLEES`) n'est jamais dite :
+        une vérification Cloudflare de 3 s n'est pas une lenteur de Wisp.
         """
         maintenant = time.perf_counter()
         duree_ms = (maintenant - self.dernier) * 1000
         self.dernier = maintenant
         self.etapes_ms[nom] = duree_ms
-        if annoncer and duree_ms > SEUIL_ETAPE_S * 1000:
+        if annoncer and nom not in ATTENTES_REGLEES and duree_ms > SEUIL_ETAPE_S * 1000:
             _JOURNAL.warning(
                 "lecture lente : étape %s de %.0f ms (seuil %.0f ms), pile :\n%s",
                 nom,
@@ -228,6 +244,16 @@ class _Chrono:
     def total_ms(self) -> float:
         """Le temps écoulé jusqu'au dernier marque, en millisecondes (fermeture comprise si elle est marquée)."""
         return (self.dernier - self.debut) * 1000
+
+    @property
+    def lenteur_ms(self) -> float:
+        """Le temps que juge `SEUIL_LECTURE_S` : `total_ms` sans les attentes réglées par l'appelant.
+
+        `défi` (`delai_defi_s`), `attente` (`delai_attente_s`) et `pose` (`delai_pose_s`) ne comptent pas : la
+        lecture d'une page derrière Cloudflare dure 4,5–6,0 s dont 0,4–2,2 s de défi et 1,3–1,5 s de pose
+        (mesuré le 18/12/2026), ce n'est pas une lenteur de Wisp. Leur durée reste dans `etapes_ms` et `detail()`.
+        """
+        return self.total_ms - sum(self.etapes_ms.get(nom, 0.0) for nom in ATTENTES_REGLEES)
 
     def detail(self) -> str:
         """Les étapes et leurs durées, dans l'ordre mesuré : « lancement 350 ms, goto 480 ms, … »."""
@@ -244,15 +270,23 @@ def _etapes_de(reponse: Reponse, chrono: _Chrono) -> Reponse:
 def _journaliser_lecture(url: str, chrono: _Chrono) -> None:
     """Dit une lecture au journal : son détail toujours (`debug`), l'ensemble (`warning`) quand elle est lente.
 
-    Une lecture au-delà de `SEUIL_LECTURE_S` est dite même quand le journal n'est pas en `debug` : c'est la trace
-    que la prochaine occurrence de ~31 s laisse (l'étape qui a attendu y est nommée), et `Reponse.etapes_ms` la
-    porte aussi, pour les projets qui lisent la réponse.
+    Une lecture au-delà de `SEUIL_LECTURE_S`, hors attentes réglées par l'appelant (`chrono.lenteur_ms` : `défi`,
+    `attente`, `pose` ne comptent pas), est dite même quand le journal n'est pas en `debug` : c'est la trace que la
+    prochaine occurrence de ~31 s laisse (l'étape qui a attendu y est nommée), et `Reponse.etapes_ms` la porte aussi,
+    pour les projets qui lisent la réponse. Le `debug` et le `warning` disent toujours le total et le détail.
     """
     total_ms = chrono.total_ms
     if _JOURNAL.isEnabledFor(logging.DEBUG):
         _JOURNAL.debug("lecture de %s : %.0f ms (%s)", url, total_ms, chrono.detail())
-    if total_ms > SEUIL_LECTURE_S * 1000:
-        _JOURNAL.warning("lecture lente de %s : %.0f ms (%s)", url, total_ms, chrono.detail())
+    lenteur_ms = chrono.lenteur_ms
+    if lenteur_ms > SEUIL_LECTURE_S * 1000:
+        _JOURNAL.warning(
+            "lecture lente de %s : %.0f ms hors attentes réglées (défi, attente, pose), %.0f ms au total (%s)",
+            url,
+            lenteur_ms,
+            total_ms,
+            chrono.detail(),
+        )
 
 
 def _pile_du_fil_principal() -> str:
@@ -815,9 +849,13 @@ def _lire_detail(
     conteneur), `reseau_au_repos` (`networkidle`). Un dépassement lève `AttenteDepassee` (un `RuntimeError`).
 
     `chrono` : le chronomètre de la lecture (`_Chrono`), celui de la façade quand elle appelle — ses étapes y sont
-    marquées (`goto`, `défi`, `chargement`, `attente`, `pose`, `état`, `lecture`) et rendues avec la `Reponse`
-    (`etapes_ms`). Sans lui, un chronomètre neuf : un appel direct (test, recette) mesure ses étapes, sans
-    `lancement` ni `fermeture`, que seul l'appelant qui lance le navigateur connaît.
+    marquées (`goto`, `défi`, `chargement`, `attente`, `indice`, `pose`, `état`, `lecture`) et rendues avec la
+    `Reponse` (`etapes_ms`). Les attentes réglées par l'appelant (`ATTENTES_REGLEES` : `défi` par `delai_defi_s`,
+    `attente` par `delai_attente_s`, `pose` par `delai_pose_s`) y sont mesurées mais ne franchissent pas les seuils
+    de lenteur : elles ont leur propre délai. L'étape `indice` est la lecture du contenu (`page.content()`) qui
+    cherche l'indice de suite avant la pose : elle est hors du budget de pose et jugée par les seuils (`SEUIL_ETAPE_S`).
+    Sans lui, un chronomètre neuf : un appel direct (test, recette) mesure ses étapes, sans `lancement` ni
+    `fermeture`, que seul l'appelant qui lance le navigateur connaît.
     """
     controle = _controle_defi(sensibilite_defi)
     chrono = _Chrono() if chrono is None else chrono
@@ -862,7 +900,11 @@ def _lire_detail(
             delai_attente_s=delai_attente_s,
         )
         chrono.marquer("attente")
-        if not POSE_SEULEMENT_SANS_SUITE or not _indice_de_suite(page):
+        suite = False
+        if POSE_SEULEMENT_SANS_SUITE:
+            suite = _indice_de_suite(page)  # page.content() : lu HORS du budget de pose, étape `indice`
+            chrono.marquer("indice")
+        if not suite:
             _poser_la_page(page, delai_pose_s)  # laisse la page (React) finir de se poser
         chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
@@ -1427,7 +1469,11 @@ async def _lire_detail_async(
             delai_attente_s=delai_attente_s,
         )
         chrono.marquer("attente")
-        if not POSE_SEULEMENT_SANS_SUITE or not await _indice_de_suite_async(page):
+        suite = False
+        if POSE_SEULEMENT_SANS_SUITE:
+            suite = await _indice_de_suite_async(page)  # `page.content()` : lu HORS du budget de pose, `indice`
+            chrono.marquer("indice")
+        if not suite:
             await _poser_la_page_async(page, delai_pose_s)  # laisse la page (React) finir de se poser
         chrono.marquer("pose")
     duree_ms = (time.perf_counter() - debut) * 1000
@@ -1899,6 +1945,7 @@ def lire_pages(
 
 
 __all__ = [
+    "ATTENTES_REGLEES",
     "AttenteDepassee",
     "DefiNonPasse",
     "DELAI_ATTENTE_S_DEFAUT",
