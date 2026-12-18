@@ -4568,6 +4568,48 @@ seuil 3 000 ms ; lecture 6 336 ms, seuil 5 000 ms) — trois lectures : `défi` 
   (1 sur 11 lectures mesurées) ; `DefiNonPasse` sur eWRC après 1 (vérification Cloudflare non passée en 30 s,
   événement du réseau).
 
+## 2026-12-18 20:20 — Viagogo : le POST M3 par le client HTTP ne passe qu'avec le cookie `datadome` du Chrome (403 DataDome 781 o sans lui, 200 JSON 20 lignes avec) — décision humaine pour Ethan (core, carte `t_604c43fe`, suite de `t_7577166e`)
+
+La carte demandait de mesurer, sans changer le code (sondes hors dépôt sur le SSD, aucune valeur de cookie ni de
+jeton écrite) : (1) le POST `?method=GetPerformerSeoTableRows` par `curl_cffi` (`MoteurRapide`) avec le cookie de
+DataDome du Chrome de la commande ; (2) pourquoi l'essai M3 de `profiler --essayer` échoue (mêmes en-têtes
+`x-csrf-token`/`referer`/`content-type`, `ReleveEntete` lit `input#x-csrf-token`) ; (3) vérifier que le défi n'est
+pas contourné (aucun solveur, aucun cookie forcé).
+
+- **Mesuré** (18/12 19:47–20:15, six passes ; gardes de la commande : autorisation, robots.txt 200 13 594 o permis,
+  proxy `http://192.168.1.201:8888`, Chrome M7 Google Chrome 159 ; `sonde_cookies.py`, `grille_entetes.py`,
+  `grille_jeton.py`, `passe4.py`, `passe5.py`, `passe6.py`) :
+  - **Chrome** : page 200 (174 891 / 190 548 / 192 120 o), aucun défi sur la page ; **14 cookies `viagogo.fr`**
+    (dont `datadome` 128 car.) ; POST de la page : `accept: */*`, `content-type: application/json`, `origin`,
+    `referer`, `x-csrf-token` (107 car., `input#x-csrf-token[value]`), `user-agent` Chrome 159,
+    `sec-ch-ua*` 159 macOS.
+  - **Sans aucun cookie : 403 DataDome 781 o** (`geo.captcha-delivery.com`), 0 ligne — 37 POST sans cookie :
+    36 × 403, **1 × 200 isolé** (19:47:31, en-têtes de la page sans cookie ; rejoué 4 fois → 403) ; les
+    en-têtes de la page + jeton sans cookie → 403 (grilles de 13 combinaisons sans jeton et 14 avec → 403).
+    Un 2ᵉ 200 isolé (13 cookies sans `datadome` + en-têtes de la page) non reproduit (3 fois → 403).
+  - **Avec le cookie `datadome` du Chrome : 200 `application/json`, 14 093 o, 20 lignes, 20 identifiants**
+    (14 021 o et date `23/02/2027` avec `accept-language: fr-FR` ; `02/23/2027` et « Mexico » avec le défaut de
+    `curl_cffi` `en-US`) : les 14 cookies → 200 (sans en-tête), le **`datadome` seul** → 200 (4 fois sans
+    en-tête, 2 avec en-têtes de la page), `wsso`/`uis` seuls ou les 13 autres cookies sans `datadome` → 403.
+  - **Le cookie n'est pas lié au Chrome 159 qui l'a obtenu** : `curl_cffi` `impersonate=chrome` → `chrome152`
+    (Windows) passe avec le cookie de Chrome 159 macOS, avec ou sans en-têtes de Chrome 159.
+  - **Chemin réel** `MoteurRapide.lire(API, corps_post="")` : sans cookie → 403 781 o ; après avoir posé les 14
+    cookies du Chrome dans la session du moteur → **200 JSON 14 093 o, 20 lignes, 20 identifiants** (3 essais) ;
+    avec le `datadome` seul → 200.
+  - **Pourquoi l'essai M3 échoue** : `cli/profiler.py` → `http.lire(url, corps_post="")` → session `curl_cffi`
+    de `MoteurRapide.ouvrir()`, qui n'a que les cookies de ses propres réponses (jamais ceux du Chrome) ; les
+    en-têtes ne remplacent pas le cookie (37 essais sans cookie → 36 403) et `_lire_empreinte` n'envoie de
+    `headers=` qu'au GET (les branches POST n'en ont pas) ; `escalade` retire les cookies de clearance de
+    HTTP → Chrome (`_est_cookie_de_clearance`) et `MoteurAuto._lire_post` ne monte jamais à Chrome.
+  - **Défi non contourné** : aucun solveur, aucun clic, aucun cookie forcé ; seul le cookie reçu par le Chrome
+    de la commande en lisant la page publique passe le POST.
+- **Décision humaine** : carte `t_ff0c05fa` créée pour Ethan (bloquée) — lire l'API POST par le client HTTP (partager le cookie
+  `datadome` du Chrome dans la même commande, avec `accept-language: fr-FR` ?) ou par Chrome, ou laisser M3 hors
+  ligne ; **aucun code changé** (le POST M3 ne passe qu'avec le cookie du Chrome, mesuré, non changé).
+- **Rapport** : `docs/essais/viagogo-m3-cookies-2026-12-18.md`. Hors dépôt (SSD) :
+  `ecosysteme-hermes/cache/viagogo-m3-cookies-2026-12-18/` (sondes, JSON, réponses gardées ; aucune valeur de
+  cookie ni de jeton). Aucun test relancé (documentation seule) ; aucun seuil changé ; aucun fichier de l'autre
+  cycle touché.
 ## 2026-12-18 20:55 — Viagogo : la page de billets — le prix est dans le HTML rendu (`prix` 100 %), et une classe écrite deux fois comptait chaque carte deux fois (core, cycle `t_df119854`, décision `t_3a50cc96`)
 
 La décision `t_3a50cc96` (la salle et le prix de la page d'événements, `ld+json`) demande d'abord de mesurer une
