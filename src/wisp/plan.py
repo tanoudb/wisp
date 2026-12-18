@@ -36,7 +36,7 @@ from parsel import Selector
 
 from . import pages_gardees
 from .blocage import juger
-from .fiches_structurees import Structure, noms_du_site
+from .fiches_structurees import NON_BIENS, Structure, noms_du_site
 from .fiches_structurees import chercher as chercher_structure
 from .fiches_structurees import lire as lire_structure
 from .fiches_structurees import prefere as prefere_la_structure
@@ -949,27 +949,35 @@ def _chemin_dans_une_liste(champ: SpecChamp, element: dict[str, Any]) -> tuple[s
 
 def _chemin_dans_un_lieu(champ: SpecChamp, element: dict[str, Any]) -> tuple[str, bool] | None:
     """Le champ que l'élément ne porte pas à plat, cherché dans **un** objet que le lexique du champ désigne comme son
-    lieu (`location.city` pour la ville : `location` est un mot proche de `ville`). Un seul objet, une seule sous-clé :
-    deux candidates ne se départagent pas."""
+    lieu (`location.city` pour la ville : `location` est un mot proche de `ville`), puis dans un objet de ce lieu que
+    le lexique désigne encore (`location.address.addressLocality` de Viagogo, 18/12/2026 : deux niveaux, pas plus).
+    Un seul chemin, une seule sous-clé : deux candidates ne se départagent pas, et rien n'est deviné au-delà."""
     concept = CONCEPTS.get(champ.nom)
     if concept is None:
         return None
     lieux = {jeton(m) for m in concept.proches}
     trouves: list[str] = []
-    for cle, sous in element.items():
-        if not isinstance(sous, dict) or not re.fullmatch(r"[^.\[\]\s]+", str(cle)):
-            continue
-        if not lieux & set(jetons(str(cle))):
-            continue
-        sous_cle = _cle_json(champ, sous.keys(), [sous])
-        valeur = sous.get(sous_cle) if sous_cle is not None else None
-        if (
-            sous_cle is not None
-            and re.fullmatch(r"[^.\[\]\s]+", sous_cle)
-            and isinstance(valeur, (str, int, float))
-            and not isinstance(valeur, bool)
-        ):
-            trouves.append(f"{cle}.{sous_cle}")
+
+    def chercher(objet: dict[str, Any], prefixe: str, niveau: int) -> None:
+        for cle, sous in objet.items():
+            if not isinstance(sous, dict) or not re.fullmatch(r"[^.\[\]\s]+", str(cle)):
+                continue
+            if not lieux & set(jetons(str(cle))):
+                continue
+            chemin = f"{prefixe}{cle}"
+            sous_cle = _cle_json(champ, sous.keys(), [sous])
+            valeur = sous.get(sous_cle) if sous_cle is not None else None
+            if (
+                sous_cle is not None
+                and re.fullmatch(r"[^.\[\]\s]+", sous_cle)
+                and isinstance(valeur, (str, int, float))
+                and not isinstance(valeur, bool)
+            ):
+                trouves.append(f"{chemin}.{sous_cle}")
+            if niveau < 2:  # un niveau de plus seulement sous le lieu (`location.address.addressLocality`)
+                chercher(sous, f"{chemin}.", niveau + 1)
+
+    chercher(element, "", 1)
     return (trouves[0], False) if len(trouves) == 1 else None
 
 
@@ -1173,11 +1181,40 @@ def _listes_de_dicts(valeur: Any, profondeur: int = 0) -> Iterator[list[dict[str
             yield from _listes_de_dicts(v, profondeur + 1)
 
 
+def _type_schema(objet: dict[str, Any]) -> str | None:
+    """Le `@type` schema.org d'un objet, sans casse et sans le début d'adresse (`MusicEvent`) ; `None` s'il manque."""
+    genre = objet.get("@type")
+    genre = genre[0] if isinstance(genre, list) and genre else genre
+    return genre.rsplit("/", 1)[-1].casefold() if isinstance(genre, str) and genre.strip() else None
+
+
+def _liste_du_meme_type(liste: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Les éléments d'une liste qui sont tous du même type d'objet (`@type`) : un `WebSite`, une `Organization`
+    ou un autre objet qui accompagne la fiche sans être le bien (`fiches_structurees.NON_BIENS`) est écarté —
+    `[MusicEvent, WebSite, Organization]` (les trois scripts `ld+json` de Viagogo, 18/12/2026) rend
+    `[MusicEvent]`. Sans `@type` dans la liste : elle est rendue telle quelle (une API sans données structurées,
+    comme `__NEXT_DATA__`). Une liste qui mêle plusieurs types après cet écartement, ou qui n'a que des objets
+    écartés, n'est pas une liste d'enregistrements : vide, rien n'est deviné."""
+    types = [(e, t) for e in liste if (t := _type_schema(e))]
+    if not types:
+        return liste
+    restants = [(e, t) for e, t in types if t not in NON_BIENS]
+    if len({t for _, t in restants}) != 1:
+        return []
+    garde = restants[0][1]
+    return [e for e, t in restants if t == garde]
+
+
 def _meilleure_liste(valeur: Any, champs: list[SpecChamp]) -> list[Any]:
-    """La liste d'objets du JSON qui porte le plus de champs demandés (puis la plus longue)."""
+    """La liste d'objets du JSON qui porte le plus de champs demandés (puis la plus longue). Ses éléments sont
+    d'abord ceux d'un même `@type` (`_liste_du_meme_type`) : les scripts `ld+json` d'un `MusicEvent`, d'un
+    `WebSite` et d'une `Organization` ne font pas une liste de trois enregistrements, mais d'un seul."""
     meilleure: list[Any] = []
     score_max = (0, 0)
-    for liste in _listes_de_dicts(valeur):
+    for brute in _listes_de_dicts(valeur):
+        liste = _liste_du_meme_type(brute)
+        if not liste:
+            continue
         # Un champ compte si un des trois premiers éléments le porte : à plat, imbriqué (`location.city`), en liste.
         score = (sum(any(chemin_json(c, e) is not None for e in liste[:3]) for c in champs), len(liste))
         if score[0] and score > score_max:
