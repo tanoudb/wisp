@@ -55,6 +55,7 @@ from .plan import (
     _json_de,
     _juger,
     _lignes_json,
+    _liste_du_meme_type,
     _meilleure_liste,
     _meme_hote,
     _racine,
@@ -178,9 +179,18 @@ def _chemins_de_listes(
                 yield from _chemins_de_listes(v, f"{chemin}.{cle}" if chemin else cle, profondeur + 1)
 
 
+def _type_de(objet: dict[str, Any]) -> str | None:
+    """Le `@type` schema.org d'un objet, sans le début d'adresse (`MusicEvent`), `None` s'il n'y en a pas."""
+    genre = objet.get("@type")
+    genre = genre[0] if isinstance(genre, list) and genre else genre
+    return genre.rsplit("/", 1)[-1] if isinstance(genre, str) and genre.strip() else None
+
+
 def _chemin_de_la_liste(valeur: Any, champs: list[SpecChamp], voulu: str | None) -> tuple[str, list[dict[str, Any]]]:
     """Le chemin des éléments : celui que le profil a relevé s'il donne des éléments, sinon la liste qui porte le
-    plus de champs demandés (le critère de l'essai)."""
+    plus de champs demandés (le critère de l'essai). Une liste filtrée par son type (`[MusicEvent, WebSite,
+    Organization]` → `[MusicEvent]`) donne le chemin de ce seul type (`[@type=MusicEvent]`), pas les objets qui
+    accompagnent la fiche."""
     if voulu:
         try:
             trouves = evaluer(valeur, voulu)
@@ -190,9 +200,14 @@ def _chemin_de_la_liste(valeur: Any, champs: list[SpecChamp], voulu: str | None)
         if dicts:
             return voulu, dicts
     meilleure = _meilleure_liste(valeur, champs)
+    cible = [e for e in meilleure if isinstance(e, dict)]
     for chemin, liste in _chemins_de_listes(valeur):
-        if liste == [e for e in meilleure if isinstance(e, dict)]:
+        if liste == cible:
             return chemin, liste
+        if cible and _liste_du_meme_type(liste) == cible and chemin.endswith("[*]"):
+            genre = _type_de(cible[0])
+            if genre:
+                return f"{chemin[:-3]}[@type={genre}]", cible
     raise Infabricable("aucune liste d'objets dans la réponse JSON : rien à lire")
 
 

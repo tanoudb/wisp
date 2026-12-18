@@ -4816,3 +4816,26 @@ différents tombaient sur le même fichier, et le rejeu rendait la première, pa
 - **Docs** : `docs/recettes.md` (En-têtes de recette : paragraphe « Pages gardées et rejeu ») ; journal ; PROGRESSION.
 - **Reste** : le plan M3 écrit par la commande n'écrit toujours pas d'en-tête relevé pour un POST (inchangé) ; aucune
   décision ouverte sur cette carte.
+
+## 2026-12-18 23:44 — Viagogo : `plan.py` sur le `ld+json` à plusieurs objets et la ville à deux niveaux (carte `t_41aa9c80`, suite de `t_297c6a61`)
+
+Mesuré hors ligne sur la page gardée `E-162353257` (aucun réseau ; sondes `sonde.py` et `sonde_essai.py` dans
+`ecosysteme-hermes/cache/viagogo-ldjson-t_41aa9c80/`, `avant.txt` / `apres.txt`) :
+- **(a) `_meilleure_liste`** : `lire_bloc("ld+json")` rend `[MusicEvent, WebSite, Organization]` ; avant 3 lignes
+  (2 vides), `date` 33 %, jugement **0,083** → après `_liste_du_meme_type` (même `@type`, `NON_BIENS` de
+  `fiches_structurees` écartés) **1 ligne** `[MusicEvent]`, `date` 100 %, **0,25** (comme `[MusicEvent]` seul) ;
+  HTML M7 reste 0,50 → M7 toujours retenue ; Eventbrite `buckets[*].events` (3), `next_data` sans `@type` (4) et
+  `tests/test_cle_json_imbrique.py`, `test_nextdata*.py`, `test_fabrique_banc.py` verts. `fabrique._chemin_de_la_liste` :
+  avant `[*]` (3 objets), après `[@type=MusicEvent]` (1 seul type lu à la recette, `evaluer` rend `MusicEvent` seul).
+- **(b) `_chemin_dans_un_lieu`** : deux niveaux sous le lieu (`location.address.addressLocality` de Viagogo) :
+  `plan.chemin_json(VILLE, MusicEvent)` None → `('location.address.addressLocality', False)` → « Mexico City »
+  (100 %, comme `fiches_structurees.chercher`) ; un seul chemin (deux candidats → None), rien au-delà de deux
+  niveaux ; `titre`/`lieu`/`prix` du `MusicEvent` inchangés (None ; décisions `t_aa82dc0c`, `t_3a50cc96`), `date`
+  `startDate`.
+- **Tests** : `tests/test_ldjson_a_plusieurs_objets.py` **8 verts** (0,19 s ; 5 échouent sur `HEAD`), ciblés
+  24 fichiers `-n 8` **296 verts** (14,19 s), `ruff check`/`ruff format --check` (502 fichiers)/`pyright` 0 erreur ;
+  suite complète `-n 12` (temporaires sur le SSD, 11 min 43) : **4 011 passés, 1 échec de budget de temps sous
+  charge** (`tests/test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne`,
+  `_vu_le` à une seconde d'écart ; **vert seul**, 47,62 s).
+- **Docs** : rapport `docs/essais/viagogo-ldjson-multiples-2026-12-18.md`, journal, PROGRESSION ; aucun seuil
+  changé, aucune clé de champ décidée par Ethan changée, aucun git push.
