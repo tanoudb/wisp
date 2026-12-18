@@ -4262,3 +4262,29 @@ sélecteur par attribut (`div.c[data-testid^="product-item-id-"]`).
 essais Chrome sous charge, **repassés seuls verts (8,37 s)**.
 **Cartes `produit` créées** : `t_84b72c09` (Stok, `wisp>=0.2.3`), `t_81c0b520` (Veille, 0.2.2 → 0.2.3), `t_92d24049`
 (eWRC, `wisp>=0.2.3`) ; aucun `git push`.
+## 2026-12-18 14:35 — Viagogo : le clic « Afficher plus » de la page d'événements — le bouton n'est plus dans la page rendue (core, carte `t_a51047b6`)
+
+Suite de `t_6ef1f078` (le sélecteur du bouton : `button[data-testid="restGrid-see-more"]`) : la carte demande
+de mesurer si le clic sur « Afficher plus » apporte des cartes de plus, hors ligne puis par une lecture publique
+d'une page (autorisation, `robots.txt`, proxy local, aucun contournement de défi).
+
+- **Hors ligne** (page gardée du 17/12, 194 601 o, `hors-ligne.json`) :
+  `bouton.bouton_de_chargement` rend `button[data-testid="restGrid-see-more"]`, texte « Afficher plus »,
+  1 élément ; 9 cartes `li.performerEventGridListItem__listItem`. Le rejeu hors ligne ne joue aucun clic.
+- **Lecture publique, une page** (18/12 14:25, Chrome M7, sonde hors dépôt
+  `ecosysteme-hermes/cache/viagogo-clic-2026-12-18/sonde_publique.py`, `WISP_PROXY`, autorisation « Essai de
+  lecture publique demandé par l'équipe (échantillon de 5 lignes, robots.txt respecté) », `robots.txt` 200 13 594 o,
+  aucun `Crawl-delay`, permis) : **200**, 236 361 o, `server: CloudFront`, aucun défi, **9 cartes**, **0 bouton**.
+  La page d'aujourd'hui porte une **pagination numérotée** (`restGrid-1` … `restGrid-10`, « Page suivante »
+  actif, « Page précédente » inactif, « 60 événements dans tous les lieux ») au lieu du bouton « Afficher plus »
+  de la page du 17/12 (194 601 o, `restGrid-see-more` 1, pagination 0) ; le seul « Afficher plus » restant est
+  un `span` de la bio de l'artiste. La cause du changement (déploiement ou variante) n'est pas déterminée.
+- **Ce que le moteur a joué** (`lire_charge` : `{"cliquer": bouton, "element": cartes, "lots_max": 3}`) :
+  `compter` cartes 9 / bouton 0 (17,07 s), `cliquer` → `False` (17,10 s, « le bouton n'est plus là ») ;
+  `chargements[0]` : `lots 0`, `avant 9`, `elements 9`, `arret: "le bouton n'est plus là"`, `secondes 0.0`.
+  **Aucun clic joué, aucune carte de plus** : combien par lot, combien en tout, le bouton reste-t-il après un
+  lot restent sans réponse (bouton absent). Deux lancements de sonde = deux lectures de la page (le premier,
+  14:23, 12 222 ms, perdu par un défaut de la sonde : `Reponse.status` au lieu de `statut`).
+- **Aucun code ni seuil changé** : `bouton._selecteur_de` et `reperage._DATE` non touchés. Condition de carte
+  de suite (« si le clic apporte des cartes ») non remplie → aucune carte de suite créée. `tests/test_bouton_testid.py`
+  **4 verts** (0,27 s). Rapport `docs/essais/viagogo-clic-2026-12-18.md`.
