@@ -13,7 +13,7 @@ if TYPE_CHECKING:  # pour les lecteurs de types seulement : rien n'est importé 
     from .moteur import DriverWisp
 
 __all__ = ["DriverWisp", "__version__"]
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 
 def __getattr__(nom: str) -> Any:
