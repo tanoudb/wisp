@@ -4656,3 +4656,43 @@ l'équipe (échantillon de 5 lignes, robots.txt respecté)"` (Chrome, proxy `192
 - **Reste** : décisions `t_aa82dc0c` (`name` comme titre, la clé de date) et `t_3a50cc96` (salle et prix) ; le titre
   de l'événement (`U2`) n'est pas lu sur la page de billets (la section l'est) ; la clé par `data-listing-id`
   (`t_8c353c16`).
+## 2026-12-18 22:05 — Viagogo : page de billets — la clé `identifiant` (`data-listing-id`) par `css` + `attribut` donne `doublons` 0 ; le rejeu d'une recette ne disait pas sa description (core, cycle `t_8c353c16`, suite de `t_df119854`)
+
+Suite de la carte `t_df119854` (rapport `docs/essais/viagogo-billet-2026-12-18.md`) : la page gardée du 18/12
+(`ecosysteme-hermes/cache/viagogo-billet-2026-12-18/pages/003-essai-M7-www.viagogo.fr.html`, 244 019 o) relue
+**hors ligne** (aucun réseau, prises réseau non locales refusées par un gardien), recette écrite à la main
+(`docs/recettes.md`, hors dépôt : `ecosysteme-hermes/cache/viagogo-cle-2026-12-18/`).
+
+- **Le code porte déjà la clé** : `qualite._cle_de` prend `spec.cle` (sinon le lien, sinon l'empreinte des champs
+  obligatoires) ; `qualite.specs_de_recette` met `tuple(regle.cle)` ; `recettes.Executeur.enregistrements` lit
+  `cle = tuple(donnees[nom] for nom in regle.cle)` (une clé vide ignore la ligne avec une alerte) ; `_champ` lit
+  `css` + `attribut` (`cible.attribut`). `plan.py` / `fabrique._cle_de` ne décident la clé que pour les méthodes
+  automatiques (M1–M9) : une recette écrite à la main ne passe pas par là. **Aucun contrat ni seuil changé** ;
+  la clé ne demande aucune décision.
+- **Recette à la main** : `similaires: a.ensemble_listingCard__root`, `titre: {css: h3.bway-cjDPbm}` (`Section NA 18`),
+  `prix: {css: div.bway-jciJBV, format: nombre}`, `date: {css: time}`, `lieu: {css: .salle}`,
+  `identifiant: {css: a.ensemble_listingCard__root, attribut: data-listing-id}`, `cle: [identifiant]`.
+- **Mesure avant/après** : avant, `recolte lancer` hors ligne s'arrêtait avant toute page (`Erreur : 'DriverRejeu'
+  object has no attribute 'name'`, code 1) : `demarrage` écrit `moteur.description()`, qui lit `driver.name`,
+  `configuration()` et `versions()` (`DriverWisp` seul les avait ; l'essai `wisp --rejouer-pages` ne l'appelait pas).
+  **Changement isolé** : `src/wisp/navigateur.py`, `DriverRejeu.name = "rejeu"`, `configuration()` →
+  `{"rejeu": True, "options": …}`, `versions()` → `{}`. **Après** : 1 page (1 fiche), **10 billets**, 0 échec,
+  0 relocalisation, 0 interdite, 0,2 s ; `moteur.pilote = "rejeu"` ; `robots.txt` 200 (504 règles, aucun
+  `Crawl-delay`, dossier de rejeu, aucune requête) ; **contrôle : `lignes` 10, `doublons` 0, `retenues` 10,
+  `titre` 100 %, `prix` 100 %, `identifiant` 100 %, `date` 0 %, `lieu` 0 %, global 60 %** → **BLOQUÉ** pour
+  `date` et `lieu` **obligatoires vides** (10/10, 100 %), pas pour les doublons (tous les champs d'une recette
+  sont obligatoires, `qualite.specs_de_recette` : contrat inchangé). Sans `identifiant`, l'empreinte
+  `titre, date, prix, lieu` compte **1 doublon** sur 10 (Section NA 18 à 91 €, rangées 19 et 21 ; `retenues` 9,
+  50 %) : la clé `data-listing-id` distingue `15175131250` et `15175135945`, 10 clés distinctes.
+- **Écart de l'exemple corrigé** : `exemples/viagogo-api-post.yaml` citait `recolte lancer ... --rejouer-pages`,
+  une option qui n'existe pas sur `recolte lancer` (elle est sur `wisp "<demande>" ...`) : la mesure active
+  `pages_gardees.activer_rejeu` dans un script.
+- **Tests** : `tests/test_recette_cle_attribut.py` **3 verts** (sans `identifiant`, 1 doublon), `tests/test_pages_gardees.py`
+  **+1 vert** (`DriverRejeu` décrit sans Chrome) ; ciblés (5 fichiers) **62 verts** (6,09 s) ; `ruff check`,
+  `ruff format --check`, `pyright` 0 erreur (499 fichiers) ; suite complète `-n 12` (temporaires sur le SSD,
+  13 min 31) : **3 996 passés, 0 échec**.
+- **Docs** : `docs/recettes.md` (clé par `css` + `attribut` ; tous les champs d'une recette obligatoires) ;
+  rapport `docs/essais/viagogo-cle-2026-12-18.md` ; journal ; PROGRESSION.
+- **Reste** : verdict BLOQUÉ pour `date`/`lieu` obligatoires vides (champs optionnels = décision humaine
+  séparée, non prise) ; `recolte lancer` sans `--rejouer-pages` ; décisions `t_aa82dc0c`, `t_3a50cc96`,
+  `t_297c6a61` ouvertes.
