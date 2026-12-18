@@ -4460,3 +4460,26 @@ aucun clic, aucune valeur d'en-tête écrite :
   `sonde_http_direct.py`, `sonde.json`, `mesure-http-direct.json`, `page.html`, `reponse-post-*.json`,
   `essai-*.json`, `recette-viagogo-api.yaml`, `mesure_offline.py`, `mesure-offline.json`, `pages-rejeu/`,
   `offline-apres/`, `cache-robots/`).
+
+## 2026-12-18 18:04 — Viagogo : le clic « Afficher plus » (`button[data-testid="restGrid-see-more"]`) — la page reçue est la variante numérotée, aucun clic joué (carte `t_4d51fcfb`, suite du cycle `t_b80d4b92`)
+
+La carte demandait une lecture publique d'UNE page avec Chrome (`--essai --oui --robots --navigateur`, autorisation,
+proxy local `WISP_PROXY`), puis `lire_charge` avec `{"cliquer": 'button[data-testid="restGrid-see-more"]',
+"element": "li.performerEventGridListItem__listItem", "lots_max": 3}` (le même chemin que `fabrique._chargement_prouve`) ;
+si la page reçue est la variante numérotée, le dire et ne pas cliquer ; répondre combien par lot, combien en tout, le
+bouton reste-t-il, `lots_max` atteint ; puis condition de carte de suite (« si le clic apporte des cartes »).
+
+- **Mesuré** (sonde hors dépôt `ecosysteme-hermes/cache/viagogo-clic-plus-2026-12-18/sonde_clic_plus.py` ; robots.txt
+  200, 13 594 o, réseau, direct, aucun `Crawl-delay`, chemin permis ; cible `www.viagogo.fr`, autorisation ligne de
+  commande ; M7 Chrome, 10,2 s) : page **200**, `text/html; charset=utf-8`, CloudFront, **236 014 o**, aucun défi,
+  même adresse finale — **variante numérotée** : 9 cartes, `restGrid-see-more` **0**, boutons numérotés **5**
+  (`restGrid-1` … `restGrid-4`, puis la page 10), « Page suivante » **1**, « Page précédente » **1**, `attentes` vide.
+- **Le clic n'a pas été joué** : `PiloteJournal.cliquer` a vu `see_more` 0 et rendu `False` avant tout appel à
+  `DriverWisp.cliquer` (`cliquer_refuse`, « aucun bouton restGrid-see-more dans la page reçue ») ; `chargements` :
+  `lots` **0**, `avant` **9**, `elements` **9**, arrêt « le bouton n'est plus là », `secondes` 0,0. Donc : aucun lot,
+  **9 cartes en tout**, bouton absent, `lots_max` 3 non atteint.
+- **Aucune carte de suite « essai le clic »** : la condition (le clic apporte des cartes) n'est pas remplie, le clic
+  n'a pas été joué. Une carte ultérieure pourra relire la page plus tard si la variante « Afficher plus » est servie ;
+  aucune relance en boucle (une page = une lecture). Aucun code, seuil ni recette changés ; aucune valeur devinée.
+- **Rapport** : `docs/essais/viagogo-clic-plus-2026-12-18.md`. Hors dépôt (SSD) : `sonde_clic_plus.py`,
+  `sonde.json`, `sonde.txt`, `apres-clic.html`.
