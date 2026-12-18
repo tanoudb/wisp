@@ -576,6 +576,10 @@ exact : la commande préfère l'API quand le profil la voit.
 **Écrit par la commande.** Pour une page rendue sans lien « page suivante », la fabrique essaie, dans l'ordre, le bouton
 « voir plus » reconnu (`load more`, `voir plus`, `show more`…) puis le défilement, sur 3 lots d'essai. Elle n'écrit le
 `chargement` que si des éléments de plus arrivent ; sinon elle dit que ni l'un ni l'autre n'a apporté d'éléments.
+Le bouton « voir plus » (texte français ou anglais, `a`, `button`, `role="button"` ou `input` bouton) est désigné par sa
+balise et son `id`, sinon par son `data-testid`, sinon par ses classes : le `data-testid` passe avant les classes, qui
+sont souvent des jetons hachés (`bway-bedJrB…` du bouton « Afficher plus » de Viagogo, `data-testid="restGrid-see-more"`,
+mesuré le 17/12/2026) ; sans l'un des trois, aucun sélecteur n'est inventé.
 
 ## Attendre un élément (`attendre`)
 
