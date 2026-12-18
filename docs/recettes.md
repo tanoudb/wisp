@@ -323,7 +323,9 @@ pages:
   La première page envoie le corps tel qu'écrit ; les suivantes, une copie où `chemin` vaut la valeur lue (un nombre
   reste un nombre). `wisp "<demande>" <adresse>` écrit cette forme tout seul quand le corps relevé porte `after`,
   `cursor`, `page` ou `offset`, que la réponse donne la suite, et que la page suivante apporte des éléments neufs.
-  Les connexions GraphQL (`edges[*].node`) sont reconnues.
+  Les connexions GraphQL (`edges[*].node`) sont reconnues. **Un POST sans corps relevé** (le navigateur n'a vu ni
+  texte ni octets envoyés : Viagogo, 18/12) s'écrit avec l'objet vide : `post: {corps: {}}` — mesuré sur le site :
+  un POST sans corps et un POST avec `{}` rendent le même JSON, jamais un corps inventé.
 
   Limites : sans `post.variable`, une requête par adresse de départ ; avec lui, une seule variable de page, un seul
   corps relevé (pas de requêtes enchaînées dont le corps dépend de la réponse autrement que par cette valeur), et les

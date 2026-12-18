@@ -13,7 +13,8 @@ Les seuils et les bornes sont lus dans `docs/essais/seuils-plan-<date>.json` (da
 écrits ici : on ne les change pas après avoir vu un résultat, on écrit une version nouvelle du fichier.
 
 Jamais de valeur inventée : un champ qu'une méthode ne sait pas lire reste vide (et pèse sur sa complétude). Un corps de
-requête POST n'est rejoué que tel que le navigateur l'a relevé.
+requête POST n'est rejoué que tel que le navigateur l'a relevé ; un POST sans corps vu s'écrit avec l'objet vide `{}`
+(l'objet vide constant, mesuré sur le site : jamais un corps deviné).
 """
 
 from __future__ import annotations
@@ -126,7 +127,7 @@ class Etape:
     raison: str
     adresse: str | None = None  # l'appel API, le sitemap, ou la page de départ
     liste: str | None = None  # chemin des éléments dans une réponse JSON (`results[*]`)
-    corps: str | None = None  # POST : le corps relevé
+    corps: str | None = None  # POST : le corps relevé ("" : aucun corps envoyé, l'objet vide est écrit)
     bloc: str | None = None  # M4 : la désignation du bloc JSON
     # M1, M2 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
     entetes: Any = field(default=None, repr=False)
@@ -264,15 +265,19 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
                 liste=r.liste,
                 entetes=r.entetes_requete,
             )
-    posts = [r for r in reponses if r.methode.upper() == "POST" and r.corps_requete]
+    posts = [r for r in reponses if r.methode.upper() == "POST" and r.corps_requete is not None]
     for r in sorted(posts, key=lambda r: _pertinence(r, champs), reverse=True)[:1]:
-        ajouter(
-            Methode.M3,
-            f"la page appelle une API en POST : {r.adresse} ; le corps relevé est rejoué tel quel, jamais inventé",
-            adresse=r.adresse,
-            liste=r.liste,
-            corps=r.corps_requete,
+        # Un POST sans corps (`corps_requete` vide : le navigateur n'a vu ni texte ni octets envoyés, Viagogo 18/12)
+        # s'écrit avec l'objet JSON vide : mesuré sur le site, un POST sans corps rend le même JSON que `{}` ;
+        # jamais un corps inventé.
+        corps = r.corps_requete or "{}"
+        raison = (
+            f"la page appelle une API en POST : {r.adresse} ; le corps relevé est rejoué tel quel, jamais inventé"
+            if r.corps_requete
+            else f"la page appelle une API en POST sans corps : {r.adresse} ; l'objet vide « {{}} » est écrit "
+            "(mesuré : un POST sans corps rend le même JSON), jamais un corps inventé"
         )
+        ajouter(Methode.M3, raison, adresse=r.adresse, liste=r.liste, corps=corps)
 
     js, page = profil.js, profil.page
     lisible = (

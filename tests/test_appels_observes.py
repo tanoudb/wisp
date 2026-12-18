@@ -28,9 +28,14 @@ CORPS = json.dumps(
 )
 
 
-def _pilote_avec_un_appel(methode: str = "GET", corps: str = CORPS) -> DriverWisp:
+def _pilote_avec_un_appel(
+    methode: str = "GET",
+    corps: str = CORPS,
+    post_data: str | None = "{}",
+    tampon: bytes | None = None,
+) -> DriverWisp:
     """Un pilote sans Chrome qui a reçu un appel JSON pendant le rendu."""
-    requete = SimpleNamespace(method=methode, post_data="{}", headers={})
+    requete = SimpleNamespace(method=methode, post_data=post_data, post_data_buffer=tampon, headers={})
     reponse = SimpleNamespace(
         url=API, status=200, headers={"content-type": "application/json"}, request=requete, body=lambda: corps.encode()
     )
@@ -63,6 +68,21 @@ def test_un_appel_post_n_est_pas_garde(tmp_path):
     finally:
         pages_gardees.desactiver()
     assert not (tmp_path / "index.jsonl").exists()
+
+
+def test_un_post_sans_corps_envoye_est_releve_sans_corps():
+    """Le navigateur n'a vu ni texte ni octets envoyés : le POST est relevé avec `corps_requete` vide (`""`), pas
+    `None` (Viagogo, 18/12 : un POST sans corps rend le même JSON que `{}`, le plan écrit l'objet vide)."""
+    (appel,) = _pilote_avec_un_appel("POST", post_data=None).releve_json(HOTE).reponses
+    assert appel.methode == "POST" and appel.corps_requete == ""
+
+
+def test_un_post_a_corps_binaire_ou_trop_long_reste_sans_corps_releve():
+    """Un corps en octets ou de plus de 20 000 caractères n'est pas rejoué : `corps_requete` reste `None`."""
+    (binaire,) = _pilote_avec_un_appel("POST", post_data=None, tampon=b"\x89PNG\r\n").releve_json(HOTE).reponses
+    assert binaire.corps_requete is None
+    (long,) = _pilote_avec_un_appel("POST", post_data="x" * 20_001).releve_json(HOTE).reponses
+    assert long.corps_requete is None
 
 
 def test_le_rejeu_rend_l_appel_observe_comme_en_ligne(tmp_path):

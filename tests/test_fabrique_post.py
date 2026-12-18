@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
 import pytest
 from banc_methodes import Cas, Serveur
 
@@ -15,7 +16,7 @@ from wisp.demande import comprendre
 from wisp.fabrique import Infabricable, fabriquer
 from wisp.parcours import Reponse
 from wisp.plan import Etape, Methode
-from wisp.recettes import RecetteInvalide, lire_texte
+from wisp.recettes import RecetteInvalide, SourceJson, lire_texte
 
 AVIS = [{"rid": f"r{i}", "text": f"Très bon produit numéro {i}", "date": f"2023-05-{i:02d}"} for i in range(1, 26)]
 REQUETE = "query GetReviews($first: Int, $after: String) { reviews(first: $first, after: $after) { edges { node { rid text date } cursor } pageInfo { endCursor hasNextPage } } }"  # noqa: E501
@@ -175,3 +176,78 @@ def test_infabricable_sans_acces_post():
     with pytest.raises(Infabricable, match="POST"):
         fabriquer(etape, demande.champs, adresse="http://127.0.0.1:1/", nom="avis", collection="avis",
                   autorisation="t", lire=lambda a: Reponse(404, a, "", 1.0))  # fmt: skip
+
+
+def site_sans_corps(racine: str) -> Cas:
+    """Une API en POST sans corps (Viagogo, 18/12) : le site ne répond qu'au corps vide ou à l'objet vide `{}`."""
+    lignes = [
+        {"eventId": f"e{i}", "formattedDate": f"{i:02d}/03/2027", "url": f"{racine}/Billets/E-{i}"}
+        for i in range(1, 21)
+    ]
+
+    def table(corps: str) -> tuple[int, str, str]:
+        if corps not in ("", "{}"):
+            return 400, "application/json", json.dumps({"erreur": "corps inconnu"})
+        return 200, "application/json", json.dumps({"performerEventTableRows": lignes})
+
+    return Cas("post_sans_corps", "M3", {("GET", "/Billets"): (200, "text/html", HTML), ("POST", "/api/table"): table})
+
+
+def fabriquer_m3_sans_corps(serveur: Serveur) -> tuple[Any, list[str]]:
+    """La fabrique d'un POST sans corps relevé : le plan écrit l'objet vide `{}`, jamais un corps deviné."""
+    recus: list[str] = []
+
+    def post(adresse: str, corps: str) -> Reponse:
+        recus.append(corps)
+        r = httpx.post(adresse, content=corps, headers={"Content-Type": "application/json"}, timeout=10)
+        return Reponse(r.status_code, adresse, r.text, 1.0, None, {"content-type": r.headers["content-type"]})
+
+    demande = comprendre("date et lien de chaque billet")
+    etape = Etape(
+        1,
+        Methode.M3,
+        "api POST sans corps",
+        adresse=f"{serveur.racine}/api/table?method=GetPerformerSeoTableRows",
+        liste="performerEventTableRows[*]",
+        corps="{}",
+    )
+    fab = fabriquer(
+        etape,
+        demande.champs,
+        adresse=f"{serveur.racine}/Billets",
+        nom="billets",
+        collection=demande.collection,
+        autorisation="test",
+        lire=lambda a: Reponse(404, a, "", 1.0),
+        post=post,
+    )
+    return fab, recus
+
+
+def test_un_post_sans_corps_ecrit_l_objet_vide_et_jamais_un_autre_corps():
+    """M3 sans corps relevé : le corps écrit est `{}` (l'objet vide) ; le faux site refuse tout autre corps."""
+    with Serveur(site_sans_corps) as serveur:
+        fab, recus = fabriquer_m3_sans_corps(serveur)
+    page = fab.recette.pages["api"]
+    assert page.post is not None and page.post.corps == {} and page.post.variable is None
+    assert fab.methode is Methode.M3 and fab.recette.moteur == "http"
+    assert recus and set(recus) == {"{}"}
+    champs = page.enregistrements[0].champs
+    assert champs["date"].chemin_json == "formattedDate" and champs["lien"].chemin_json == "url"
+    assert page.enregistrements[0].source_json == SourceJson(bloc="reponse", elements="performerEventTableRows[*]")
+    assert any("une seule page" in a for a in fab.avertissements)
+
+
+def test_la_recette_du_post_sans_corps_relit_les_20_lignes(tmp_path):
+    with Serveur(site_sans_corps) as serveur:
+        fab, _ = fabriquer_m3_sans_corps(serveur)
+        recette = tmp_path / "recette.yaml"
+        recette.write_text(fab.texte, encoding="utf-8")
+        code = cli.main(["recolte", "lancer", str(recette), "--sortie", str(tmp_path / "s"), "--sans-memoire"])
+    assert code == 0
+    lignes = [
+        json.loads(ligne)
+        for ligne in next((tmp_path / "s").glob("passe-*/billets.jsonl")).read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(lignes) == 20
+    assert lignes[0]["date"] == "01/03/2027" and lignes[0]["lien"].endswith("/Billets/E-1")
