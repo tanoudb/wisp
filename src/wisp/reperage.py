@@ -1316,9 +1316,15 @@ def _identique_partout(valeurs: list[str]) -> bool:
 
 
 def _titre_de_page(corps: Any) -> str:
-    """Ce que la page annonce comme titre (`<title>`, `og:title`), en minuscules et sans espaces en trop."""
+    """Ce que la page annonce comme titre (`<title>`, `og:title`), en minuscules et sans espaces en trop. Seul le
+    `<title>` sous `<head>` est le titre de la page : un `<title>` d'icône SVG (`<svg><title>eye open</title>`,
+    Viagogo, 18/12/2026) n'en est pas le titre."""
     racine = corps.getroottree().getroot()
-    morceaux = [" ".join(t.itertext()) for t in racine.iter("title")]
+    morceaux = [
+        " ".join(t.itertext())
+        for t in racine.iter("title")
+        if t.getparent() is not None and t.getparent().tag == "head"
+    ]
     morceaux += [m.get("content") or "" for m in racine.iter("meta") if m.get("property") == "og:title"]
     return " ".join(" ".join(morceaux).lower().split())
 
