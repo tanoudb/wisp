@@ -4173,3 +4173,36 @@ lue **une fois** par l'essai public le 17/12 à 18:57 (`--essai --oui --robots -
   charge, déjà noté le 17/12), **repassé seul vert : 15 passés en 3,35 s**.
 - **Rapport** : `docs/essais/viagogo-evenement-2026-12-17.md` ; `docs/demande.md` (§ repérage, point 1 : les douze premiers
   groupes candidats).
+
+## 2026-12-18 13:55 — Viagogo : le bouton « Afficher plus » — son `data-testid` passe avant ses classes hachées (core, cycle `t_6ef1f078`)
+
+Suite de `t_e35e012c` (page d'événements de Viagogo, gardée le 17/12, rejouée hors ligne) : 9 cartes, `date` 100 %,
+`titre` 100 % (« U2 »), `prix` 0 %, `lieu` 0 %, complétude 50 %, essai arrêté (code 1, aucune recette). La page porte
+un bouton « Afficher plus » (`button[data-testid="restGrid-see-more"]`, 1 élément), aucun lien « page suivante ».
+`plan.essayer` ne clique pas (M7 lit `acces.rendu(adresse)` sans règle) ; la fabrique écrirait `chargement:
+{cliquer: …}` par `bouton_de_chargement`.
+
+- **Mesuré hors ligne** sur la page gardée (`ecosysteme-hermes/cache/viagogo-evenement-2026-12-17/pages/
+  003-essai-M7-www.viagogo.fr.html`, 194 464 car) : `bouton_de_chargement` rendait
+  `button.bway-bedJrB.bway-llolYE.bway-fryQMh.bway-iAnmRS.bway-hfQyOC.bway-cnGuWZ.bway-czwTHF` — **7 classes
+  hachées** (« Afficher plus », 1 élément), alors que le bouton porte `data-testid="restGrid-see-more"` (1 élément
+  aussi) : `_selecteur_de` essayait l'`id`, puis les classes, puis `data-testid`.
+- **Changement isolé** : `src/wisp/bouton.py` `_selecteur_de` : `id`, puis **`data-testid`**, puis classes ;
+  docstring et `docs/recettes.md` (§ « Défilement infini et bouton « voir plus » ») à jour. Mesuré après :
+  `button[data-testid="restGrid-see-more"]`, « Afficher plus », 1 élément, 0 classe hachée ; page d'accueil du 17/12
+  (aucun bouton, inchangée) ; les 2 094 pages HTML gardées du cache : 1 bouton trouvé, classes hachées 1 → 0 ;
+  `reperage` sur la page gardée inchangé (9 cartes, `li.bway-epUWUS.performerEventGridListItem__listItem`, 50 %).
+- **Tests** : `tests/test_bouton_testid.py` 4 verts (sur `HEAD` : 1 échec / 4) ; `test_bouton_auto.py`,
+  `test_pagination_reelle.py`, `test_fabrique_chargement.py` 15 verts ; sélection de 18 fichiers **191 verts**
+  (`-n 4`, 32,25 s) ; Chrome 14 verts (7 min 05) ; `ruff check`, `ruff format --check` (494 fichiers), `pyright`
+  0 erreur ; suite complète `-n 12` (temporaires sur le SSD) **3 920 passés, 9 échecs** (17 min 21) — 8 budgets
+  de temps sous charge (`test_blocage.py` × 5, `test_json_inventaire.py`, `test_ia_bandit.py::
+  test_decision_sous_5_ms`, `test_api_etapes.py::test_une_etape_lente…`) et `test_ia_criteres.py::
+  test_activer_puis_revenir_de_bout_en_bout`, **tous repassés verts seuls** (113 passés en 18,63 s puis 15 passés
+  en 0,68 s).
+- **Rapport** : `docs/essais/viagogo-bouton-testid-2026-12-18.md` ; mesures hors ligne non gardées
+  `outputs/bouton-testid/` ; commit et fusion `--no-ff` dans `hermes-dev` (copie détachée, dossier principal sale),
+  copie retirée, aucun `git push`.
+- **Cartes de suite** : `t_a51047b6` (mesurer le clic « Afficher plus » : combien de cartes de plus ?) ; `t_8696534d`
+  (le sélecteur du bloc garde `bway-epUWUS`, un jeton haché : mesurer s'il faut le retirer). Décisions humaines
+  inchangées (`t_3a50cc96`, `t_50513c11`).
