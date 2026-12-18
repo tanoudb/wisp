@@ -207,6 +207,14 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    faible seulement (« name ») : rien n'est deviné`, ou `6 clés du concept à égalité (« … » …) : aucune n'est devinée`.
    Décision humaine : le `name` d'un objet d'API comme titre, et laquelle des six clés de date
    (`docs/essais/livenation-titre-date-2026-12-17.md`).
+   **Une adresse n'est pas un texte** (18/12, Viagogo) : une clé candidate d'un champ `texte` dont toutes les
+   valeurs d'exemple sont des adresses (`http…`, `www.`, `/…`) est écartée (`cityUrl`, `venueUrl`) ; et à égalité
+   de jetons, une clé qui porte un mot proche du concept (`location` de `formattedVenueLocation`) n'est pas
+   préférée à une clé qui n'en porte pas (`venueName`). Le départage par une clé `…Name` a été essayé puis annulé
+   (`brand_name` l'emportait sur `brand_owner`). Mesure hors ligne sur la réponse gardée du POST
+   `GetPerformerSeoTableRows` (`docs/essais/viagogo-champs-2026-12-18.md`) : `ville` 100 % → 0 % (lue par
+   `cityUrl`, une adresse), `lieu` 0 % (trois clés à égalité) → 100 % (`venueName`), `date` et `lien` 100 %,
+   `titre` et `prix` 0 %.
    **Sections réunies** (17/12) : quand une liste d'objets est une liste de **sections** qui portent chacune une liste
    d'objets sous la même clé (`buckets[*].events`, Eventbrite), les listes des sections sont réunies en une seule
    (`plan.listes_des_sections`, au moins deux sections) : les 68 événements d'Eventbrite sont choisis ensemble au lieu
