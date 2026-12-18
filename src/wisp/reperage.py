@@ -195,7 +195,11 @@ class Vide:
 
 
 def _classes(el: Any) -> list[str]:
-    return [c for c in (el.get("class") or "").split() if _RE_CLASSE.fullmatch(c)]
+    """Les classes de l'élément, dans l'ordre et sans doublon : un jeton écrit deux fois (`class="a b a"`) est
+    une seule classe (`class` est un ensemble de jetons). Un doublon comptait le bloc deux fois dans le groupe des
+    blocs de même classe et dans leurs sélecteurs (page de billets de Viagogo, 18/12/2026 : `bway-jQrWBx` en
+    double sur chaque carte → 20 blocs pour 10 cartes, 20 lignes pour 10, 10 doublons sur 20)."""
+    return list(dict.fromkeys(c for c in (el.get("class") or "").split() if _RE_CLASSE.fullmatch(c)))
 
 
 def _compter_cellules(racine: Any) -> tuple[dict[int, int], list[Any]]:

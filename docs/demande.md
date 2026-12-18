@@ -163,6 +163,10 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    premiers (`GROUPES_ESSAYES`), pas six : sur la page d'événements, les six premiers sont des conteneurs de mise en page
    et un groupe qui partage une classe générique (il ne lit qu'un titre), et le groupe des 9 cartes d'événement
    (`li`, `a`) est au rang 9 : `date` 0 % → 100 % (`time @datetime`), 15 blocs → 9 lignes, complétude 25 % → 50 %.
+   **Une classe écrite deux fois dans `class` est une seule classe** (`class="a b a"` : `class` est un ensemble de jetons) :
+   sur la page de billets de Viagogo (18/12, `…/U2-Billets/E-162353257`), `bway-jQrWBx` en double sur chaque carte
+   rangeait la carte deux fois dans le groupe de même classe → 20 blocs pour 10 cartes, 20 lignes pour 10 ; sans doublon
+   (`_classes`) : 10 blocs, 10 lignes, `titre` 100 %, `prix` 100 %.
 2. **Candidats** : dans un bloc, chaque élément et chaque source (texte, `href`, `title`, `src`, `content`, `datetime`,
    `data-*`, mot de classe) ; le sélecteur relatif au bloc est le plus court qui désigne l'élément seul
    (`p.price_color`, `h3 a`), sans classes de mise en page (`col-2`). Il est relu dans 40 blocs au plus.
