@@ -241,6 +241,9 @@ def _candidats_de_blocs(racine: Any) -> list[list[Any]]:
 CONTENU_MIN = (
     2  # champs de texte qu'un bloc répété porte au moins (1 : un témoignage n'est qu'un texte, `blocs_pour_champs`)
 )
+GROUPES_ESSAYES = 12  # groupes candidats essayés après les blocs ordinaires, par score décroissant (6 groupes ne
+# suffisaient pas : viagogo 17/12, le groupe des 9 cartes d'événement était rang 9 derrière six conteneurs de mise en
+# page qui ne lisaient qu'un champ, et la date de billetterie restait vide)
 
 
 def _note_de_groupe(groupe: list[Any], comptes: dict[int, int], contenu_min: int = CONTENU_MIN) -> tuple[float, float]:
@@ -361,7 +364,7 @@ def blocs_pour_champs(racine: Any, champs: list[SpecChamp]) -> tuple[list[Any], 
     if not champs or avant >= len(champs):
         return blocs, None
     meilleur, signature, a_battre = blocs, None, avant
-    for score, _total, groupe in _groupes_notes(racine, 1)[:6]:
+    for score, _total, groupe in _groupes_notes(racine, 1)[:GROUPES_ESSAYES]:
         if score <= 0 or list(map(id, groupe)) == list(map(id, blocs)):
             continue
         nb = lus(groupe)
