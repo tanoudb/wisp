@@ -4235,3 +4235,30 @@ Suite de `t_5da2e367` : `reperage._DATE` lit les dates de la page gardée de `ht
   repassé seul vert.
 - **Rapport** : `docs/essais/viagogo-typer-2026-12-18.md` ; sorties hors dépôt dans
   `ecosysteme-hermes/cache/viagogo-mesure-2026-12-17/typer-avant-apres.txt`.
+
+## 2026-12-18 14:10 — Cap produit `0.2.3` : la roue est publiée sur `pypi.internal` après les correctifs du 17–18/12 (core, carte `t_8b5f4d5e`)
+
+Version `0.2.3` (`pyproject.toml`, `wisp.__version__`, `uv.lock`) : la roue publiée après `0.2.2` porte les correctifs
+mesurés du 17–18/12 : billetweb (5 correctifs), le défi Cloudflare qui passe est lu et la `Reponse` est celle de la page
+relue, les champs imbriqués d'une API (`lieu`, `venue.city`, `tickets[0].priceFrom`), Eventbrite (`primary_venue.name`,
+68 événements des sections réunies), GOAT (prix hors `MAX_BID_AMOUNT`), `attendre` d'un type de page branché
+(`MoteurNavigateur`, 8 s) et écrit par la fabrique M7, Viagogo (groupes candidats 12, squelette de chargement écarté,
+dates de billetterie lues, `sans_recette.typer` typant les dates anglaises et en plage), et `TRAVAUX_DEFAUT` revient de 8
+à 4 après les mesures v8/v9 (aucun gain ni perte). `docs/serveur.md` § « Le registre privé » dit la version, ce que la
+roue ajoute et la mesure ; README cite `wisp-0.2.3`.
+
+**Mesuré** : `bash scripts/publier_pypi_internal.sh --garder` 7 étapes, code 0 — `wisp-0.2.3-py3-none-any.whl`
+(870 515 o, 850,1 Kio, 10 seuils livrés, sha256 `4072ebfc…`), la page d'index la liste après `0.2.2`, installation
+hors du dépôt 0.2.3, `wisp --version` = `wisp 0.2.3` ; `--verifier` code 0 ; sonde hors du dépôt
+(`ecosysteme-hermes/cache/sonde-wisp-0.2.3/sonde.py`) **14 vérifications, code 0** : 30 noms dans `wisp.api`, 10 seuils,
+`TRAVAUX_DEFAUT` 4, `ESSAIS_LIMITE` 2, `POSE_SEULEMENT_SANS_SUITE` vrai, `SANS_MONTEE_403_MUET` vrai,
+`LECTURE_AVANCE_MAX` 8, `SEUIL_ETAPE_S` 3 s (moteur et façade), `SEUIL_LECTURE_S` 12 / 5 s, `detecter_blocage`
+(« statut 403, titre « Attention Required! | Cloudflare » » et `None` sur « Just a moment… »), les indices de suite et le
+sélecteur par attribut (`div.c[data-testid^="product-item-id-"]`).
+**Tests** : `tests/test_pypi_internal.py`, `tests/test_embarquement_paquet.py` 11 verts (2,71 s) ; `ruff check`,
+`ruff format --check` (494 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD)
+**3 955 passés, 2 échecs** en 15 min 24 — `test_identite::test_deux_identites_deux_visiteurs` et
+`test_fiches_par_chrome_reel::test_un_defi_qui_se_resout_seul_sur_une_fiche_est_passe_et_la_lecture_continue`, deux
+essais Chrome sous charge, **repassés seuls verts (8,37 s)**.
+**Cartes `produit` créées** : `t_84b72c09` (Stok, `wisp>=0.2.3`), `t_81c0b520` (Veille, 0.2.2 → 0.2.3), `t_92d24049`
+(eWRC, `wisp>=0.2.3`) ; aucun `git push`.

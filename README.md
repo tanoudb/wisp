@@ -197,8 +197,8 @@ qui écrit ses propres seuils (calibrage) les donne par `WISP_SEUILS`.
 
 ## Le paquet (roue et archive source)
 
-`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.2.2-py3-none-any.whl`, le paquet installable) et
-l'archive source (`wisp-0.2.2.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
+`uv build` produit les deux fichiers dans `dist/` : la roue (`wisp-0.2.3-py3-none-any.whl`, le paquet installable) et
+l'archive source (`wisp-0.2.3.tar.gz`, le code de quoi reconstruire la roue). La roue emporte le code **et** les seuils
 livrés de `docs/essais/*.json`, rangés sous `wisp/seuils/` : un Wisp installé lit ses seuils dans son propre paquet,
 jamais dans ceux de l'application qui l'embarque, et `--no-deps` suffit pour les lire (`wisp.reglages` n'a besoin
 d'aucun paquet tiers ; seul le moteur, à son premier usage, demande Patchright). Un projet qui embarque le moteur par un
@@ -209,7 +209,7 @@ livrés suivent le code, pas le dossier de travail.
 uv build --out-dir /tmp/wisp-dist                                    # la roue et l'archive source, hors du dépôt
 uv venv /tmp/wisp-embarquement --python 3.12                          # l'environnement d'essai, hors du dépôt
 uv pip install --python /tmp/wisp-embarquement/bin/python /tmp/wisp-dist/wisp-*.whl
-/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.2.2
+/tmp/wisp-embarquement/bin/wisp --version                            # wisp 0.2.3
 ```
 
 Un Wisp installé écrit dans l'état de l'utilisateur (`$XDG_STATE_HOME/wisp`) ; `WISP_RACINE` (son dossier de travail)

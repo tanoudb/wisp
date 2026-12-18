@@ -87,7 +87,7 @@ page lourde. `--ipc=host` convient aussi.
 ## Le registre privé `pypi.internal`
 
 Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
-s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.2`** : la
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.3`** : la
 première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` a ajouté au contrat
 public (`wisp.api`) la lecture des `robots.txt` (`LecteurRobots`, `LectureRobots`) et les dossiers du moteur (`racine()`,
 `outputs()`, `seuils()`, `racine_d_etat()`, `est_installe()`), que la migration des projets posera (`wisp>=0.1.1`). La
@@ -111,7 +111,21 @@ le carrousel « closet » de Vinted n'est plus pris ; lecture et fermeture sont 
 `wisp.moteur` (étape au-delà de 3 s, lecture au-delà de 12 s, fermeture annoncée à 3 s). Le registre rend le paquet
 local dès qu'il existe et ne relaie PyPI que sinon
 (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le paquet homonyme `wisp` de PyPI est en `0.0.8b0`,
-une pré-version plus basse, donc `0.2.2` passe devant même si un client lit les deux.
+une pré-version plus basse, donc `0.2.3` passe devant même si un client lit les deux. La roue `0.2.3` ajoute les correctifs
+mesurés du 17–18/12 : le plafond de travaux du lot revient de 8 à 4 (`TRAVAUX_DEFAUT` ; mesures v8 et v9 sur Vinted :
+aucun gain ni perte démontrés) ; un défi Cloudflare qui passe est lu (`cf-mitigated: challenge`), et la `Reponse` est celle de
+la page relue après la vérification ; les champs imbriqués d'une API JSON se lisent dans un objet que le lexique désigne comme
+le lieu (`venue.city`, `tickets[0].priceFrom`) et un `id` n'est pas un texte (`primary_venue_id` n'est plus le lieu,
+`primary_venue.name` l'est) ; une liste de sections (`buckets[*].events[*]`) est réunie en une seule (les 68 événements
+d'Eventbrite) ; un vide n'est pas une valeur, un fuseau n'est pas une date et la cause d'un champ JSON non lu est dite ;
+l'échantillon du sitemap (M5) lit d'abord les adresses qui changent (`lastmod`), les références numériques du `<loc>` sont
+décodées et la charge Nuxt `_payload.json` d'une autre page n'est plus une API de la page ; un widget reCAPTCHA sur une page
+pleine n'est plus un défi ; un sélecteur `attendre: <sélecteur>` est attendu dans la page rendue avant la lecture
+(`MoteurNavigateur`, 8 s) et la fabrique M7 l'écrit quand la page servie ne porte pas les éléments de la page rendue et que
+l'essai le prouve ; le groupe des cartes d'une page est essayé au-delà des six premiers (`GROUPES_ESSAYES` 12), un bloc sans
+contenu (squelette sous `aria-hidden`) n'est plus un élément, `date` lit les dates de billetterie (`time @datetime`, anglais,
+jour de semaine, plage) et `sans_recette.typer` les type `date_publication` ; le prix n'est plus lu dans une constante de
+configuration (`MAX_BID_AMOUNT` : `max` dans `_NEGATIFS_PRIX`).
 
 ```bash
 uv build                                                              # la roue et l'archive dans dist/
@@ -171,7 +185,17 @@ dépôt** (`uv run --no-project --index http://pypi.internal/simple/ --with wisp
 `detecter_blocage` dit « statut 403, titre « Attention Required! | Cloudflare » » et `None` sur « Just a moment… »,
 les indices de suite (`rel=next` vrai, page seule faux) et les attributs du sélecteur
 (`[data-testid^="product-item-id-"]` lu, vide sans attribut). Le script `bash scripts/publier_pypi_internal.sh --verifier`
-dit tout cela.
+Mesuré le 18/12/2026, roue `0.2.3` : `wisp-0.2.3-py3-none-any.whl` (850,1 Kio, 10 seuils livrés) publiée
+(`sha256=4072ebfc…`) ; la page d'index la liste, après `0.1.0`, `0.1.1`, `0.2.0`, `0.2.1` et `0.2.2` ; installation
+**hors du dépôt** (`uv run --no-project --index http://pypi.internal/simple/ --with wisp`) : version `0.2.3`, `wisp.api`
+porte ses 30 noms, les 10 seuils lus sous `site-packages/wisp/seuils`, `est_installe()` vrai (la racine lue est
+`~/.local/state/wisp`), `wisp --version` = `wisp 0.2.3` ; sonde hors du dépôt (14 vérifications, code 0) :
+`TRAVAUX_DEFAUT` 4, `ESSAIS_LIMITE` 2, `POSE_SEULEMENT_SANS_SUITE` vrai, `SANS_MONTEE_403_MUET` vrai,
+`LECTURE_AVANCE_MAX` 8, `SEUIL_ETAPE_S` 3 s (moteur et façade), `SEUIL_LECTURE_S` 12 s au moteur et 5 s à la façade,
+`detecter_blocage` dit « statut 403, titre « Attention Required! | Cloudflare » » et `None` sur « Just a moment… »,
+les indices de suite (`rel=next` vrai, page seule faux) et le sélecteur par attribut
+(`div.c[data-testid^="product-item-id-"]`). Le script `bash scripts/publier_pypi_internal.sh --garder` (7 étapes, code 0)
+et `--verifier` (code 0) disent ces chiffres.
 
 ## Limites
 
