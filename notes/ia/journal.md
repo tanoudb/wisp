@@ -4275,7 +4275,7 @@ d'une page (autorisation, `robots.txt`, proxy local, aucun contournement de déf
   `ecosysteme-hermes/cache/viagogo-clic-2026-12-18/sonde_publique.py`, `WISP_PROXY`, autorisation « Essai de
   lecture publique demandé par l'équipe (échantillon de 5 lignes, robots.txt respecté) », `robots.txt` 200 13 594 o,
   aucun `Crawl-delay`, permis) : **200**, 236 361 o, `server: CloudFront`, aucun défi, **9 cartes**, **0 bouton**.
-  La page d'aujourd'hui porte une **pagination numérotée** (`restGrid-1` … `restGrid-10`, « Page suivante »
+  La page d'aujourd'hui porte une **pagination numérotée** (`restGrid-1` … `restGrid-4`, `restGrid-` 10, « Page suivante »
   actif, « Page précédente » inactif, « 60 événements dans tous les lieux ») au lieu du bouton « Afficher plus »
   de la page du 17/12 (194 601 o, `restGrid-see-more` 1, pagination 0) ; le seul « Afficher plus » restant est
   un `span` de la bio de l'artiste. La cause du changement (déploiement ou variante) n'est pas déterminée.
@@ -4298,7 +4298,7 @@ corps du POST et la variante.
 
 - **Hors ligne** (rejeu `--rejouer-pages` de la page du 18/12 14:25, 236 361 o, aucun réseau, 14:57) : M7 retenue,
   9 enregistrements, 1 page, 1,79 s, complétude 50 % (`titre` 100 %, `date` 100 %, `lieu` 0 %, `prix` 0 %) ; la page
-  porte 5 numéros `restGrid-1`…`restGrid-10`, « Page suivante » 1 (`aria-disabled: false`), « Page précédente » 1
+  porte 5 numéros `restGrid-1` … `restGrid-4`, `restGrid-` 10, « Page suivante » 1 (`aria-disabled: false`), « Page précédente » 1
   désactivée, `restGrid-see-more` 0, « 60 événements dans tous les lieux ». Les boutons n'ont pas de `href` :
   `sans_recette.lien_page_suivante` rend `None`.
 - **Lecture publique avec le clic demandé** (18/12 15:06, une page, `--navigateur --cliquer 'button[aria-label="Page suivante"]'`

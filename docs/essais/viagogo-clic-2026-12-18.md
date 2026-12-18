@@ -9,7 +9,7 @@ proxy local), sans contourner aucun défi.
 
 **Mesuré : la page rendue par Chrome le 18/12 (14:25, `200`, 236 361 o) ne porte plus de bouton « Afficher
 plus »** — ni `button[data-testid="restGrid-see-more"]`, ni aucun bouton dont le texte dit « charger la
-suite ». Elle porte une **pagination numérotée** (`restGrid-1` … `restGrid-4`, … `restGrid-10`, « Page
+suite ». Elle porte une **pagination numérotée** (`restGrid-1` … `restGrid-4`, … `restGrid-` 10, « Page
 suivante ») : le clic n'a donc pas pu être joué (`DriverWisp.cliquer` → `False`, 0 lot, 9 → 9 cartes). Les
 questions (combien par lot, combien en tout, le bouton reste-t-il après un lot) restent **sans réponse** : il
 n'y a plus de bouton à cliquer sur la page d'aujourd'hui. Aucun code ni seuil changé, aucune valeur devinée.
@@ -88,7 +88,7 @@ Dans `apres-clic.html` (236 361 o, écrit par la sonde) :
   26, 28, mars 2, 10, 12 2027 : Mexico ×4, São Paulo ×2) — même compte que les 9 cartes de l'essai du 17/12
   (3 locales + 6), sous une autre structure de blocs (`data-testid` `primaryGrid` / `restGrid` au lieu de
   `localEventsBlock__list` et des classes).
-- **La pagination** : `60 événements dans tous les lieux`, 10 pages annoncées (`restGrid-1` … `restGrid-10`),
+- **La pagination** : `60 événements dans tous les lieux`, 10 pages annoncées (`restGrid-1` … `restGrid-4`, `restGrid-` 10),
   « Page suivante » actif ; la page 1 en porte 6 (de « tous les lieux ») + 3 (« près de chez vous ») = 9. Le
   nombre par page des autres pages n'est pas mesuré (aucun clic sur « Page suivante » : hors de la carte).
 - **Le seul « Afficher plus » restant** est un `span` de la biographie de l'artiste (« …philanthropic causes.
