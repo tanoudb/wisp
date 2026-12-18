@@ -82,6 +82,7 @@ class DriverRejeu:
     d'API que Chrome avait observés (`Rejeu.appels_observes`) : le profil recommande alors l'API comme en ligne."""
 
     executes_javascript = False
+    name = "rejeu"
 
     def __init__(self, hotes_autorises: tuple[str, ...], options: dict[str, Any]) -> None:
         self.hotes_autorises = tuple(hotes_autorises)
@@ -90,6 +91,14 @@ class DriverRejeu:
         self.location: str | None = None
         self._page: Any = None
         self._releve_rendu = False
+
+    def configuration(self) -> dict[str, Any]:
+        """Ce qui a lu la page : aucun navigateur, le HTML rendu gardé (`rejeu`) et les options reçues."""
+        return {"rejeu": True, "options": dict(self.options)}
+
+    def versions(self) -> dict[str, str]:
+        """Aucun navigateur n'a été lancé : aucune version à dire."""
+        return {}
 
     def open(self) -> None: ...
     def close(self) -> None: ...
