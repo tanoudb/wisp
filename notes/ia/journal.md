@@ -4879,9 +4879,10 @@ sur le bouton de page de la variante servie ; sondes hors dépôt
   location.address.addressLocality`.
 - **Tests** : `tests/test_ldjson_a_plusieurs_objets.py` **10 verts** (0,28 s ; 2 neufs, 2 échecs sur `HEAD`
   `7f9e617`), sélection 8 fichiers `-n 4` **141 verts** (24,21 s), `ruff check` / `ruff format --check` (502
-  fichiers) / `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD, 11 min 34) : **4 022 passés,
-  1 échec de budget de temps sous charge** (`test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne`,
-  `_vu_le` à 1 s ; vert seul, 48,4 s).
+  fichiers) / `pyright` 0 erreur ; après fusion de `hermes-dev` (`5fae993`), suite complète `-n 12` (temporaires
+  sur le SSD, 11 min 30) : **4 028 passés, 1 échec de budget de temps sous charge**
+  (`tests/test_lecture_avance.py::test_les_pages_suivantes_d_un_lien_se_lisent_en_parallele_sans_rien_changer_aux_donnees`,
+  1,34 s contre 2,42 s × 0,55 ; **vert seul**, 9,12 s).
 - **Docs** : rapport `docs/essais/viagogo-clic-page-2026-12-19.md`, journal, PROGRESSION ; carte neuve pour le
   bandeau de cookies ; aucun `git push`.
 ## 2026-12-18 23:58 — Wisp : le plan M3 (API en POST) écrit et rejoue les en-têtes du script (`entetes`) (core, carte `t_606d6a39`, suite de `t_d070567f`)
