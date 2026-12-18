@@ -103,7 +103,14 @@ enregistrements:
   50 blocs au lieu de 40). La signature de `blocs_comme` suit la même règle. Rapport :
   `docs/essais/viagogo-hachage-2026-12-18.md`.
 - `cle` doit nommer des champs qui existent et qui ne sont pas des listes (`tous`). Deux lectures de la même clé
-  mettent l'enregistrement à jour, elles n'en créent pas deux.
+  mettent l'enregistrement à jour, elles n'en créent pas deux. **La clé peut être un champ lu par `css` + `attribut`** :
+  `identifiant: {css: 'a.ensemble_listingCard__root', attribut: data-listing-id}`, puis `cle: [identifiant]` :
+  deux billets de même section et de même prix (`titre`, `prix`) restent deux lignes (`doublons` 0, Viagogo 18/12/2026,
+  `docs/essais/viagogo-cle-2026-12-18.md`). Un champ de la clé vide laisse l'enregistrement de côté, avec une alerte
+  qui nomme le champ.
+- **Tous les champs d'une recette sont obligatoires** pour le contrôle de qualité (`qualite.specs_de_recette`) : un champ
+  vide sur plus de 10 % des lignes bloque (seuil `obligatoire_vide.bloque_au_dessus`, 3 % à 10 % : alerte). Un champ que
+  la page ne porte pas reste vide et le contrôle le dit : il n'est jamais deviné.
 - `fusion: true` (liste puis fiches) : la lecture **complète** l'enregistrement de même clé au lieu de le remplacer ; une
   valeur vide n'efface jamais une valeur déjà lue. Deux types de page (la liste et la fiche) l'écrivent avec la même
   `cle` (le lien de la fiche : `{css: "h3 a", attribut: href, lien: true}` dans la liste, `{adresse_page: true}` dans la

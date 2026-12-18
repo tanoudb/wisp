@@ -11,10 +11,10 @@
 #   l'adresse, `x-page: 2` dans un en-tête et `{"page": 2}` dans un corps rendent la même réponse ou la page HTML :
 #   les 60 événements annoncés par la page ne se lisent pas par cette API (décision humaine ouverte) ;
 # - le POST direct par HTTP (le moteur `http`, sans les cookies de Chrome) rend un 403 DataDome (781 o) :
-#   cette recette se lit hors ligne sur la réponse gardée (`--rejouer-pages`), pas en HTTP direct.
-#
-#   uv run wisp recolte lancer exemples/viagogo-api-post.yaml --rejouer-pages <dossier>
-#   (le dossier porte la réponse POST sans corps, rangée par `--garder-pages` ; WISP_CACHE_ROBOTS porte
+#   cette recette se lit hors ligne sur la réponse gardée (aucun réseau) : un script active
+#   `pages_gardees.activer_rejeu(<dossier>)` dans le processus, puis `recolte lancer` (la commande
+#   `recolte lancer` n'a pas d'option `--rejouer-pages` : elle est sur `wisp "<demande>" ... --rejouer-pages` ;
+#   le dossier porte la réponse POST sans corps, rangée par `--garder-pages` ; WISP_CACHE_ROBOTS porte
 #   le robots.txt du 18/12, 13 594 o).
 #
 # Les champs : `titre` = `name`, `date` = `formattedDate`, `lieu` = `formattedVenueLocation` (ville, région,

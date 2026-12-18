@@ -316,6 +316,30 @@ def test_le_html_rendu_par_chrome_est_garde_puis_rejoue(tmp_path):
         moteur.lire("http://127.0.0.1:1/inconnue")
 
 
+def test_le_pilote_de_rejeu_dit_sa_description_sans_chrome():
+    """`resume.json` écrit `description()` du moteur : le rejeu dit son nom, sa configuration et ses versions,
+    sans aucun attribut que seul Chrome porte (`name`, `configuration()`, `versions()`)."""
+    from typing import cast
+
+    from wisp.moteur import DriverWisp
+    from wisp.navigateur import DriverRejeu, MoteurNavigateur
+
+    moteur = MoteurNavigateur(
+        cast("DriverWisp", DriverRejeu(("127.0.0.1",), {"headless": False, "channel": "chrome"})),
+        ("127.0.0.1",),
+        empecher_veille=False,
+    )
+    description = moteur.description()
+    assert description["nom"] == "navigateur"
+    assert description["pilote"] == "rejeu"
+    assert description["configuration"] == {
+        "rejeu": True,
+        "options": {"headless": False, "channel": "chrome"},
+    }
+    assert description["versions"] == {}
+    assert description["perimetre"] == ["127.0.0.1"]
+
+
 # ── Le banc et la mémoire de l'utilisateur ────────────────────────────────────────────────────────────────────────────
 
 
