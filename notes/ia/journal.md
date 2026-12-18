@@ -4524,3 +4524,43 @@ avant/après sur cette réponse.
   seuil changé, aucune valeur devinée, aucune requête réseau. Reste : aucune clé ne porte le seul nom de la ville
   (`formattedVenueLocation` mêle ville, région et pays) ; `exemples/viagogo-api-post.yaml` (clés nommées à la
   main) n'est pas changé par la détection automatique.
+## 2026-12-18 18:57 — Wisp : `lecture lente` sur un défi Cloudflare qui passe — les attentes réglées par l'appelant sortent des seuils (carte `t_911aeaec`, suite de `t_52345934`)
+
+La carte `produit` mesurait (18/12) eWRC `/final-results` de la Balagne 2026 : **200 en 6,39 s** avec `wisp 0.2.3`
+(défi Cloudflare franchi), mais `wisp.api` disait **`lecture lente`** à chaque lecture (`étape défi 3 145 ms`,
+seuil 3 000 ms ; lecture 6 336 ms, seuil 5 000 ms) — trois lectures : `défi` 2 181 / 3 145 / 3 201 ms, lecture
+5 940 / 6 037 / 6 336 ms.
+
+- **Mesure avant / après** (sonde hors dépôt `ecosysteme-hermes/cache/lecture-lente-2026-12-18/mesure_lecture_lente.py`,
+  relais local `127.0.0.1:8890`, Chrome neuf par lecture, 3 lectures par cible et par bras) : **avant** 6/6 lectures
+  réussies avec 1 avertissement « lecture lente » chacune (total 5 876–7 333 ms) — eWRC `défi` 2 168 / 2 250 /
+  2 219 ms, total 7 333 / 5 876 / 7 088 ms ; Vinted `défi` 655 / 487 / 806 ms, total 5 913 / 6 366 / 6 947 ms
+  (pose 1 414–2 246 ms, `attente` 0–88 ms). **Hors attentes réglées** : avant 2 018–4 225 ms. **Après** : eWRC
+  2/2 réussies sans avertissement (total 7 833 ms avec `défi` **3 283 ms** > 3 000 ms non dit, 5 430 ms), 1
+  `DefiNonPasse` après 30 s (la vérification Cloudflare n'a pas cessé : `DefiNonPasse`, déjà sa trace) ; Vinted 2/3
+  sans avertissement (hors attentes 3 902 / 3 140 ms), 1 lecture avec un `goto` réellement lent (4 218 ms → `étape goto`
+  dit avec la pile + `lecture lente … 5 210 ms hors attentes réglées, 6 539 ms au total`).
+- **L'étape `pose` mesurée** : après 1, `pose` valait 1 599–1 631 ms (eWRC) pour `delai_pose_s` 1 500 ms. Sonde
+  `ecosysteme-hermes/cache/lecture-lente-2026-12-18/sonde_pose.py` : `_indice_de_suite` (`page.content()`) 292 ms +
+  `_poser_la_page` 1 504 ms = `pose` 1 797 ms — la lecture du contenu pour l'indice de suite était comptée dans la
+  pose. Correctif : `_lire_detail` / `_lire_detail_async` marquent **`indice`** avant la pose (`suite =
+  _indice_de_suite(page)` → `chrono.marquer("indice")`, puis la pose si `suite` est faux) ; `indice` reste jugée par
+  `SEUIL_ETAPE_S`. Après 2 (avec `indice`) : eWRC 3/3 et Vinted 3/3 **200, aucun avertissement** (total
+  4 467–6 036 ms ; `défi` 2 142–2 165 ms eWRC, 366–373 ms Vinted ; `indice` 53–290 ms ; `pose` 1 256–1 503 ms ;
+  hors attentes 1 911–3 613 ms ; plus grande étape 2 541 ms `goto`).
+- **Décision (core)** : `ATTENTES_REGLEES = {"défi", "attente", "pose"}` — les attentes dont le délai est réglé par
+  l'appelant (`delai_defi_s`, `delai_attente_s`, `delai_pose_s`) sortent des seuils de lenteur (`SEUIL_ETAPE_S` 3 s,
+  `SEUIL_LECTURE_S` 5 s **inchangés** : hors attentes, les lectures mesurées durent 1 911–3 613 ms, aucune étape
+  > 2 541 ms) ; leur durée reste dans `etapes_ms` et `detail()`, le `warning` dit la lenteur, le total et le détail
+  (« N ms hors attentes réglées (défi, attente, pose), M ms au total (…) »), le `debug` dit toujours le total.
+  `DefiNonPasse` après `delai_defi_s` et `AttenteDepassee` après `delai_attente_s` restent les traces des attentes
+  qui échouent ; moteur non touché (`défis` et `interaction` y ont déjà `annoncer=False`).
+- **Code** : `src/wisp/api.py` (`ATTENTES_REGLEES` dans `__all__`, `_Chrono.marquer`, `_Chrono.lenteur_ms`,
+  `_journaliser_lecture`, étape `indice` dans `_lire_detail` et `_lire_detail_async`, docstrings, commentaire de
+  mesure) ; `tests/test_api_etapes.py` **15 → 18** (`défi`, `attente`, `pose` sous seuils ne sont plus dits ; lenteur
+  hors attentes dit la lenteur et le total ; `indice` lu hors du budget de pose ; liste des étapes). Ciblés
+  `test_api_etapes.py test_api_detail.py test_api_lot.py test_api_lot_reel.py test_api_attente.py
+  test_duree_par_etape.py` : **115 verts** (34,95 s). Rapport : `docs/essais/lecture-lente-defi-2026-12-18.md`.
+- **Reste** : `SEUIL_ETAPE_S` 3 s reste proche des `goto` Vinted (1 102–4 218 ms) — un `goto` > 3 s est dit
+  (1 sur 11 lectures mesurées) ; `DefiNonPasse` sur eWRC après 1 (vérification Cloudflare non passée en 30 s,
+  événement du réseau).

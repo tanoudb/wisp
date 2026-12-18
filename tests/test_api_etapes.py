@@ -89,8 +89,10 @@ def _lire(page: FaussePage, **options) -> Reponse:
 
 
 def test_la_facade_expose_ses_seuils() -> None:
-    assert {"SEUIL_ETAPE_S", "SEUIL_LECTURE_S"} <= set(api.__all__)
+    assert {"SEUIL_ETAPE_S", "SEUIL_LECTURE_S", "ATTENTES_REGLEES"} <= set(api.__all__)
     assert api.SEUIL_ETAPE_S == 3.0 and api.SEUIL_LECTURE_S == 5.0  # la lecture lente mesurée dure 5 s et plus
+    # Les attentes réglées par l'appelant : une vérification Cloudflare a son propre délai (`delai_defi_s`).
+    assert api.ATTENTES_REGLEES == {"défi", "attente", "pose"}
 
 
 def test_aucun_parametre_nouveau_dans_les_gestes_publics() -> None:
@@ -115,6 +117,7 @@ def test_les_etapes_d_une_lecture_sont_nommees_et_rendues() -> None:
         "défi",
         "chargement",
         "attente",
+        "indice",
         "pose",
         "état",
         "lecture",
@@ -150,6 +153,68 @@ def test_une_lecture_sous_le_seuil_ne_dit_rien(monkeypatch, caplog) -> None:
         _lire(page)
 
     assert not [enregistrement for enregistrement in caplog.records if enregistrement.levelname == "WARNING"]
+
+
+def test_les_attentes_reglees_ne_franchissent_pas_les_seuils(monkeypatch, caplog) -> None:
+    """`défi`, `attente`, `pose` ont leur délai (`delai_defi_s`…) : leur durée ne dit pas « lecture lente » (18/12)."""
+    monkeypatch.setattr(api, "SEUIL_ETAPE_S", 0.01)  # 10 ms : chaque attente réglée attend 20 ms
+    monkeypatch.setattr(api, "SEUIL_LECTURE_S", 0.01)
+    chrono = api._Chrono()
+    chrono.marquer("lancement")
+    for nom in ("défi", "attente", "pose"):
+        time.sleep(0.02)
+        chrono.marquer(nom)
+
+    with caplog.at_level("WARNING", logger="wisp.api"):
+        api._journaliser_lecture(URL, chrono)
+
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]  # aucune étape, aucune lecture dite
+    assert {"défi", "attente", "pose"} <= set(chrono.etapes_ms)  # la durée reste mesurée et rendue
+    assert all(chrono.etapes_ms[nom] >= 20 for nom in ("défi", "attente", "pose"))
+    assert chrono.lenteur_ms < 10 < chrono.total_ms  # la lenteur ne compte que ce qui est hors attentes réglées
+
+
+def test_la_lecture_lente_hors_attentes_dit_le_total_et_le_detail(monkeypatch, caplog) -> None:
+    """Une lecture lente hors attentes est dite (l'attente ne l'excuse pas), avec le total et le détail des étapes."""
+    monkeypatch.setattr(api, "SEUIL_LECTURE_S", 0.01)  # 10 ms : `goto` attend 20 ms
+    chrono = api._Chrono()
+    chrono.marquer("lancement")
+    time.sleep(0.02)
+    chrono.marquer("goto")
+    time.sleep(0.01)
+    chrono.marquer("défi")
+
+    with caplog.at_level("WARNING", logger="wisp.api"):
+        api._journaliser_lecture(URL, chrono)
+
+    (enregistrement,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    message = enregistrement.getMessage()
+    assert "lecture lente de" in message and "hors attentes réglées" in message
+    assert f"{chrono.lenteur_ms:.0f} ms hors attentes réglées" in message  # le total n'est pas le temps jugé
+    assert f"{chrono.total_ms:.0f} ms au total" in message
+    assert "(lancement " in message and "goto " in message and "défi " in message  # le détail dit les étapes
+    assert chrono.etapes_ms["défi"] >= 10  # l'attente réglée reste mesurée, hors de la lenteur
+    assert chrono.lenteur_ms < chrono.total_ms  # le défi reste dans le total, hors de la lenteur
+
+
+def test_l_indice_de_suite_est_lu_hors_du_budget_de_pose(monkeypatch, caplog) -> None:
+    """L'indice de suite est lu par `page.content()` avant la pose : étape `indice`, hors du budget de pose."""
+
+    class PageLente(FaussePage):
+        def content(self) -> str:
+            self._attendre("indice")
+            return "<html><body><p>lue</p></body></html>"
+
+    monkeypatch.setattr(api, "SEUIL_ETAPE_S", 0.005)  # 5 ms : la lecture du contenu attend 20 ms
+    page = PageLente(retards={"indice": 0.02})
+
+    with caplog.at_level("WARNING", logger="wisp.api"):
+        detail = _lire(page)
+
+    assert detail.etapes_ms["indice"] >= 20  # la lecture du contenu est nommée à part (`indice`)
+    assert detail.etapes_ms["pose"] < 5  # `delai_pose_s=0` : la pose n'attend pas la lecture de l'indice
+    messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("étape indice" in message for message in messages)  # elle est jugée par le seuil, pas exemptée
 
 
 def test_une_lecture_lente_est_dite_avec_le_detail_des_etapes(monkeypatch, caplog) -> None:
