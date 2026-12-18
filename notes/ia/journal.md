@@ -4685,6 +4685,37 @@ l'équipe (échantillon de 5 lignes, robots.txt respecté)"` (Chrome, proxy `192
 - **Reste** : décisions `t_aa82dc0c` (`name` comme titre, la clé de date) et `t_3a50cc96` (salle et prix) ; le titre
   de l'événement (`U2`) n'est pas lu sur la page de billets (la section l'est) ; la clé par `data-listing-id`
   (`t_8c353c16`).
+
+## 2026-12-18 22:20 — Viagogo, page de billets `E-162353257` : ce que le `ld+json` `MusicEvent` et le `<title>` donnent, hors ligne (carte `t_297c6a61`, suite de `t_df119854`)
+
+- **Mesure hors ligne** (page gardée `ecosysteme-hermes/cache/viagogo-billet-2026-12-18/pages/003-essai-M7-www.viagogo.fr.html`, aucun réseau ;
+  sondes hors dépôt `sonde_ldjson.py`, `sonde_ldjson2.py` et leurs sorties `.txt`).
+- **`MusicEvent`** (`name` « U2 », `startDate` `2027-02-23T21:00:00`, `location.name` « Estadio GNP Seguros Mexico City (formerly Foro Sol) »,
+  `location.address.addressLocality` « Mexico City », `offers` `AggregateOffer` `price` 0.0) : `plan.chemin_json` sur l'objet seul →
+  `date` **`startDate`** (lu), `titre` **None** (`name` est dans le `contre` du concept), `lieu` **None** (`location` proche, sous-clé
+  `name` non reconnue), `prix` **None** (`offers` ni indice ni proche), `ville` **None** (deux niveaux sous `location`).
+- **M4 sur la page rendue** : `_bloc_utile` prend `ld+json` (3 537 o) ; `lire_bloc("ld+json")` réunit les 3 scripts en une liste
+  `[MusicEvent, WebSite, Organization]` ; `_meilleure_liste` prend cette liste → **3 lignes** (2 vides), `date` 33 %, jugement **0,083** ;
+  `[MusicEvent]` seul : 1 ligne, `date` 100 %, **0,25** ; HTML M7 (10 cartes) : **0,50** → **M7 reste retenue, aucun gain du `ld+json`**.
+- **`fiches_structurees.chercher`** (chemin M9, pas M7) sur cette page : `Structure('ld+json', 'MusicEvent', {'titre': 'name', 'prix':
+  'offers.price'})` ; `lignes_structurees` → `titre` « U2 », `prix` 0.0 (`qualite._vide(0.0)` = False → prix compté 100 %) ; `date` et
+  `lieu` jamais lus (`CHEMINS_PRODUIT` ne les a pas) ; avec 3 ou 10 copies, `titre` rejeté (constant « U2 »), `prix` 0.0 reste ;
+  `ville` lue par `location.address.addressLocality` si demandée. Décisions `t_aa82dc0c`, `t_3a50cc96` (commentaires ajoutés).
+- **`<title>`** : `sans_recette.typer` sur le `<title>` entier → `[]` (date 12/80 = 0,15 < 0,60) ; sur `Tue 23 Feb 2027` →
+  `date_publication` 2027-02-23 (aussi `23 Feb 2027`, `| Tue 23 Feb 2027`, `Tue 23 Feb 2027 - viagogo` à 12/20 = 0,60).
+  Aucun code ne lit le `<title>` comme source de champ : seule le départage `accord` (`h3` « Section NA 18 » 0, `h1` « viagogo » 1).
+- **Défaut mesuré et corrigé (un seul changement)** : `reperage._titre_de_page` faisait `racine.iter("title")` — chaque `<svg><title>`
+  d'icône ajoutait « eye open » au titre de la page (« … - viagogo eye open eye open ») et « eye open » s'accordait à 1,0 ;
+  `t.getparent().tag == "head"` seul est le titre de la page (og:title gardé). `tests/test_titre_de_page.py` **3 verts** (3 échouent
+  sur `HEAD`) ; ciblés 9 fichiers **94 verts** (19,03 s, `-n 8`) ; ruff/format/pyright 0 erreur ; suite complète `-n 12`
+  (13 min 50, temporaires sur le SSD) : **3 999 passés, 1 échec de budget de temps sous charge**
+  (`test_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne`, `_vu_le` à une seconde d'écart entre les deux passes ; vert
+  seul, 53,16 s).
+- **Manques dits, rien de décidé** : `_meilleure_liste` prend la liste des `ld+json` comme des enregistrements (3 lignes pour 1
+  événement ; ni `NON_BIENS` ni égalité de `@type`) ; `CHEMINS_PRODUIT` sans `date` ni `lieu` ; `chemin_json` n'atteint ni
+  `location.name`, ni `offers.price`, ni `location.address.addressLocality` pour `ville` ; le `<title>` n'est pas une source de champ.
+- **Docs** : rapport `docs/essais/viagogo-billet-ldjson-title-2026-12-18.md` ; journal ; PROGRESSION. Aucun seuil changé, aucun
+  `git push`.
 ## 2026-12-18 22:05 — Viagogo : page de billets — la clé `identifiant` (`data-listing-id`) par `css` + `attribut` donne `doublons` 0 ; le rejeu d'une recette ne disait pas sa description (core, cycle `t_8c353c16`, suite de `t_df119854`)
 
 Suite de la carte `t_df119854` (rapport `docs/essais/viagogo-billet-2026-12-18.md`) : la page gardée du 18/12
