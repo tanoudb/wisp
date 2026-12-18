@@ -158,6 +158,11 @@ Code : `src/wisp/reperage.py`, tableau de mots : `src/wisp/lexique.py`. Le même
    n'est pas le pays). **Un bloc sans contenu n'est pas un élément** (aucune cellule : un squelette de chargement, des `div`
    vides, viagogo 17/12 : 68 blocs dont 28 squelettes → 40 blocs, `titre` 59 % → 100 %, `date` 0 % → 100 % après le
    motif ci-dessous). Sans bloc, la page est une fiche (une ligne par page, les champs cherchés sur plusieurs fiches).
+   **Le groupe des champs est essayé au-delà des six premiers** (viagogo, page d'événements, 17/12) : quand les blocs
+   ordinaires ne donnent pas tous les champs, les groupes candidats sont essayés par score décroissant — les **douze**
+   premiers (`GROUPES_ESSAYES`), pas six : sur la page d'événements, les six premiers sont des conteneurs de mise en page
+   et un groupe qui partage une classe générique (il ne lit qu'un titre), et le groupe des 9 cartes d'événement
+   (`li`, `a`) est au rang 9 : `date` 0 % → 100 % (`time @datetime`), 15 blocs → 9 lignes, complétude 25 % → 50 %.
 2. **Candidats** : dans un bloc, chaque élément et chaque source (texte, `href`, `title`, `src`, `content`, `datetime`,
    `data-*`, mot de classe) ; le sélecteur relatif au bloc est le plus court qui désigne l'élément seul
    (`p.price_color`, `h3 a`), sans classes de mise en page (`col-2`). Il est relu dans 40 blocs au plus.

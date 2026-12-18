@@ -4128,3 +4128,48 @@ réparation banc, fabrique chargement, fiches par Chrome, nextdata, pagination r
 
 **Reste** : la décision de produit — écrire `attendre` **d'office** sur toute page rendue lente, même sans preuve — est
 pour Ethan : carte « Décision humaine » bloquée `t_50513c11` (assignée à core, en attente de réponse).
+
+## 2026-12-17 — Viagogo, page d'événements : le groupe des cartes est essayé au-delà des six premiers candidats, `date` lue 9/9 ; la salle et le prix restent pour une décision (core, carte `t_e35e012c`)
+
+Suite de `t_5da2e367` : essai sur la **page d'événements** d'un artiste (`https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets`),
+lue **une fois** par l'essai public le 17/12 à 18:57 (`--essai --oui --robots --garder-pages`, proxy local
+`http://192.168.1.201:8888`, aucun contournement de défi : HTTP nu → 403 `CAPTCHA DataDome`, Chrome rend la page 200,
+194 601 o ; robots.txt 200, 504 règles, pas de `Crawl-delay`, chemin permis), puis rejouée hors ligne
+(`--rejouer-pages`, aucun réseau, aucun Chrome). Hors dépôt : `ecosysteme-hermes/cache/viagogo-evenement-2026-12-17/`
+(`pages/`, `essai/`, `rejeu-avant/`, `rejeu-apres/`, `accueil-apres/`).
+
+- **La page** : 9 cartes d'événement (`li.performerEventGridListItem__listItem` > `a.…ensemble_eventGridListItem__container`,
+  `time @datetime` « mai 5 mer. » …, `h3` = « U2 »), 6 vignettes d'artiste (un `h3` « Olivia Rodrigo »…, aucune date,
+  3 classes génériques communes avec les cartes), un bouton « Afficher plus » (`restGrid-see-more`, pas de lien page
+  suivante), un `ld+json` de 7 468 car (10 MusicEvent + BreadcrumbList + ProfilePage : `name` « U2 », `startDate`,
+  `location.name` 3 salles, `offers.price` 10 prix `EUR` « 75,01 »…« 181,34 »). Aucun prix dans le HTML rendu (le seul
+  « € » est le sélecteur de devise) ; la salle est en texte dans le sous-titre sans classe ni libellé.
+- **Avant** (HEAD `baab3f9`, rejeu) : `blocs_pour_champs` essayait les **6 premiers** groupes candidats — 129 candidats,
+  rang 0 `a.bway-bPtheG` (22 blocs mélangés, `blocs_repetes`), rang 1 les 15 `a` qui partagent `bway-jTBMCa` (9 cartes
+  + 6 vignettes, 1 champ), rangs 2–6 des `div` conteneurs (0 ou 1 champ) ; le groupe des **9 cartes** est au rang 8
+  (`li`, 2 champs : `titre`, `date`) — jamais essayé. Résultat : 15 blocs, 15 lignes, `titre` 15/15 (100 %, « U2 »),
+  `date` **0 %** (`time @datetime` à 0,54 < 0,60, car 9 dates sur 15 blocs), `prix` 0 %, `lieu` 0 %, complétude **25 %**,
+  essai arrêté (code 1, aucune recette). M4 sur le `ld+json` : 12 objets mêlés, `date` 10/12, 20,8 % → M7 gardée,
+  `bloc_rendu: null`.
+- **Changement isolé** : `src/wisp/reperage.py` `GROUPES_ESSAYES = 12` (constante nommée et commentée) ;
+  `blocs_pour_champs` boucle sur `_groupes_notes(racine, 1)[:GROUPES_ESSAYES]` au lieu de `[:6]`. Aucun seuil changé
+  (`docs/essais/seuils-plan-2026-12-04.json`).
+- **Après** (rejeu) : 9 blocs (les cartes), 9 lignes, `titre` 9/9 (100 %, `h3`, 0,80), **`date` 9/9 (100 %, `time @datetime`,
+  0,90)** — `2027-05-05T19:30:00+02:00`, `2027-02-23T21:00:00-06:00`… —, `prix` 0 %, `lieu` 0 %, complétude **50 %**,
+  essai arrêté « lieu 0% : champ trop vide » (code 1, aucune recette), 1,67 s (1,30 s avant).
+- **Contrôles** : page d'accueil du 17/12 inchangée (40 cartes, `titre` 100 %, `date` 100 %, 50 %, 1,76 s) ; page lourde
+  (`tests/pages_lourdes.py`, 1 Mo) : premier groupe essayé, 4 champs lus, 0,17 s (comme avant).
+- **Non lu, dit sans deviner** : `lieu` (salle en texte sans indice ; `location.name` du `ld+json` non lu, cause
+  « aucune clé du concept dans le JSON… ») ; `prix` (absent du HTML rendu ; `offers.price` du `ld+json` non lu ; mesuré :
+  `_lire_nombre("75,01", "nombre")` → 75,01) ; `titre` constant (« U2 », l'artiste) ; pagination par bouton « Afficher plus ».
+  **Carte « Décision humaine » `t_3a50cc96`** (bloquée, pour Ethan) : lire `offers.price` et/ou `location.name` du
+  `ld+json`, ou mesurer une page de billets, ou laisser vide.
+- **Tests** : `tests/test_groupes_candidats.py` (3 tests neufs : 4 conteneurs de mise en page, 9 cartes, 6 vignettes ; le
+  groupe des cartes est rang 7 ; avec `GROUPES_ESSAYES = 6` — l'ancienne borne — 32 blocs, aucun champ lu) **3 verts**
+  (0,31 s) ; sur `HEAD`, `ImportError: cannot import name 'GROUPES_ESSAYES'`. Sélection (11 fichiers repérage / plan /
+  fabrique / boucle / fiches / nextdata) **174 verts** (17,75 s, `-n 4`). `ruff check`, `ruff format --check` (492
+  fichiers), `pyright` 0 erreur. Suite complète `-n 12` (temporaires sur le SSD) : **3 913 passés, 1 échec**
+  (715,38 s) — `tests/test_api_etapes.py::test_une_etape_lente_est_dite_au_journal_avec_sa_pile` (budget de temps sous
+  charge, déjà noté le 17/12), **repassé seul vert : 15 passés en 3,35 s**.
+- **Rapport** : `docs/essais/viagogo-evenement-2026-12-17.md` ; `docs/demande.md` (§ repérage, point 1 : les douze premiers
+  groupes candidats).
