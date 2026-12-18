@@ -205,8 +205,104 @@ _RE_SURFACE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*m\s?(?:²|2)(?!\d)", r
 _RE_PIECES = re.compile(r"(?<![\d.,])(\d+)\s*pi[èe]ces?\b|\b[TF](\d)\b", re.I)
 _RE_DPE = re.compile(r"\bDPE\s*:?\s*([A-G])\b")
 _RE_TEL = re.compile(r"(?<!\d)(?:\+33\s?|0)[1-9](?:[\s.\-]?\d{2}){4}(?!\d)")
-_RE_DATE_FR = re.compile(
-    r"\b(\d{1,2})(?:er)?\s+(" + "|".join(MOIS).replace("é", "[eé]").replace("û", "[uû]") + r")\s+(\d{4})\b", re.I
+# Un mois nommé, français ou anglais, abrégé ou non (« mai », « May », « déc. », « December ») : une date de
+# billetterie s'écrit aussi en anglais, avec le jour de semaine devant (« Sat, 12 Jun 2027 »), une heure après le
+# point médian (« • 19:00 ») et une plage de deux dates (« 05 May 2027 - 09 May 2027 », « 18 Dec - 28 Dec »).
+# Un mois nommé seul (« 3 chambres », « mai 2027 ») n'est pas une date : le jour est toujours demandé.
+_MOIS_ANGLAIS = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+]
+_ABREGES_DES_MOIS = (
+    ("janv", "jan"),
+    ("févr", "fev", "feb"),
+    ("mars", "mar"),
+    ("avr", "apr"),
+    ("mai", "may"),
+    ("juin", "jun"),
+    ("juil", "jul"),
+    ("août", "aug"),
+    ("sept", "sep"),
+    ("oct",),
+    ("nov",),
+    ("déc", "dec"),
+)
+_MOIS_NOMS: dict[str, int] = {}
+for _numero, _mois in enumerate(MOIS, 1):
+    _MOIS_NOMS[_sans_accents(_mois)] = _numero
+    _MOIS_NOMS[_sans_accents(_MOIS_ANGLAIS[_numero - 1])] = _numero
+    for _abrege in _ABREGES_DES_MOIS[_numero - 1]:
+        _MOIS_NOMS[_sans_accents(_abrege)] = _numero
+_MOIS_MOT = (
+    r"(?:janvier|january|janv|jan"
+    r"|f[ée]vrier|f[ée]vr|f[ée]v|february|feb"
+    r"|mars|march|mar|avril|avr|april|apr|mai|may"
+    r"|juin|june|jun|juillet|juil|july|jul"
+    r"|ao[uû]t|august|aug|septembre|sept|sep|september"
+    r"|octobre|oct|october|novembre|nov|november|d[ée]cembre|december|d[ée]c|dec)\.?"
+)
+_JOURS_DE_SEMAINE = (
+    "lundi",
+    "mardi",
+    "mercredi",
+    "jeudi",
+    "vendredi",
+    "samedi",
+    "dimanche",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "lun",
+    "mar",
+    "mer",
+    "jeu",
+    "ven",
+    "sam",
+    "dim",
+    "mon",
+    "tue",
+    "tues",
+    "wed",
+    "thu",
+    "thur",
+    "thurs",
+    "fri",
+    "sat",
+    "sun",
+)
+_JOUR_DE_SEMAINE_MOT = r"(?:(?:" + "|".join(sorted(_JOURS_DE_SEMAINE, key=len, reverse=True)) + r")\.?,?\s+)?"
+_DATE_NOMMEE = (
+    r"(?:(?<!\d)\d{1,2}(?:er|st|nd|rd|th)?\s+" + _MOIS_MOT + r"(?:\s+\d{4}(?!\d))?"
+    r"|" + _MOIS_MOT + r"\s+\d{1,2}(?!\d)(?:st|nd|rd|th)?,?(?:\s+\d{4}(?!\d))?)"
+)
+# Une date nommée, seule ou en plage (le début est gardé), jour de semaine devant et heure après `•`/`·` en plus.
+_RE_DATE_NOMMEE = re.compile(
+    r"(?P<debut>" + _JOUR_DE_SEMAINE_MOT + _DATE_NOMMEE + r")"
+    r"(?:\s*[-–—]\s*" + _JOUR_DE_SEMAINE_MOT + _DATE_NOMMEE + r")?"
+    r"(?:\s*[•·]\s*\d{1,2}\s*[:h]\s*\d{2})?",
+    re.I,
+)
+# Une date nommée éventuellement précédée de son jour de semaine, sans plage ni heure : la lecture du début.
+_RE_DATE_NOMMEE_SEULE = re.compile(
+    r"^\s*" + _JOUR_DE_SEMAINE_MOT + r"(?:"
+    r"(?P<jour>\d{1,2})(?:er|st|nd|rd|th)?\s+(?P<mois>" + _MOIS_MOT + r")(?:\s+(?P<annee>\d{4}))?"
+    r"|(?P<mois_avant>" + _MOIS_MOT + r")\s+(?P<jour_avant>\d{1,2})(?:st|nd|rd|th)?,?(?:\s+(?P<annee_avant>\d{4}))?"
+    r")\s*$",
+    re.I,
 )
 _RE_DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _RE_DATE_SLASH = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
@@ -245,7 +341,10 @@ def typer(texte: str) -> list[Typage]:
                 trouves.append((m.start(), m.end(), valeur))
 
     ajouter(_RE_TEL, lambda m: Typage("telephone", _ws(m[0])))
-    ajouter(_RE_DATE_FR, lambda m: _typage_date(int(m[1]), MOIS.index(_mois_exact(m[2])) + 1, int(m[3])))
+    for m in _RE_DATE_NOMMEE.finditer(t):
+        typage = _typage_date_nommee(m["debut"])
+        if typage is not None:
+            trouves.append((m.start(), m.end(), typage))
     ajouter(_RE_DATE_ISO, lambda m: _typage_date(int(m[3]), int(m[2]), int(m[1])))
     ajouter(_RE_DATE_SLASH, lambda m: _typage_date(int(m[1]), int(m[2]), int(m[3])))
     ajouter(_RE_PRIX, lambda m: Typage("prix", int(re.sub(r"\D", "", m[1]))))
@@ -266,14 +365,39 @@ def typer(texte: str) -> list[Typage]:
     return [typage for _, _, typage in retenus]
 
 
-def _mois_exact(brut: str) -> str:
-    sans = _sans_accents(brut)
-    return next(m for m in MOIS if _sans_accents(m) == sans)
-
-
 def _typage_date(jour: int, mois: int, annee: int) -> Typage | None:
     iso = _date_iso(jour, mois, annee)
     return Typage("date_publication", iso) if iso else None
+
+
+def _mois_nomme(brut: str) -> int:
+    """Numéro du mois (1 à 12) d'un mois nommé en français ou en anglais, abrégé ou non."""
+    return _MOIS_NOMS[_sans_accents(brut).strip(". ")]
+
+
+def _typage_date_nommee(debut: str) -> Typage | None:
+    """Typage d'une date nommée (début d'une plage, sans son heure), ou None si elle n'est pas une date.
+
+    Décision sur la plage (`05 May 2027 - 09 May 2027`, `18 Dec - 28 Dec`) : la date gardée est **le début**,
+    la première date écrite dans la cellule (la fin n'est pas gardée). Décision sur l'année absente (`18 Dec`) :
+    aucune année n'est devinée ; la valeur est `--MM-JJ`, date ISO 8601 sans année (« --12-18 »), dont le jour et le
+    mois sont vérifiés (le 29 février reste permis, le 31 avril est refusé). L'heure après `•` n'entre pas dans la
+    date. Une année donnée à la fin de la plage ne remplit jamais le début (`19 Dec - 16 Mar 2027` : `--12-19`).
+    """
+    m = _RE_DATE_NOMMEE_SEULE.match(debut)
+    if not m:
+        return None
+    if m["jour"] is not None:
+        jour, mois, annee = int(m["jour"]), _mois_nomme(m["mois"]), m["annee"]
+    else:
+        jour, mois, annee = int(m["jour_avant"]), _mois_nomme(m["mois_avant"]), m["annee_avant"]
+    if annee is not None:
+        return _typage_date(jour, mois, int(annee))
+    try:
+        date(2000, mois, jour)  # 2000 est bissextile : le 29 février sans année reste possible
+    except ValueError:
+        return None
+    return Typage("date_publication", f"--{mois:02d}-{jour:02d}")
 
 
 def valeur_pour_champ(champ: str, texte: str) -> Any:
