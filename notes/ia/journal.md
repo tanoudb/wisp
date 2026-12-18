@@ -4483,3 +4483,44 @@ bouton reste-t-il, `lots_max` atteint ; puis condition de carte de suite (« si 
   aucune relance en boucle (une page = une lecture). Aucun code, seuil ni recette changés ; aucune valeur devinée.
 - **Rapport** : `docs/essais/viagogo-clic-plus-2026-12-18.md`. Hors dépôt (SSD) : `sonde_clic_plus.py`,
   `sonde.json`, `sonde.txt`, `apres-clic.html`.
+
+## 2026-12-18 19:18 — Viagogo : `ville` lue par `cityUrl` (une adresse) et `lieu` à trois clés à égalité — une adresse n'est pas un texte, `lieu` lit `venueName` (core, carte `t_61b566a1`, suite de `t_7577166e`)
+
+La carte demandait de mesurer hors ligne (aucune requête) sur la réponse gardée du POST
+`…/U2-Billets?method=GetPerformerSeoTableRows` (18/12 16:20, 14 021 o, 20 lignes `performerEventTableRows[*]`,
+`ecosysteme-hermes/cache/viagogo-api-2026-12-18/reponses/reponse-post-2.json`) pourquoi `ville` était lue à
+100 % par `cityUrl` et `lieu` restait à 0 % (trois clés à égalité), puis un changement isolé à la fois, mesuré
+avant/après sur cette réponse.
+
+- **Mesure de départ** (`outputs/essais/mesure_viagogo_ville.py`, hors dépôt, jamais versionné ;
+  `plan._lignes_json`, `plan._candidats_du_concept`) : `date` `formattedDate` 100 %, `lien` `url` 100 %,
+  `titre` 0 % (`name` = « U2 », indice faible), `prix` 0 % (aucune clé) ; **`ville` 100 % par `cityUrl`**
+  (`https://…/mexico-city-city/84283`, une adresse du site, pas le nom de la ville) ; **`lieu` 0 %** :
+  `venueName`, `venueUrl`, `formattedVenueLocation` à 1 jeton `venue` chacune (`venueId` écarté par
+  `contre: id`). 6 salles, 6 lieux mis en forme (« Barcelona, Espagne », « Mexico City, Ciudad de México,
+  Méxique »…), 6 `cityUrl`, 20 dates, 20 `url`.
+- **Changement 1** : `plan._adresse(valeur)` (`http://`, `https://`, `www.`, `/`, `//` ; `_texte_humain` s'en
+  sert) ; dans `plan._candidats_du_concept`, pour un champ `texte` avec `exemples`, une clé candidate dont
+  toutes les valeurs sont des adresses est écartée. Mesuré : `ville` 100 → **0 %** (faux plein retiré), `lieu`
+  0 % (2 clés à égalité : `venueName`, `formattedVenueLocation`), `date` et `lien` 100 %, `titre` et `prix` 0 % ;
+  causes dites (`ville` : « aucune clé du concept dans le JSON… » ; `lieu` : « 2 clés du concept à égalité… »).
+  Ciblés 8 fichiers **144 verts** ; suite complète **3 971 passés, 7 échecs** de temps sous charge (`load
+  average` 26 : 5 verts seuls, 2 restent lents seuls, tous marqués `budget`, aucun ne lit `plan.py`).
+- **Essai annulé** : départage par une clé `…Name` (dernier jeton `name`) → `lieu` 100 % (`venueName`) mais
+  `tests/test_cle_json_marque.py::test_deux_marques_sans_mot_direct_restent_non_departagees` tombe
+  (`brand_name` l'emportait sur `brand_owner`, `marque` n'a aucun mot proche) : annulé, leçon notée (comme le
+  départage par la clé la plus courte du 17/12).
+- **Changement 2** : à égalité de jetons (repli par jetons seul, après le filtre des exemples), pour un champ
+  `texte`, une clé qui porte un jeton **proche** du concept (indice faible : `location` de
+  `formattedVenueLocation`) n'est pas préférée à une clé qui n'en porte pas, quand il en reste au moins une.
+  Mesuré : `lieu` 0 → **100 %** (`venueName` : « Estadio GNP Seguros Mexico City (formerly Foro Sol) ») ;
+  `ville` 0 %, les autres inchangés ; `brand_owner` / `brand_name` restent à égalité.
+- **Tests** : `tests/test_cle_json_texte.py` neuf **6 verts** (adresse de ville, clé suivante, `venueName`,
+  deux mots proches à égalité, `titre`/`lien`, ligne Viagogo) ; ciblés 9 fichiers **150 verts** ; ruff, format,
+  pyright 0 erreur ; `test_documents_decision.py` 11 verts ; suite complète `-n 12` (temporaires sur le SSD,
+  15 min 19) **3 983 passés, 1 échec** (`test_une_etape_lente_est_dite_au_journal_avec_sa_pile`, marqué
+  `budget`, vert seul 0,29 s).
+- **Docs** : `docs/demande.md` (point 5 JSON), rapport `docs/essais/viagogo-champs-2026-12-18.md` ; aucun
+  seuil changé, aucune valeur devinée, aucune requête réseau. Reste : aucune clé ne porte le seul nom de la ville
+  (`formattedVenueLocation` mêle ville, région et pays) ; `exemples/viagogo-api-post.yaml` (clés nommées à la
+  main) n'est pas changé par la détection automatique.

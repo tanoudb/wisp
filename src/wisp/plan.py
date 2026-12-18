@@ -687,6 +687,12 @@ def _cle_json(champ: SpecChamp, cles: Any, exemples: list[dict[str, Any]] | None
     return None
 
 
+def _adresse(valeur: Any) -> bool:
+    """Une valeur écrite comme une adresse (`http…`, `www.`, `/…`) : ce n'est pas la valeur d'un champ `texte`
+    (`cityUrl`, `venueUrl` de Viagogo, 18/12/2026 : la ville et le lieu restent vides, jamais une adresse)."""
+    return isinstance(valeur, str) and valeur.strip().startswith(("http://", "https://", "www.", "/", "//"))
+
+
 def _texte_humain(valeur: Any) -> bool:
     """Une valeur qui ressemble à un titre lisible par un humain : un texte court, ni adresse, ni code (tout en
     majuscules ou chiffres), ni nombre. Sert au repli par la forme quand le nom de la clé ne dit rien (`copy`)."""
@@ -695,7 +701,7 @@ def _texte_humain(valeur: Any) -> bool:
     s = valeur.strip()
     if len(s) < 2 or len(s) > 120:
         return False
-    if s.startswith(("http://", "https://", "www.", "/", "//")):
+    if _adresse(s):
         return False
     return any(c.islower() for c in s) or any(c in "éèêàâçùûîïôö" for c in s)
 
@@ -748,11 +754,15 @@ def _candidats_du_concept(
     """Les clés candidates d'un champ par son concept : le mot direct (`price` pour `prix`, `title` pour `titre`),
     sinon les jetons de ses indices (`priceNet`), sans les jetons qui l'excluent (`oldPrice`) ; quand plusieurs clés
     en portent un, celle qui porte le plus de jetons du concept est la plus précise (`first_publication_date`).
+    À égalité de jetons, un champ `texte` laisse de côté la clé qui porte un mot proche du concept, indice faible
+    (`location` de `formattedVenueLocation` pour `lieu` : `venueName` reste seul, Viagogo, 18/12/2026).
     Avec `exemples` : une clé en booléen, vide ou dont les valeurs n'ont pas le type demandé est écartée (un nombre
-    écrit en texte reste une candidate si rien n'est mieux typé)."""
+    écrit en texte reste une candidate si rien n'est mieux typé), et une adresse (`http…`, `www.`, `/…`) n'est
+    jamais la valeur d'un champ `texte` (`cityUrl`, `venueUrl` de Viagogo : la ville et le lieu restent vides)."""
     directs = {_norm(mot) for mot in concept.mots}
     trouvees = [c for c in cles if _norm(c) in directs]  # `price`, `title` : le mot même du concept
-    if not trouvees:  # le repli par jetons : `priceNet`, `product_title`
+    par_jetons = not trouvees
+    if par_jetons:  # le repli par jetons : `priceNet`, `product_title`
         voulus = {jeton(i) for i in concept.indices}
         ecartes = {jeton(c) for c in concept.contre}
         trouvees = [c for c in cles if voulus & set(jetons(c)) and not ecartes & set(jetons(c))]
@@ -771,6 +781,16 @@ def _candidats_du_concept(
         sans_booleen = [c for c in trouvees if not any(isinstance(v, bool) for v in valeurs(c))]
         du_type = [c for c in sans_booleen if any(_du_type(v, champ.type) for v in valeurs(c))]
         trouvees = du_type or sans_booleen  # un nombre écrit en texte reste une candidate si rien n'est mieux typé
+        if champ.type == "texte":  # une adresse du site (`cityUrl`, `venueUrl`) n'est pas un texte
+            trouvees = [c for c in trouvees if not all(_adresse(v) for v in valeurs(c))]
+    # À égalité de jetons, une clé qui porte un mot proche du concept (indice faible : `location` de
+    # `formattedVenueLocation` pour `lieu`, Viagogo 18/12/2026) n'est pas préférée à une clé qui n'en porte
+    # pas (`venueName`) : on la laisse de côté quand il en reste d'autres.
+    if par_jetons and champ.type == "texte" and len(trouvees) > 1:
+        proches = {jeton(p) for p in concept.proches}
+        sans_proche = [c for c in trouvees if not (proches & set(jetons(c)))]
+        if sans_proche:
+            trouvees = sans_proche
     return trouvees
 
 
