@@ -170,7 +170,7 @@ class MoteurRapide:
     nom = "rapide"
     reessaie_les_limites = False
     accepte_conditionnel = True  # `lire(adresse, conditionnel)` : le parcours peut demander « inchangée ? » (304)
-    accepte_post = True  # `lire(adresse, corps_post=…)` : une API en POST JSON déclarée par la recette
+    accepte_post = True  # `lire(adresse, corps_post=…)` : une API en POST déclarée par la recette (`""` : sans corps)
     accepte_entetes = True  # `lire(adresse, entetes=…)` : les en-têtes de recette du type de page (fixes ou relevés)
     lecture_parallele = True  # `lire` peut être appelé par plusieurs fils à la fois (`concurrence` de la recette)
 
@@ -322,7 +322,10 @@ class MoteurRapide:
         client = self._client()
         debut = time.perf_counter()
         if corps_post is not None:
-            reponse = client.post(adresse, json=corps_post)
+            if corps_post == "":
+                reponse = client.post(adresse)  # POST sans corps (aucun corps envoyé)
+            else:
+                reponse = client.post(adresse, json=corps_post)
         else:
             reponse = client.get(adresse, **({"headers": dict(conditionnel)} if conditionnel else {}))
         duree_ms = (time.perf_counter() - debut) * 1000
@@ -477,10 +480,18 @@ class MoteurRapide:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
         proxy = self._proxy_de(adresse)
-        if corps_post is not None:
+        if corps_post is not None and corps_post != "":
             reponse = session.post(
                 adresse,
                 json=corps_post,
+                timeout=self._timeout,
+                verify=self._magasin,
+                allow_redirects=False,
+                **proxy,
+            )
+        elif corps_post == "":
+            reponse = session.post(  # POST sans corps : aucun `json=`, aucun corps envoyé (mesuré, Viagogo 18/12)
+                adresse,
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
@@ -500,7 +511,8 @@ class MoteurRapide:
 
     def _rejouer(self, adresse: str, corps_post: Any | None, *, borne: int | None = None) -> Reponse:
         """Rejeu hors ligne (`pages_gardees`) : la page vient du dossier gardé, jamais du réseau ; absente, elle est
-        refusée (`PageAbsente`). Un POST se retrouve par l'empreinte de son corps."""
+        refusée (`PageAbsente`). Un POST se retrouve par l'empreinte de son corps (`""` : POST sans corps, même
+        méthode, aucune empreinte)."""
         rejeu = pages_gardees.rejeu()
         assert rejeu is not None
         page = rejeu.trouver(adresse, moteur=pages_gardees.HTTP, methode="POST" if corps_post is not None else "GET",
@@ -572,7 +584,9 @@ class MoteurRapide:
     ) -> Reponse:
         """`conditionnel` : les en-têtes `If-None-Match` / `If-Modified-Since` d'une page déjà lue ; le serveur peut
         répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
-        recette, d'une API en POST (`Content-Type: application/json`) ; sans lui, toujours un GET. `entetes` : les
+        recette, d'une API en POST (`Content-Type: application/json`) ; `""` : un POST **sans corps** (aucun corps
+        envoyé, jamais l'objet vide `{}` : mesuré sur Viagogo le 18/12, `{}` rend la page HTML) ; sans lui (`None`),
+        toujours un GET. `entetes` : les
         en-têtes de recette du type de page, envoyés avec la requête (le conditionnel l'emporte) ; ils entrent dans la
         clé de la mémoire des pages : la même adresse lue avec d'autres en-têtes peut répondre autrement."""
         verifier_url(adresse, self.hotes_autorises)

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
 import pytest
 from banc_methodes import Cas, Serveur
 
@@ -175,3 +176,87 @@ def test_infabricable_sans_acces_post():
     with pytest.raises(Infabricable, match="POST"):
         fabriquer(etape, demande.champs, adresse="http://127.0.0.1:1/", nom="avis", collection="avis",
                   autorisation="t", lire=lambda a: Reponse(404, a, "", 1.0))  # fmt: skip
+
+
+def test_le_post_sans_corps_est_lu_et_un_corps_texte_vide_est_refuse():
+    r = lire_texte(recette_post({}), "t")
+    assert r.pages["api"].post is not None and r.pages["api"].post.corps is None
+    with pytest.raises(RecetteInvalide):
+        lire_texte(recette_post({"corps": ""}), "t")
+
+
+def site_sans_corps(racine: str) -> Cas:
+    """Une API en POST sans corps (Viagogo, 18/12) : le site ne répond le JSON qu'à un POST **sans corps** ; l'objet
+    vide `{}` envoyé en JSON rend la page HTML (mesuré sur le site le 18/12)."""
+    lignes = [
+        {"eventId": f"e{i}", "formattedDate": f"{i:02d}/03/2027", "url": f"{racine}/Billets/E-{i}"}
+        for i in range(1, 21)
+    ]
+
+    def table(corps: str) -> tuple[int, str, str]:
+        if corps != "":
+            return 200, "text/html", HTML  # l'objet vide `{}` en JSON rend la page HTML (mesuré)
+        return 200, "application/json", json.dumps({"performerEventTableRows": lignes})
+
+    return Cas("post_sans_corps", "M3", {("GET", "/Billets"): (200, "text/html", HTML), ("POST", "/api/table"): table})
+
+
+def fabriquer_m3_sans_corps(serveur: Serveur) -> tuple[Any, list[str]]:
+    """La fabrique d'un POST sans corps relevé : le plan écrit `post: {}` (aucun corps), jamais l'objet vide `{}`."""
+    recus: list[str] = []
+
+    def post(adresse: str, corps: str) -> Reponse:
+        recus.append(corps)
+        r = httpx.post(adresse, content=corps, headers={"Content-Type": "application/json"}, timeout=10)
+        return Reponse(r.status_code, adresse, r.text, 1.0, None, {"content-type": r.headers["content-type"]})
+
+    demande = comprendre("date et lien de chaque billet")
+    etape = Etape(
+        1,
+        Methode.M3,
+        "api POST sans corps",
+        adresse=f"{serveur.racine}/api/table?method=GetPerformerSeoTableRows",
+        liste="performerEventTableRows[*]",
+        corps="",
+    )
+    fab = fabriquer(
+        etape,
+        demande.champs,
+        adresse=f"{serveur.racine}/Billets",
+        nom="billets",
+        collection=demande.collection,
+        autorisation="test",
+        lire=lambda a: Reponse(404, a, "", 1.0),
+        post=post,
+    )
+    return fab, recus
+
+
+def test_un_post_sans_corps_ecrit_post_sans_corps_et_jamais_l_objet_vide():
+    """M3 sans corps relevé : la recette porte `post: {}` (aucun corps) et le POST part sans corps (`""`) ; l'objet
+    vide `{}` en JSON rendrait la page HTML, le faux site le refuse pour le JSON."""
+    with Serveur(site_sans_corps) as serveur:
+        fab, recus = fabriquer_m3_sans_corps(serveur)
+    page = fab.recette.pages["api"]
+    assert page.post is not None and page.post.corps is None and page.post.variable is None
+    assert fab.methode is Methode.M3 and fab.recette.moteur == "http"
+    assert recus and set(recus) == {""}
+    assert "post: {}" in fab.texte
+    champs = page.enregistrements[0].champs
+    assert champs["date"].chemin_json == "formattedDate" and champs["lien"].chemin_json == "url"
+    assert any("une seule page" in a for a in fab.avertissements)
+
+
+def test_la_recette_du_post_sans_corps_relit_les_20_lignes(tmp_path):
+    with Serveur(site_sans_corps) as serveur:
+        fab, _ = fabriquer_m3_sans_corps(serveur)
+        recette = tmp_path / "recette.yaml"
+        recette.write_text(fab.texte, encoding="utf-8")
+        code = cli.main(["recolte", "lancer", str(recette), "--sortie", str(tmp_path / "s"), "--sans-memoire"])
+    assert code == 0
+    lignes = [
+        json.loads(ligne)
+        for ligne in next((tmp_path / "s").glob("passe-*/billets.jsonl")).read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(lignes) == 20
+    assert lignes[0]["date"] == "01/03/2027" and lignes[0]["lien"].endswith("/Billets/E-1")

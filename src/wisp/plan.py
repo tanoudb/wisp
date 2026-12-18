@@ -13,7 +13,9 @@ Les seuils et les bornes sont lus dans `docs/essais/seuils-plan-<date>.json` (da
 écrits ici : on ne les change pas après avoir vu un résultat, on écrit une version nouvelle du fichier.
 
 Jamais de valeur inventée : un champ qu'une méthode ne sait pas lire reste vide (et pèse sur sa complétude). Un corps de
-requête POST n'est rejoué que tel que le navigateur l'a relevé.
+requête POST n'est rejoué que tel que le navigateur l'a relevé. Un POST **sans corps** (le navigateur n'a vu ni texte ni
+octets envoyés : `corps_requete` vide) est rejoué sans corps (`corps=""`) : jamais l'objet vide `{}` (mesuré sur Viagogo
+le 18/12 : un POST sans corps rend le JSON, l'objet vide `{}` envoyé en JSON rend la page HTML).
 """
 
 from __future__ import annotations
@@ -107,7 +109,7 @@ class Methode(StrEnum):
 LIBELLES: dict[Methode, str] = {
     Methode.M1: "API GET du même hôte",
     Methode.M2: "API GET d'un sous-domaine du site",
-    Methode.M3: "API POST JSON (corps relevé)",
+    Methode.M3: "API POST (corps relevé, ou sans corps)",
     Methode.M4: "JSON embarqué dans la page",
     Methode.M5: "sitemap comme source d'adresses, puis les fiches",
     Methode.M6: "HTML servi en HTTP",
@@ -126,7 +128,7 @@ class Etape:
     raison: str
     adresse: str | None = None  # l'appel API, le sitemap, ou la page de départ
     liste: str | None = None  # chemin des éléments dans une réponse JSON (`results[*]`)
-    corps: str | None = None  # POST : le corps relevé
+    corps: str | None = None  # POST : le corps relevé ; "" : le POST part sans corps
     bloc: str | None = None  # M4 : la désignation du bloc JSON
     # M1, M2 : les en-têtes que le script de la page a ajoutés à l'appel (valeurs masquées à l'affichage)
     entetes: Any = field(default=None, repr=False)
@@ -264,15 +266,17 @@ def dresser_plan(profil: Profil, champs: tuple[str, ...] = ()) -> list[Etape]:
                 liste=r.liste,
                 entetes=r.entetes_requete,
             )
-    posts = [r for r in reponses if r.methode.upper() == "POST" and r.corps_requete]
+    posts = [r for r in reponses if r.methode.upper() == "POST" and r.corps_requete is not None]
     for r in sorted(posts, key=lambda r: _pertinence(r, champs), reverse=True)[:1]:
-        ajouter(
-            Methode.M3,
-            f"la page appelle une API en POST : {r.adresse} ; le corps relevé est rejoué tel quel, jamais inventé",
-            adresse=r.adresse,
-            liste=r.liste,
-            corps=r.corps_requete,
+        # `corps_requete` vide : le navigateur n'a vu aucun corps envoyé (Viagogo, 18/12) ; le POST est rejoué sans
+        # corps, jamais avec l'objet vide `{}` (mesuré : `{}` en JSON rend la page HTML, sans corps rend le JSON).
+        raison = (
+            f"la page appelle une API en POST : {r.adresse} ; le corps relevé est rejoué tel quel, jamais inventé"
+            if r.corps_requete
+            else f"la page appelle une API en POST sans corps : {r.adresse} ; le POST sans corps est rejoué tel quel, "
+            "jamais un corps inventé"
         )
+        ajouter(Methode.M3, raison, adresse=r.adresse, liste=r.liste, corps=r.corps_requete)
 
     js, page = profil.js, profil.page
     lisible = (

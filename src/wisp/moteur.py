@@ -1251,8 +1251,17 @@ class DriverWisp(Driver):
                     envoye = r.request.post_data  # le corps de la requête, tel que la page l'a envoyé
                 except Exception:  # noqa: BLE001 — corps binaire ou oublié : le POST est décrit sans corps (pas rejoué)
                     envoye = None
+                try:
+                    tampon = r.request.post_data_buffer  # les octets envoyés (un corps binaire, ou aucun)
+                except Exception:  # noqa: BLE001 — requête sans tampon : pas de corps binaire connu
+                    tampon = None
                 if isinstance(envoye, str) and envoye.strip() and len(envoye) <= CORPS_REQUETE_MAX:
                     corps_requete = envoye
+                elif (envoye is None or envoye == "") and not tampon:
+                    # Aucun corps envoyé (`post_data` et `post_data_buffer` vides : Viagogo, 18/12) : `""` marque le
+                    # POST sans corps, à distinguer de `None` (corps illisible ou trop long, jamais rejoué). Un corps
+                    # binaire ou trop long garde `None`.
+                    corps_requete = ""
             elif corps is not None:  # `--garder-pages` : l'appel observé est gardé (GET seulement, jamais un en-tête)
                 pages_gardees.noter(r.url, moteur=pages_gardees.APPEL, statut=r.status, type_contenu=genre, corps=corps)
             decrites.append(

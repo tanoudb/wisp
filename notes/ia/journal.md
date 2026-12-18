@@ -4412,3 +4412,51 @@ le bon.
 - **Rapport** : `docs/essais/viagogo-api-2026-12-18.md`. Hors dépôt (SSD) : `ecosysteme-hermes/cache/viagogo-api-2026-12-18/`
   (`sonde_reponse_api.py`, `sonde_api_essais.py`, `sonde_requetes.py`, `sonde_corps_json.py`, `reponses/`,
   `essais-api.json`, `essais-corps-json.json`).
+
+## 2026-12-18 17:59 — Viagogo : `post: {}` (POST sans corps) et recette M3 à 20 événements ; `{}` en JSON rend la page HTML (core, carte `t_6047113a`)
+
+Suite du cycle `t_b80d4b92` : l'API `POST ?method=GetPerformerSeoTableRows` de la page d'événements. Mesuré avec
+Chrome, une page par sonde (16:31 variante « Afficher plus », 17:15 variante numérotée), robots.txt 200 permis,
+aucun clic, aucune valeur d'en-tête écrite :
+
+- **POST sans corps** : CDP `postData` absent, `postDataEntries` 0 ; Playwright `post_data` et
+  `post_data_buffer` `None` ; aucun `content-length`. Réponse 200 `application/json` 14 021 o, **20 lignes**
+  `performerEventTableRows[*]` (20 identifiants distincts, sha256 `9a3d5b47ad88c2a8`), aucune clé de page, de
+  total ou de curseur, aucun prix. Le jeton `x-csrf-token` (107 car.) est `input#x-csrf-token[value]` et **n'est
+  pas exigé** : POST sans corps avec ou sans jeton → 200 JSON 20 lignes (depuis la page).
+- **GET** de la même adresse → 200 `text/html` 181 903/181 925 o (la page), pas le JSON : ni M1 ni M2.
+- **`{}` en JSON** (`content-type: application/json`, ce que Wisp envoie pour `post: {corps: {}}`) → 200
+  **`text/html` 181 224 o** : la page HTML, pas le JSON ; un `{}` en `text/plain` (fetch sans type) rend le JSON
+  (mesuré par `t_7577166e`) : ce n'est pas l'appel de Wisp. **D'où le vrai `post: {}` sans corps, pas `{}`.**
+- **La suite** : `&page=2` dans l'adresse et `x-page: 2` en en-tête → même JSON (même sha256) ; corps
+  `{"page": 2}` → page HTML ; aucune clé de suite. Les 3 POST du chargement = 2 × 403 DataDome 781 o + 1 × 200
+  JSON 20 lignes (2 POST = 1 × 403 + 1 × 200 à 16:31) : des tentatives, pas 60 événements. L'API donne **20
+  événements**, pas les 60 de la page.
+- **Le POST HTTP direct** (`MoteurRapide`, sans les cookies de Chrome) : 4 essais (POST sans corps avec/sans
+  jeton, GET avec/sans jeton) → **403 DataDome 781/773 o** : la recette M3 se lit **hors ligne** sur la réponse
+  gardée, pas en HTTP direct (suite : `t_604c43fe`, déjà créée par `t_7577166e`).
+- **Changement** : `PostJson.corps` facultatif (`post: {}` = POST sans corps, jamais `{}` en JSON) ;
+  `src/wisp/moteur.py` marque `corps_requete = ""` quand `post_data` et `post_data_buffer` sont vides (binaire,
+  trop long ou illisible : `None`) ; `plan.py` propose M3 si `corps_requete is not None`, `corps=""` ;
+  `fabrique.py` (`_api_post`) accepte un corps vide, écrit `post: {}` ; `parcours/http.py` rend `""` ;
+  `rapide.py` `lire(corps_post="")` envoie un POST sans `json=` ; `pages_gardees.empreinte_du_corps("")` rend
+  `None` (rejeu par la méthode) ; `reparation.py` ; `cli/demande.py`, `cli/profiler.py` ; `docs/plan.md`,
+  `docs/recettes.md` ; `exemples/viagogo-api-post.yaml` (recette : `titre`=`name`, `date`=`formattedDate`,
+  `lieu`=`formattedVenueLocation`, `salle`=`venueName`, `lien`=`url`, pas de prix dans la réponse).
+- **Hors ligne** (`mesure_offline.py`, `socket.socket.connect` lève, `--rejouer-pages` sur le POST sans corps
+  gardé) : avant (`corps: {}` en JSON) = page HTML 0 ligne ; après = **20 enregistrements**, `conforme` vrai,
+  aucune alerte ; CLI code 0, 1 page (1 api), 20 billets, 0 échec, 0 interdit, robots.txt 200, 0,0 s.
+- **Tests** : `tests/test_fabrique_post.py` (POST sans corps → `post: {}`, corps `""`, le faux site rend le JSON
+  seulement au POST sans corps et la page HTML à `{}` en JSON ; rejeu CLI 20 lignes ; `post: {corps: ""}`
+  refusé), `tests/test_plan.py` (`api("POST", "")` → M3 `corps == ""` ; `api("POST", None)` reste sans M3),
+  `tests/test_appels_observes.py` (POST sans corps → `corps_requete == ""` ; binaire ou long → `None`),
+  `tests/test_pages_gardees.py` (POST sans corps gardé sans `corps_requete`, retrouvé au rejeu par sa méthode) ;
+  ciblés 26 fichiers **302 verts** (34 s) ; suite complète `-n 12` (temporaires SSD) **3 978 passés, 0 échec**
+  (13 min 58, code 0, `suite-complete.txt`).
+- **Décision humaine** : `t_5599f546` (assignée à personne, bloquée) — comment vouloir lire les 60 événements :
+  API POST sans corps depuis Chrome (20 lignes seulement), clic « Page suivante », ou laisser 9 cartes.
+- **Rapport** : `docs/essais/viagogo-api-post-2026-12-18.md` (protocole écrit avant la mesure, 16:25). Hors
+  dépôt (SSD) : `ecosysteme-hermes/cache/viagogo-api-post-2026-12-18/` (`sonde_fetch_page.py`,
+  `sonde_http_direct.py`, `sonde.json`, `mesure-http-direct.json`, `page.html`, `reponse-post-*.json`,
+  `essai-*.json`, `recette-viagogo-api.yaml`, `mesure_offline.py`, `mesure-offline.json`, `pages-rejeu/`,
+  `offline-apres/`, `cache-robots/`).

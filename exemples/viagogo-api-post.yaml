@@ -1,0 +1,47 @@
+# Recette d'essai réel, écrite à la main (Viagogo, page d'événements U2, 18/12/2026) : l'API
+# `POST ?method=GetPerformerSeoTableRows` lue **sans corps** (`post: {}`).
+#
+# Mesuré le 18/12 par la carte `t_6047113a` (rapport docs/essais/viagogo-api-post-2026-12-18.md) :
+# - la page appelle ce POST **sans corps** (CDP : aucun `postData`, aucun `postDataEntries` ; Playwright :
+#   `post_data` et `post_data_buffer` `None`) ; depuis la page, le POST sans corps rend 200 JSON, 14 021 o,
+#   20 éléments à `performerEventTableRows[*]` (même réponse avec ou sans `x-csrf-token`) ;
+# - l'objet vide `{}` envoyé **en JSON** rend la page HTML (181 224 o, `text/html`), pas le JSON : ne jamais
+#   écrire `post: {corps: {}}` ici ;
+# - la réponse JSON n'a **que 20 événements** (aucune clé de page, de total ou de curseur) ; `&page=2` dans
+#   l'adresse, `x-page: 2` dans un en-tête et `{"page": 2}` dans un corps rendent la même réponse ou la page HTML :
+#   les 60 événements annoncés par la page ne se lisent pas par cette API (décision humaine ouverte) ;
+# - le POST direct par HTTP (le moteur `http`, sans les cookies de Chrome) rend un 403 DataDome (781 o) :
+#   cette recette se lit hors ligne sur la réponse gardée (`--rejouer-pages`), pas en HTTP direct.
+#
+#   uv run wisp recolte lancer exemples/viagogo-api-post.yaml --rejouer-pages <dossier>
+#   (le dossier porte la réponse POST sans corps, rangée par `--garder-pages` ; WISP_CACHE_ROBOTS porte
+#   le robots.txt du 18/12, 13 594 o).
+#
+# Les champs : `titre` = `name`, `date` = `formattedDate`, `lieu` = `formattedVenueLocation` (ville, région,
+# pays), `salle` = `venueName`, `lien` = `url` (l'adresse de la fiche du site). Aucun prix dans la réponse
+# (la page ne donne aucun prix dans cette API) : le champ n'est pas écrit, rien n'est deviné.
+
+recette: 1
+nom: viagogo-api-post
+autorisation: "Essai de lecture publique demandé par l'équipe (échantillon de 5 lignes, robots.txt respecté)"
+moteur: http
+hotes: [www.viagogo.fr]
+depart:
+  - {url: 'https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets?method=GetPerformerSeoTableRows', type: api}
+
+pages:
+  api:
+    url: '^/Billets-de-concert/Pop-Rock/U2-Billets\?method=GetPerformerSeoTableRows$'
+    reponse: json
+    post: {}
+    enregistrements:
+      - collection: billets
+        cle: id
+        json: {bloc: reponse, elements: "performerEventTableRows[*]"}
+        champs:
+          id: {json: eventId}
+          titre: {json: name}
+          date: {json: formattedDate}
+          lieu: {json: formattedVenueLocation}
+          salle: {json: venueName}
+          lien: {json: url}

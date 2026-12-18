@@ -244,6 +244,22 @@ def test_rejeu_d_une_adresse_absente_est_refuse_clairement(tmp_path):
     assert "https://e.test/autre" in str(erreur.value) and "aucune requête n'est envoyée" in str(erreur.value)
 
 
+def test_un_post_sans_corps_se_retrouve_au_rejeu_sans_empreinte(tmp_path):
+    """Un POST sans corps (`""`) n'a aucune empreinte de corps : il se retrouve par sa méthode seule, jamais par un
+    autre corps."""
+    g = Gardeur(tmp_path)
+    g.noter(
+        "https://e.test/api?method=x", moteur="http", statut=200, type_contenu="application/json", corps='{"a": 1}',
+        methode="POST", corps_post="",
+    )  # fmt: skip
+    (e,) = index_de(tmp_path)
+    assert e["methode"] == "POST" and "corps_requete" not in e
+    r = Rejeu(tmp_path)
+    assert r.trouver("https://e.test/api?method=x", moteur="http", methode="POST", corps_post="").corps == b'{"a": 1}'
+    with pytest.raises(PageAbsente):
+        r.trouver("https://e.test/api?method=x", moteur="http", methode="POST", corps_post={"q": 1})
+
+
 def test_rejeu_d_un_dossier_sans_index_est_refuse(tmp_path):
     with pytest.raises(PageAbsente, match="pas un dossier de pages gardées"):
         Rejeu(tmp_path)

@@ -764,10 +764,12 @@ def _echantillon(
             raise _Illisible("aucune fiche du sitemap ne se lit plus")
         return pages
     adresse = depart["url"]
-    corps_post = (page.get("post") or {}).get("corps")
-    if corps_post is not None and post is not None:  # une API en POST (M3) : le corps relevé est rejoué tel quel
+    post_ecrit = page.get("post")
+    if post_ecrit is not None and post is not None:
+        # une API en POST (M3) : le corps relevé est rejoué tel quel ; `post: {}` (sans corps) : POST sans corps
         compte[0] += 1
-        reponse = post(adresse, json.dumps(corps_post))
+        corps_post = post_ecrit.get("corps")
+        reponse = post(adresse, json.dumps(corps_post)) if corps_post is not None else post(adresse, "")
     else:
         reponse = _lire_ou_dire(lire, adresse, compte)
     if reponse.statut is None or not 200 <= reponse.statut < 300:
