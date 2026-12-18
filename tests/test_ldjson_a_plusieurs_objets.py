@@ -7,6 +7,11 @@ Mesuré hors ligne sur la page gardée `E-162353257` (aucun réseau) :
 - `chemin_json(VILLE, MusicEvent)` ne descendait qu'un niveau sous `location` (`None`) ; à deux niveaux il lit
   `location.address.addressLocality` (« Mexico City »), comme `fiches_structurees.chercher`.
 
+Le 19/12/2026, la même page d'événements (gardée hors dépôt, lue une fois par Chrome) porte un `ld+json` de
+12 objets : `BreadcrumbList`, `ProfilePage` et **10 `MusicEvent`** — `ProfilePage` n'était pas dans `NON_BIENS`,
+deux types restaient et `_meilleure_liste` ne rendait plus rien (M4 rejetée : 0 enregistrement) ; avec
+`ProfilePage` écarté (comme `WebPage`), elle rend les 10 `MusicEvent` (`date` 100 %, jugement 0,25).
+
 Les structures sont inventées ici d'après la page, aucun réseau. Les clés de champ décidées par Ethan ne
 changent pas : `name` comme `titre` (`t_aa82dc0c`), `offers.price` et `location.name` (`t_3a50cc96`).
 """
@@ -52,6 +57,20 @@ MUSIC = {
 }
 SITE = {"@context": "http://schema.org", "@type": "WebSite", "url": "https://www.viagogo.fr/"}
 ORGANISATION = {"@context": "http://schema.org", "@type": "Organization", "name": "viagogo"}
+FIL = {
+    "@context": "http://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [{"@type": "ListItem", "position": 1, "item": {"@id": "https://www.viagogo.fr/", "name": "U2"}}],
+}
+PAGE_DE_PROFIL = {
+    "@context": "http://schema.org",
+    "@type": "ProfilePage",
+    "name": "U2",
+    "url": "https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets",
+    "mainEntity": {"@type": "MusicGroup", "name": "U2"},
+}
+DATES = ("2027-02-23T21:00:00", "2027-02-26T21:00:00", "2027-02-28T21:00:00")
+EVENEMENTS = [{**MUSIC, "startDate": d} for d in DATES]
 
 
 def _page(objets: list[dict]) -> str:
@@ -77,6 +96,32 @@ def test_les_trois_scripts_ld_json_ne_font_plus_qu_une_ligne() -> None:
     assert globale == 0.25
     assert par_champ == {"titre": 0.0, "date": 1.0, "lieu": 0.0, "prix": 0.0}
     assert rejet == "lieu 0% : champ trop vide"
+
+
+def test_une_page_de_profil_ne_casse_plus_la_liste_d_evenements() -> None:
+    # La page du 19/12 : 3 scripts, le 3e est la liste `[MusicEvent, ...]` (10 sur la vraie page).
+    html = _page([FIL, PAGE_DE_PROFIL, EVENEMENTS])
+    lecture = lire_bloc(html, "ld+json")
+    assert [o.get("@type") for o in lecture.valeur] == ["BreadcrumbList", "ProfilePage", *(["MusicEvent"] * 3)]
+    champs = [TITRE, DATE, LIEU, PRIX]
+    elements = _meilleure_liste(lecture.valeur, champs)
+    assert [e.get("@type") for e in elements] == ["MusicEvent"] * 3
+    assert [e["startDate"] for e in elements] == list(DATES)
+    lignes = _lignes_json(elements, champs, ADRESSE, 20)
+    assert [ligne["date"] for ligne in lignes] == list(DATES)
+    globale, par_champ, rejet = _juger(lignes, champs, charger_seuils())
+    assert globale == 0.25
+    assert par_champ == {"titre": 0.0, "date": 1.0, "lieu": 0.0, "prix": 0.0}
+    assert rejet == "lieu 0% : champ trop vide"
+    chemin, lus = fabrique._chemin_de_la_liste(lecture.valeur, [DATE, TITRE], None)
+    assert chemin == "[@type=MusicEvent]"
+    assert [e["@type"] for e in lus] == ["MusicEvent"] * 3
+
+
+def test_la_page_de_profil_seule_n_est_pas_une_liste_d_enregistrements() -> None:
+    # Comme `WebPage` : la page de profil accompagne la fiche, elle n'est jamais un enregistrement.
+    assert _meilleure_liste([PAGE_DE_PROFIL, MUSIC], [DATE]) == [MUSIC]
+    assert _meilleure_liste([PAGE_DE_PROFIL], [DATE]) == []
 
 
 def test_une_liste_sans_bien_ou_a_types_melees_ne_donne_aucun_enregistrement() -> None:

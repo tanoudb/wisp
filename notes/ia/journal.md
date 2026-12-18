@@ -4839,6 +4839,52 @@ Mesuré hors ligne sur la page gardée `E-162353257` (aucun réseau ; sondes `so
   `_vu_le` à une seconde d'écart ; **vert seul**, 47,62 s).
 - **Docs** : rapport `docs/essais/viagogo-ldjson-multiples-2026-12-18.md`, journal, PROGRESSION ; aucun seuil
   changé, aucune clé de champ décidée par Ethan changée, aucun git push.
+
+## 2026-12-19 00:30 — Viagogo, page d'événements : le clic « Page suivante » bloqué par le bandeau de cookies ; un `ProfilePage` dans le `ld+json` cassait la liste (core, cycle `t_e668b2cd`, suite de `t_41aa9c80`)
+
+Suite de `t_41aa9c80` (rapport `docs/essais/viagogo-ldjson-multiples-2026-12-18.md`) : une lecture publique
+**une fois** de la page d'événements `https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets` (Chrome M7,
+robots.txt 200 permis, autorisation écrite, proxy `http://192.168.1.201:8888`, 19/12 00:10), puis **un seul clic**
+sur le bouton de page de la variante servie ; sondes hors dépôt
+`ecosysteme-hermes/cache/viagogo-clic-variante-2026-12-19/` (`sonde_clic_variante.py`, `sonde.json`, `sonde.txt`,
+`avant.html`, `apres-clic.html`, `sonde_ldjson_liste.py`, `mesure-avant.txt`, `mesure-apres.txt`).
+
+- **La variante servie est encore la pagination numérotée** : page 200, 217 461 o, 9 cartes `h3` « U2 »,
+  `button[aria-label="Page suivante"]` 1 (`aria-disabled: false`), « Page précédente » 1
+  (`aria-disabled: true`), 5 boutons numérotés (`restGrid-1` à `restGrid-4`, puis un bouton « 10 » (`restGrid-` suivi de `10`)),
+  `button[data-testid="restGrid-see-more"]` 0, « 60 événements dans tous les lieux » présent.
+- **Le clic n'est pas fait : le bandeau de cookies intercepte le pointeur** (`TimeoutError: Locator.click:
+  Timeout 5000ms exceeded` ; `<div class="sc-4ry64e-5 iuzIPN"></div> from <div
+  data-testid="cookie-compliance-banner">…</div> subtree intercepts pointer events`). Le bandeau porte
+  « Tout autoriser » (`button[data-testid="cookie-compliance-allow-all-button"]`) et « Gérer les préférences »
+  seulement — **aucun « Tout refuser »**, et `#onetrust-consent-sdk` 0 : ce n'est pas OneTrust.
+  `moteur.DriverWisp.cliquer_une_fois` ne refuse que OneTrust (`defi_onetrust.est_banniere`), donc le clic de
+  Playwright se heurte au bandeau. Résultat : **clic non fait**, page inchangée (9 cartes, adresse inchangée,
+  aucune nouvelle réponse, `autres_hotes` 0). Réponses avant le clic (4) : `POST ?method=GetPerformerSeoTableRows`
+  200 JSON 14 021 o 20 lignes `x-csrf-token` ; `POST ?method=GetCarouselItems…` 200 15 625 o 6
+  `altPerformersCarousel[*]` ; `POST /jsa/v1/events` 200 43 o ; `POST crowdcontrol.viagogo.fr/…` 200 231 o.
+  **Aucun code changé pour le clic** : carte neuve à créer (refuser par « Gérer les préférences », jamais
+  « Tout autoriser », mesurer d'abord).
+- **Défaut mesuré et corrigé (un seul changement)** : la page du 19/12 porte 3 scripts `ld+json` —
+  `BreadcrumbList`, **`ProfilePage`** et une **liste de 10 `MusicEvent`** (12 objets). `ProfilePage` n'était pas
+  dans `fiches_structurees.NON_BIENS` : `plan._liste_du_meme_type` voyait deux types restants et rendait `[]`,
+  `_meilleure_liste` **0 ligne**, l'essai M4 **rejeté** (« aucune liste n'a de champ demandé », 0
+  enregistrement), `fabrique._chemin_de_la_liste` → `Infabricable`. **Changement** :
+  `src/wisp/fiches_structurees.py`, `"ProfilePage"` dans `NON_BIENS` (comme `WebPage`) ; docstrings mises à
+  jour. **Après** (même page, hors ligne) : 10 lignes `MusicEvent` (`date` = `startDate` 100 %, `lieu`/`titre`/
+  `prix` 0 %), jugement 0,25 (« lieu 0% : champ trop vide »), essai M4 **retenue** (10 enregistrements, 25 %),
+  recette `[@type=MusicEvent]` ; HTML M7 0,50 → **M7 reste retenue**. Aucun seuil changé, aucune clé de champ
+  changée (`t_aa82dc0c`, `t_3a50cc96`). Constat : `offers.price` est un texte à virgule (« 74,82 »), pas un
+  nombre ; `fiches_structurees.chercher` rend `titre: name, prix: offers.price, ville:
+  location.address.addressLocality`.
+- **Tests** : `tests/test_ldjson_a_plusieurs_objets.py` **10 verts** (0,28 s ; 2 neufs, 2 échecs sur `HEAD`
+  `7f9e617`), sélection 8 fichiers `-n 4` **141 verts** (24,21 s), `ruff check` / `ruff format --check` (502
+  fichiers) / `pyright` 0 erreur ; après fusion de `hermes-dev` (`5fae993`), suite complète `-n 12` (temporaires
+  sur le SSD, 11 min 30) : **4 028 passés, 1 échec de budget de temps sous charge**
+  (`tests/test_lecture_avance.py::test_les_pages_suivantes_d_un_lien_se_lisent_en_parallele_sans_rien_changer_aux_donnees`,
+  1,34 s contre 2,42 s × 0,55 ; **vert seul**, 9,12 s).
+- **Docs** : rapport `docs/essais/viagogo-clic-page-2026-12-19.md`, journal, PROGRESSION ; carte neuve pour le
+  bandeau de cookies ; aucun `git push`.
 ## 2026-12-18 23:58 — Wisp : le plan M3 (API en POST) écrit et rejoue les en-têtes du script (`entetes`) (core, carte `t_606d6a39`, suite de `t_d070567f`)
 
 Suite du « Reste » de `t_d070567f` : la récolte envoyait les en-têtes de recette (`entetes`) avec un POST (M3), mais la

@@ -21,8 +21,8 @@ Deux garde-fous, écrits ici et jamais ajustés après une mesure :
 - **la famille du bien, pas le seul type vu à l'essai** : trois fiches d'un même programme d'appartements ne disent pas
   que la fiche suivante, une maison, n'est pas un `SingleFamilyResidence`. La règle vise la famille schema.org du bien
   (`FAMILLES` : `Accommodation` et ses sous-types, `Product` et les siens), écrite en clair dans la recette. Jamais
-  l'agence, l'organisation, la personne, le site ou le fil d'Ariane (`NON_BIENS`) : l'adresse de l'agence n'est pas
-  celle du bien.
+  l'agence, l'organisation, la personne, le site, la page (`WebPage`, `ProfilePage`) ou le fil d'Ariane (`NON_BIENS`) :
+  l'adresse de l'agence n'est pas celle du bien.
 
 Rien n'est deviné : un champ qu'aucun chemin schema.org ne donne sur la plupart des fiches reste vide.
 """
@@ -83,6 +83,7 @@ NON_BIENS = frozenset(
         "Person",
         "WebSite",
         "WebPage",
+        "ProfilePage",
         "BreadcrumbList",
         "ListItem",
         "ItemList",
@@ -290,7 +291,7 @@ def _groupes_de_types(par_fiche: list[list[dict[str, Any]]]) -> list[tuple[tuple
     la famille (un `Apartment` vu à l'essai, une maison `SingleFamilyResidence` à la fiche suivante), jamais le seul
     type vu. Puis les autres types, ceux qui ne se trouvent jamais dans une même fiche étant réunis (même emplacement) ;
     un type que le chemin `[@type=Nom]` ne sait pas écrire est ignoré, et jamais l'agence, l'organisation, la personne,
-    le site ou le fil d'Ariane (`NON_BIENS`)."""
+    le site, la page de profil ou le fil d'Ariane (`NON_BIENS`)."""
     groupes: list[tuple[tuple[str, ...], str]] = []
     de_famille: set[str] = set()
     pages: dict[str, set[int]] = {}
