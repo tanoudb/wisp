@@ -121,6 +121,18 @@ attentes 20 ms, défi 10 ms : le `warning` dit la lenteur et le total, le détai
 `test_l_indice_de_suite_est_lu_hors_du_budget_de_pose` (le contenu qui attend 20 ms est l'étape `indice`, la pose
 avec `delai_pose_s=0` reste à 0 ms) ; liste des étapes avec `indice`.
 
+## Tests
+
+- `tests/test_api_etapes.py` **18 verts** (1,23 s) ; ciblés par l'API (`test_api_etapes.py test_api_detail.py
+  test_api_lot.py test_api_lot_reel.py test_api_attente.py test_duree_par_etape.py`) : **115 verts** (34,95 s).
+- Suite complète `-n 12` (temporaires SSD) : **3 978 passés, 3 budgets de temps sous charge** —
+  `test_memoire_producteur::test_bloc_structurel_moins_de_2_ms` (2,30 ms pour 2 ms), `test_api_lot_reel::
+  test_une_page_statique_ne_paie_plus_la_pose_entiere` (2 636 ms pour 2 500 ms), `test_reperage_lourd::
+  test_une_page_de_pres_d_un_mo_est_analysee_en_moins_de_2_secondes` (3,1 s pour 2 s) — **les trois passent seuls**
+  (`test_memoire_producteur.py test_api_lot_reel.py test_reperage_lourd.py` : 28 passés, 24,43 s) ; 14 min 56.
+- `tests/test_documents_decision.py` 11 verts ; `ruff check src tests`, `ruff format --check src tests`, `pyright` :
+  verts (0 erreur).
+
 ## Reste
 
 - `SEUIL_ETAPE_S = 3 s` reste proche des `goto` mesurés sur Vinted (1 102–4 218 ms) : un `goto` de plus de 3 s est

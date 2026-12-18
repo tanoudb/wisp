@@ -4560,7 +4560,10 @@ seuil 3 000 ms ; lecture 6 336 ms, seuil 5 000 ms) — trois lectures : `défi` 
   mesure) ; `tests/test_api_etapes.py` **15 → 18** (`défi`, `attente`, `pose` sous seuils ne sont plus dits ; lenteur
   hors attentes dit la lenteur et le total ; `indice` lu hors du budget de pose ; liste des étapes). Ciblés
   `test_api_etapes.py test_api_detail.py test_api_lot.py test_api_lot_reel.py test_api_attente.py
-  test_duree_par_etape.py` : **115 verts** (34,95 s). Rapport : `docs/essais/lecture-lente-defi-2026-12-18.md`.
+  `test_duree_par_etape.py` : **115 verts** (34,95 s). Suite complète `-n 12` (temporaires SSD) : **3 978
+  passés, 3 budgets de temps sous charge** (`test_memoire_producteur`, `test_api_lot_reel`,
+  `test_reperage_lourd`), **les trois verts seuls** (28 passés, 24,43 s) ; 14 min 56 ; `ruff check`, `format`,
+  `pyright` verts. Rapport : `docs/essais/lecture-lente-defi-2026-12-18.md`.
 - **Reste** : `SEUIL_ETAPE_S` 3 s reste proche des `goto` Vinted (1 102–4 218 ms) — un `goto` > 3 s est dit
   (1 sur 11 lectures mesurées) ; `DefiNonPasse` sur eWRC après 1 (vérification Cloudflare non passée en 30 s,
   événement du réseau).
