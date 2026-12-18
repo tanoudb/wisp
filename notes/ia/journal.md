@@ -4289,6 +4289,48 @@ d'une page (autorisation, `robots.txt`, proxy local, aucun contournement de déf
   de suite (« si le clic apporte des cartes ») non remplie → aucune carte de suite créée. `tests/test_bouton_testid.py`
   **4 verts** (0,27 s). Rapport `docs/essais/viagogo-clic-2026-12-18.md`.
 
+## 2026-12-18 15:25 — Viagogo : la page d'événements sert deux variantes, et l'API `POST ?method=GetPerformerSeoTableRows` (core, cycle `t_b80d4b92`)
+
+Suite de `t_a51047b6` (le bouton « Afficher plus » absent à 14:25 : pagination numérotée) : le cycle reprend la page
+d'événements (`https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets`) hors ligne, puis par une lecture publique
+avec Chrome et le clic demandé sur « Page suivante » (`--navigateur --cliquer`, garde-pages), puis une page pour le
+corps du POST et la variante.
+
+- **Hors ligne** (rejeu `--rejouer-pages` de la page du 18/12 14:25, 236 361 o, aucun réseau, 14:57) : M7 retenue,
+  9 enregistrements, 1 page, 1,79 s, complétude 50 % (`titre` 100 %, `date` 100 %, `lieu` 0 %, `prix` 0 %) ; la page
+  porte 5 numéros `restGrid-1` … `restGrid-4`, `restGrid-` 10, « Page suivante » 1 (`aria-disabled: false`), « Page précédente » 1
+  désactivée, `restGrid-see-more` 0, « 60 événements dans tous les lieux ». Les boutons n'ont pas de `href` :
+  `sans_recette.lien_page_suivante` rend `None`.
+- **Lecture publique avec le clic demandé** (18/12 15:06, une page, `--navigateur --cliquer 'button[aria-label="Page suivante"]'`
+  `--essai --oui --robots --garder-pages`, proxy local, autorisation) : profil page 403, **recommandation `api`** —
+  « la page lit ses données par un appel JSON : `https://www.viagogo.fr/Billets-de-concert/Pop-Rock/U2-Billets?method=GetPerformerSeoTableRows`
+  (objet, 20 éléments à `performerEventTableRows[*]`, 14 021 octets) » ; essai M7 retenue, 9 enregistrements, 50 %,
+  1 page, 20,74 s ; M8 impossible ; le plan ne porte que M7 et M8. **La même commande a reçu les deux variantes** :
+  `003-profil` (Chrome du profil, 175 873 car) = pagination numérotée (`restGrid-N` 5, « Page suivante » 1,
+  see-more 0, « 60 événements ») ; `004-essai-M7` (Chrome de l'essai, 195 849 car) = « Afficher plus »
+  (`restGrid-see-more` 1, « Page suivante » 0).
+- **Sondes** (`cache/viagogo-pagination-2026-12-18/sonde_pagination.py` 15:17, `sonde_corps_post.py` 15:23, une page
+  chacune, mêmes gardes, aucun fichier du dépôt touché) : (a) la sonde du clic a reçu la variante « Afficher plus »
+  (200, 154 711 o ; `restGrid-see-more` 1, « Page suivante » 0) → clic non fait (« aucun élément de la page ne
+  correspond à « button[aria-label="Page suivante"] » »), cartes 9 → 9 ; au chargement : `POST
+  …?method=GetPerformerSeoTableRows` 200, `application/json`, 14 021 o, 20 éléments `performerEventTableRows[*]`,
+  1 en-tête ajouté par la page (`x-csrf-token`), aucun corps relevé ; `POST /jsa/v1/events` 43 o (corps 839 o) ;
+  2 POST `crowdcontrol.viagogo.fr/…` 231 o (sous-domaine). (b) la sonde du corps a reçu la pagination numérotée
+  (200, 237 919 o) : **3 POST** `…?method=GetPerformerSeoTableRows` au chargement, chacun avec `x-csrf-token`
+  (107 car., 1 seule valeur distincte, **présente telle quelle dans le HTML de la page**) et `content-type` ;
+  `post_data` et `post_data_buffer` sont `None` (aucun corps lisible par Playwright).
+- **Ce que ça dit** : le site sert au moins deux variantes (« Afficher plus » ou pagination numérotée) — la page du
+  14:25 n'était pas un changement définitif ; l'API est un **POST** à `performerEventTableRows[*]` (20 lignes,
+  en-tête `x-csrf-token` lu dans la page) appelé au chargement dans les deux variantes ; le plan ne la joue pas
+  parce que `M1` est pour GET et `M3` demande un objet JSON dans `corps` (le POST n'a pas de corps lisible).
+- **Non mesuré** : cause du choix de variante ; nombre de lignes par page au-delà de 20 ; un GET de la même adresse ;
+  sort de l'unique clic demandé par la commande du 15:06 ; clic sur « Afficher plus » (variante non reçue avec le
+  bon sélecteur).
+- **Aucun code ni seuil changé** : `sans_recette.lien_page_suivante`, `fabrique._regle_page_suivante`,
+  `plan.dresser_plan`, `bouton._selecteur_de`, `reperage._DATE` inchangés ; aucun `suivre` par clic de page.
+  Rapport `docs/essais/viagogo-pagination-2026-12-18.md` ; tests `tests/test_bouton_testid.py` 4 verts,
+  `tests/test_sans_recette_typer_dates.py` 32 verts. Aucun `git push`.
+
 ## 2026-12-18 15:40 — Viagogo : le sélecteur d'un bloc et la signature laissent tomber les jetons de classe hachés quand la partie parlante désigne les mêmes blocs (core, carte `t_8696534d`)
 
 Suite de `t_6ef1f078` : `blocs_pour_champs` rend 9 `li` et `fabrique._selecteur_du_bloc` écrivait
