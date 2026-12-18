@@ -75,18 +75,6 @@ AttenteGoto = Literal["commit", "domcontentloaded", "load", "networkidle"]
 
 CORPS_REQUETE_MAX = 20_000  # le corps d'un POST relevé n'est gardé que s'il tient dans une recette (`post.corps`)
 
-
-def _corps_binaire(requete: Any) -> bool:
-    """Le POST porte-t-il un corps en octets (`post_data_buffer`) ? Un corps texte est lu par `post_data` ; quand
-    `post_data` est vide et que le tampon l'est aussi, la requête n'a aucun corps (Viagogo, 18/12 : un POST sans
-    corps rend le même JSON que l'objet vide). Une requête sans tampon lisible n'est pas dite sans corps."""
-    try:
-        tampon = requete.post_data_buffer
-    except Exception:  # noqa: BLE001 — requête sans tampon : pas de corps binaire connu
-        return False
-    return bool(tampon)
-
-
 log = logging.getLogger(__name__)
 
 _VERSION_CHROMIUM = re.compile(r"(\d+)\.\d+\.\d+\.\d+")
@@ -1265,11 +1253,6 @@ class DriverWisp(Driver):
                     envoye = None
                 if isinstance(envoye, str) and envoye.strip() and len(envoye) <= CORPS_REQUETE_MAX:
                     corps_requete = envoye
-                elif (envoye is None or envoye == "") and not _corps_binaire(r.request):
-                    # Aucun corps envoyé (`post_data` et `post_data_buffer` vides : Viagogo, 18/12) : le POST est
-                    # rejoué sans corps, marqué par `corps_requete` vide (""); le plan écrit alors l'objet JSON vide.
-                    # Un corps binaire ou trop long garde `None` : jamais rejoué à la légère.
-                    corps_requete = ""
             elif corps is not None:  # `--garder-pages` : l'appel observé est gardé (GET seulement, jamais un en-tête)
                 pages_gardees.noter(r.url, moteur=pages_gardees.APPEL, statut=r.status, type_contenu=genre, corps=corps)
             decrites.append(

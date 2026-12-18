@@ -141,16 +141,6 @@ def test_un_post_sans_corps_releve_n_entre_pas_dans_le_plan():
     assert Methode.M3 not in [e.methode for e in dresser_plan(p)]
 
 
-def test_un_post_sans_corps_envoye_entre_dans_le_plan_avec_l_objet_vide():
-    """M3 : un POST dont le navigateur n'a vu aucun corps (`corps_requete` vide, Viagogo 18/12) entre dans le plan ;
-    le corps écrit est l'objet JSON vide, mesuré sur le site (un POST sans corps rend le même JSON que `{}`)."""
-    p = profil(js=js(probable=True), api=ProfilApi(au_chargement=(api("POST", ""),)))
-    etapes = [e for e in dresser_plan(p, ("titre", "prix")) if e.methode is Methode.M3]
-    assert len(etapes) == 1
-    assert etapes[0].corps == "{}"
-    assert "sans corps" in etapes[0].raison and "objet vide" in etapes[0].raison
-
-
 def test_la_pertinence_range_les_api_par_champs_demandes():
     pauvre = decrire(
         "http://exemple.test/api/pauvre",
