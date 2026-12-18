@@ -4884,3 +4884,44 @@ sur le bouton de page de la variante servie ; sondes hors dépôt
   `_vu_le` à 1 s ; vert seul, 48,4 s).
 - **Docs** : rapport `docs/essais/viagogo-clic-page-2026-12-19.md`, journal, PROGRESSION ; carte neuve pour le
   bandeau de cookies ; aucun `git push`.
+## 2026-12-18 23:58 — Wisp : le plan M3 (API en POST) écrit et rejoue les en-têtes du script (`entetes`) (core, carte `t_606d6a39`, suite de `t_d070567f`)
+
+Suite du « Reste » de `t_d070567f` : la récolte envoyait les en-têtes de recette (`entetes`) avec un POST (M3), mais la
+commande n'en écrivait pas pour un POST — `dresser_plan` ne portait pas les `entetes_requete` du profil sur l'étape M3,
+l'essai et la fabrique ne les essayaient pas, et la recette écrite n'avait jamais `entetes` à côté de `post`.
+
+- **Mesure hors ligne** (faux site local 127.0.0.1, aucun réseau ; `tests/test_entetes_post_plan.py`, 11 tests) : page `/`
+  avec le jeton dans `<script id="appData">` ; `/api/recherche` en POST rend le JSON (`hits`, 12 avis) seulement avec
+  `accept-language: fr-FR` ET `x-jeton` (le jeton relevé), sinon une page HTML. **Avant** (`HEAD` `7f9e617`, même test) :
+  **10 échecs, 1 vert** (`Acces(... post_entetes=…)` refusé, `Etape` M3 sans `entetes`, recette sans en-tête).
+- **Changement isolé** : `plan.Acces.post_entetes` (`(adresse, corps, en-têtes) → réponse`, gardé par `sous_garde`),
+  `_Mesure.post_avec_entetes` (mémo par les noms : `"post-entetes"`, `corps + noms`) et
+  `peut_envoyer_des_entetes_en_post` ; `plan._api` (essai) essaie `post_avec_entetes` pour M3 quand le POST seul ne rend
+  pas le JSON (M1/M2 inchangé) ; `dresser_plan` porte `entetes=r.entetes_requete` sur M3.
+  `fabrique._entetes_de_l_api_post` (page de départ lue, puis `prouver_les_entetes` avec `post_entetes(adresse, corps,
+  en-têtes)` : avec tous + `referer`, retrait un à un, `origine_de`), `_api_post(..., post_entetes=, lire=,
+  page_depart=)` rebranche le `post` local sur les valeurs prouvées (la vérification de la suite paginée envoie les
+  mêmes en-têtes), retente le POST, écrit `entetes` dans la recette (fixe tel quel, `ReleveEntete` avec
+  `adresse: page_depart`) et dit ses raisons quand le JSON manque ; `fabriquer(..., post_entetes=)` ; `boucle._produire`
+  passe `acces.post_entetes` ; `cli.demande` et `cli.profiler` le branchent sur `http.lire(..., entetes=)`.
+  `lots_htmx.prouver_les_entetes(..., dit=)` : la liste reçoit ce qui a été essayé même quand la preuve rend `None`
+  (la raison d'un jeton introuvable n'est plus perdue ; `_entetes_de_l_api` en profite aussi).
+- **Après** : 11 verts. Essai M3 avec `entetes` : 1er POST sans en-tête (HTML), 2e avec les deux → M3 retenue, 12
+  enregistrements, complétude 100 % ; sans `post_entetes` : 1 seul POST, sans en-tête (rien d'inventé). Fabrique : recette
+  avec `accept-language: fr-FR` (fixe) et `x-jeton: {adresse: <page>, script: appData, cle: jeton}` — **la valeur du
+  jeton n'est pas dans la recette** ; `x-inutile` retiré (le site s'en passe) ; jeton introuvable dans la page →
+  `Infabricable` « l'API … ne répond plus en JSON (en-tête « x-jeton » nécessaire, mais sa valeur ne se retrouve pas
+  dans la page de départ) ». Récolte de la recette écrite (`recolte lancer`, `--sans-memoire`) : code 0, 1 POST avec
+  `accept-language: fr-FR` et `x-jeton` relevé, 12 lignes lues. `sous_garde` : robots.txt interdit → `PermissionError`
+  avant toute requête.
+- **Tests et vérifications** : `tests/test_entetes_post_plan.py` 11 verts (5,60 s ; sur `HEAD` 10 échecs, 1 vert) ;
+  sélection (en-têtes POST, recette, fetch, plan, causes, motifs, plan banc, fabrique banc, boucle banc, récolte POST
+  JSON, lots htmx, documents de décision) **137 verts** (52,6 s, `-n 4`) ; `ruff check`, `ruff format --check`
+  (502 fichiers), `pyright` 0 erreur ; **7 mutations** rétablies une à une (SHA-256 identiques : nie `entetes` du plan
+  M3 1 échec, essai sans en-tête 1, en-têtes vides au POST 1, `entetes` non écrit 1, `adresse` du jeton non écrite 1,
+  `sous_garde` sans garde 1, POST nu retenté 1) ; suite complète `-n 12` (temporaires sur le SSD, 11 min 13) :
+  **4 018 passés, 1 échec de budget de temps sous charge** (`test_renouvellement_navigateur.py::test_quinze_pages_avec_trois_chrome_ne_dorment_pas_30_secondes`,
+  vert seul en 11,65 s).
+- **Docs** : `docs/recettes.md` (§ « En-têtes de recette » : le POST M3 et ses en-têtes), rapport
+  `docs/essais/entetes-post-plan-2026-12-18.md`, journal, PROGRESSION. Aucun seuil changé, aucune valeur devinée, aucun
+  `git push`.
