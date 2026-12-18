@@ -72,7 +72,7 @@ from .qualite import SpecChamp
 from .recettes import CORPS_POST_MAX, Recette, RecetteInvalide, corps_avec_valeur, extraire, lire_texte
 from .recettes import _est_local as est_local
 from .recettes import chemin_et_parametres as _chemin_et_parametres
-from .reperage import Repere, Signature, Vide, blocs_comme, blocs_pour_champs, corps_de, reperer
+from .reperage import Repere, Signature, Vide, blocs_comme, blocs_pour_champs, classes_parlantes, corps_de, reperer
 from .reperage import lire_bloc as lire_bloc_html
 from .sans_recette import lien_page_suivante
 from .sitemap import Lecture, lire_sitemap
@@ -252,16 +252,33 @@ def _selecteur_du_bloc(blocs: list[Any]) -> str:
     """Le sélecteur du premier bloc : sa balise et les classes que tous les blocs ont en commun (`similaires`
     retrouve les sœurs de même forme, même sans classe) ; quand `data-testid` nomme les blocs d'un numéro, son
     préfixe s'ajoute (`[data-testid^="product-item-id-"]`), et `_blocs_du_selecteur` écarte les blocs d'une autre
-    section qui portent la même classe."""
+    section qui portent la même classe. Les jetons de classe hachés (`bway-epUWUS` de Viagogo, 18/12/2026) tombent
+    quand la partie parlante (`performerEventGridListItem__listItem`) désigne exactement les mêmes blocs dans la page
+    (`_memes_blocs`) ; sinon ils restent : sur la page d'accueil, `div.group` désignerait 50 blocs (40 cartes + 10
+    cartes « Suivi ») au lieu de 40, et toutes ses classes sont hachées."""
     premier = blocs[0]
     classes = set((premier.get("class") or "").split())
     for bloc in blocs[1:]:
         classes &= set((bloc.get("class") or "").split())
     ok = sorted(c for c in classes if _RE_CLASSE.fullmatch(c))
-    selecteur = premier.tag + "".join(f".{c}" for c in ok)
-    if prefixe := _prefixe_de_testid(blocs):
-        selecteur += f'[data-testid^="{prefixe}"]'
-    return selecteur
+    attribut = f'[data-testid^="{prefixe}"]' if (prefixe := _prefixe_de_testid(blocs)) else ""
+    parlantes = sorted(classes_parlantes(ok))
+    if parlantes != ok:
+        reduit = premier.tag + "".join(f".{c}" for c in parlantes) + attribut
+        if _memes_blocs(blocs, reduit):
+            return reduit
+    return premier.tag + "".join(f".{c}" for c in ok) + attribut
+
+
+def _memes_blocs(blocs: list[Any], selecteur: str) -> bool:
+    """Le sélecteur désigne-t-il exactement `blocs` dans la page (mêmes éléments, ni plus ni moins) ? Un arbre
+    sans racine ou un sélecteur refusé : non (les jetons hachés restent)."""
+    try:
+        racine = blocs[0].getroottree().getroot()
+        trouves = Selector(root=racine).css(selecteur)
+    except Exception:  # noqa: BLE001 — sélecteur refusé ou arbre sans racine : pas de retrait
+        return False
+    return len(trouves) == len(blocs) and {id(t.root) for t in trouves} == {id(b) for b in blocs}
 
 
 def _blocs_du_selecteur(blocs: list[Any], selecteur: str) -> list[Any]:

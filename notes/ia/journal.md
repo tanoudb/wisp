@@ -4262,3 +4262,39 @@ sélecteur par attribut (`div.c[data-testid^="product-item-id-"]`).
 essais Chrome sous charge, **repassés seuls verts (8,37 s)**.
 **Cartes `produit` créées** : `t_84b72c09` (Stok, `wisp>=0.2.3`), `t_81c0b520` (Veille, 0.2.2 → 0.2.3), `t_92d24049`
 (eWRC, `wisp>=0.2.3`) ; aucun `git push`.
+
+## 2026-12-18 15:40 — Viagogo : le sélecteur d'un bloc et la signature laissent tomber les jetons de classe hachés quand la partie parlante désigne les mêmes blocs (core, carte `t_8696534d`)
+
+Suite de `t_6ef1f078` : `blocs_pour_champs` rend 9 `li` et `fabrique._selecteur_du_bloc` écrivait
+`li.bway-epUWUS.performerEventGridListItem__listItem` ; la signature de `blocs_comme` gardait `bway-epUWUS`.
+
+- **Critère écrit avant la mesure** : un jeton de classe est **haché** quand il porte le préfixe d'un générateur
+  CSS-in-JS (`bway-` de Viagogo, `sc-` de styled-components), ou la forme `préfixe-suffixe` à suffixe court à
+  majuscules mêlées (`bway-epUWUS`, `bway-bedJrB`, `sc-hKFxyK`) ; jamais la partie parlante
+  (`performerEventGridListItem__listItem`, `ensemble_eventGridListItemContent__contentPart`, `group`) ni une classe
+  à tirets en minuscules (`responsive-carousel-next`). Limite dite : un jeton haché sans préfixe (`dgPOUG`) n'est
+  pas pris.
+- **Mesuré hors ligne** (`ecosysteme-hermes/cache/viagogo-hachage-2026-12-18/` : `mesure.py`, `avant.json`,
+  `apres.json`) : page d'événements (194 464 car, 792 classes distinctes, 612 hachées) — sélecteur
+  `li.bway-epUWUS.performerEventGridListItem__listItem` → **`li.performerEventGridListItem__listItem`** (9 blocs,
+  9 désignés, `_blocs_du_selecteur` 9, champs `titre` 100 % / `date` 100 %, complétude 50 % inchangée, 0,875 →
+  0,868 s) ; signature `('li', 'performerEventGridListItem__listItem')` : sur la page rehachée (`bway-XhWuCk`),
+  `blocs_comme` 0 → **9**, ancien sélecteur 0 → 9. Page d'accueil (297 962 car, 504 classes distinctes, 384
+  hachées) — garde-fou : `div.group` désigne 50 blocs (40 cartes + 10 « Suivi ») au lieu de 40 (sans garde-fou,
+  `titre` 100 → 0 %, complétude 25 %) → sélecteur et signature gardent leurs 13 jetons hachés, inchangés (40
+  blocs, 50 %, 0,913 → 0,900 s). `suivre: liens` sur l'accueil : `div.bway-…group a` → **`div.group a`**, 50
+  liens et 50 adresses avant comme après. Vinted `data-testid` inchangé (6 blocs du catalogue sur 9).
+  Réparation : sur les pages réelles le sélecteur réécrit vient de `blocs_repetes` (`a.bway-jTBMCa` 22 blocs ;
+  `div.bway-dMMvtG` 41 blocs) — que des jetons hachés, inchangé ; recette réelle d'événements `Irreparable`
+  avant comme après (la réparation reprend les 22 `a` sans `time`) ; au banc (9 `li`) : recette neuve sur page
+  rehachée `SansCasse`, recette à hachage périmé réparée vers `li.performerEventGridListItem__listItem`.
+- **Changement** : `src/wisp/reperage.py` (`_RE_JETON_HACHE`, `est_un_jeton_hache`, `classes_parlantes`,
+  `_signature_parlante`, `_signature_du_groupe`, `blocs_pour_champs`, `blocs_comme`) ; `src/wisp/fabrique.py`
+  (`_selecteur_du_bloc`, `_memes_blocs` : le sélecteur réduit doit désigner exactement `blocs` dans la racine de
+  la page) ; `docs/recettes.md` § « `similaires` ». Aucun seuil changé.
+- **Tests** : `tests/test_selecteur_hache.py` **10 verts** ; banc 12 fichiers (groupes candidats, squelettes et
+  dates, carrousel Vinted, réparation ×4, fabrique, boucle, repérage ×2, blocs attendus) **111 verts** (24,28 s) ;
+  `ruff check`, `ruff format --check` (496 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires
+  sur le SSD) **3 969 passés, 2 échecs** en 15 min 25 — le rapport citait un numéro de décision interdit dans
+  `docs/` (retiré) et `test_identite.py` Chrome sous charge, **repassés seuls verts** (2 passés en 14,55 s).
+- **Rapport** : `docs/essais/viagogo-hachage-2026-12-18.md`.
