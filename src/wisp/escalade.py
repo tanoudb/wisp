@@ -164,10 +164,11 @@ class MoteurAuto:
             if fermer_visite is not None:
                 fermer_visite()
 
-    def _lire_post(self, adresse: str, corps_post: Any) -> Reponse:
+    def _lire_post(self, adresse: str, corps_post: Any, entetes: Mapping[str, str] | None = None) -> Reponse:
         """Une API en POST JSON : le cran `rapide` seul la rappelle (un navigateur ne rejoue pas un POST), donc jamais
-        de montée ; un refus ou un défi est rendu tel quel au parcours, qui arrête la passe. Débit tenu comme pour une
-        page."""
+        de montée ; un refus ou un défi est rendu tel quel au parcours, qui arrête la passe. Les en-têtes de recette
+        (`entetes`) partent avec le POST si le cran les sait (`accepte_entetes` : le cran `rapide`). Débit tenu comme
+        pour une page."""
         nom = self._noms[0]
         cran = self._ouvert(nom)
         hote = (urlsplit(adresse).hostname or "").lower()
@@ -180,7 +181,10 @@ class MoteurAuto:
         # `corps_post` n'est pas au protocole `Moteur` (voir `_base.Moteur`) : le cran `rapide` l'a.
         complet: Any = cran
         try:
-            reponse = complet.lire(adresse, corps_post=corps_post)
+            if entetes and getattr(cran, "accepte_entetes", False):
+                reponse = complet.lire(adresse, corps_post=corps_post, entetes=entetes)
+            else:
+                reponse = complet.lire(adresse, corps_post=corps_post)
         except (DestinationRefusee, IdentiteRefusee, RefusParcours):
             raise  # aucune requête n'est partie : rien à noter
         except Exception:
@@ -232,9 +236,9 @@ class MoteurAuto:
         """`conditionnel` et `entetes` (les en-têtes de recette) ne sont envoyés que par un cran qui les sait (le cran
         `rapide`) ; un cran navigateur lit comme toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il
         ne fait jamais monter. `corps_post` : une
-        API en POST JSON (`_lire_post`)."""
+        API en POST JSON (`_lire_post`) ; les en-têtes de recette partent aussi avec ce POST."""
         if corps_post is not None:
-            return self._lire_post(adresse, corps_post)
+            return self._lire_post(adresse, corps_post, entetes)
         morceaux = urlsplit(adresse)
         hote = (morceaux.hostname or "").lower()
         try:
