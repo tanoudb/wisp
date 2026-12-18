@@ -97,6 +97,11 @@ enregistrements:
   plus en `navigateur`) est écartée. La fabrique ajoute ce préfixe quand les blocs portent un `data-testid` numéroté
   (`product-item-id-11233772252` → `[data-testid^="product-item-id-"]`) et le garde dans `suivre: liens`
   (`div.… [data-testid^="product-item-id-"] a`). Rapport : `docs/essais/carrousel-closet-2026-12-16.md`.
+- **Les jetons de classe hachés** (`bway-epUWUS` de Viagogo, `sc-…` de styled-components) ne sont pas écrits
+  dans `similaires` quand la partie parlante (`performerEventGridListItem__listItem`) désigne exactement les mêmes
+  blocs dans la page ; sinon ils restent (page d'accueil de Viagogo, 18/12/2026 : `div.group` y désignerait
+  50 blocs au lieu de 40). La signature de `blocs_comme` suit la même règle. Rapport :
+  `docs/essais/viagogo-hachage-2026-12-18.md`.
 - `cle` doit nommer des champs qui existent et qui ne sont pas des listes (`tous`). Deux lectures de la même clé
   mettent l'enregistrement à jour, elles n'en créent pas deux.
 - `fusion: true` (liste puis fiches) : la lecture **complète** l'enregistrement de même clé au lieu de le remplacer ; une
