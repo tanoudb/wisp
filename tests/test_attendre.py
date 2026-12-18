@@ -28,6 +28,7 @@ class FauxPilote:
     name = "faux"
     options: dict = {}
     hotes_autorises = ("*",)
+    lecture_sans_geste = False
 
     def __init__(self, *, n: int = 0, arrive: bool = True, statut: int = 200):
         self.n, self.arrive, self.statut = n, arrive, statut
@@ -118,3 +119,43 @@ def test_une_page_refusee_n_attend_pas():
     m.lire("http://localhost/liste")
     assert pilote.demandes == []
     assert m.description()["attentes"] == []
+
+
+def test_l_essai_d_attendre_relit_la_page_sans_geste_et_attend_le_selecteur():
+    """L'essai de la fabrique (`lire_charge`, `{attendre: …}`) : la page est relue sans geste de visiteur (lecture
+    rapide), le sélecteur est attendu au plus `ATTENTE_ELEMENT_S`, puis la page est lue ; le réglage du pilote est
+    rendu après l'essai."""
+    pilote = FauxPilote()
+    m = moteur(pilote)
+    vus: list[bool] = []
+    ancien = pilote.compter
+
+    def compter(selecteur):
+        vus.append(pilote.lecture_sans_geste)
+        return ancien(selecteur)
+
+    pilote.compter = compter  # type: ignore[method-assign]
+    reponse = m.lire_charge("http://localhost/liste", {"attendre": "#liste .el"})
+    assert reponse.html.count("class=el") == 1
+    assert vus == [True]  # la lecture de l'essai est rapide (aucun geste de visiteur)
+    assert pilote.demandes == [("#liste .el", int(ATTENTE_ELEMENT_S * 1000))]
+    assert pilote.lecture_sans_geste is False  # rendu après l'essai
+    attendue = m.description()["attentes"][0]
+    assert attendue["type"] == "liste" and attendue["selecteur"] == "#liste .el" and attendue["present"] is True
+    assert m.lire_charge("http://localhost/liste", {"attendre": "#liste .el"}).html  # un second essai marche aussi
+    assert pilote.lecture_sans_geste is False
+
+
+def test_un_selecteur_deja_la_n_est_pas_attendu_par_l_essai():
+    pilote = FauxPilote(n=2)
+    m = moteur(pilote)
+    m.lire_charge("http://localhost/liste", {"attendre": "#liste .el"})
+    assert pilote.demandes == [] and m.description()["attentes"] == []
+
+
+def test_un_selecteur_qui_ne_vient_pas_est_dit_par_l_essai():
+    pilote = FauxPilote(arrive=False)
+    m = moteur(pilote)
+    reponse = m.lire_charge("http://localhost/liste", {"attendre": "#liste .el"})
+    assert "class=el" not in reponse.html  # aucune valeur devinée
+    assert m.description()["attentes"][0]["present"] is False

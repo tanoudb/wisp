@@ -158,6 +158,7 @@ class MoteurNavigateur(MoteurDriver):
         self.chargements: list[dict[str, Any]] = []  # ce que chacun a fait, pour le compte rendu
         self.attentes: list[dict[str, Any]] = []  # le `attendre` du type de page : présent ou non, secondes
         self._chargement_demande: Chargement | None = None  # celui d'un essai de la fabrique (`lire_charge`)
+        self._attente_demandee: str | None = None  # le `attendre` de l'essai de la fabrique (`lire_charge`)
         self.hotes_recette = tuple(hotes_recette)
         self._empecher_veille = empecher_veille
         self._veille: subprocess.Popen[bytes] | None = None
@@ -245,7 +246,19 @@ class MoteurNavigateur(MoteurDriver):
     def lire_charge(self, adresse: str, chargement: dict[str, Any]) -> Reponse:
         """La page rendue après le chargement demandé (`{defiler: true}` ou `{cliquer: "…"}`, avec `element` et
         `lots_max`) : l'essai de la fabrique prouve ainsi qu'un défilement ou un bouton apporte des éléments, avant
-        d'écrire la recette."""
+        d'écrire la recette. `{attendre: "sélecteur"}` : l'essai de `attendre` — la page est relue sans geste de
+        visiteur (lecture rapide, comme la récolte sur un hôte local), le navigateur attend le sélecteur au plus
+        `ATTENTE_ELEMENT_S` s'il n'est pas là (`attentes`), puis la page est lue."""
+        if "attendre" in chargement:
+            self._attente_demandee = str(chargement["attendre"])
+            pilote: Any = self.driver
+            sans_geste = getattr(pilote, "lecture_sans_geste", False)
+            try:
+                pilote.lecture_sans_geste = True  # une lecture rapide : l'attente de l'essai est ce qui fait venir
+                return self.lire(adresse)
+            finally:
+                pilote.lecture_sans_geste = sans_geste
+                self._attente_demandee = None
         self._chargement_demande = Chargement(**chargement)
         try:
             return self.lire(adresse)
@@ -266,12 +279,16 @@ class MoteurNavigateur(MoteurDriver):
             try:
                 nom = type_de_page(self.recette, adresse)
             except RefusParcours:
-                return
-            page = self.recette.pages[nom]
-            regle = page.chargement
-            element = (regle.element or page.requis) if regle is not None else None
-        if page is not None and page.attendre and not isinstance(self.driver, DriverRejeu):
-            self._attendre_le_selecteur(adresse, nom, page.attendre)
+                pass  # adresse d'aucun type de page : seul l'essai de `attendre` (s'il est demandé) l'attend
+            else:
+                page = self.recette.pages[nom]
+                regle = page.chargement
+                element = (regle.element or page.requis) if regle is not None else None
+        attendre = page.attendre if page is not None else None
+        if attendre is None:
+            attendre = self._attente_demandee
+        if attendre and not isinstance(self.driver, DriverRejeu):
+            self._attendre_le_selecteur(adresse, nom, attendre)
         if regle is None or element is None:
             return
         if self._pilote.compter(element) == 0:

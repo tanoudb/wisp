@@ -4090,3 +4090,41 @@ Chrome ; hors dépôt `ecosysteme-hermes/cache/viagogo-mesure-2026-12-17/`), pui
   (`sans_recette.typer` : une date de billetterie anglaise ou en plage n'est pas typée « date »). Rapport
   `docs/essais/viagogo-cartes-2026-12-17.md` ; `docs/demande.md` (§ repérage : bloc sans contenu, motif de date).
   Commit et fusion `--no-ff` dans `hermes-dev` (copie détachée, dossier principal sale), copie retirée, aucun `git push`.
+## 2026-12-17 19:35 — la fabrique M7 écrit `attendre` quand la page servie ne porte pas les éléments de la page rendue (core, `t_a399fbf3`, suite de `t_34e08623`)
+
+**Mesure (vrai Chrome, faux site local `/retard`, aucun réseau hors de la machine)** : `wisp "texte de chaque élément"
+<adresse>/retard --essai` **sans** `--navigateur` → M7 échoue « pas de navigateur disponible (ajoute --navigateur) »,
+aucune recette, code 1, 0,0 s. **Avec** `--navigateur --essai` : l'essai M7 (interaction complète, 12–17 s) lit la page
+**après** la liste (2,5 s) → 1 enregistrement ; la fabrique écrit une recette page seule (`url: ^/retard$`, `texte: span`,
+**sans `attendre`**, sans `requis`) ; la récolte de `--essai` (hôte local → aucun geste : lecture rapide, 0,9 s) lit
+**0 enregistrement** (alerte « clé « texte » sans valeur », code 1). Avec `attendre: span` écrit à la main, la même récolte
+lit 1 enregistrement, passe 2,6 s, `attentes[0]` `selecteur: span`, `present: true`, 1,8 s. (La carte disait « aucune
+recette » ; mesuré : recette écrite mais sans `attendre`, la récolte ne lit rien.)
+
+**Changement (une chose)** : la fabrique M7 écrit `attendre` quand la page servie en HTTP ne porte pas le sélecteur que la
+page rendue porte, et que l'essai le prouve.
+- `src/wisp/fabrique.py` : `_attendre_la_page` (page servie lue par `lire_servi`, celle que le profil a déjà lue : aucune
+requête de plus ; 0 élément du sélecteur dans la page servie et ≥ 1 dans la page rendue ; puis essai par
+`rendu_charge(adresse, {"attendre": selecteur})` ; le sélecteur est rendu si la réponse 2xx le porte, sinon l'alerte dit
+« le sélecteur ne vient pas ») ; `_html(…, lire_servi=)` l'appelle dans les deux branches (blocs : `selecteur` du bloc,
+`requis` + `attendre` ; page seule : le premier `.css` d'un `Repere` lu en HTML) ; `fabriquer` (M7) passe
+`lire_servi=lire` ; un sélecteur `:contains(…)` de cssselect est écarté (Chrome ne le lit pas) ; sans `lire_servi` ni
+`rendu_charge` (le banc : `Reseau.acces()` n'a pas `rendu_charge`), rien n'est prouvé ni écrit → les 21 sites factices ne
+changent pas.
+- `src/wisp/navigateur.py` : `MoteurNavigateur.lire_charge(adresse, {"attendre": sélecteur})` = l'essai de `attendre` :
+lecture **sans geste de visiteur** (`lecture_sans_geste` rendu après), `_attente_demandee` lu par `_apres_navigation`
+(avant le `chargement`), sélecteur attendu au plus `ATTENTE_ELEMENT_S` (`attentes`) ; un `type_de_page` en
+`RefusParcours` ne coupe plus l'attente demandée.
+- `docs/recettes.md` (ligne du tableau du type de page, section « Attendre un élément (`attendre`) », paragraphe « Écrit
+par la fabrique (M7) ») ; `tests/test_fabrique_attendre.py` (7 tests, faux accès : écrit, déjà là, sélecteur qui ne
+vient pas, sans essai, essai en échec, page servie illisible, page seule `span` sur `/retard`) ; `tests/test_attendre.py`
+(+3 : essai `lire_charge` sans geste et attente, déjà là, ne vient pas) ; `tests/test_attendre_chrome.py` (+1, Chrome,
+`integration` : la commande `--navigateur --essai` écrit `attendre: span`, lit « Élément 1 », `attentes[0]` 1,8 s).
+
+**Tests** : `tests/test_fabrique_attendre.py` 7 verts ; `tests/test_attendre.py` 8 verts ; `tests/test_attendre_chrome.py`
+3 verts (53,5 s, Chrome) ; `tests/test_fabrique_rendu.py` 4 verts (12,4 s, Chrome) ; sélection (boucle, boucle banc,
+réparation banc, fabrique chargement, fiches par Chrome, nextdata, pagination réelle) 67 verts ; `ruff check`,
+`ruff format --check` (491 fichiers), `pyright` 0 erreur.
+
+**Reste** : la décision de produit — écrire `attendre` **d'office** sur toute page rendue lente, même sans preuve — est
+pour Ethan : carte « Décision humaine » bloquée `t_50513c11` (assignée à core, en attente de réponse).

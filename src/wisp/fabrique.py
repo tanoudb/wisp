@@ -1415,6 +1415,61 @@ def _lots_http(
     return {"url": appel.adresse, "type": "lot"}, lot, lot_lu[0]
 
 
+def _attendre_la_page(
+    adresse: str,
+    selecteurs: list[str],
+    rendu: str,
+    lire_servi: Callable[[str], Reponse] | None,
+    rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None,
+    n: list[int],
+    avertissements: list[str],
+) -> str | None:
+    """Le `attendre` de la page rendue (M7) : le sélecteur des éléments que la page rendue par Chrome porte et que
+    la page servie en HTTP ne porte pas (les éléments sont écrits par JavaScript après la page). La fabrique l'essaie
+    avant de l'écrire (`rendu_charge` : `{attendre: …}`, la page relue sans geste de visiteur, le navigateur attend
+    le sélecteur au plus `navigateur.ATTENTE_ELEMENT_S`) : quand la page rendue le porte après cette attente, le
+    sélecteur est rendu (`attendre` de la recette) et l'avertissement dit ce que l'essai a trouvé ; sinon rien n'est
+    écrit et il le dit. Sans `lire_servi` (page servie absente) ou sans `rendu_charge` (aucun Chrome pour l'essai :
+    le banc), rien n'est prouvé ni écrit. Un `:contains(…)` de cssselect n'est pas lu par Chrome : écarté."""
+    if lire_servi is None or rendu_charge is None:
+        return None
+    try:
+        servie = lire_servi(adresse)
+    except Exception as erreur:  # noqa: BLE001 — robots.txt, page servie illisible : rien n'est prouvé
+        avertissements.append(f"attendre non prouvé : la page servie ne se lit plus ({erreur})")
+        return None
+    if servie.statut is None or not 200 <= servie.statut < 300:
+        return None
+    for selecteur in selecteurs:
+        if not selecteur or ":contains(" in selecteur:  # lu par parsel, pas par le navigateur
+            continue
+        if len(Selector(text=servie.html).css(selecteur)) > 0:
+            continue  # la page servie porte déjà les éléments : rien à attendre
+        if len(Selector(text=rendu).css(selecteur)) < 1:
+            continue
+        n[0] += 1
+        try:
+            reponse = rendu_charge(adresse, {"attendre": selecteur})
+        except Exception as erreur:  # noqa: BLE001 — refus, page fermée : l'attente n'est pas prouvée
+            avertissements.append(f"attendre par « {selecteur} » non essayé : {erreur}")
+            continue
+        if (
+            reponse.statut is not None
+            and 200 <= reponse.statut < 300
+            and len(Selector(text=reponse.html).css(selecteur)) > 0
+        ):
+            avertissements.append(
+                f"attendre écrit : la page servie ne porte pas « {selecteur} », la page rendue le porte ; "
+                "l'essai (lecture rapide, sélecteur attendu) le retrouve"
+            )
+            return selecteur
+        avertissements.append(
+            f"attendre par « {selecteur} » essayé : le sélecteur ne vient pas (le navigateur l'attend au plus 8 s ; "
+            "la page est lue quand même)"
+        )
+    return None
+
+
 def _html(
     etape: Etape,
     champs: list[SpecChamp],
@@ -1425,9 +1480,12 @@ def _html(
     navigateur: bool = False,
     rendu_charge: Callable[[str, dict[str, Any]], Reponse] | None = None,
     lire_entetes: Callable[[str, dict[str, str]], Reponse] | None = None,
+    lire_servi: Callable[[str], Reponse] | None = None,
     exiger_lots: bool = False,
 ) -> _Plan:
-    """M6 (HTML servi) ou, avec `navigateur`, M7 (la page est lue rendue par Chrome : moteur `navigateur`, `requis`)."""
+    """M6 (HTML servi) ou, avec `navigateur`, M7 (la page est lue rendue par Chrome : moteur `navigateur`, `requis`).
+    `lire_servi` : la page servie en HTTP (M7) ; quand elle ne porte pas les éléments que la page rendue porte, la
+    fabrique essaie `attendre` (`_attendre_la_page`) et l'écrit si l'essai le prouve."""
     assert etape.adresse is not None
     moteur = "navigateur" if navigateur else "auto"
     courante: str | None = etape.adresse
@@ -1454,6 +1512,21 @@ def _html(
         page_seule, reperes = _page_de_fiche(
             adresses, champs, collection, racines, avertissements, [h for _, h in modeles]
         )
+        if navigateur:  # les champs du repérage HTML sont les éléments que la page rendue porte après un délai
+            selecteurs = []
+            for champ in champs:
+                repere = reperes.get(champ.nom)
+                if isinstance(repere, Repere) and not repere.adresse_page:
+                    selecteurs.append(repere.css)
+            attendre = _attendre_la_page(
+                etape.adresse, selecteurs, modeles[0][1], lire_servi, rendu_charge, n, avertissements
+            )
+            if attendre is not None:
+                page_seule = {
+                    "url": page_seule["url"],
+                    "attendre": attendre,
+                    **{k: v for k, v in page_seule.items() if k != "url"},
+                }
         return _Plan(
             {"url": etape.adresse, "type": "liste"},
             hotes_du_site(etape.adresse),
@@ -1523,7 +1596,15 @@ def _html(
             departs_en_plus=[depart_lot],
         )
     if navigateur:  # la page n'est lue qu'une fois le JavaScript passé : sans ses blocs, ce n'est pas la bonne page
-        page = {"url": page["url"], "requis": selecteur, **{k: v for k, v in page.items() if k != "url"}}
+        attendre = _attendre_la_page(
+            etape.adresse, [selecteur], modeles[0][1], lire_servi, rendu_charge, n, avertissements
+        )
+        page = {
+            "url": page["url"],
+            "requis": selecteur,
+            **({"attendre": attendre} if attendre is not None else {}),
+            **{k: v for k, v in page.items() if k != "url"},
+        }
     return _Plan(
         {"url": etape.adresse, "type": "liste"},
         hotes_du_site(etape.adresse),
@@ -1800,7 +1881,15 @@ def fabriquer(
     elif m is Methode.M7:
         assert rendu is not None  # M7 sans page rendue : le cas d'avant a rendu `Infabricable`
         preparation = _html(
-            etape, champs, collection, rendu, n, navigateur=True, rendu_charge=rendu_charge, lire_entetes=lire_entetes
+            etape,
+            champs,
+            collection,
+            rendu,
+            n,
+            navigateur=True,
+            rendu_charge=rendu_charge,
+            lire_entetes=lire_entetes,
+            lire_servi=lire,
         )
     else:
         preparation = _html(etape, champs, collection, lire, n, lire_entetes=lire_entetes)

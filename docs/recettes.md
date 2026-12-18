@@ -73,7 +73,7 @@ Chaque entrée de `pages` porte le nom du type (minuscules, chiffres, `_`) et :
 | `statuts_de_fin` | Statuts (403, 404, 410) qui ferment une suite sans alerte (voir « En-têtes de recette »). |
 | `chargement` | Défilement infini ou bouton « voir plus » d'une page rendue : le navigateur défile ou clique jusqu'à ce qu'aucun élément nouveau n'arrive. Voir « Défilement infini et bouton « voir plus » ». |
 | `revisiter` | `toujours`, `jamais` ou `7j` : quand relire une page déjà lue pendant une passe suivante. Par défaut `toujours` si le type a des `suivre` (une liste change), `jamais` sinon. |
-| `attendre` | Sélecteur CSS que la page rendue doit porter avant de la lire (`moteur: navigateur`) : Wisp l'attend au plus 8 s (`navigateur.ATTENTE_ELEMENT_S`), puis lit la page — s'il n'apparaît pas, la page est lue quand même et `resume.json` (clé `attentes`, `present: false`) le dit. Un sélecteur déjà là n'attend pas et n'écrit rien. Voir « Attendre un élément (`attendre`) ». | |
+| `attendre` | Sélecteur CSS que la page rendue doit porter avant de la lire (`moteur: navigateur`) : Wisp l'attend au plus 8 s (`navigateur.ATTENTE_ELEMENT_S`), puis lit la page — s'il n'apparaît pas, la page est lue quand même et `resume.json` (clé `attentes`, `present: false`) le dit. Un sélecteur déjà là n'attend pas et n'écrit rien. La fabrique M7 l'écrit quand la page servie en HTTP ne porte pas les éléments que la page rendue porte et que l'essai le prouve. Voir « Attendre un élément (`attendre`) ». | |
 
 ## Enregistrements et champs
 
@@ -604,6 +604,21 @@ attendre. Mesuré le 17/12 sur le faux site `/retard` (vrai Chrome, liste rendue
 1 page et 0 enregistrement, passe en 0,9 s ; avec, 1 page et 1 enregistrement (« Élément 1 »), passe en 2,8 s,
 `attentes[0]` : sélecteur `#liste .el`, `present: true`, 1,8 s. Tests : `tests/test_attendre.py` (faux pilote),
 `tests/test_attendre_chrome.py` (Chrome, `integration`).
+
+**Écrit par la fabrique (M7).** La page servie en HTTP ne porte pas les éléments que la page rendue par Chrome porte
+(le plus souvent écrits par JavaScript après la page) : la fabrique le lit sur la page servie (celle que le profil a
+déjà lue : aucune requête de plus), puis elle essaie `attendre` par `lire_charge` (`{attendre: "sélecteur"}` : la
+page est relue sans geste de visiteur, le navigateur attend le sélecteur au plus 8 s) avant de l'écrire. Le sélecteur
+essayé est celui des blocs (`similaires`, `requis` de la page : `div.quote`), ou, pour une page à un seul
+enregistrement (aucun bloc répété : une page seule), celui du premier champ lu en HTML (`span` sur `/retard`). Si
+l'essai retrouve le sélecteur dans la page rendue, la recette écrit `attendre: <sélecteur>` et l'avertissement le
+dit ; s'il ne vient pas, ou si l'essai n'est pas possible (sans `rendu_charge` : le banc des faux sites), rien n'est
+écrit. Mesuré le 17/12 sur `/retard` (vrai Chrome, `wisp "texte de chaque élément" <adresse> --navigateur --essai`) :
+avant, la recette M7 (`texte: span`, sans `attendre`) relue sur l'échantillon donnait 0 enregistrement à la récolte de
+`--essai` (passe 0,9 s, code 1, alerte « clé « texte » sans valeur ») ; après, la recette porte `attendre: span`, la
+récolte lit 1 enregistrement (« Élément 1 ») en 2,6 s, `attentes[0]` (`present: true`, 1,8 s), code 0. Tests :
+`tests/test_fabrique_attendre.py` (faux accès), `tests/test_attendre.py` (`lire_charge` avec `{attendre: …}`),
+`tests/test_attendre_chrome.py::test_la_commande_ecrit_attendre_et_recolte_la_liste_tardive` (`integration`).
 
 ## Liens à suivre
 
