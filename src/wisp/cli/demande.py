@@ -214,6 +214,9 @@ def _demande_avec_pages(args: argparse.Namespace, reglages: Reglages, adresse: s
             acces = Acces(
                 http=lire_http,
                 post=lambda url, corps: http.lire(url, corps_post="" if corps == "" else json.loads(corps)),
+                post_entetes=lambda url, corps, entetes: http.lire(
+                    url, corps_post="" if corps == "" else json.loads(corps), entetes=entetes
+                ),
                 rendu=rendu,
                 rendu_charge=rendu_charge,
                 lire_entetes=lambda url, entetes: http.lire(url, entetes=entetes),

@@ -456,22 +456,30 @@ n'est pas fabriquée.
 
 **Appels `fetch` et XHR.** Avec `--navigateur`, Chrome relève aussi les en-têtes de **requête** que le script de la page
 ajoute à ses appels de données (pas ceux que le navigateur pose seul : `user-agent`, `accept`, `sec-*`, `referer`,
-`origin`…, ni `authorization` ni `cookie`). Si l'API (méthodes 1 et 2) est refusée telle quelle, la commande fait comme
-pour htmx : essai avec tous ces en-têtes (et le `referer` de la page), retrait de ceux dont l'API se passe, origine de
-chaque valeur gardée dans la page de départ. La recette écrit alors, sur le type de l'API, `entetes` avec des relevés qui
-portent `adresse` (la page où lire le jeton, lue pour son jeton et non récoltée) :
+`origin`…, ni `authorization` ni `cookie`). Si l'API (méthodes 1 et 2, et le POST M3 : voir plus bas) est refusée telle
+quelle, la commande fait comme pour htmx : essai avec tous ces en-têtes (et le `referer` de la page), retrait de ceux dont
+l'API se passe, origine de chaque valeur gardée dans la page de départ. La recette écrit alors, sur le type de l'API,
+`entetes` avec des relevés qui portent `adresse` (la page où lire le jeton, lue pour son jeton et non récoltée) :
 
 ```yaml
 pages:
   api:
     entetes:
-      x-api-token: {adresse: https://exemple.fr/produits, script: appData, cle: csrf}
+      x-api-token: *** https://exemple.fr/produits, script: appData, cle: csrf}
 ```
 
 Le jeton n'est écrit ni dans la recette, ni dans le rapport, ni dans la sortie `--json` (les valeurs relevées sont
 masquées). Un jeton calculé dans le script (introuvable dans la page servie) n'est pas rejoué : la méthode n'est pas
-fabriquée. Pour un appel `POST`, la commande n'écrit pas d'en-tête relevé (le corps relevé suffit) ; un type de page
-écrit **à la main** avec `post` et `entetes` envoie ses en-têtes avec chaque POST, avec ou sans corps (mesuré le 18/12).
+fabriquée.
+
+**Le POST (M3) et ses en-têtes.** Quand le script de la page appelle une API en POST avec des en-têtes (`entetes_requete`
+du profil) et que le POST seul ne rend pas le JSON (l'essai le dit), la commande essaie le POST avec ces en-têtes
+(`post_entetes`), et la fabrique les prouve comme pour htmx : essai avec tous et le `referer` de la page, retrait de ceux
+dont l'API se passe, origine de chaque valeur dans la page de départ. La recette écrite porte alors `entetes` à côté de
+`post` (le corps relevé reste tel quel, jamais inventé) ; la récolte relève chaque jeton sur la page de départ et l'envoie
+avec chaque POST (mesuré le 18/12 : Viagogo n'acceptait le POST qu'avec les en-têtes du script). Un en-tête dont la valeur ne
+se retrouve pas dans la page n'est jamais écrit : la méthode n'est pas fabriquée, et la raison est dite. Un type de page
+écrit **à la main** avec `post` et `entetes` envoie ses en-têtes avec chaque POST, avec ou sans corps.
 
 **Pages gardées et rejeu (`--garder-pages`, `--rejouer-pages`).** Une page gardée porte l'empreinte de son corps de
 POST (`corps_requete`) et celle des en-têtes de recette envoyés (`entetes_requete`, noms en minuscules et triés comme

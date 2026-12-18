@@ -133,11 +133,13 @@ def prouver_les_entetes(
     bon: Callable[[Any], bool],
     *,
     sans_deja_refuse: bool = False,
+    dit: list[str] | None = None,
 ) -> EntetesProuves | None:
     """Essaie le lot sans en-tête, puis avec tous ceux que la page envoie (et le `referer` de la page), puis retire un à
     un ceux dont le lot se passe. `bon(reponse)` : le lot est servi (statut 2xx et des éléments). `None` : même avec
-    tous, le lot n'est pas servi, ou un en-tête nécessaire ne se retrouve pas dans la page."""
-    preuves = EntetesProuves()
+    tous, le lot n'est pas servi, ou un en-tête nécessaire ne se retrouve pas dans la page. `dit` : la liste où
+    écrire ce qui a été essayé (elle garde la raison même quand la preuve rend `None`)."""
+    preuves = EntetesProuves(dit=dit if dit is not None else [])
 
     def essayer(entetes: dict[str, str]) -> bool:
         preuves.lectures += 1
