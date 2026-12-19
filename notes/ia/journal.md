@@ -5364,3 +5364,50 @@ Avant : `wisp recolte veiller` relançait ses cycles jour et nuit ; aucune optio
   PROGRESSION. Aucun `git push`.
 - **Reste** : budget par hôte entre passes et santé (dernier cycle, dernier succès) de E2 ; une seule plage par
   commande ; essai réel sur une vraie machine (E7).
+
+## 2026-12-19 11:35 — Wisp : la santé de la veille — `sante.json` à côté du journal (core, carte `t_b2c5a79a`, suite de `t_093b73a8`)
+
+Pièce restante de E2 `docs/architecture-souveraine-2026-12-09.md` (« `santé` (dernier cycle, dernier succès) »).
+
+- **Avant** : `wisp recolte veiller` laissait `veille.jsonl`, un dossier par recette (`etat.sqlite3`,
+  `passe-NNN/resume.json`) et son bilan ; rien ne disait le dernier cycle, le dernier succès (dernière passe code 0),
+  le dernier arrêt, ni depuis quand ; un service qui redémarre (`Restart=always`) repartait à zéro ; `wisp recolte
+  etat` ne lit que la dernière passe (et son `arret` via `etat.sqlite3`).
+- **Changement (une chose)** : `src/wisp/veille.py` — `FICHIER_SANTE = "sante.json"`, `SanteVeille` (`dernier_cycle`,
+  `dernier_succes`, `dernier_arret`, `cycles`, `passes`, `alertes`, `calmes`, `depuis` ; `.en_dict()`), `charger_sante`
+  (absent → `None` ; illisible ou champ manquant / de mauvais type → `SanteIllisible`, dit), `ecrire_sante`
+  (temporaire `sante.json.tmp` puis `replace`, comme `sources.sauver_budget`), `ConfigurationVeille.sante` ;
+  `veiller()` écrit la santé à chaque passe (`noter_la_sante`) et à chaque attente en heures calmes, relit le fichier
+  au départ (illisible : `SanteIllisible` avant toute passe) : numérotation des cycles continuée (`cycle` 3 après un
+  arrêt à 2), compteurs cumulés, `depuis` et derniers cycle, succès et arrêt gardés ; `--cycles N` et `BilanVeille`
+  comptent les cycles de cette commande ; `dernier_succes` = dernière passe code 0, `null` sans succès ;
+  `dernier_arret` = dernière passe dont l'`arret` n'est pas nul. `src/wisp/cli/recolte/veiller.py` : chemin
+  `journal.parent / "sante.json"`, `SanteIllisible` → `RefusParcours` « Refus : santé illisible : … » (code 2, avant
+  toute page). `src/wisp/cli/recolte/etat.py` : `--sante [FICHIER.json]` relit la santé sans la modifier (défaut
+  `<dossier>/sante.json`), clé `sante` avec `--json`, `_dire_sante` à l'écran ; absent ou illisible → `RefusParcours`
+  code 2 avant toute sortie ; sans `--sante`, rien ne change. Aucun seuil changé, aucune valeur devinée.
+- **Mesure avant / après** (sonde hors dépôt `ecosysteme-hermes/cache/sante-veille-2026-12-19/sonde.py`, faux site
+  local `127.0.0.1` `/liste` + `/defi` 403 `cf-mitigated: challenge`, horloge factice et sommeil sans attente, aucun
+  réseau ; `avant.json` base `95d8bbf`, `apres.json` rejoué deux fois) : avant **14 vérifications (6 sautées sans
+  fichier), 8 manquements** → après **20 vérifications, 0 manquement** (code 0) : `sante.json` = `dernier_cycle` cycle
+  2 `defi` code 1 `arretee`, `dernier_succes` cycle 2 `catalogue` code 0 `terminee`, `dernier_arret` avec `arret` 403
+  cloudflare, `cycles` 2, `passes` 4, `alertes` 1, `calmes` 0, `depuis` = 1re passe ; sans succès (`defi` seul) →
+  `dernier_succes: null` ; redémarrage (`--cycles 1` sur la même sortie) → journal `[1, 2, 3]`, bilan `1 cycle(s), 1
+  passe(s)`, `cycles` 3, `passes` 3, `alertes` 2, `depuis` inchangé ; `sante.json` illisible → code 2 « Refus : santé
+  illisible : … », 0 requête, `veille.jsonl` absent ; `etat --sante` → dernier cycle, dernier succès, dernier arrêt,
+  compteurs ; `--sante` sur fichier `indent=4` : octets identiques ; `etat --sante` sans fichier → code 2 « aucune
+  santé de veille » ; sans `--sante` : 23 clés `--json` et écran identiques (aucune ligne `santé`).
+- **Tests** : `tests/test_sante_veille.py` **23 verts** (3,7 s) ; **dix-sept mutations** rétablies une à une
+  (`ecosysteme-hermes/cache/sante-veille-2026-12-19/mutations.py`, SHA-256 identique avant / après) : **17 / 17
+  tuées** ; `ruff check`, `ruff format --check` (183 fichiers), `pyright` 0 erreur ; tests voisins (`test_heures_calmes.py`,
+  `test_veille.py`, `test_veille_navigateur.py`, `test_cli.py`, `test_cli_demande.py`, `test_deploiement_linux.py`,
+  `test_parcours_etat.py`, `test_robots_proxy_et_etat.py`) **162 verts** ; suite complète `-n 12` (temporaires sur
+  le SSD, 13 min 52) : **4 241 passés, 0 échec**.
+- **Docs** : `README.md`, `docs/serveur.md` (§ Service systemd : santé), `deploy/README.md` (§ Surveiller),
+  `docs/objectif-wisp-2026-12-09.md` (tableau « la même cible, indéfiniment »), `docs/architecture-souveraine-2026-12-09.md`
+  (E2 : fait le 19/12, reste budget par hôte entre passes et validation sur une vraie machine), rapport
+  `docs/essais/sante-veille-2026-12-19.md`.
+- **Limites** : `dernier_arret` = dernière passe arrêtée sur alerte (pas un arrêt de la commande) ; un SIGTERM après
+  la dernière passe laisse la santé de cette passe ; `--cycles N` compte les cycles de cette commande ; multi-recettes :
+  `--sante <sortie>/sante.json` à donner (une seule recette l'a dans son dossier) ; fichier illisible refusé (code 2),
+  jamais réécrit par une lecture.

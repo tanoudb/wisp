@@ -5,6 +5,8 @@ les nouveautés (`--filtre`), tient la fenêtre de pic et alerte (terminal, macO
 alerte suit `--continuer-sur-alerte`. `_recette_de_veille` force `revisiter: toujours` sur les pages de départ.
 `--heures-calmes HH:MM-HH:MM` : la plage où aucune passe n'est lancée — la veille attend la fin de la plage
 (`veille.est_en_heures_calmes`, `fin_des_heures_calmes`), réveillée par SIGTERM ; une ligne `calme` au journal.
+La santé (`sante.json`, à côté du journal) est écrite par `veiller()` à chaque passe ; un fichier existant et
+illisible est refusé avant toute page (`RefusParcours` code 2) ; relue par `wisp recolte etat <nom> --sante`.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from ...parcours import (
 from ...recettes import Recette, _est_local
 from ...reglages import Reglages, outputs
 from ...veille import (
+    FICHIER_SANTE,
     INTERVALLE_DEFAUT_S,
     INTERVALLE_MIN_S,
     Alerte,
@@ -29,6 +32,7 @@ from ...veille import (
     FenetrePic,
     HeuresCalmes,
     ResultatPasse,
+    SanteIllisible,
     analyser_date_iso,
     analyser_filtre,
     analyser_heures_calmes,
@@ -131,6 +135,7 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         journal = Path(args.sortie) / "veille.jsonl"
     else:
         journal = outputs() / "recoltes" / "veille" / "veille.jsonl"
+    sante = journal.parent / FICHIER_SANTE  # relue par `veiller()` : un fichier illisible est refusé avant toute page
 
     # Vérifie chaque recette (autorisation, verrou, état) avant toute requête réseau.
     for chemin, recette, texte in charges:
@@ -205,9 +210,12 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         jitter=0.0 if toutes_locales and args.intervalle == 0 else 0.15,
         journal=journal,
         heures_calmes=heures_calmes,
+        sante=sante,
     )
     try:
         bilan_veille = veiller(chemins, executer_passe, config, sur_alerte=sur_alerte)
+    except SanteIllisible as erreur:  # santé illisible : refus avant toute page (aucune requête)
+        raise RefusParcours(f"santé illisible : {erreur}") from erreur
     finally:
         fermer_les_partages()
     print(

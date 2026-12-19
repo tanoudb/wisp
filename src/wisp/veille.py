@@ -3,8 +3,10 @@
 Ce module orchestre des passes successives sur une ou plusieurs recettes, compare les nouveautés produites par
 l'état (`nouveautes.jsonl`) contre des filtres déclaratifs, et déclenche les alertes (terminal, notification macOS,
 webhook, ouverture du lien dans le navigateur). Les heures calmes (`HeuresCalmes`, `--heures-calmes`) sont la plage
-où aucune passe n'est lancée : la veille attend la fin de la plage. Aucun contournement de file d'attente, aucun
-solveur, aucun achat.
+où aucune passe n'est lancée : la veille attend la fin de la plage. La santé (`SanteVeille`, `sante.json` à côté du
+journal, `ConfigurationVeille.sante`) dit le dernier cycle, le dernier succès (passe code 0), le dernier arrêt, les
+compteurs et `depuis` la première écriture ; relue au départ, elle continue après un redémarrage. Aucun contournement
+de file d'attente, aucun solveur, aucun achat.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ import httpx
 INTERVALLE_DEFAUT_S = 60.0
 INTERVALLE_MIN_S = 5.0
 BACKOFF_ERREUR_S = 120.0
+FICHIER_SANTE = "sante.json"  # la santé de la veille, à côté de `veille.jsonl`
 # Capturé à l'import : un test qui remplace `veille.time.sleep` (pour avancer une horloge) ne doit pas être pris pour le
 # vrai sommeil, que `SIGTERM` doit pouvoir réveiller.
 _DORMIR = time.sleep
@@ -444,6 +447,10 @@ class ConfigurationVeille:
     jitter: float = 0.15
     journal: Path | None = None
     heures_calmes: HeuresCalmes | None = None
+    sante: Path | None = None  # `sante.json` : écrit aux passes, relu au départ s'il existe
+
+
+ArretVeille = Literal["cycles", "trouve", "alerte_site", "interrompue"]
 
 
 @dataclass(frozen=True)
@@ -453,8 +460,131 @@ class BilanVeille:
     cycles: int
     passes: int
     alertes: int
-    arret: Literal["cycles", "trouve", "alerte_site", "interrompue"]
+    arret: ArretVeille
     calmes: int = 0  # attentes en heures calmes (aucune passe n'y est lancée)
+
+
+class SanteIllisible(ValueError):
+    """Santé de la veille illisible (JSON invalide, champ manquant ou de mauvais type) : dite, jamais ignorée."""
+
+
+@dataclass(frozen=True)
+class SanteVeille:
+    """Santé gardée de la veille (`sante.json`, à côté du journal) : dernier cycle joué, dernier succès (passe code 0),
+    dernier arrêt (passe arrêtée sur alerte, avec son `arret`), compteurs et `depuis` la première écriture.
+
+    `dernier_cycle` / `dernier_succes` / `dernier_arret` : `{"cycle", "horodatage", "recette", "code", "statut"}`
+    (plus `"arret"` pour `dernier_arret`), ou None (jamais de valeur devinée : sans succès, `dernier_succes` est
+    None)."""
+
+    dernier_cycle: dict[str, Any] | None
+    dernier_succes: dict[str, Any] | None
+    dernier_arret: dict[str, Any] | None
+    cycles: int
+    passes: int
+    alertes: int
+    calmes: int
+    depuis: str
+
+    def en_dict(self) -> dict[str, Any]:
+        """La santé en données JSON (les huit clés dans l'ordre : `dernier_cycle`, `dernier_succes`, `dernier_arret`,
+        `cycles`, `passes`, `alertes`, `calmes`, `depuis`)."""
+        return {
+            "dernier_cycle": None if self.dernier_cycle is None else dict(self.dernier_cycle),
+            "dernier_succes": None if self.dernier_succes is None else dict(self.dernier_succes),
+            "dernier_arret": None if self.dernier_arret is None else dict(self.dernier_arret),
+            "cycles": self.cycles,
+            "passes": self.passes,
+            "alertes": self.alertes,
+            "calmes": self.calmes,
+            "depuis": self.depuis,
+        }
+
+
+def _texte_de_sante(valeur: Any, ou: str) -> str:
+    if not isinstance(valeur, str) or not valeur.strip():
+        raise SanteIllisible(f"{ou} : un texte non vide attendu")
+    return valeur
+
+
+def _entier_de_sante(valeur: Any, ou: str, *, positif: bool = False) -> int:
+    if isinstance(valeur, bool) or not isinstance(valeur, int) or valeur < (1 if positif else 0):
+        raise SanteIllisible(f"{ou} : un entier {'positif' if positif else 'positif ou nul'} attendu")
+    return valeur
+
+
+def _entree_de_sante(valeur: Any, ou: str, *, avec_arret: bool = False) -> dict[str, Any] | None:
+    """Une entrée de passe de la santé (ou None) : champs vérifiés, aucun deviné."""
+    if valeur is None:
+        return None
+    if not isinstance(valeur, dict):
+        raise SanteIllisible(f"{ou} : un objet ou null attendu")
+    entree: dict[str, Any] = {
+        "cycle": _entier_de_sante(valeur.get("cycle"), f"{ou}.cycle", positif=True),
+        "horodatage": _texte_de_sante(valeur.get("horodatage"), f"{ou}.horodatage"),
+        "recette": _texte_de_sante(valeur.get("recette"), f"{ou}.recette"),
+        "code": _entier_de_sante(valeur.get("code"), f"{ou}.code"),
+        "statut": _texte_de_sante(valeur.get("statut"), f"{ou}.statut"),
+    }
+    if avec_arret:
+        if not isinstance(valeur.get("arret"), dict):
+            raise SanteIllisible(f"{ou}.arret : un objet attendu")
+        entree["arret"] = dict(valeur["arret"])
+    return entree
+
+
+def charger_sante(chemin: Path) -> SanteVeille | None:
+    """Lit la santé (`sante.json`) : None si le fichier est absent, `SanteIllisible` s'il est illisible ou si un champ
+    manque ou n'a pas le bon type (dit, jamais ignoré en silence)."""
+    chemin = Path(chemin)
+    if not chemin.is_file():
+        return None
+    try:
+        texte = chemin.read_text(encoding="utf-8")
+    except OSError as erreur:
+        raise SanteIllisible(f"{chemin} : lecture impossible ({erreur})") from erreur
+    try:
+        objet = json.loads(texte)
+    except json.JSONDecodeError as erreur:
+        raise SanteIllisible(f"{chemin} : JSON invalide ({erreur})") from erreur
+    if not isinstance(objet, dict):
+        raise SanteIllisible(f"{chemin} : un objet JSON attendu")
+    manquantes = [
+        cle
+        for cle in (
+            "dernier_cycle",
+            "dernier_succes",
+            "dernier_arret",
+            "cycles",
+            "passes",
+            "alertes",
+            "calmes",
+            "depuis",
+        )
+        if cle not in objet
+    ]
+    if manquantes:
+        raise SanteIllisible(f"{chemin} : champ(s) manquant(s) : {', '.join(manquantes)}")
+    return SanteVeille(
+        dernier_cycle=_entree_de_sante(objet.get("dernier_cycle"), f"{chemin} : dernier_cycle"),
+        dernier_succes=_entree_de_sante(objet.get("dernier_succes"), f"{chemin} : dernier_succes"),
+        dernier_arret=_entree_de_sante(objet.get("dernier_arret"), f"{chemin} : dernier_arret", avec_arret=True),
+        cycles=_entier_de_sante(objet.get("cycles"), f"{chemin} : cycles"),
+        passes=_entier_de_sante(objet.get("passes"), f"{chemin} : passes"),
+        alertes=_entier_de_sante(objet.get("alertes"), f"{chemin} : alertes"),
+        calmes=_entier_de_sante(objet.get("calmes"), f"{chemin} : calmes"),
+        depuis=_texte_de_sante(objet.get("depuis"), f"{chemin} : depuis"),
+    )
+
+
+def ecrire_sante(chemin: Path, sante: SanteVeille) -> None:
+    """Écrit la santé dans `chemin` (JSON) : fichier temporaire à côté puis remplacement, donc aucun fichier à moitié
+    écrit ; le dossier est créé au besoin (même geste que `sources.sauver_budget`)."""
+    chemin = Path(chemin)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    temporaire = chemin.with_name(chemin.name + ".tmp")
+    temporaire.write_text(json.dumps(sante.en_dict(), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    temporaire.replace(chemin)
 
 
 def _horodatage_defaut() -> datetime:
@@ -512,7 +642,13 @@ def veiller(
     `config.heures_calmes` : aucune passe n'est lancée pendant la plage (heure murale de l'instant lu) ; la
     veille attend la fin de la plage (`fin_des_heures_calmes`, réveillée par SIGTERM), écrit une ligne au
     journal (`"calme": true`, `attente_s`, `reprise`) et la compte dans `BilanVeille.calmes`. Sans plage,
-    rien ne change."""
+    rien ne change.
+
+    `config.sante` : la santé (`SanteVeille`, `sante.json`) est écrite à chaque passe et à chaque attente en
+    heures calmes, atomiquement (`ecrire_sante`) ; un fichier existant est relu au départ (illisible :
+    `SanteIllisible`, avant toute passe) et la veille continue : numérotation des cycles (`cycle` du
+    journal), compteurs, `depuis` et derniers cycle, succès et arrêt. `BilanVeille` et `--cycles N` comptent
+    les cycles de cette commande. Sans `sante`, rien ne change."""
     if not recettes:
         raise ValueError("au moins une recette est requise pour veiller")
     if config.cycles_max is not None and config.cycles_max < 1:
@@ -522,12 +658,62 @@ def veiller(
     attendre = time.sleep if dormir is None else dormir
     tirer = random.uniform if alea is None else alea
 
-    cycles = 0
     passes = 0
     total_alertes = 0
     attentes_calmes = 0
+    sante_chemin = config.sante
+    depart_cycles = 0
+    depart_passes = 0
+    depart_alertes = 0
+    depart_calmes = 0
+    depuis: str | None = None
+    dernier_cycle: dict[str, Any] | None = None
+    dernier_succes: dict[str, Any] | None = None
+    dernier_arret: dict[str, Any] | None = None
+    if sante_chemin is not None:
+        sante_lue = charger_sante(sante_chemin)  # SanteIllisible : avant toute passe, dite par l'appelant
+        if sante_lue is not None:
+            depart_cycles = sante_lue.cycles
+            depart_passes = sante_lue.passes
+            depart_alertes = sante_lue.alertes
+            depart_calmes = sante_lue.calmes
+            depuis = sante_lue.depuis
+            dernier_cycle = sante_lue.dernier_cycle
+            dernier_succes = sante_lue.dernier_succes
+            dernier_arret = sante_lue.dernier_arret
+    cycles = depart_cycles
     arret = threading.Event()
     anciens_signaux = _poser_les_signaux(arret)
+
+    def bilan(arret_veille: ArretVeille) -> BilanVeille:
+        return BilanVeille(
+            cycles=cycles - depart_cycles,
+            passes=passes,
+            alertes=total_alertes,
+            calmes=attentes_calmes,
+            arret=arret_veille,
+        )
+
+    def noter_la_sante(horodatage: str) -> None:
+        """Écrit la santé (`config.sante`) : dernier cycle, dernier succès, dernier arrêt, compteurs et `depuis`."""
+        nonlocal depuis
+        if sante_chemin is None:
+            return
+        if depuis is None:  # première écriture : la santé commence à cette passe (ou cette attente)
+            depuis = horodatage
+        ecrire_sante(
+            sante_chemin,
+            SanteVeille(
+                dernier_cycle=dernier_cycle,
+                dernier_succes=dernier_succes,
+                dernier_arret=dernier_arret,
+                cycles=cycles,
+                passes=depart_passes + passes,
+                alertes=depart_alertes + total_alertes,
+                calmes=depart_calmes + attentes_calmes,
+                depuis=depuis,
+            ),
+        )
 
     def attendre_un_peu(delai: float) -> None:
         if delai <= 0:
@@ -538,11 +724,9 @@ def veiller(
             attendre(delai)
 
     try:
-        while config.cycles_max is None or cycles < config.cycles_max:
+        while config.cycles_max is None or (cycles - depart_cycles) < config.cycles_max:
             if arret.is_set():
-                return BilanVeille(
-                    cycles=cycles, passes=passes, alertes=total_alertes, arret="interrompue", calmes=attentes_calmes
-                )
+                return bilan("interrompue")
             if config.heures_calmes is not None:  # heures calmes : aucune passe n'y est lancée
                 maintenant = lire_heure()
                 if est_en_heures_calmes(maintenant, config.heures_calmes):
@@ -559,6 +743,7 @@ def veiller(
                         },
                     )
                     attentes_calmes += 1
+                    noter_la_sante(maintenant.isoformat(timespec="seconds"))
                     attendre_un_peu(delai_calme)  # la veille attend la fin de la plage, puis reprend
                     continue
             cycles += 1
@@ -567,9 +752,7 @@ def veiller(
 
             for chemin in recettes:
                 if arret.is_set():  # SIGTERM reçu pendant la passe d'avant : on ne commence pas la suivante
-                    return BilanVeille(
-                        cycles=cycles, passes=passes, alertes=total_alertes, calmes=attentes_calmes, arret="interrompue"
-                    )
+                    return bilan("interrompue")
                 res = executer_passe(chemin)
                 passes += 1
                 maintenant = lire_heure()
@@ -607,28 +790,31 @@ def veiller(
                         "alertes": nb_alertes_passe,
                     },
                 )
+                entree: dict[str, Any] = {
+                    "cycle": cycles,
+                    "horodatage": horo_str,
+                    "recette": res.recette,
+                    "code": res.code,
+                    "statut": res.statut,
+                }
+                dernier_cycle = entree
+                if res.code == 0:
+                    dernier_succes = dict(entree)
+                if res.arret is not None:
+                    dernier_arret = {**entree, "arret": res.arret}
+                noter_la_sante(horo_str)  # la santé est écrite à chaque passe
 
                 if res.code != 0:
                     if config.arreter_sur_alerte_site:
-                        return BilanVeille(
-                            cycles=cycles,
-                            passes=passes,
-                            alertes=total_alertes,
-                            calmes=attentes_calmes,
-                            arret="alerte_site",
-                        )
+                        return bilan("alerte_site")
                     erreur_dans_cycle = True
 
             if config.arreter_au_trouve and alertes_du_cycle > 0:
-                return BilanVeille(
-                    cycles=cycles, passes=passes, alertes=total_alertes, calmes=attentes_calmes, arret="trouve"
-                )
+                return bilan("trouve")
 
             if arret.is_set():  # SIGTERM pendant le cycle : la passe est finie, on s'arrête proprement
-                return BilanVeille(
-                    cycles=cycles, passes=passes, alertes=total_alertes, calmes=attentes_calmes, arret="interrompue"
-                )
-            if config.cycles_max is not None and cycles >= config.cycles_max:
+                return bilan("interrompue")
+            if config.cycles_max is not None and (cycles - depart_cycles) >= config.cycles_max:
                 break
 
             delai = prochain_delai_s(
@@ -642,10 +828,8 @@ def veiller(
                 delai = max(delai, config.backoff_erreur_s)
             attendre_un_peu(delai)
     except KeyboardInterrupt:
-        return BilanVeille(
-            cycles=cycles, passes=passes, alertes=total_alertes, calmes=attentes_calmes, arret="interrompue"
-        )
+        return bilan("interrompue")
     finally:
         _remettre_les_signaux(anciens_signaux)
 
-    return BilanVeille(cycles=cycles, passes=passes, alertes=total_alertes, calmes=attentes_calmes, arret="cycles")
+    return bilan("cycles")

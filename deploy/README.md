@@ -65,9 +65,15 @@ sudo -u wisp WISP_CYCLES=2 WISP_INTERVALLE=5 WISP_BIN=/opt/wisp/.venv/bin/wisp \
 systemctl status wisp-veille
 journalctl -u wisp-veille -f
 tail -f /opt/wisp/outputs/recoltes/veille/veille.jsonl
+cat /opt/wisp/outputs/recoltes/veille/sante.json
+sudo -u wisp /opt/wisp/.venv/bin/wisp recolte etat veille --sortie /opt/wisp/outputs/recoltes/veille --sante
 ```
 
-Le journal JSONL donne un enregistrement par cycle (passes, alertes, arrêt). Un service qui redémarre en boucle se voit
+Le journal JSONL donne un enregistrement par cycle (passes, alertes, arrêt). La santé `sante.json`, à côté du journal,
+dit le **dernier cycle**, le **dernier succès** (dernière passe `code` 0, ou `null`), le **dernier arrêt** (passe arrêtée
+sur alerte, avec son `arret`), les compteurs `cycles`, `passes`, `alertes`, `calmes` et `depuis` (première écriture) :
+elle est écrite à chaque passe et relue au démarrage, donc un redémarrage la continue (`docs/serveur.md`,
+`docs/essais/sante-veille-2026-12-19.md`). Un service qui redémarre en boucle se voit
 dans `systemctl status` (`Restart=always`, `RestartSec=30`) et dans `journalctl` : c'est une recette ou une autorisation,
 pas une panne silencieuse.
 
