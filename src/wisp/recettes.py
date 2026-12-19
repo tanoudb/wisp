@@ -1026,6 +1026,104 @@ class Renouvellement(_Modele):
         return valeur
 
 
+_PROTECTIONS_DECLAREES = ("ouverte", "legere", "moderee", "forteresse")
+
+
+class SourceDeclaree(_Modele):
+    """Une source déclarée dans la recette (`sources:`) : plusieurs sources pour les mêmes données.
+
+    `nom` (unique dans la recette), `recette` (le fichier YAML de cette source, relatif à cette recette ou absolu),
+    `hote` (son hôte exact, celui que le budget de volume compte), `protection` **déclarée** (jamais devinée :
+    `ouverte`, `legere`, `moderee`, `forteresse`, ou 0 à 3), `cout` (relatif, ≥ 0 ; 1 par défaut), `champs`
+    (ceux qu'elle couvre ; vide = tous) et `plafond` (le volume de pages par hôte dans la fenêtre ; absent =
+    aucun plafond). Aucune valeur n'est déduite d'un site : la recette dit ce que l'opérateur déclare
+    (`docs/conception-multi-source-2026-12-08.md` § 5 et § 7, `wisp.multisource.SourceDecl`)."""
+
+    nom: str
+    recette: str
+    hote: str
+    protection: str  # validée ci-dessous : ouverte, legere, moderee ou forteresse (ou 0 à 3)
+    cout: float = 1.0
+    champs: list[str] = []
+    plafond: int | None = None
+
+    @field_validator("nom")
+    @classmethod
+    def nom_non_vide(cls, valeur: str) -> str:
+        if not valeur.strip():
+            raise ValueError("nom : un texte non vide attendu")
+        return valeur.strip()
+
+    @field_validator("recette")
+    @classmethod
+    def recette_non_vide(cls, valeur: str) -> str:
+        if not valeur.strip():
+            raise ValueError("recette : le fichier YAML d'une recette attendu")
+        return valeur.strip()
+
+    @field_validator("hote")
+    @classmethod
+    def hote_exact(cls, valeur: str) -> str:
+        hote = valeur.strip().lower()
+        if not hote:
+            raise ValueError("hote : un nom d'hôte attendu")
+        if "*" in hote:
+            raise ValueError("hote : un hôte exact attendu (sans joker : le budget compte un hôte)")
+        defaut = controler_motif(hote)
+        if defaut:
+            raise ValueError(f"hote : {defaut}")
+        return hote
+
+    @field_validator("protection", mode="before")
+    @classmethod
+    def protection_declaree(cls, valeur: Any) -> str:
+        """La protection est **déclarée** (ouverte, legere, moderee ou forteresse, ou 0 à 3), jamais devinée."""
+        if isinstance(valeur, bool):
+            raise ValueError("protection : ouverte, legere, moderee ou forteresse (ou 0 à 3)")
+        if isinstance(valeur, int):
+            if 0 <= valeur <= 3:
+                return _PROTECTIONS_DECLAREES[valeur]
+            raise ValueError(f"protection {valeur} : un entier de 0 à 3")
+        if isinstance(valeur, str):
+            nom = "".join(
+                c for c in unicodedata.normalize("NFD", valeur.strip().lower()) if unicodedata.category(c) != "Mn"
+            )
+            if nom in _PROTECTIONS_DECLAREES:
+                return nom
+        raise ValueError("protection : ouverte, legere, moderee ou forteresse (ou 0 à 3)")
+
+    @field_validator("cout", mode="before")
+    @classmethod
+    def cout_relatif(cls, valeur: Any) -> float:
+        if isinstance(valeur, bool):
+            raise ValueError("cout : un nombre positif ou nul attendu")
+        try:
+            cout = float(valeur)
+        except (TypeError, ValueError) as erreur:
+            raise ValueError("cout : un nombre positif ou nul attendu") from erreur
+        if not math.isfinite(cout) or cout < 0:
+            raise ValueError("cout : un nombre positif ou nul attendu")
+        return cout
+
+    @field_validator("champs", mode="before")
+    @classmethod
+    def champs_nommes(cls, valeur: Any) -> list[str]:
+        if valeur is None:
+            return []
+        if not isinstance(valeur, list) or not all(isinstance(c, str) and c.strip() for c in valeur):
+            raise ValueError("champs : une liste de noms de champ (texte non vide)")
+        return [c.strip() for c in valeur]
+
+    @field_validator("plafond", mode="before")
+    @classmethod
+    def plafond_positif(cls, valeur: Any) -> int | None:
+        if valeur is None:
+            return None
+        if isinstance(valeur, bool) or not isinstance(valeur, int) or valeur <= 0:
+            raise ValueError("plafond : un entier positif")
+        return valeur
+
+
 class Recette(_Modele):
     recette: Literal[1]
     nom: str
@@ -1068,6 +1166,12 @@ class Recette(_Modele):
     # Règles de mémoire (`memoire.regles` : cran de départ, ralentissement), éteintes par défaut. `--cerveau` et
     # `--sans-cerveau` l'emportent sur cette clé (ligne de commande > recette > défaut).
     cerveau: bool = False
+    # Plusieurs sources pour les mêmes données : `sources:` déclare au moins deux sources (nom, recette, hôte,
+    # protection déclarée, coût, champs, plafond). Vide (défaut) : la recette ne change pas. `wisp recolte lancer`
+    # joue une recette seule comme avant ; quand elle déclare `sources:`, la même commande joue toutes ses sources
+    # en une seule fois (`boucle.lancer_sources`, budget par hôte partagé) —
+    # `docs/conception-multi-source-2026-12-08.md` § 5 et § 7.
+    sources: list[SourceDeclaree] = []
     pages: dict[str, TypePage]
 
     @field_validator("attente_humain_s")
@@ -1131,6 +1235,19 @@ class Recette(_Modele):
                 raise ValueError(
                     f"rythme : clé inconnue « {inconnues[0]} » (admises : {', '.join(sorted(CLES_RYTHME))})"
                 )
+        return valeur
+
+    @field_validator("sources")
+    @classmethod
+    def sources_declarees(cls, valeur: list[SourceDeclaree]) -> list[SourceDeclaree]:
+        if not valeur:
+            return valeur
+        if len(valeur) < 2:
+            raise ValueError("sources : au moins deux sources sont nécessaires")
+        noms = [source.nom for source in valeur]
+        if len(set(noms)) != len(noms):
+            double = next(nom for nom in noms if noms.count(nom) > 1)
+            raise ValueError(f"sources : nom « {double} » donné deux fois")
         return valeur
 
     @field_validator("pages")

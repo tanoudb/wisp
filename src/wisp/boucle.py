@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,13 +32,23 @@ from . import methodes_gardees, pages_gardees, reparation
 from .demande import Demande, comprendre
 from .fabrique import Fabrication, Infabricable, fabriquer
 from .hotes import normaliser
+from .multisource import (
+    PlanInvalide,
+    PlanSources,
+    ResultatSource,
+    SourceDecl,
+    decrire,
+    executer,
+    sources_retenues,
+)
 from .parcours import Reponse, nettoyer
 from .plan import Acces, Essai, Methode, dresser_plan, essayer, etape_retenue
 from .profil import Profil, chemin_et_requete, profiler
-from .recettes import _est_local, lire_texte, niveaux_par_collection
+from .recettes import Recette, _est_local, lire_texte, niveaux_par_collection
 from .requetes import Compteur
 from .robots_lecteur import LecteurRobots
 from .rythme import RYTHME_PAR_DEFAUT
+from .sources import BudgetVolume, Fusion, Protection, SourceCandidate, recouper_entites, selectionner
 from .transport import Choix
 
 OK, ALERTE, USAGE = 0, 1, 2
@@ -1016,3 +1026,169 @@ def _chiffres(qualite: Mapping[str, Any]) -> str:
             f" · valeurs douteuses {c.get('douteuses', 0)} · champs vides : {vides or 'aucun'}"
         )
     return " ; ".join(morceaux) or "aucune collection contrôlée"
+
+
+# ═══ Une seule commande multi-source (recette qui déclare `sources:`) ═════════════════════════════
+
+
+def plan_des_sources(recette: Recette, chemin: Path) -> PlanSources:
+    """Le plan de sources d'une recette qui déclare `sources:` : la déclaration validée par la recette
+    (`recettes.SourceDeclaree` : hôte normalisé, protection déclarée), chaque recette de source résolue par
+    rapport au dossier de la recette et vérifiée présente avant toute passe. Lève `PlanInvalide` si une
+    recette de source manque ; `cle`, `champs`, `fenetre_s` et `marge` sont les défauts de `PlanSources`
+    (aucun champ ne filtre : chaque source est jugée sur sa complétude)."""
+    base = Path(chemin).resolve().parent
+    sources: list[SourceDecl] = []
+    for source in recette.sources:
+        recette_source = Path(source.recette)
+        if not recette_source.is_absolute():
+            recette_source = (base / recette_source).resolve()
+        if not recette_source.is_file():
+            raise PlanInvalide(f"source {source.nom} : recette introuvable ({recette_source})")
+        sources.append(
+            SourceDecl(
+                nom=source.nom,
+                recette=recette_source,
+                hote=source.hote,
+                protection=Protection[source.protection.upper()],
+                cout=source.cout,
+                champs=frozenset(source.champs),
+                plafond=source.plafond,
+            )
+        )
+    return PlanSources(sources=tuple(sources))
+
+
+def budget_des_sources(plan: PlanSources) -> BudgetVolume:
+    """Le budget de volume par hôte du plan (les plafonds déclarés, la fenêtre et la marge du plan), à l'horloge
+    murale `time.time` — jamais `time.monotonic`, qui repart à chaque démarrage — partagé par toutes les sources."""
+    plafonds = {source.hote: source.plafond for source in plan.sources if source.plafond is not None}
+    return BudgetVolume(plafonds, plan.fenetre_s, plan.marge, horloge=time.time)
+
+
+def ordre_des_sources(plan: PlanSources) -> tuple[SourceCandidate, ...]:
+    """Les sources candidates du plan dans l'ordre de `sources.selectionner` : protection, coût, nom."""
+    return tuple(selectionner((source.candidate() for source in plan.sources), plan.champs))
+
+
+def _lignes_jsonl(chemin: Path) -> list[dict[str, Any]]:
+    """Les lignes (objets JSON) d'un `items.jsonl` d'une passe ; vide si le fichier n'existe pas."""
+    if not chemin.is_file():
+        return []
+    lignes: list[dict[str, Any]] = []
+    for texte in chemin.read_text(encoding="utf-8").splitlines():
+        if not texte.strip():
+            continue
+        try:
+            ligne = json.loads(texte)
+        except ValueError:
+            continue
+        if isinstance(ligne, dict):
+            lignes.append(ligne)
+    return lignes
+
+
+def _ligne_fusion(fusion: Fusion, cle: str) -> dict[str, Any]:
+    """La ligne fusionnée : les valeurs résolues (`None` sur une divergence : jamais une valeur inventée),
+    puis les métadonnées `_statuts` et `_sources`."""
+    ligne: dict[str, Any] = {cle: fusion.cle}
+    for nom, champ in fusion.champs.items():
+        ligne[nom] = champ.valeur
+    ligne["_statuts"] = {nom: champ.statut for nom, champ in fusion.champs.items()}
+    ligne["_sources"] = sorted({o.source for champ in fusion.champs.values() for o in champ.origines})
+    return ligne
+
+
+def _rapport_des_divergences(fusions: Sequence[Fusion], noms_sources: Sequence[str]) -> str:
+    """Le rapport de la fusion : le compte par statut, puis chaque divergence avec les valeurs de chaque source."""
+    statuts = ("accord", "majorite", "unique", "divergence", "absent")
+    compte = dict.fromkeys(statuts, 0)
+    for fusion in fusions:
+        for champ in fusion.champs.values():
+            compte[champ.statut] = compte.get(champ.statut, 0) + 1
+    avec = [fusion for fusion in fusions if fusion.divergences]
+    lignes = [
+        "# Fusion de sources",
+        "",
+        f"{len(fusions)} entité(s) · {len(noms_sources)} source(s) : {', '.join(noms_sources)}",
+        "",
+        "| statut | champs |",
+        "|---|---|",
+        *(f"| {s} | {compte[s]} |" for s in statuts if compte[s]),
+        "",
+        f"**{len(avec)} entité(s) avec au moins une divergence.**",
+    ]
+    if avec:
+        lignes += ["", "## Divergences", ""]
+        for fusion in avec:
+            for nom in fusion.divergences:
+                champ = fusion.champs[nom]
+                valeurs = " · ".join(
+                    f"{observation.source} = {json.dumps(observation.valeur, ensure_ascii=False)}"
+                    for observation in champ.origines
+                )
+                lignes.append(f"- `{fusion.cle}` · **{nom}** : {valeurs}")
+    return "\n".join(lignes) + "\n"
+
+
+def lancer_sources(
+    plan: PlanSources,
+    lancer: Callable[[SourceDecl], ResultatSource],
+    sortie: Path,
+    *,
+    budget: BudgetVolume | None = None,
+    ecrire: Callable[[str], None] = _dire,
+) -> int:
+    """Une seule commande multi-source : essaie les sources du plan dans l'ordre de `sources.selectionner`, avec
+    un seul budget de volume par hôte (`BudgetVolume`) — chaque source à son seuil est laissée et la suivante est
+    essayée, jamais d'insistance —, puis recoupe ce que les sources retenues ont rendu.
+
+    `lancer(source)` joue une passe de la source (`parcours`, avec `Options.budget` : chaque page demandée y est
+    comptée et la passe s'arrête à son seuil) et rend ce qui a été lu ; `compter=False` est passé à
+    `multisource.executer` : le budget n'est compté qu'une fois (par le parcours). Une ligne par source est
+    écrite (`multisource.decrire`, la source et la divergence dite) ; `fusion.jsonl` et `divergences.md` vont dans
+    `sortie / "fusion"` (aucune valeur inventée : une divergence rend `None`). Rend 0 avec au moins une source
+    retenue, 1 sinon."""
+    if not selectionner((source.candidate() for source in plan.sources), plan.champs):
+        ecrire("Aucune source ne couvre les champs demandés.")
+        return 1
+    donnees: dict[str, Any] = {}
+
+    def lancer_et_garder(source: SourceDecl) -> ResultatSource:
+        resultat = lancer(source)
+        if resultat.donnees is not None:
+            donnees[source.nom] = resultat.donnees
+        return resultat
+
+    bilan = executer(plan, lancer_et_garder, budget=budget, toutes=True, compter=False)
+    for ligne in decrire(bilan):
+        ecrire(ligne)
+    if not bilan.retenues:
+        return 1
+    retenues = sources_retenues(plan, bilan)
+    ecrire(f"Sources retenues : {', '.join(source.nom for source in retenues)}")
+    if len(retenues) < 2:
+        ecrire(f"Une seule source retenue ({retenues[0].nom}) : rien à recouper.")
+        return 0
+    par_source: dict[str, list[dict[str, Any]]] = {}
+    for source in retenues:
+        lignes = donnees.get(source.nom)
+        if isinstance(lignes, Path):
+            lignes = _lignes_jsonl(lignes)
+        if lignes:
+            par_source[source.nom] = [dict(ligne) for ligne in lignes]
+    if len(par_source) < 2:
+        ecrire("Une seule source a rendu des données : rien à recouper.")
+        return 0
+    fusions = recouper_entites(par_source, plan.cle)
+    dossier = sortie / "fusion"
+    dossier.mkdir(parents=True, exist_ok=True)
+    (dossier / "fusion.jsonl").write_text(
+        "".join(json.dumps(_ligne_fusion(fusion, plan.cle), ensure_ascii=False) + "\n" for fusion in fusions),
+        encoding="utf-8",
+    )
+    texte = _rapport_des_divergences(fusions, list(par_source))
+    (dossier / "divergences.md").write_text(texte, encoding="utf-8")
+    avec = sum(1 for fusion in fusions if fusion.divergences)
+    ecrire(f"Fusion : {len(fusions)} entité(s), {avec} avec divergence(s) — {dossier / 'divergences.md'}")
+    return 0

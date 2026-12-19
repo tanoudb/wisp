@@ -55,8 +55,60 @@ pages:
 | `attente_humain_s` | Durée maximale de cette pause, en secondes. | `300` |
 | `cerveau` | `true` : les règles de mémoire sont actives (cran de départ conseillé par la mémoire des sites, ralentissement après des limites ou des défis récents ; voir [`docs/memoire.md`](memoire.md)). `--sans-cerveau` l'emporte sur la recette, `--cerveau` l'active sans elle. Sans effet avec `--sans-memoire`. | `false` |
 | `pages` | Les types de page (au moins un). | obligatoire |
+| `sources` | Plusieurs sources pour les mêmes données (nom, recette, hôte, protection déclarée, coût, champs, plafond ; au moins deux) : `wisp recolte lancer` les joue en une seule commande, avec un seul budget de volume par hôte (voir « Plusieurs sources » plus bas). | aucune (la recette seule) |
 
 Toute clé inconnue est refusée (une faute de frappe ne passe pas en silence).
+
+## Plusieurs sources (`sources:`)
+
+Une recette peut déclarer **plusieurs sources pour les mêmes données** : `sources:` est une liste d'au moins deux
+sources (nom unique dans la recette). La recette reste une recette (ses `pages`, son `depart`) : sans `sources:`, rien
+ne change et `wisp recolte lancer` la joue seule ; avec `sources:`, la **même commande** joue toutes ses sources, dans
+l'ordre de `sources.selectionner` (la moins protégée, puis la moins chère, puis le nom), avec **un seul budget de volume
+par hôte** : chaque page demandée y est comptée (`sources.BudgetVolume.enregistrer`), et avant la page suivante
+`sources.choisir_source` décide — une source à son seuil (`volume + 1 > plafond × marge`) arrête sa passe (`statut`
+« budget »), la source suivante est essayée, jamais d'insistance.
+
+```yaml
+recette: 1
+nom: multi
+hotes: [a.localhost, b.localhost]   # la recette reste valable seule (sans `sources:`)
+depart: [{url: 'http://a.localhost:8765/annonces?page=1', type: liste}]
+sources:
+  - nom: a                # unique dans la recette
+    recette: a.yaml       # le fichier YAML de cette source (relatif à cette recette ou absolu)
+    hote: a.localhost     # son hôte exact (sans joker) : celui que le budget compte
+    protection: ouverte   # DÉCLARÉE : ouverte, legere, moderee, forteresse (ou 0 à 3), jamais devinée
+    cout: 1               # relatif, ≥ 0 (1 par défaut)
+    champs: [titre, prix] # ce qu'elle couvre (vide = tout)
+    plafond: 3            # pages par hôte dans la fenêtre (absent : aucun plafond)
+  - nom: b
+    recette: b.yaml
+    hote: b.localhost
+    protection: moderee
+    cout: 2
+pages:
+  ...
+```
+
+- `plafond` est un **réglage de l'opérateur**, jamais une valeur mesurée ; la fenêtre (3600 s) et la marge (0,8)
+  sont celles de `multisource.PlanSources` ; `cle` du recoupement : `lien` (comme `fusionner_sources.py --cle`).
+- `champs` est lu par `sources.selectionner` quand des champs sont demandés ; la commande ne filtre pas par champ :
+  chaque source est jugée sur sa complétude (une source qui ne couvre pas tout rend moins de champs, sans invention).
+- Chaque source garde ses propres gardes : l'autorisation et le `robots.txt` de **sa** recette sont contrôlés avant sa
+  passe. Un `hote` déclaré hors des hôtes de sa recette est refusé sans aucune page (`hôte déclaré … hors des hôtes
+  de sa recette`) ; une source dont la recette déclare elle-même `sources:` est refusée (pas de commande dans la
+  commande) ; une recette de source introuvable arrête la commande avant toute page.
+- Les sources retenues (passe terminée avec des données) sont recoupées (`sources.recouper_entites`) :
+  `fusion/fusion.jsonl` et `fusion/divergences.md` dans `--sortie` ; une divergence laisse `null` (jamais une valeur
+  inventée) et les valeurs de chaque source sont dites. Une ligne par source est affichée (`a : code 1 (…)`,
+  `source(s) retenue(s) : b`). Code de sortie : 0 avec au moins une source retenue, 1 sinon. Une source dont la passe
+  s'arrête sur son seuil n'est pas retenue (données partielles) : la suivante est essayée.
+- Le budget reste en mémoire pour la commande : il ne se garde pas d'une commande à l'autre
+  (`scripts/recolter_sources.py --budget` garde le sien dans un fichier, `--budget` est son option). Le même fichier se
+  lit aussi comme un plan de sources par `wisp.multisource.charger` (plan de `scripts/recolter_sources.py`).
+  Tests : `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`.
+  Rapport : `docs/essais/sources-recette-2026-12-19.md`.
 
 ## Un type de page
 

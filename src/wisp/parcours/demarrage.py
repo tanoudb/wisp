@@ -123,6 +123,11 @@ class _Demarrage(Socle):
         self._cloture_partagee = False  # `cloturer_partage` : la durée affichée est celle de toute la passe
         self._lues_identite_debut = (0, 0)
         self._pauses_humaines: list[dict[str, Any]] = []  # les défis laissés à une personne, et ce qu'il en est advenu
+        # Multi-source : le budget de volume par hôte (chaque page demandée y est comptée) et les sources candidates
+        # (`Options.budget` / `sources_ordre` / `source_courante`, posés par `_preparer`).
+        self._budget = None
+        self._sources_ordre = ()
+        self._source_courante = None
         self._memoire: Producteur | None = None  # la mémoire des sites de ce lancement (`_ouvrir_memoire`)
         self._cran_memoire = "rapide"
         self._lues: tuple[Any, Any] = (None, None)  # mémoires lues par les règles (lecture seule)

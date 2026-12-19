@@ -119,12 +119,20 @@ Boucle au-dessus de `veille` : intervalle, backoff, budget par hôte entre passe
 Fait : `src/wisp/multisource.py` (ordre `selectionner`, budget `BudgetVolume`, repli sur échec, `toutes`/`premiere`) ;
 `scripts/recolter_sources.py` (lance `wisp recolte lancer` par source, passe séparée, puis recoupe) ;
 `scripts/fusionner_sources.py` (`fusion.jsonl`, `divergences.md`, aucune valeur inventée). Tests : 15 + 4 + 7.
-Reste : `sources:` **dans la recette** et le budget par hôte dans `parcours`, pour une seule commande multi-source ;
-le budget des sources se garde déjà entre deux passes par `scripts/recolter_sources.py --budget` (fait le 19/12,
-`tests/test_budget_persistant.py`, rapport `docs/essais/budget-persistant-2026-12-19.md`) ; aujourd'hui c'est une récolte
-par source, plus simple à borner et à auditer.
+**Fait le 19/12** : `sources:` **dans la recette** (`recettes.SourceDeclaree`, au moins deux sources, noms uniques ;
+la recette reste relue et prouvée sur l'échantillon), le budget par hôte dans `parcours` (`Options.budget`,
+`parcours/pages.py::_compter_la_page` à chaque page demandée, `_budget_permis` = `sources.choisir_source` avant la
+page suivante, la source à son seuil arrête sa passe en `statut` « budget ») et la **commande multi-source unique**
+(`wisp recolte lancer <recette>` : `boucle.lancer_sources`, `multisource.executer(..., compter=False)`, recoupement
+`fusion/fusion.jsonl` + `fusion/divergences.md`, une ligne par source) ; `tests/test_recettes_sources.py`,
+`tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py` (12), rapport
+`docs/essais/sources-recette-2026-12-19.md`. Le budget des sources se garde entre deux passes par
+`scripts/recolter_sources.py --budget` (fait le 19/12, `tests/test_budget_persistant.py`, rapport
+`docs/essais/budget-persistant-2026-12-19.md`).
+Reste : le budget gardé entre deux commandes pour la recette (en mémoire pour `wisp recolte lancer`), une ligne par
+source dans le bilan de qualité (`resume.json`), et l'appariement des entités sans clé commune.
 *Acceptation* : deux faux sites, l'un bloqué, l'autre ouvert ; la récolte bascule, le rapport nomme la source et la
-divergence ; aucune valeur inventée (tenu par les tests du lanceur).
+divergence ; aucune valeur inventée (tenu par les tests du lanceur et de la commande unique).
 
 **E4 — Sessions et identités (2 jours).**
 Persister le profil Chrome/cookies d'un site **autorisé** ; usure et renouvellement ; un proxy par identité, jamais

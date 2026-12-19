@@ -147,6 +147,15 @@ class _Bilan(Socle):
                 f"Limite atteinte ({limite} pages lues, échecs compris) : {pages_faites(c['faites'])}, {lignes}, "
                 f"{c['a_faire']} à faire. Suite : {suite}"
             )
+        elif statut == "budget" and arret:
+            self._ecran(
+                f"BUDGET : source à son seuil — {arret['detail']}. État gardé : {pages_faites(c['faites'])}, "
+                f"{c['a_faire']} à faire."
+            )
+            self._ecran(
+                "Suite : la source suivante (une seule commande multi-source), ou plus tard, la fenêtre du budget "
+                "écoulée."
+            )
         elif statut == "arretee" and arret and arret.get("signe") == "identites":  # récolte partagée
             self._ecran(f"ARRÊT : {arret['detail']}. État gardé : {pages_faites(c['faites'])}, {c['a_faire']} à faire.")
             relancer = self._commande_reprendre("--identites <nouvelles>")
@@ -169,7 +178,7 @@ class _Bilan(Socle):
         for ligne in lignes_hors_site(resume["hors_site_hotes"]):
             self._ecran(ligne)
         self._ecran(f"Données : {dossier_passe}")
-        code = {"terminee": 0, "limitee": 0, "arretee": 3}.get(statut, 1)
+        code = {"terminee": 0, "limitee": 0, "budget": 0, "arretee": 3}.get(statut, 1)
         if code == 0 and (resume.get("qualite") or {}).get("verdict") == qualite.BLOQUE:
             code = 1  # des données non écrites par le contrôle de qualité : jamais un succès silencieux
         if code == 0 and self.options.strict and c["echecs"]:

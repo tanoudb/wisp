@@ -158,7 +158,7 @@ def charger(chemin: Path) -> PlanSources:
             recette = (base / recette).resolve()
         if not recette.is_file():
             raise PlanInvalide(f"source {nom} : recette introuvable ({recette})")
-        hote = _texte(fiche, "hote", f"source {nom}")
+        hote = _texte(fiche, "hote", f"source {nom}").lower()  # comme `hotes` d'une recette : en minuscules
         try:
             cout = float(fiche.get("cout", 1.0))
         except (TypeError, ValueError) as erreur:
@@ -212,10 +212,13 @@ def executer(
     *,
     budget: BudgetVolume | None = None,
     toutes: bool = True,
+    compter: bool = True,
 ) -> BilanSources:
     """Essaie les sources dans l'ordre de `selectionner`, bascule sur échec, compte les requêtes, rend le bilan.
 
-    `toutes=False` s'arrête à la première source réussie ; `toutes=True` les essaie toutes (pour recouper)."""
+    `toutes=False` s'arrête à la première source réussie ; `toutes=True` les essaie toutes (pour recouper).
+    `compter=False` : le lanceur a déjà compté ses pages dans le budget (le parcours les compte une à une,
+    `Options.budget`) — rien n'est ajouté ici après l'essai."""
     candidats = selectionner((s.candidate() for s in plan.sources), plan.champs)
     if not candidats:
         return BilanSources(arret="aucune")
@@ -231,7 +234,8 @@ def executer(
             continue
         source = par_nom[candidat.nom]
         resultat = lancer(source)
-        budget.enregistrer(candidat.hote, max(1, resultat.requetes))
+        if compter:
+            budget.enregistrer(candidat.hote, max(1, resultat.requetes))
         if resultat.code == 0 and resultat.donnees is not None:
             retenues.append(candidat.nom)
             essais.append(EssaiSource(candidat.nom, resultat.code, "réussi"))

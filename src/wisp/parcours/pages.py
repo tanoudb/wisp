@@ -18,6 +18,7 @@ from ..recettes import (
     contenu_json,
 )
 from ..sentinelle import Alerte, verdict_identite
+from ..sources import choisir_source
 from ._base import RefusParcours, Reponse, _SautRefuse
 from .options import _chemin_et_requete, _hote, _secondes
 from .socle import Socle
@@ -74,6 +75,38 @@ class _Pages(Socle):
             "le passage précédent : la visite continue, la porte sera repassée à la page suivante, sans action."
         )
         return None
+
+    # ── Budget de volume par hôte (multi-source) ────────────────────────
+    def _compter_la_page(self, adresse: str) -> None:
+        """Une page demandée au site : comptée dans le budget de volume par hôte (`Options.budget`), quand il est
+        donné (une requête pour son hôte, `sources.BudgetVolume.enregistrer`). Sans budget : rien ne change."""
+        if self._budget is not None:
+            self._budget.enregistrer(_hote(adresse))
+
+    def _budget_permis(self) -> bool:
+        """Le budget de volume laisse-t-il la source de cette passe continuer ? `sources.choisir_source` avant la
+        page suivante, sur les sources depuis celle de la passe (`Options.sources_ordre`) : vrai si c'est encore
+        elle qui a du budget ; faux si aucune n'en a (toutes à leur seuil) ou si c'est la suivante (bascule sur
+        la source suivante). Toujours vrai sans budget."""
+        if self._budget is None:
+            return True
+        choix = choisir_source(self._sources_ordre, self._budget)
+        if choix.source is None:
+            return False
+        return self._source_courante is None or choix.source.nom == self._source_courante
+
+    def _arret_du_budget(self) -> dict[str, Any]:
+        """L'arrêt d'une passe sur le seuil de volume de sa source : la raison de `choisir_source` (toutes les
+        sources à leur seuil, ou la bascule vers la source suivante), l'heure, et la source qui prend la suite."""
+        assert self._budget is not None
+        choix = choisir_source(self._sources_ordre, self._budget)
+        return {
+            "signe": "budget",
+            "detail": choix.raison,
+            "quand": self._horodatage(),
+            "bascule": choix.bascule,
+            "source": choix.source.nom if choix.source is not None else None,
+        }
 
     # ── Lecture humaine (`lecture.py`) ──────────────────────────────────
     def _regler_lecture(self) -> None:
@@ -147,6 +180,8 @@ class _Pages(Socle):
         demandée)."""
         if not correspond(_hote(cible.adresse), self._hotes):
             return None, self._horloge(), False
+        if not self._budget_permis():
+            return None, self._horloge(), False  # budget de volume : la source de la passe est à son seuil
         crawl_delay = None
         if not self.options.ignorer_robots:
             robots = self._robots_de(cible.adresse)
@@ -156,6 +191,7 @@ class _Pages(Socle):
         self._alerte_en_premiere = False
         self._regler_lecture()
         self._cadence.attendre(crawl_delay, hote=_hote(cible.adresse))
+        self._compter_la_page(cible.adresse)
         debut = self._horloge()
         try:
             reponse = self._lire(cible.adresse)
