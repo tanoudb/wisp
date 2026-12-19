@@ -791,7 +791,11 @@ class OrchestraMasse:
                     if worker.cookie and worker.cookie.frais and worker.cookie.user_agent:
                         entetes_req["User-Agent"] = worker.cookie.user_agent
                     from urllib.parse import urljoin, urlsplit
-                    hotes_ok = frozenset(self.config.hotes) if self.config.hotes else None
+                    if self.config.hotes:
+                        hotes_ok = frozenset(h.lower().rstrip(".") for h in self.config.hotes)
+                    else:
+                        hote_origine = (urlsplit(url).hostname or "").lower().rstrip(".")
+                        hotes_ok = frozenset({hote_origine}) if hote_origine else frozenset()
                     url_courante = url
                     reponse = await asyncio.to_thread(
                         moteur.session.get, url_courante, timeout=self.config.timeout_requete_s,
@@ -815,7 +819,7 @@ class OrchestraMasse:
                             log.warning("redirect sans hôte bloqué (worker %d)", worker.id)
                             redirect_bloque = True
                             break
-                        if hotes_ok and parts.hostname not in hotes_ok:
+                        if (parts.hostname or "").lower().rstrip(".") not in hotes_ok:
                             log.warning(
                                 "redirect cross-host bloqué : %s → %s (worker %d)",
                                 url, parts.hostname, worker.id,
