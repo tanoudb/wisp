@@ -137,6 +137,8 @@ class Moniteur:
 
     async def _scraper_page(self, url: str, empreinte: EmpreinteTLS) -> str | None:
         """Scrape une page via curl_cffi + proxy."""
+        from urllib.parse import urlsplit
+
         try:
             moteur = moteur_rapide_depuis_empreinte(
                 empreinte,
@@ -144,7 +146,24 @@ class Moniteur:
                 proxy=self.proxy,
                 timeout=15.0,
             )
-            reponse = await asyncio.to_thread(moteur.session.get, url, timeout=15)
+            reponse = await asyncio.to_thread(
+                moteur.session.get, url, timeout=15, allow_redirects=False,
+            )
+            # Suivre les redirects manuellement en validant chaque hôte
+            nb_redirects = 0
+            while reponse.status_code in (301, 302, 303, 307, 308) and nb_redirects < 5:
+                destination = reponse.headers.get("location", "")
+                hote_dest = urlsplit(destination).hostname or ""
+                if hote_dest and hote_dest != self._hote:
+                    log.warning(
+                        "[%s] redirect cross-host bloqué : %s → %s",
+                        self.nom, self._hote, hote_dest,
+                    )
+                    break
+                reponse = await asyncio.to_thread(
+                    moteur.session.get, destination, timeout=15, allow_redirects=False,
+                )
+                nb_redirects += 1
             moteur.fermer()
 
             if reponse.status_code == 200:

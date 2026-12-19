@@ -790,25 +790,42 @@ class OrchestraMasse:
                     # Firefox est un signal de détection WAF instantané
                     if worker.cookie and worker.cookie.frais and worker.cookie.user_agent:
                         entetes_req["User-Agent"] = worker.cookie.user_agent
+                    from urllib.parse import urlsplit
+                    hotes_ok = frozenset(self.config.hotes) if self.config.hotes else None
                     reponse = await asyncio.to_thread(
                         moteur.session.get, url, timeout=self.config.timeout_requete_s,
                         headers=entetes_req if entetes_req else None,
+                        allow_redirects=False,
                     )
-                    worker.requetes += 1
-
-                    # Détection de redirection WAF (URL finale ≠ URL demandée)
-                    url_finale = str(reponse.url) if hasattr(reponse, 'url') and reponse.url else url
-                    if url_finale != url and reponse.status_code == 200:
-                        from urllib.parse import urlparse
-                        domaine_ok = urlparse(url).netloc
-                        domaine_final = urlparse(url_finale).netloc
-                        if domaine_final != domaine_ok:
-                            log.warning("redirection cross-domain %s → %s (worker %d)", url, url_finale, worker.id)
-                            worker.challenges += 1
-                            self.stats.challenges += 1
+                    # Suivre les redirects manuellement en validant chaque hôte
+                    url_finale = url
+                    nb_redir = 0
+                    while reponse.status_code in (301, 302, 303, 307, 308) and nb_redir < 5:
+                        destination = reponse.headers.get("location", "")
+                        hote_dest = urlsplit(destination).hostname or ""
+                        if hotes_ok and hote_dest and hote_dest not in hotes_ok:
+                            log.warning(
+                                "redirect cross-host bloqué : %s → %s (worker %d)",
+                                url, hote_dest, worker.id,
+                            )
                             self.stats.redirections_waf += 1
+                            self.stats.challenges += 1
+                            worker.challenges += 1
                             challenges_consecutifs += 1
-                            continue
+                            break
+                        reponse = await asyncio.to_thread(
+                            moteur.session.get, destination,
+                            timeout=self.config.timeout_requete_s,
+                            headers=entetes_req if entetes_req else None,
+                            allow_redirects=False,
+                        )
+                        url_finale = destination
+                        nb_redir += 1
+                    else:
+                        url_finale = str(reponse.url) if hasattr(reponse, 'url') and reponse.url else url_finale
+                    if reponse.status_code in (301, 302, 303, 307, 308):
+                        continue
+                    worker.requetes += 1
 
                     # Détection d'expiration de session authentifiée (redirection vers login)
                     if self.config.session_auth and url_finale != url:
