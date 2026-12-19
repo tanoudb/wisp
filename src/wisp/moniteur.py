@@ -137,7 +137,7 @@ class Moniteur:
 
     async def _scraper_page(self, url: str, empreinte: EmpreinteTLS) -> str | None:
         """Scrape une page via curl_cffi + proxy."""
-        from urllib.parse import urlsplit
+        from urllib.parse import urljoin, urlsplit
 
         try:
             moteur = moteur_rapide_depuis_empreinte(
@@ -146,22 +146,29 @@ class Moniteur:
                 proxy=self.proxy,
                 timeout=15.0,
             )
+            url_courante = url
             reponse = await asyncio.to_thread(
-                moteur.session.get, url, timeout=15, allow_redirects=False,
+                moteur.session.get, url_courante, timeout=15, allow_redirects=False,
             )
-            # Suivre les redirects manuellement en validant chaque hôte
             nb_redirects = 0
             while reponse.status_code in (301, 302, 303, 307, 308) and nb_redirects < 5:
-                destination = reponse.headers.get("location", "")
-                hote_dest = urlsplit(destination).hostname or ""
-                if hote_dest and hote_dest != self._hote:
+                location = reponse.headers.get("location", "")
+                if not location:
+                    break
+                destination = urljoin(url_courante, location)
+                parts = urlsplit(destination)
+                if parts.scheme not in ("http", "https"):
+                    log.warning("[%s] redirect protocole interdit : %s", self.nom, parts.scheme)
+                    break
+                if not parts.hostname or parts.hostname != self._hote:
                     log.warning(
                         "[%s] redirect cross-host bloqué : %s → %s",
-                        self.nom, self._hote, hote_dest,
+                        self.nom, self._hote, parts.hostname,
                     )
                     break
+                url_courante = destination
                 reponse = await asyncio.to_thread(
-                    moteur.session.get, destination, timeout=15, allow_redirects=False,
+                    moteur.session.get, url_courante, timeout=15, allow_redirects=False,
                 )
                 nb_redirects += 1
             moteur.fermer()

@@ -790,40 +790,52 @@ class OrchestraMasse:
                     # Firefox est un signal de détection WAF instantané
                     if worker.cookie and worker.cookie.frais and worker.cookie.user_agent:
                         entetes_req["User-Agent"] = worker.cookie.user_agent
-                    from urllib.parse import urlsplit
+                    from urllib.parse import urljoin, urlsplit
                     hotes_ok = frozenset(self.config.hotes) if self.config.hotes else None
+                    url_courante = url
                     reponse = await asyncio.to_thread(
-                        moteur.session.get, url, timeout=self.config.timeout_requete_s,
+                        moteur.session.get, url_courante, timeout=self.config.timeout_requete_s,
                         headers=entetes_req if entetes_req else None,
                         allow_redirects=False,
                     )
-                    # Suivre les redirects manuellement en validant chaque hôte
                     url_finale = url
                     nb_redir = 0
+                    redirect_bloque = False
                     while reponse.status_code in (301, 302, 303, 307, 308) and nb_redir < 5:
-                        destination = reponse.headers.get("location", "")
-                        hote_dest = urlsplit(destination).hostname or ""
-                        if hotes_ok and hote_dest and hote_dest not in hotes_ok:
+                        location = reponse.headers.get("location", "")
+                        if not location:
+                            break
+                        destination = urljoin(url_courante, location)
+                        parts = urlsplit(destination)
+                        if parts.scheme not in ("http", "https"):
+                            log.warning("redirect protocole interdit : %s (worker %d)", parts.scheme, worker.id)
+                            redirect_bloque = True
+                            break
+                        if not parts.hostname:
+                            log.warning("redirect sans hôte bloqué (worker %d)", worker.id)
+                            redirect_bloque = True
+                            break
+                        if hotes_ok and parts.hostname not in hotes_ok:
                             log.warning(
                                 "redirect cross-host bloqué : %s → %s (worker %d)",
-                                url, hote_dest, worker.id,
+                                url, parts.hostname, worker.id,
                             )
                             self.stats.redirections_waf += 1
                             self.stats.challenges += 1
                             worker.challenges += 1
                             challenges_consecutifs += 1
+                            redirect_bloque = True
                             break
+                        url_courante = destination
                         reponse = await asyncio.to_thread(
-                            moteur.session.get, destination,
+                            moteur.session.get, url_courante,
                             timeout=self.config.timeout_requete_s,
                             headers=entetes_req if entetes_req else None,
                             allow_redirects=False,
                         )
-                        url_finale = destination
+                        url_finale = url_courante
                         nb_redir += 1
-                    else:
-                        url_finale = str(reponse.url) if hasattr(reponse, 'url') and reponse.url else url_finale
-                    if reponse.status_code in (301, 302, 303, 307, 308):
+                    if redirect_bloque or reponse.status_code in (301, 302, 303, 307, 308):
                         continue
                     worker.requetes += 1
 
