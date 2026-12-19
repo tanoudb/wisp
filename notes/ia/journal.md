@@ -5093,3 +5093,47 @@ d'horloge (`datetime.now()` / `time.perf_counter`) pour l'égalité — aucun co
   Aucun seuil changé, aucune valeur devinée, aucun fichier de `src/` touché, aucun `git push`.
   Carte de suite créée (`core`) : `t_e6785a56` — le clic « Afficher plus » de Viagogo
   (`button[data-testid="restGrid-see-more"]`), jamais mesuré (variante reçue le 19/12 à 01:10 sans clic).
+
+## 2026-12-19 05:08 — Viagogo : le clic « Afficher plus » (`button[data-testid="restGrid-see-more"]`) mesuré — +50 puis +4 cartes, 63 cartes pour 60 événements, bouton disparu (core, carte `t_e6785a56`, suite de `t_00d46e48`)
+
+Suite de `docs/essais/viagogo-cookies-refus-2026-12-19.md` § 1 : le clic « Afficher plus » n'avait jamais été joué.
+Mesures publiques **une page par passe** (Chrome M7, robots.txt 200 permis 13 594 o, aucun `Crawl-delay`, autorisation
+écrite, proxy local), hors dépôt `ecosysteme-hermes/cache/viagogo-clic-afficher-plus-2026-12-19/`
+(`sonde_clic_afficher_plus.py`, `sonde.json`, `sonde.txt`, `sortie.txt`, `avant.html`, `lot-1.html`, `lot-2.html`,
+`apres-code.html`, captures `lot-1.png`, `lot-2.png`, `apres-code.png`).
+
+- **Variante servie** : « Afficher plus » dans les deux passes — page 200, **195 861 o** avant clic ; **9 cartes**
+  (3 dans `ul.localEventsBlock__list`, « Le plus proche de Parmain » étiquette 3 ; 6 dans la liste principale),
+  **9 `E-` distincts** ; **un seul bouton** `restGrid-see-more` (`aria-disabled="false"`, « Afficher plus »), aucun
+  bouton numéroté, aucune « Page suivante » ; adresse sans `restPage`, canonical sans requête ; le bandeau est refusé
+  par le code (`defis_resolus` = `["bandeau_cookies"]`, bandeau 0, dialogue 0, jamais « Tout autoriser »).
+- **« 60 événements dans tous les lieux » n'est pas dans cette variante** : à la place, `h5` « **Tous les lieux de
+  l'événement** » avec l'étiquette « **60** » (60 avant, 60 après chaque lot : ne change pas) et `h5` « Le plus proche
+  de Parmain » étiquette « 3 » ; titre `Billets U2 | Places de Concert U2 2027 - viagogo`, `h1` « Billets pour U2 ».
+- **Un clic à la fois** (passe 2) : lot 1 — clic **fait** en 3,4 s, changement vu en **0,3 s** ; **+50 cartes
+  ajoutées** (liste principale 6 → 56 ; total 9 → 59), aucune remplacée (les 9 anciennes encore là) ; le bouton reste
+  avec le même testid et `aria-disabled="false"`, son texte devient « **Afficher tous les événements** » ; adresse
+  `?restPage=2`. Lot 2 — clic fait en 4,2 s, changement vu en 0,3 s ; **+4 cartes** (56 → 60 ; total 59 → 63),
+  aucune remplacée ; le bouton **disparaît** (0) ; adresse `?restPage=3`. Total **63 cartes** pour **60 événements
+  distincts** (60 `E-` distincts) : les 3 événements du bloc « Le plus proche de Parmain » (`E-162469225`,
+  `E-162469233`, `E-162520236` ; 05-08, 05-05, 05-09) sont comptés aussi dans « Tous les lieux de l'événement » ;
+  octets de la page : 195 861 → 469 225 → 489 325 ; canonical inchangé.
+  Le relevé avant le clic : 6 réponses JSON (`autres_hotes` 14) — `GetPerformerSeoTableRows` 200 14 021 o 20 éléments
+  `performerEventTableRows[*]`, `GetCarouselItems` 200 15 686 o 6 `altPerformersCarousel[*]`, `jsa/v1/events` 43 o ×2,
+  `crowdcontrol` 231 o ×2.
+- **Réponses du clic** : lot 1 — `POST …&pageIndex=1&primaryPage=1&restPage=2&method=GetPerformerSurface&categoryId=11881…&seeMore=true`
+  → 200 JSON **88 281 o**, **50 éléments** `restGrid.items[*]`, `x-csrf-token` (1), corps 0 o (POST sans corps), même
+  hôte, `autres_hotes` 0 ; lot 2 — même adresse avec `pageIndex=2`, `restPage=3` → 200 JSON **11 924 o**, **4
+  éléments** `restGrid.items[*]`, `x-csrf-token`, corps 0 o, `autres_hotes` 2. `6 + 50 + 4 = 60` événements ;
+  ce n'est pas la réponse à 20 lignes de `GetPerformerSeoTableRows`.
+- **Par le code** (passe 1) : `lire_charge(ADRESSE, {"cliquer": 'button[data-testid="restGrid-see-more"]',
+  "element": "li.performerEventGridListItem__listItem", "lots_max": 3})` — 53,7 s, page 200 468 846 o,
+  `defis_resolus` `["bandeau_cookies"]`, `attentes` `[]`, **`chargements`** : `lots` **2**, `avant` **9**, `elements`
+  **63**, `arret` « **le bouton n'est plus là** », `secondes` 9,7 (arrêt avant `lots_max` 3) ; adresse finale
+  `?restPage=3`, bouton 0, « Page suivante » 0, numéros 0, bandeau 0, dialogue 0 ; `releve_json` 8 réponses
+  (`autres_hotes` 16) : les 6 de l'ouverture + les 2 du clic.
+- **Pas mesuré** : la cause de la variante (A/B, edge), une seule page par passe, rien en boucle ; le corps complet des
+  réponses et les réponses des autres hôtes (comptées, non lues). **Aucun code changé, aucun seuil changé, aucune
+  décision ouverte modifiée** (`t_f29de83c`, `t_5599f546`, `t_3a50cc96`, `t_aa82dc0c`, `t_ff0c05fa` ; commentaire de
+  mesure sur `t_5599f546` et `t_f29de83c`), aucun `git push`.
+- **Rapport** : `docs/essais/viagogo-clic-afficher-plus-2026-12-19.md`.
