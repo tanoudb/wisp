@@ -4968,7 +4968,7 @@ dont la page change ne se relisait plus (`--reparer`, étape 6).
   devinée, aucun `git push`.
 
 
-## 2026-12-19 02:00 — Cycles : la chaîne bloquée du 16–17/12 remise d'aplomb — `t_29698366` et ses trois filles (`t_ca289a9e`, `t_652c7e5b`, `t_b1e0cb92`) fermées après vérification (core, cycle `t_9b9dd79c`)
+## 2026-12-19 02:00 — Cycles : la chaîne bloquée du 16–17/12 vérifiée — `t_29698366` et ses trois filles (`t_ca289a9e`, `t_652c7e5b`, `t_b1e0cb92`) commentées pour fermeture (core, cycle `t_9b9dd79c`)
 
 Trouvé sur le tableau : `t_29698366` (cycle du 16/12 20:39, « champs imbriqués ») restait **bloquée**
 (`needs_input`) sur un empêchement déjà levé : la fusion était refusée parce que le dossier principal de
@@ -4985,8 +4985,11 @@ rejouées pour rien (même étape en double).
   `a535f50` oui ; `ProfilePage` dans `fiches_structurees.NON_BIENS`, `reparation.post_entetes` en place ;
   tests ciblés `tests/test_cle_json_imbrique.py tests/test_goat_bandeau.py tests/test_cle_json_audit.py
   tests/test_fiches_json.py` : **73 passés** (2,61 s).
-- **Fermé** : les trois filles (résumés : ce que chaque cycle a fait et vérifié, ce qui reste porté par une
-  carte « Décision humaine » — `t_aa82dc0c`, `t_44e219d0`), puis `t_29698366` (fusion `051933b` livrée,
-  tests verts). Aucun code ni seuil changé ; aucun fichier du dossier principal touché ; aucun envoi distant.
+- **Commentaires laissés** sur les trois filles (ce que chaque cycle a fait et vérifié ; ce qui reste porté
+  par une carte « Décision humaine » — `t_aa82dc0c`, `t_44e219d0`), puis sur `t_29698366` (fusion `051933b`
+  livrée, tests verts, empêchement levé). **Le worker ne peut pas clore une autre carte** : `kanban_complete`
+  sur une autre carte refuse (« worker is scoped to task t_9b9dd79c ») → la fermeture est demandée à la
+  coordination ou au gardien ; les cartes restent en `todo` (filles) et `blocked` (parent) en attendant.
+  Aucun code ni seuil changé ; aucun fichier du dossier principal touché ; aucun envoi distant.
 - **Reste** : `t_6fd0e5ee` (appliquer la décision Live Nation) attend toujours `t_aa82dc0c` ; la carte de
   clic Viagogo `t_00d46e48` (bandeau de cookies) tourne dans sa copie.
