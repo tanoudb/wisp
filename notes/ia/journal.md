@@ -4966,3 +4966,27 @@ dont la page change ne se relisait plus (`--reparer`, étape 6).
 - **Docs** : `docs/reparation.md` (§ « Le déroulé de `--reparer` »), `docs/recettes.md` (§ « En-têtes de recette »),
   rapport `docs/essais/reparation-entetes-2026-12-19.md`, journal, PROGRESSION. Aucun seuil changé, aucune valeur
   devinée, aucun `git push`.
+
+
+## 2026-12-19 02:00 — Cycles : la chaîne bloquée du 16–17/12 remise d'aplomb — `t_29698366` et ses trois filles (`t_ca289a9e`, `t_652c7e5b`, `t_b1e0cb92`) fermées après vérification (core, cycle `t_9b9dd79c`)
+
+Trouvé sur le tableau : `t_29698366` (cycle du 16/12 20:39, « champs imbriqués ») restait **bloquée**
+(`needs_input`) sur un empêchement déjà levé : la fusion était refusée parce que le dossier principal de
+Wisp était sale (session Claude hors board), et la fusion a été **livrée** par la carte `t_8ecc7932` sans
+toucher au dossier principal (`git merge --no-ff wt/t_29698366` dans sa copie, commit de fusion `051933b`,
+`update-ref refs/heads/hermes-dev`). Ses trois filles (`t_ca289a9e` Live Nation titre/date, `t_652c7e5b`
+GOAT bandeau/constante, `t_b1e0cb92` Eventbrite égalité de `objet_des_fiches`), faites par les cycles du
+17/12 (`t_e4dd59d4` `eb9b4ee`/`8d8ba38`, `t_11e88bf4` `948c4f1`, `t_dc71c7ed` `a535f50`), restaient en
+`todo` derrière ce parent bloqué : elles seraient passées `ready` à sa fermeture et le répartiteur les aurait
+rejouées pour rien (même étape en double).
+
+- **Vérifié avant de fermer** (copie `wt/t_9b9dd79c`, `uv sync --extra dev`) : tout est dans `hermes-dev` —
+  `git merge-base --is-ancestor` : `2dd49f9`, `1b68cbf`, `051933b`, `eb9b4ee`, `8d8ba38`, `948c4f1`,
+  `a535f50` oui ; `ProfilePage` dans `fiches_structurees.NON_BIENS`, `reparation.post_entetes` en place ;
+  tests ciblés `tests/test_cle_json_imbrique.py tests/test_goat_bandeau.py tests/test_cle_json_audit.py
+  tests/test_fiches_json.py` : **73 passés** (2,61 s).
+- **Fermé** : les trois filles (résumés : ce que chaque cycle a fait et vérifié, ce qui reste porté par une
+  carte « Décision humaine » — `t_aa82dc0c`, `t_44e219d0`), puis `t_29698366` (fusion `051933b` livrée,
+  tests verts). Aucun code ni seuil changé ; aucun fichier du dossier principal touché ; aucun envoi distant.
+- **Reste** : `t_6fd0e5ee` (appliquer la décision Live Nation) attend toujours `t_aa82dc0c` ; la carte de
+  clic Viagogo `t_00d46e48` (bandeau de cookies) tourne dans sa copie.
