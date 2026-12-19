@@ -67,7 +67,8 @@ source) ; les nombres se comparent comme nombres ; une source qui se contredit e
 une `divergence`. Une majorité doit être unique (deux valeurs à égalité = divergence). `recouper_entites` regroupe les lignes de chaque source par le champ `cle` (l'ordre est celui de
 première apparition), le champ `cle` lui-même n'est pas recoupé ; une ligne sans clé est ignorée (jamais appariée par devinette).
 Limite assumée : le recoupement suppose que les sources désignent la même entité par la même clé ; l'appariement d'entités
-sans clé commune (adresse, surface…) est un autre chantier.
+sans clé commune (adresse, surface…) est fait à part depuis le 19/12 : `docs/appariement-entites.md`,
+`wisp.appariement`, `scripts/apparier_sources.py` (`recouper_entites` n'en dépend pas).
 
 ## 5. Points d'intégration (partiellement faits le 09/12)
 - `plan.dresser_plan` / `recettes` : une recette pourrait déclarer `sources:` (nom, hôte, protection, coût, champs) ; le plan
