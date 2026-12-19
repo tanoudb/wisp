@@ -104,11 +104,17 @@ pages:
   inventée) et les valeurs de chaque source sont dites. Une ligne par source est affichée (`a : code 1 (…)`,
   `source(s) retenue(s) : b`). Code de sortie : 0 avec au moins une source retenue, 1 sinon. Une source dont la passe
   s'arrête sur son seuil n'est pas retenue (données partielles) : la suivante est essayée.
-- Le budget reste en mémoire pour la commande : il ne se garde pas d'une commande à l'autre
-  (`scripts/recolter_sources.py --budget` garde le sien dans un fichier, `--budget` est son option). Le même fichier se
+- Le budget se garde d'une commande à l'autre avec `--budget FICHIER.json` (`wisp recolte lancer <recette>
+  --budget budget.json`) : relu au début de la commande (les mesures encore dans la fenêtre, à l'horloge murale ;
+  absent : un budget neuf) et écrit à la fin (écriture atomique, même si aucune source ne rend de données ou sur un
+  échec de lecture) ; les plafonds, la fenêtre et la marge restent ceux de la recette d'aujourd'hui. Un fichier
+  illisible est refusé avant toute page (code 2), jamais remplacé ; `--budget` sans `sources:` (ou avec
+  `--identites`) est refusé avant toute page. Sans l'option, le budget reste en mémoire pour la commande.
+  `scripts/recolter_sources.py --budget` garde le sien dans un fichier, par source (plan YAML). Le même fichier se
   lit aussi comme un plan de sources par `wisp.multisource.charger` (plan de `scripts/recolter_sources.py`).
-  Tests : `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`.
-  Rapport : `docs/essais/sources-recette-2026-12-19.md`.
+  Tests : `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`,
+  `tests/test_budget_recette.py`. Rapports : `docs/essais/sources-recette-2026-12-19.md`,
+  `docs/essais/budget-recette-2026-12-19.md`.
 
 ## Un type de page
 

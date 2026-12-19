@@ -6,7 +6,10 @@ est refusée hors d'un hôte d'expérience (`_verifier_exploration`) et `--ident
 (`partagee._lancer_partage`), sauf avec une recette qui déclare `sources:` (refusée) ; `--pages-visite`, `--ecart`,
 `--plage`, `--renouveler` et `--seuil-usure` ne vont qu'avec `--identites`. Une recette qui déclare `sources:` est
 jouée par `_lancer_les_sources` : une seule commande multi-source (`boucle.lancer_sources`, budget de volume par
-hôte partagé dans `parcours`, puis recoupement des sources retenues).
+hôte partagé dans `parcours`, puis recoupement des sources retenues). `--budget FICHIER.json` ne va qu'avec une
+recette qui déclare `sources:` : le budget de volume se relit au début de la commande (les mesures encore dans la
+fenêtre, à l'horloge murale ; absent : un budget neuf) et s'écrit à la fin (écriture atomique, même après un
+échec ou un arrêt) ; un fichier illisible est refusé avant toute page (code 2), jamais remplacé.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +101,11 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         raise RefusParcours("--pages-max : au moins 1")
     defis = _defis_de_la_ligne(args, recette)
     _verifier_exploration(args, recette, hasard=hasard)
+    if args.budget is not None:  # le budget de volume par hôte : seulement une recette qui déclare `sources:`
+        if args.identites is not None:
+            raise RefusParcours("--budget ne va pas avec `--identites` (récolte partagée entre identités)")
+        if not recette.sources:
+            raise RefusParcours("--budget : la recette doit déclarer `sources:` (plusieurs sources)")
     if args.identites is not None:
         if recette.sources:
             raise RefusParcours(
@@ -233,11 +242,17 @@ def _lancer_les_sources(
     """`sources:` dans la recette : une seule commande multi-source. Chaque source est récoltée par le même parcours
     (même processus), dans l'ordre de `sources.selectionner`, avec un seul budget de volume par hôte (`Options.budget` :
     chaque page demandée y est comptée ; avant la page suivante, `choisir_source` décide et la source à son seuil
-    s'arrête, la suivante étant essayée) ; les sources retenues sont recoupées (`boucle.lancer_sources`)."""
+    s'arrête, la suivante étant essayée) ; les sources retenues sont recoupées (`boucle.lancer_sources`).
+
+    `--budget FICHIER.json` : le budget se relit avant la première source (les mesures encore dans la fenêtre, à
+    l'horloge murale ; un fichier illisible est refusé, code 2, avant toute page, jamais remplacé) et s'écrit à la fin
+    (écriture atomique, même si aucune source ne rend de données ou sur un échec de lecture) ; les plafonds, la fenêtre
+    et la marge restent ceux de la recette d'aujourd'hui."""
     from ...boucle import budget_des_sources, lancer_sources, ordre_des_sources, plan_des_sources
     from ...hotes import correspond
     from ...multisource import PlanInvalide, ResultatSource
     from ...recettes import RecetteInvalide
+    from ...sources import BudgetIllisible, charger_budget, sauver_budget
 
     try:
         plan = plan_des_sources(recette, chemin)
@@ -245,6 +260,14 @@ def _lancer_les_sources(
         raise RefusParcours(f"sources de la recette : {erreur}") from erreur
     budget = budget_des_sources(plan)
     ordre = ordre_des_sources(plan)
+    fichier_budget = Path(args.budget) if getattr(args, "budget", None) is not None else None
+    if fichier_budget is not None:
+        try:
+            repris = charger_budget(fichier_budget, budget)
+        except BudgetIllisible as erreur:
+            raise RefusParcours(f"budget illisible : {erreur}") from erreur
+        if repris:
+            print(f"Budget relu : {repris} événement(s) encore dans la fenêtre.")
     dossier_base = _dossier(args, recette.nom)
     godmode = getattr(args, "godmode", False)
 
@@ -274,7 +297,18 @@ def _lancer_les_sources(
         bilan = parcours.lancer()
         return _resultat_de_source(source, bilan)
 
-    return lancer_sources(plan, lancer_une, dossier_base, budget=budget, ecrire=print)
+    if fichier_budget is None:
+        return lancer_sources(plan, lancer_une, dossier_base, budget=budget, ecrire=print)
+    code = 1
+    try:
+        code = lancer_sources(plan, lancer_une, dossier_base, budget=budget, ecrire=print)
+    finally:
+        try:
+            sauver_budget(fichier_budget, budget)
+        except OSError as erreur:
+            print(f"Budget non écrit : {erreur}", file=sys.stderr)
+            code = code or 1
+    return code
 
 
 def _verifier_exploration(args: argparse.Namespace, recette, *, hasard: bool = False) -> None:
@@ -344,6 +378,12 @@ def _ajouter_lancer(actions: Any) -> None:  # `add_subparsers()` : un sous-parse
         "recette, ligne `autorisation` exigée, périmètre, rythme, plafonds de débit et de volume, abandons mous de la "
         "sentinelle). Garde les lignes dures : aucun solveur de CAPTCHA ni forge de jeton, arrêt sur un vrai "
         "défi, un refus ou un bannissement. Ne donne aucun droit : cible à vous ou autorisée. Gardé dans la passe",
+    )
+    lancer.add_argument(
+        "--budget",
+        metavar="FICHIER.json",
+        help="garder le budget de volume par hôte d'une commande à l'autre dans ce fichier JSON (relu au début, écrit "
+        "à la fin ; la recette doit déclarer `sources:`)",
     )
     lancer.add_argument(
         "--sans-cache",

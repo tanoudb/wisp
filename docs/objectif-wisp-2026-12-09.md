@@ -113,8 +113,10 @@ par source, la divergence dite, jamais une valeur inventée. **Le budget persist
 avant la page suivante, la source à son seuil arrête sa passe ; `wisp recolte lancer <recette>` joue toutes les
 sources en une seule commande, `boucle.lancer_sources`, recoupement `fusion.jsonl` / `divergences.md` ; tests
 `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`, rapport
-`docs/essais/sources-recette-2026-12-19.md`). Reste : l'appariement des entités sans clé commune, le budget gardé
-entre deux commandes pour la recette, une ligne par source dans le bilan de qualité.
+`docs/essais/sources-recette-2026-12-19.md`). **Le budget gardé entre deux commandes pour la recette est fait le
+19/12** (`wisp recolte lancer <recette> --budget FICHIER.json`, relu avant la première source et écrit à la fin ;
+tests `tests/test_budget_recette.py`, rapport `docs/essais/budget-recette-2026-12-19.md`). Reste : l'appariement des
+entités sans clé commune, une ligne par source dans le bilan de qualité.
 
 ## Ce qu'il me faut de toi pour lancer J1
 

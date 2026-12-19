@@ -95,8 +95,10 @@ sans clé commune (adresse, surface…) est fait à part depuis le 19/12 : `docs
 - `etat` : le budget se garde entre deux passes dans un fichier JSON (`sources.sauver_budget` / `charger_budget`,
   `scripts/recolter_sources.py --budget`, fait le 19/12 : les mesures encore dans la fenêtre sont reprises à l'horloge
   d'aujourd'hui, les plafonds restent ceux du plan) ; en mémoire seulement quand aucun fichier n'est donné. Pour la
-  commande `wisp recolte lancer <recette>`, le budget reste en mémoire : aucun fichier n'est lu ni écrit d'une commande
-  à l'autre.
+  commande `wisp recolte lancer <recette>`, `--budget FICHIER.json` fait de même (fait le 19/12 : relu avant la
+  première source, écrit à la fin dans un `finally`, même si aucune source ne rend de données ; fichier illisible
+  refusé, code 2, avant toute page ; `--budget` sans `sources:` ou avec `--identites` refusé avant toute page ;
+  `tests/test_budget_recette.py`, `docs/essais/budget-recette-2026-12-19.md`).
 - `qualite` / export : `Fusion.divergences` → colonne ou alerte dans le bilan ; une divergence ne remplit jamais la cellule.
 - `autorisations` / `robots` : le choix de source ne dispense jamais d'une autorisation ni du `robots.txt` de chaque source.
 - Rejeu : la protection d'un hôte pourrait être relevée depuis la mémoire des sites (défis vus) plutôt que déclarée.
@@ -141,5 +143,6 @@ demandée y est comptée, `choisir_source` avant la page suivante, la source à 
 tests : `docs/essais/sources-recette-2026-12-19.md`, `tests/test_recettes_sources.py`,
 `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`. `scripts/recolter_sources.py` reste le lanceur
 par sous-processus (un plan YAML hors recette) ; le même fichier de recette se lit aussi comme un plan
-(`multisource.charger`). Reste du § 5 : le budget gardé entre deux commandes pour la recette (`--budget` n'existe que
-sur `scripts/recolter_sources.py`), et une ligne de rapport par source dans le bilan de qualité (`resume.json`).
+(`multisource.charger`). `--budget FICHIER.json` garde le budget de la recette d'une commande à l'autre (fait le
+19/12, `tests/test_budget_recette.py`, `docs/essais/budget-recette-2026-12-19.md`). Reste du § 5 : une ligne de
+rapport par source dans le bilan de qualité (`resume.json`).

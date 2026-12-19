@@ -226,8 +226,9 @@ Brancher `sources:` dans la recette et le budget dans `parcours` ; une ligne de 
 la source à son seuil arrête sa passe en `statut` « budget »), une seule commande multi-source
 (`wisp recolte lancer <recette>`, `boucle.lancer_sources`, `multisource.executer(..., compter=False)`), recoupement
 `fusion/fusion.jsonl` + `fusion/divergences.md` (aucune valeur inventée), une ligne par source (`multisource.decrire`) ;
-rapport `docs/essais/sources-recette-2026-12-19.md`. Reste : le budget gardé entre deux commandes pour la recette, une
-ligne par source dans `resume.json`.
+rapport `docs/essais/sources-recette-2026-12-19.md`. Fait le 19/12 : `--budget FICHIER.json` sur
+`wisp recolte lancer <recette>` garde le budget entre deux commandes (`tests/test_budget_recette.py`, rapport
+`docs/essais/budget-recette-2026-12-19.md`). Reste : une ligne par source dans `resume.json`.
 *Acceptation* : deux faux sites, un bloqué → bascule ; le rapport nomme la source et la divergence ; aucune valeur
 inventée.
 

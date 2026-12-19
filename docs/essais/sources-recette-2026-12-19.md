@@ -91,8 +91,8 @@ locaux `a.localhost` et `b.localhost` de `tests/site_factice.py`, la boucle loca
 
 ## Limites
 
-- Le budget de `wisp recolte lancer <recette>` reste en mémoire pour la commande : il ne se garde pas d'une commande
-  à l'autre (`scripts/recolter_sources.py --budget` garde le sien dans un fichier JSON, par source).
+- Le budget de `wisp recolte lancer <recette>` se garde d'une commande à l'autre avec `--budget FICHIER.json`
+  (`docs/essais/budget-recette-2026-12-19.md`) ; sans l'option, il reste en mémoire pour la commande.
 - Une source dont la passe s'arrête sur son seuil n'est pas retenue (ses données partielles restent dans son dossier
   de passe, `code 1`) : la suivante est essayée ; ses entités manquantes ne sont pas « absentes » au recoupement.
 - Le recoupement de la commande utilise la clé `lien` (`PlanSources.cle` par défaut) : deux sources sans entité

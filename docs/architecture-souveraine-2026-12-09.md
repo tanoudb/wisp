@@ -126,11 +126,11 @@ page suivante, la source à son seuil arrête sa passe en `statut` « budget »)
 (`wisp recolte lancer <recette>` : `boucle.lancer_sources`, `multisource.executer(..., compter=False)`, recoupement
 `fusion/fusion.jsonl` + `fusion/divergences.md`, une ligne par source) ; `tests/test_recettes_sources.py`,
 `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py` (12), rapport
-`docs/essais/sources-recette-2026-12-19.md`. Le budget des sources se garde entre deux passes par
-`scripts/recolter_sources.py --budget` (fait le 19/12, `tests/test_budget_persistant.py`, rapport
-`docs/essais/budget-persistant-2026-12-19.md`).
-Reste : le budget gardé entre deux commandes pour la recette (en mémoire pour `wisp recolte lancer`), une ligne par
-source dans le bilan de qualité (`resume.json`), et l'appariement des entités sans clé commune.
+`docs/essais/sources-recette-2026-12-19.md`. **Fait le 19/12** : le budget des sources se garde entre deux passes par
+`scripts/recolter_sources.py --budget` (`tests/test_budget_persistant.py`, rapport
+`docs/essais/budget-persistant-2026-12-19.md`), et le budget de la recette par `--budget FICHIER.json` sur
+`wisp recolte lancer <recette>` (`tests/test_budget_recette.py`, rapport `docs/essais/budget-recette-2026-12-19.md`).
+Reste : une ligne par source dans le bilan de qualité (`resume.json`), et l'appariement des entités sans clé commune.
 *Acceptation* : deux faux sites, l'un bloqué, l'autre ouvert ; la récolte bascule, le rapport nomme la source et la
 divergence ; aucune valeur inventée (tenu par les tests du lanceur et de la commande unique).
 
