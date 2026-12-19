@@ -6228,3 +6228,139 @@ d'horloge (`datetime.now()` / `time.perf_counter`) pour l'égalité — aucun co
 - Implémenter le mode navigateur direct dans masse.py
 - Tester sur LeBonCoin (DataDome) et d'autres sites
 - Mesurer si les cookies farmés marchent pour DataDome (pas de binding TLS)
+**Question** : le reste écrit du 19/12 — `docs/conception-multi-source-2026-12-08.md` (§ 5 et § 7), `docs/architecture-souveraine-2026-12-09.md` (E3), `docs/objectif-wisp-2026-12-09.md` (J3), `docs/architecture-wisp-ultimate-2026-12-10.md` (P5) : une commande multi-source écrivait une passe par source (`<sortie>/<nom>/passe-NNN/resume.json`) et `fusion/`, mais aucun bilan de qualité ne réunissait les sources à la racine de `--sortie`.
+
+**Contexte mesuré** (sonde hors dépôt `ecosysteme-hermes/cache/bilan-multi-source-2026-12-19/sonde.py`, deux faux sites locaux, aucun réseau) : `<sortie>` n'avait que `a`, `b`, `fusion` (aucun `resume.json` à la racine) ; `passe-001/resume.json` par source : `statut`, `arret`, `pages.faites`, `enregistrements`, `qualite` (`verdict` `ACCEPTÉ`) ; `fusion.jsonl` : 4 entités, 5 champs en divergence (4 avec).
+
+**Fait**
+- **Changement (une chose)** : `src/wisp/boucle.py` : `_derniere_passe_de_source(dossier_source)` lit le `resume.json` de la **dernière** passe écrite de la source (`<sortie>/<nom>/passe-NNN/resume.json`, numéro entier : 10 après 9 ; `None` sans passe écrite, fichier absent ou illisible, JSON non objet) ; `_bilan_de_la_commande` : `sources` = une ligne par source de `bilan.essais` (ordre de `selectionner`) — `nom`, `hote` déclaré, `code`, `retenue` (vrai/faux), `raison` (celle de `multisource.decrire`), `pages` demandées (`pages.faites` du `resume.json` de la dernière passe, sinon `ResultatSource.requetes` du lanceur, sinon 0), `enregistrements` et `qualite` **relus dans ce `resume.json`** (`None` sans passe : rien d'inventé) —, et `fusion` `{entites, divergences}` (entités recoupées, champs en divergence : somme des `Fusion.divergences`) ou `None` s'il n'y a rien à recouper ; `_ecrire_bilan_de_la_commande` écrit `<sortie>/resume.json` (dossier créé au besoin) à chaque fin de `lancer_sources` : après le recoupement, sans source retenue (code 1), une seule source retenue ou ayant rendu des données (`fusion` `None`), aucune source ne couvre les champs (`sources: []`, `fusion: None`). `cli/recolte/lancer.py` inchangé (il transmettait déjà `dossier_base`). Aucun message d'écran nouveau, aucun seuil changé, aucune valeur devinée ; sans `sources:`, rien ne change ; `resume.json` des passes par source et `--essai` tels quels.
+- **Mesure avant / après** (`avant.json`, `apres.json`) : deux sources ouvertes → racine `a`, `b`, `fusion`, **`resume.json`** ; `sources` `a` puis `b` (`hote`, `code` 0, `retenue` vrai, `raison` `réussi`, `pages` 6, `enregistrements` `{"annonces": 4}`, `qualite` égal à celui de `passe-001/resume.json`), `fusion` `{"entites": 4, "divergences": 5}` (= relu dans `fusion.jsonl` ; l'écran dit toujours `4 avec divergence(s)`) ; `a` arrêtée sur son seuil → ligne `code` 1, `retenue` faux, `raison` `à son seuil, laissée (2 pages)`, `pages` 2, `enregistrements` `{"annonces": 1}`, `qualite` relue (`statut` `budget`), `fusion` `null` ; aucune source retenue → code 1, bilan écrit (`code` 1, `retenue` faux, `raison` `page de défi (cloudflare)`, `pages` 1, `enregistrements` `{}`, `qualite` relue), `fusion` `null` ; `a` au seuil dès le début (2e commande `--budget`) → `<sortie-2>` : `b`, `resume.json` (aucune passe de `a`), ligne `a` `code` 0, `retenue` faux, `raison` `à son seuil, laissée`, `pages` 0, `enregistrements` `null`, `qualite` `null` ; source refusée avant le site → ligne `a` `code` 1, `hote` `autre.localhost`, `raison` `hôte déclaré autre.localhost hors des hôtes de sa recette`, `pages` 0, `null`, `null` ; recette sans `sources:` → racine `etat.sqlite3`, `passe-001`, `verrou`, aucun `resume.json` à la racine (idem avant) ; `wisp recolte etat b --sortie <sortie>/b --json` et `qualite.volumes_precedents(<sortie>/b, 2)` → identiques avant / après.
+- **Tests** : `tests/test_bilan_multi_source.py` (neuf) **10 verts** (7,3 s) ; tests touchés (bilan_multi_source, multisource_recolte, budget_recette, multisource, recettes_sources, budget_parcours, budget_persistant, recolter_sources, boucle, qualite, qualite_recolte, documents_decision) **177 verts** (7,5 s, `-n 6`) ; **onze mutations** rétablies une à une (`ecosysteme-hermes/cache/bilan-multi-source-2026-12-19/mutations.py`, SHA-256 de `src/wisp/boucle.py` identique avant / après : `27b50711…`) : ordre des sources inversé, `retenue` toujours vrai, `pages` toujours 0, `qualite` jamais relue, `enregistrements` `{}` au lieu de `null` sans passe, `raison` du message du lanceur au lieu de `réussi`, `fusion.divergences` = entités avec divergence (4) au lieu des champs (5), bilan non écrit sans source retenue, bilan non écrit quand aucune source ne couvre les champs, `pages` 0 au lieu des pages du lanceur sans passe, première passe au lieu de la dernière → **11 / 11 tuées**, 0 survivante ; `ruff check`, `ruff format --check` (516 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD, 16 min 07) : **4 186 passés, 0 échec**.
+- **Docs** : `docs/recettes.md` (« Plusieurs sources »), `docs/conception-multi-source-2026-12-08.md` (§ 5 et § 7), `docs/objectif-wisp-2026-12-09.md` (J3), `docs/architecture-souveraine-2026-12-09.md` (E3), `docs/architecture-wisp-ultimate-2026-12-10.md` (P5, tableau), rapport `docs/essais/bilan-multi-source-2026-12-19.md`, journal, PROGRESSION.
+- **Reste** : rien pour J3 (l'appariement des entités sans clé commune est fait par `t_b8067888`, `docs/appariement-entites.md`). Aucun `git push`.
+## 2026-12-19 10:05 — Wisp : les heures calmes de `wisp recolte veiller` — `--heures-calmes HH:MM-HH:MM` (core, carte `t_093b73a8`)
+
+Pièce de E2 « planificateur de service » (`docs/architecture-souveraine-2026-12-09.md`) et de la ligne « la même
+cible, indéfiniment » (`docs/objectif-wisp-2026-12-09.md`). La carte `t_2f164138` (bilan `resume.json` multi-source)
+est en cours par son worker (run 2208) : ses fichiers ne sont pas touchés.
+
+Avant : `wisp recolte veiller` relançait ses cycles jour et nuit ; aucune option ne disait une plage où ne pas lire
+— seul `systemctl stop` l'évitait, et la veille perdait alors ses cycles en mémoire.
+
+- **Changement (une chose)** : `src/wisp/veille.py` : `HeuresCalmes(debut, fin)` (`datetime.time`, heure murale ;
+  début inclus, fin exclue ; `fin < debut` traverse minuit ; `debut == fin` refusé), `analyser_heures_calmes(texte)`
+  (`HH:MM-HH:MM`, heures 0–23, minutes 0–59, chiffres seulement), `est_en_heures_calmes(instant, plage)` (heure
+  murale de l'instant), `fin_des_heures_calmes(instant, plage)` (prochain instant de `fin`, le jour même ou le
+  lendemain, secondes à zéro) ; `ConfigurationVeille.heures_calmes` et `BilanVeille.calmes` (défaut 0 : sans plage
+  rien ne change) ; `veiller()` : avant chaque cycle, si l'instant tombe dans la plage, aucune passe n'est lancée :
+  délai jusqu'à la fin de la plage, ligne `calme` au journal (`cycle`, `horodatage`, `calme: true`, `attente_s`,
+  `reprise`), `attentes_calmes += 1`, attente (`attendre_un_peu` : `arret.wait` pour le vrai sommeil, `SIGTERM`
+  réveille ; `dormir` du test reçoit le délai), puis reprise ; les cycles ne se comptent pas pendant l'attente ;
+  `SIGTERM` pendant l'attente rend `interrompue` (`calmes` 1, aucune passe). `src/wisp/cli/recolte/veiller.py` :
+  `--heures-calmes HH:MM-HH:MM` (plage invalide : `RefusParcours`, code 2, avant toute page et sans dossier de
+  sortie), transmis à `ConfigurationVeille`, ligne `, N attente(s) en heures calmes` du bilan seulement s'il y en a
+  eu. `deploy/wisp-veille.sh` : `WISP_HEURES_CALMES` (vide : rien), `deploy/wisp.env.example`, `deploy/README.md`.
+  Aucun seuil changé, aucune valeur devinée.
+- **Mesure avant / après** (sonde hors dépôt `ecosysteme-hermes/cache/veiller-calmes-2026-12-19/sonde.py`, faux
+  site local `127.0.0.1`, horloge factice, aucun réseau ; `avant.json`, `apres.json`) : avant **10 vérifications,
+  8 manquements** (code 1 : fonctions absentes, `ConfigurationVeille(heures_calmes=…)` → `TypeError`,
+  `--heures-calmes` inconnu de `wisp` code 2, lanceur sans `WISP_HEURES_CALMES`) → après **35 vérifications,
+  0 manquement** (code 0, rejoué deux fois) : `veiller` à 22:30 (plage 22:00-07:00, intervalle 60 s, 2 cycles) →
+  `BilanVeille(cycles=2, passes=2, alertes=0, arret="cycles", calmes=1)`, passes à 07:00 et 07:01 le lendemain,
+  attentes `[30600.0, 60.0]`, ligne `calme` (`reprise` `2026-12-20T07:00:00+00:00`) puis cycles 1 et 2 ; sans
+  heures calmes à 22:30 → passe immédiate, aucune attente (inchangé) ; `--heures-calmes 12:00-13:00` (hors plage,
+  faux site local) → code 0, `1 cycle(s), 1 passe(s)`, aucune mention ; plages invalides → code 2 « Refus :
+  --heures-calmes : … », aucun dossier écrit ; lanceur `WISP_HEURES_CALMES=22:00-07:00` → `--heures-calmes
+  22:00-07:00`, vide → rien.
+- **Tests** : `tests/test_heures_calmes.py` (neuf) **31 verts** (4,45 s) ; `tests/test_deploiement_linux.py`
+  `test_le_lanceur_transmet_les_heures_calmes` (1 neuf) ; fichiers touchés avec `test_veille.py`,
+  `test_veille_navigateur.py`, `test_cli.py`, `test_cli_demande.py` **117 verts** (34,18 s) ; **douze mutations**
+  rétablies une à une (`ecosysteme-hermes/cache/veiller-calmes-2026-12-19/mutations.py`, SHA-256 identique avant /
+  après, 60 s au plus par essai) : début exclu, fin incluse, pas de lendemain, minutes hors bornes, chiffres non
+  vérifiés, début == fin, plage jamais consultée, attente non comptée, journal sans marque calme, CLI sans plage
+  transmise, CLI plage invalide ignorée, lanceur à valeur fixe → **12 / 12 tuées** ; `ruff check`,
+  `ruff format --check` (516 fichiers), `pyright` 0 erreur ; `test_documents_decision.py` **11 verts** ; suite
+  complète `-n 12` (temporaires sur le SSD, 16 min 23) : **4 207 passés, 1 échec** de budget de temps sous charge
+  (`tests/test_moteur_etapes.py::test_le_moteur_sans_navigateur_ne_cache_plus_la_fermeture`, `SEUIL_ETAPE_S` 0,005
+  contre `time.sleep(0.02)` ; vert seul en 0,27 s), `src/wisp/moteur.py` non touché.
+- **Docs** : `docs/serveur.md` (§ Service systemd : heures calmes), `deploy/README.md`, `docs/objectif-wisp-2026-12-09.md`
+  (tableau « la même cible, indéfiniment »), `docs/architecture-souveraine-2026-12-09.md` (E2 : fait le 19/12,
+  reste budget par hôte entre passes et santé), rapport `docs/essais/veiller-heures-calmes-2026-12-19.md`, journal,
+  PROGRESSION. Aucun `git push`.
+- **Reste** : budget par hôte entre passes et santé (dernier cycle, dernier succès) de E2 ; une seule plage par
+  commande ; essai réel sur une vraie machine (E7).
+
+## 2026-12-19 11:35 — Wisp : la santé de la veille — `sante.json` à côté du journal (core, carte `t_b2c5a79a`, suite de `t_093b73a8`)
+
+Pièce restante de E2 `docs/architecture-souveraine-2026-12-09.md` (« `santé` (dernier cycle, dernier succès) »).
+
+- **Avant** : `wisp recolte veiller` laissait `veille.jsonl`, un dossier par recette (`etat.sqlite3`,
+  `passe-NNN/resume.json`) et son bilan ; rien ne disait le dernier cycle, le dernier succès (dernière passe code 0),
+  le dernier arrêt, ni depuis quand ; un service qui redémarre (`Restart=always`) repartait à zéro ; `wisp recolte
+  etat` ne lit que la dernière passe (et son `arret` via `etat.sqlite3`).
+- **Changement (une chose)** : `src/wisp/veille.py` — `FICHIER_SANTE = "sante.json"`, `SanteVeille` (`dernier_cycle`,
+  `dernier_succes`, `dernier_arret`, `cycles`, `passes`, `alertes`, `calmes`, `depuis` ; `.en_dict()`), `charger_sante`
+  (absent → `None` ; illisible ou champ manquant / de mauvais type → `SanteIllisible`, dit), `ecrire_sante`
+  (temporaire `sante.json.tmp` puis `replace`, comme `sources.sauver_budget`), `ConfigurationVeille.sante` ;
+  `veiller()` écrit la santé à chaque passe (`noter_la_sante`) et à chaque attente en heures calmes, relit le fichier
+  au départ (illisible : `SanteIllisible` avant toute passe) : numérotation des cycles continuée (`cycle` 3 après un
+  arrêt à 2), compteurs cumulés, `depuis` et derniers cycle, succès et arrêt gardés ; `--cycles N` et `BilanVeille`
+  comptent les cycles de cette commande ; `dernier_succes` = dernière passe code 0, `null` sans succès ;
+  `dernier_arret` = dernière passe dont l'`arret` n'est pas nul. `src/wisp/cli/recolte/veiller.py` : chemin
+  `journal.parent / "sante.json"`, `SanteIllisible` → `RefusParcours` « Refus : santé illisible : … » (code 2, avant
+  toute page). `src/wisp/cli/recolte/etat.py` : `--sante [FICHIER.json]` relit la santé sans la modifier (défaut
+  `<dossier>/sante.json`), clé `sante` avec `--json`, `_dire_sante` à l'écran ; absent ou illisible → `RefusParcours`
+  code 2 avant toute sortie ; sans `--sante`, rien ne change. Aucun seuil changé, aucune valeur devinée.
+- **Mesure avant / après** (sonde hors dépôt `ecosysteme-hermes/cache/sante-veille-2026-12-19/sonde.py`, faux site
+  local `127.0.0.1` `/liste` + `/defi` 403 `cf-mitigated: challenge`, horloge factice et sommeil sans attente, aucun
+  réseau ; `avant.json` base `95d8bbf`, `apres.json` rejoué deux fois) : avant **14 vérifications (6 sautées sans
+  fichier), 8 manquements** → après **20 vérifications, 0 manquement** (code 0) : `sante.json` = `dernier_cycle` cycle
+  2 `defi` code 1 `arretee`, `dernier_succes` cycle 2 `catalogue` code 0 `terminee`, `dernier_arret` avec `arret` 403
+  cloudflare, `cycles` 2, `passes` 4, `alertes` 1, `calmes` 0, `depuis` = 1re passe ; sans succès (`defi` seul) →
+  `dernier_succes: null` ; redémarrage (`--cycles 1` sur la même sortie) → journal `[1, 2, 3]`, bilan `1 cycle(s), 1
+  passe(s)`, `cycles` 3, `passes` 3, `alertes` 2, `depuis` inchangé ; `sante.json` illisible → code 2 « Refus : santé
+  illisible : … », 0 requête, `veille.jsonl` absent ; `etat --sante` → dernier cycle, dernier succès, dernier arrêt,
+  compteurs ; `--sante` sur fichier `indent=4` : octets identiques ; `etat --sante` sans fichier → code 2 « aucune
+  santé de veille » ; sans `--sante` : 23 clés `--json` et écran identiques (aucune ligne `santé`).
+- **Tests** : `tests/test_sante_veille.py` **23 verts** (3,7 s) ; **dix-sept mutations** rétablies une à une
+  (`ecosysteme-hermes/cache/sante-veille-2026-12-19/mutations.py`, SHA-256 identique avant / après) : **17 / 17
+  tuées** ; `ruff check`, `ruff format --check` (183 fichiers), `pyright` 0 erreur ; tests voisins (`test_heures_calmes.py`,
+  `test_veille.py`, `test_veille_navigateur.py`, `test_cli.py`, `test_cli_demande.py`, `test_deploiement_linux.py`,
+  `test_parcours_etat.py`, `test_robots_proxy_et_etat.py`) **162 verts** ; suite complète `-n 12` (temporaires sur
+  le SSD, 13 min 52) : **4 241 passés, 0 échec**.
+- **Docs** : `README.md`, `docs/serveur.md` (§ Service systemd : santé), `deploy/README.md` (§ Surveiller),
+  `docs/objectif-wisp-2026-12-09.md` (tableau « la même cible, indéfiniment »), `docs/architecture-souveraine-2026-12-09.md`
+  (E2 : fait le 19/12, reste budget par hôte entre passes et validation sur une vraie machine), rapport
+  `docs/essais/sante-veille-2026-12-19.md`.
+- **Limites** : `dernier_arret` = dernière passe arrêtée sur alerte (pas un arrêt de la commande) ; un SIGTERM après
+  la dernière passe laisse la santé de cette passe ; `--cycles N` compte les cycles de cette commande ; multi-recettes :
+  `--sante <sortie>/sante.json` à donner (une seule recette l'a dans son dossier) ; fichier illisible refusé (code 2),
+  jamais réécrit par une lecture.
+
+## 2026-12-19 13:41 — Fusion de la santé de la veille dans `hermes-dev` : conflit `veille.py` résolu (core, carte `t_b2c5a79a`)
+
+- **Conflit** : `8116917` (moteur anti-WAF) avait retiré `HeuresCalmes`, `analyser_heures_calmes`,
+  `est_en_heures_calmes`, `fin_des_heures_calmes` et `BilanVeille.calmes` de `src/wisp/veille.py` ; la fusion
+  `--no-ff` de `wt/t_b2c5a79a` sur `hermes-dev` (`dd8bf01`) touchait le même fichier (seul conflit ; le
+  journal s'est fusionné seul).
+- **Résolution = union** : heures calmes + santé (`SanteVeille`, `charger_sante`, `ecrire_sante`,
+  `ConfigurationVeille.sante`), et ajouts anti-WAF (`diff_structures`, `precheck_conditionnel`,
+  `hacher_contenu`, `ConfigurationVeille.cle_diff`, `url_precheck`). Le court-circuit par hash n'agit que si
+  `cle_diff` est donné : sans lui, `nouveautes = lire_nouveautes(...)` (les alertes restent celles de la
+  recette : `test_veiller_sante_deux_cycles_dont_une_passe_en_alerte` 1 alerte, 0 avec le hash seul) ;
+  `url_precheck` nul par défaut. Ligne trop longue de `precheck_conditionnel` reformatée.
+- **Tests** : `ruff check`, `ruff format --check`, `pyright` (fichier) 0 erreur ; 9 fichiers voisins
+  (`test_heures_calmes.py`, `test_sante_veille.py`, `test_veille.py`, `test_veille_navigateur.py`,
+  `test_cli.py`, `test_cli_demande.py`, `test_deploiement_linux.py`, `test_parcours_etat.py`,
+  `test_robots_proxy_et_etat.py`) **185 verts** (9,9 s, `-n 8`) ; suite complète `-n 12` (12 min 51) :
+  **4 226 passés, 17 échecs, 1 erreur, 1 sauté** — **aucun échec de cette carte** : `8116917` (anti-WAF :
+  `test_entetes_post.py` 5, `test_entetes_post_plan.py` 1, `test_options_connexion.py` 1,
+  `test_furtivite_entetes.py` 1, `test_appels_observes.py` 1, `test_types.py` 1 — pyright `masse.py` +
+  `defis/datadome_*`) ; `dd8bf01` (`test_reel_vinted.py` 3 + 1 erreur : `async def` sans pytest-asyncio) ;
+  `test_cli_mission.py` (3) + `test_mission.py` (1) : `wisp.catalogue` non suivi (copié du dossier principal :
+  ils passent, 77 verts avec les 3 fichiers) ; sur `95d8bbf` les 5 fichiers en cause : **66 verts** ; sur
+  `8116917` les 3 qui n'importent pas `cli` : **3 échecs** ; sur `dd8bf01` seul : `ImportError: cannot import
+  name 'HeuresCalmes'` (que cette fusion répare). Rapport `docs/essais/sante-veille-2026-12-19.md`
+  (§ Intégration dans `hermes-dev`).
+- **Suite** : fusion `--no-ff` dans `hermes-dev`, copie détachée retirée, fichiers propres du dossier
+  principal mis à jour (`checkout <fusion> -- fichiers` puis `reset -q HEAD --`), aucun envoi distant.

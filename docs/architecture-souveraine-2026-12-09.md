@@ -118,8 +118,14 @@ Boucle au-dessus de `veille` : intervalle, backoff, budget par hôte entre passe
 `ConfigurationVeille.heures_calmes`, `BilanVeille.calmes`, ligne `calme` au journal, `WISP_HEURES_CALMES` au
 lanceur du service) : aucune passe dans la plage, la veille attend la fin de la plage, SIGTERM la réveille.
 `tests/test_heures_calmes.py` (31), `tests/test_deploiement_linux.py`, rapport
-`docs/essais/veiller-heures-calmes-2026-12-19.md`. Reste : budget par hôte entre passes, santé (dernier cycle,
-dernier succès), et la validation sur une vraie machine (E7).
+`docs/essais/veiller-heures-calmes-2026-12-19.md`. **Fait le 19/12** : la santé (`sante.json` à côté de
+`veille.jsonl` : `dernier_cycle`, `dernier_succes` dernier passe code 0 ou null, `dernier_arret`, `cycles`, `passes`,
+`alertes`, `calmes`, `depuis` la première écriture) — `veille.SanteVeille` / `charger_sante` / `ecrire_sante`
+(atomique) / `SanteIllisible`, `ConfigurationVeille.sante`, relue au départ et continuée après un redémarrage,
+`wisp recolte etat <nom> --sante [FICHIER.json]` la relit sans la modifier (`--json` : clé `sante`), fichier absent
+ou illisible refusé (code 2) ; `tests/test_sante_veille.py` (23), rapport
+`docs/essais/sante-veille-2026-12-19.md`. Reste : budget par hôte entre passes, et la validation sur une vraie
+machine (E7).
 *Acceptation* : horloge factice, 3 cycles dont un blocage simulé, reprise, arrêt propre ; tests sans réseau.
 
 **E3 — Multi-source (fait le 09/12, en deux pièces).**

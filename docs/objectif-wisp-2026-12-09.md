@@ -31,7 +31,7 @@ faux, et ce qui bloque est expliqué avec une route de repli.**
 | Demande | Ce que ça veut dire dans le produit | Aujourd'hui | Manque |
 |---|---|---|---|
 | **Un objectif, et Wisp fait tout ce qu'il faut** | à partir d'une demande, il choisit la méthode, récolte, répare, reprend et rend compte, seul | `wisp "<demande>"` + plan + fabrique + réparation + mémoire des méthodes | une **mission** persistante (objectif + cibles + budget + rapport) qui survit aux runs |
-| **La même cible, indéfiniment** | relire une cible en boucle, filtrer les nouveautés, alerter, reprendre après un blocage | `wisp recolte veiller` (N recettes, cycles, backoff, journal, `--continuer-sur-alerte`, heures calmes `--heures-calmes` le 19/12) | supervision de service (systemd/Docker), budget par hôte entre cycles, dédup d'alertes après redémarrage |
+| **La même cible, indéfiniment** | relire une cible en boucle, filtrer les nouveautés, alerter, reprendre après un blocage | `wisp recolte veiller` (N recettes, cycles, backoff, journal, `--continuer-sur-alerte`, heures calmes `--heures-calmes` le 19/12, santé `sante.json` le 19/12) | budget par hôte entre cycles, dédup d'alertes après redémarrage |
 | **Plusieurs sources à la fois** | choisir la source la moins protégée et la moins chère, borner le volume, recouper les valeurs | `sources.py` (sélection, budget, recoupement) **hors ligne** ; `marchands` ; veille multi-recettes | brancher `sources` dans la récolte et dans le rapport |
 | **Linux, serveur** | tourner sans écran, redémarrer seul, journaliser, se mettre à jour sans perdre l'état | image Docker + `docs/serveur.md` + banc du conteneur ; unité systemd `deploy/` (09/12) | valider le service sur une vraie machine, Chromium sous systemd |
 

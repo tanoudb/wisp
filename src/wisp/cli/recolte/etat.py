@@ -3,7 +3,10 @@
 `donnees_etat` rend tout ce que la commande dit d'une récolte, en données (JSON avec `--json`, journal des pages
 avec `--pages`) : compteurs, pages par type, incrémentale, cache, robots.txt (`_robots_de_la_passe`,
 `_dire_robots`), arrêt, escalade (pages et lectures par cran), pauses humaines, identités et file
-(`_etat_partage`). Sources : `wisp.etat`, `wisp.export`, `wisp.gestionnaire`.
+(`_etat_partage`). `--sante [FICHIER.json]` relit la santé de la veille (`veille.SanteVeille`, `sante.json` à côté
+du journal, ou le fichier donné) et la dit sans la modifier (`_dire_sante`, clé `sante` avec `--json`) ; fichier
+absent ou illisible : refus (`RefusParcours`, code 2). Sources : `wisp.etat`, `wisp.export`,
+`wisp.gestionnaire`, `wisp.veille`.
 """
 
 from __future__ import annotations
@@ -18,12 +21,14 @@ from ...etat import Etat
 from ...hotes import lignes_hors_site
 from ...identite import lire_etat
 from ...parcours import (
+    RefusParcours,
     Verrou,
     lignes_alertes,
     nettoyer,
     pages_faites,
 )
 from ...reglages import Reglages
+from ...veille import FICHIER_SANTE, SanteIllisible, SanteVeille, charger_sante
 from ..commun import OK
 from ..options import (
     EPILOGUE,
@@ -147,9 +152,47 @@ def _dire_robots(r: dict[str, Any]) -> str:
     return f"{etat}{quand} · sortie : {r['sortie']}"
 
 
+def _dire_sante(sante: SanteVeille) -> None:
+    """Santé de la veille : dernier cycle, dernier succès, dernier arrêt, compteurs et `depuis`."""
+
+    def entree(quand: dict[str, Any] | None) -> str:
+        if quand is None:
+            return "aucun"
+        return (
+            f"cycle {quand['cycle']} ({quand['horodatage']}, {quand['recette']}, "
+            f"code {quand['code']}, {quand['statut']})"
+        )
+
+    print(nettoyer(f"  santé : dernier cycle : {entree(sante.dernier_cycle)}"))
+    print(nettoyer(f"  santé : dernier succès : {entree(sante.dernier_succes)}"))
+    if sante.dernier_arret is None:
+        print("  santé : dernier arrêt : aucun")
+    else:
+        a = sante.dernier_arret.get("arret") or {}
+        detail = f" — {a.get('signe')} : {a.get('detail')} sur {a.get('adresse')}"
+        print(nettoyer(f"  santé : dernier arrêt : {entree(sante.dernier_arret)}{detail}"))
+    print(
+        nettoyer(
+            f"  santé : {sante.cycles} cycle(s), {sante.passes} passe(s), {sante.alertes} alerte(s), "
+            f"{sante.calmes} attente(s) en heures calmes depuis {sante.depuis}"
+        )
+    )
+
+
 def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
     dossier, passe = _passe_de(args)
+    sante: SanteVeille | None = None
+    if args.sante is not None:  # lecture seule : la santé (`sante.json`) n'est jamais modifiée ici
+        chemin = Path(args.sante) if args.sante else dossier / FICHIER_SANTE
+        try:
+            sante = charger_sante(chemin)
+        except SanteIllisible as erreur:
+            raise RefusParcours(f"santé illisible : {erreur}") from erreur
+        if sante is None:
+            raise RefusParcours(f"aucune santé de veille dans {chemin} (`{FICHIER_SANTE}` absent)")
     d = donnees_etat(dossier, passe, avec_pages=args.pages)
+    if sante is not None:
+        d["sante"] = sante.en_dict()
     if args.json:
         print(json.dumps(d, ensure_ascii=True, indent=2, default=str))  # ASCII : jamais de contrôle brut au terminal
         return OK
@@ -212,6 +255,8 @@ def _etat(args: argparse.Namespace, reglages: Reglages) -> int:
                     f"{ligne['adresse']}"
                 )
             )
+    if sante is not None:
+        _dire_sante(sante)
     return OK
 
 
@@ -259,4 +304,13 @@ def _ajouter_etat(actions: Any) -> None:  # `add_subparsers()` : un sous-parser 
     etat.add_argument("nom", help="le nom de la récolte")
     etat.add_argument("--json", action="store_true", help="écrire l'état en JSON")
     etat.add_argument("--pages", action="store_true", help="ajouter le journal des pages")
+    etat.add_argument(
+        "--sante",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="FICHIER.json",
+        help="lire la santé de la veille (sans valeur : sante.json du dossier ; ou le fichier donné) sans la "
+        "modifier ; fichier absent ou illisible : refus (code 2)",
+    )
     _ajouter_sortie(etat)

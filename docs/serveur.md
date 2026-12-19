@@ -306,3 +306,14 @@ veille calcule le délai jusqu'à la fin (`veille.fin_des_heures_calmes`), écri
 attend ; `SIGTERM` la réveille (elle sort `interrompue`, sans passe). Les cycles ne se comptent pas pendant
 l'attente (`--cycles N` compte les cycles joués). Une plage invalide est refusée avant toute page (code 2) ; sans
 l'option, rien ne change. Détail et limites : `docs/essais/veiller-heures-calmes-2026-12-19.md`.
+
+**Santé (19/12)** : `wisp recolte veiller` écrit `<sortie>/sante.json` (à côté de `veille.jsonl`), à chaque passe et
+à chaque attente en heures calmes, par fichier temporaire puis remplacement (jamais à moitié écrit). Le fichier dit
+`dernier_cycle` (`cycle`, `horodatage`, `recette`, `code`, `statut`), `dernier_succes` (dernière passe `code` 0, ou
+`null`), `dernier_arret` (dernière passe arrêtée sur alerte, avec son `arret`, ou `null`), `cycles`, `passes`,
+`alertes`, `calmes` et `depuis` (première écriture). Un service qui redémarre (`Restart=always`) relit le fichier au
+départ : numérotation des cycles, compteurs et derniers cycle, succès et arrêt continuent (`--cycles N` compte les
+cycles de cette commande ; `BilanVeille` aussi) ; un fichier illisible est refusé avant toute page (code 2).
+`wisp recolte etat <nom> --sante [FICHIER.json]` le relit sans le modifier (`--json` : clé `sante`) ; fichier absent
+ou illisible : refus (code 2). Sans `--sante`, `wisp recolte etat` ne change pas. Détail et limites :
+`docs/essais/sante-veille-2026-12-19.md`.
