@@ -3,11 +3,18 @@
     uv run python scripts/recolter_sources.py sources.yaml --sortie outputs/multi
     uv run python scripts/recolter_sources.py sources.yaml --a-blanc          # ordre et commandes, rien n'est lancé
     uv run python scripts/recolter_sources.py sources.yaml --premiere        # s'arrêter à la première source réussie
+    uv run python scripts/recolter_sources.py sources.yaml --sortie outputs/multi --budget outputs/multi/budget.json
 
 Chaque source porte une recette (`recette:`) et un hôte (`hote:`), déjà autorisés. Le plan est celui de
 `wisp.multisource` (protection déclarée, coût, champs, plafond). Une source qui répond par un code non nul, ou qui
 n'écrit pas de `items.jsonl`, est un échec : on passe à la suivante, sans insister. Les données des sources retenues
 sont recoupées par `scripts/fusionner_sources.py` (accord, majorité, divergence, aucune valeur inventée).
+
+`--budget CHEMIN.json` : le budget de volume (requêtes par hôte dans la fenêtre du plan) se garde d'une passe à
+l'autre. Le fichier est relu au début (les événements encore dans la fenêtre, à l'horloge d'aujourd'hui ; absent = un
+budget neuf) puis écrit à la fin (écriture atomique). Les plafonds, la fenêtre et la marge restent ceux du plan
+d'aujourd'hui. Un fichier illisible n'est jamais ignoré en silence : message et code 1, rien n'est essayé. `--a-blanc`
+ni ne lit ni n'écrit le budget (aucune requête).
 
 `--commande` sert aux tests et aux installations : par défaut `python -m wisp.cli`. Aucun réseau n'est fait par ce
 script lui-même : ce sont les récoltes qui en font, sous leur propre autorisation.
@@ -20,6 +27,7 @@ import json
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
@@ -35,9 +43,22 @@ from wisp.multisource import (  # noqa: E402
     executer,
     sources_retenues,
 )
-from wisp.sources import selectionner  # noqa: E402
+from wisp.sources import (  # noqa: E402
+    BudgetIllisible,
+    BudgetVolume,
+    charger_budget,
+    sauver_budget,
+    selectionner,
+)
 
 DELAI_S = 900.0
+
+
+def budget_du_plan(plan: PlanSources) -> BudgetVolume:
+    """Un budget neuf avec les plafonds, la fenêtre et la marge du plan, à l'horloge murale (les passes séparées
+    partagent la même : jamais `time.monotonic`, qui repart à chaque démarrage)."""
+    plafonds = {s.hote: s.plafond for s in plan.sources if s.plafond is not None}
+    return BudgetVolume(plafonds, plan.fenetre_s, plan.marge, horloge=time.time)
 
 
 def commande_de(commande: list[str], source, sortie: Path) -> list[str]:
@@ -115,8 +136,19 @@ def _ordonne(plan: PlanSources):
     return [par_nom[candidat.nom] for candidat in selectionner((s.candidate() for s in plan.sources), plan.champs)]
 
 
-def executer_plan(plan: PlanSources, commande: list[str], sortie: Path, *, premiere: bool = False) -> int:
-    """Le plan complet : essais, puis fusion des sources retenues. Rend le code de sortie."""
+def executer_plan(
+    plan: PlanSources,
+    commande: list[str],
+    sortie: Path,
+    *,
+    premiere: bool = False,
+    budget: BudgetVolume | None = None,
+) -> int:
+    """Le plan complet : essais, puis fusion des sources retenues. Rend le code de sortie.
+
+    `budget` : le budget de volume des sources (celui du fichier `--budget`, ou un neuf du plan) ; `None` : un
+    budget neuf du plan, gardé en mémoire seulement.
+    """
     donnees: dict[str, Path] = {}
     lancer_une = lancer_reel(commande, sortie)
 
@@ -126,7 +158,7 @@ def executer_plan(plan: PlanSources, commande: list[str], sortie: Path, *, premi
             donnees[source.nom] = resultat.donnees
         return resultat
 
-    bilan = executer(plan, lancer, toutes=not premiere)
+    bilan = executer(plan, lancer, budget=budget, toutes=not premiere)
     for ligne in decrire(bilan):
         print(ligne)
     if not bilan.retenues:
@@ -162,6 +194,12 @@ def construire_parser() -> argparse.ArgumentParser:
     parser.add_argument("--premiere", action="store_true", help="s'arrêter à la première source réussie")
     parser.add_argument("--a-blanc", action="store_true", help="afficher l'ordre et les commandes, ne rien lancer")
     parser.add_argument(
+        "--budget",
+        type=Path,
+        metavar="FICHIER.json",
+        help="garder le budget de volume d'une passe à l'autre dans ce fichier JSON (relu au début, écrit à la fin)",
+    )
+    parser.add_argument(
         "--commande",
         default=f"{shlex.quote(sys.executable)} -m wisp.cli",
         help="commande wisp (défaut : python -m wisp.cli)",
@@ -181,7 +219,26 @@ def main(argv: list[str] | None = None) -> int:
         for source in _ordonne(plan):
             print(" ".join(commande_de(commande, source, args.sortie)))
         return 0
-    return executer_plan(plan, commande, args.sortie, premiere=args.premiere)
+    if args.budget is None:
+        return executer_plan(plan, commande, args.sortie, premiere=args.premiere)
+    budget = budget_du_plan(plan)
+    try:
+        repris = charger_budget(args.budget, budget)
+    except BudgetIllisible as erreur:
+        print(f"Budget illisible : {erreur}", file=sys.stderr)
+        return 1
+    if repris:
+        print(f"Budget relu : {repris} événement(s) encore dans la fenêtre.")
+    code = 1
+    try:
+        code = executer_plan(plan, commande, args.sortie, premiere=args.premiere, budget=budget)
+    finally:
+        try:
+            sauver_budget(args.budget, budget)
+        except OSError as erreur:
+            print(f"Budget non écrit : {erreur}", file=sys.stderr)
+            code = code or 1
+    return code
 
 
 if __name__ == "__main__":
