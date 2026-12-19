@@ -8,7 +8,8 @@ comme `scripts/fusionner_sources.py`. La ligne d'identifiant (`--identifiant`, d
 ligne sans identifiant ou un identifiant en double est refusé.
 
 Le fichier `--regles` (YAML) dit tout ce que l'opérateur décide — seuil, avance, blocage, champs comparés, poids,
-tolérance — et rien n'est donné en dur dans le code :
+tolérance — et rien n'est donné en dur dans le code. La lecture de ce YAML est partagée avec
+`scripts/fusionner_sources.py --apparier` : `wisp.appariement.lire_config` (même format, jamais recopié) :
 
     seuil: 0.7               # dans ]0 ; 1]
     avance: 0.1               # un appariement doit battre tout rival de ce score
@@ -36,33 +37,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 RACINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "src"))
 
 from wisp.appariement import (  # noqa: E402
     Appariement,
     AppariementInvalide,
-    Regle,
+    Config,
     apparier,
+    lire_config,
 )
-
-GENRES = ("texte", "adresse", "nombre")
-CLES_REGLES = {"champ", "genre", "poids", "tolerance", "obligatoire"}
-CLES_CONFIG = {"seuil", "avance", "blocage", "regles"}
 
 
 class SourceIllisible(ValueError):
     """Une source absente, vide ou mal écrite : le message dit laquelle."""
-
-
-@dataclass(frozen=True)
-class Config:
-    regles: tuple[Regle, ...]
-    seuil: float
-    avance: float = 0.0
-    blocage: str | None = None
 
 
 @dataclass(frozen=True)
@@ -130,63 +118,6 @@ def lire_lignes(nom: str, chemin: Path, identifiant: str) -> Lignes:
             raise SourceIllisible(f"{chemin}:{numero} : identifiant {cle!r} donné deux fois")
         lignes[cle] = ligne
     return Lignes(nom, lignes)
-
-
-def _nombre_yaml(valeur: Any, ou: str) -> float:
-    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
-        raise AppariementInvalide(f"{ou} : un nombre attendu (reçu {valeur!r})")
-    return float(valeur)
-
-
-def lire_config(chemin: Path) -> Config:
-    try:
-        donnees = yaml.safe_load(chemin.read_text(encoding="utf-8"))
-    except OSError as erreur:
-        raise AppariementInvalide(f"{chemin} : illisible ({erreur})") from erreur
-    except yaml.YAMLError as erreur:
-        raise AppariementInvalide(f"{chemin} : YAML invalide ({erreur})") from erreur
-    if not isinstance(donnees, dict):
-        raise AppariementInvalide(f"{chemin} : un dictionnaire attendu")
-    inconnues = sorted(set(donnees) - CLES_CONFIG)
-    if inconnues:
-        raise AppariementInvalide(f"{chemin} : clé(s) inconnue(s) : {', '.join(inconnues)}")
-    if "seuil" not in donnees:
-        raise AppariementInvalide(f"{chemin} : `seuil` est obligatoire")
-    seuil = _nombre_yaml(donnees["seuil"], "seuil")
-    avance = _nombre_yaml(donnees.get("avance", 0.0), "avance")
-    blocage = donnees.get("blocage")
-    if blocage is not None and (not isinstance(blocage, str) or not blocage.strip()):
-        raise AppariementInvalide("`blocage` doit nommer un champ")
-    brut = donnees.get("regles")
-    if not isinstance(brut, list) or not brut:
-        raise AppariementInvalide("`regles` doit être une liste non vide")
-    regles: list[Regle] = []
-    for i, fiche in enumerate(brut, start=1):
-        ou = f"règle {i}"
-        if not isinstance(fiche, dict):
-            raise AppariementInvalide(f"{ou} : un dictionnaire attendu")
-        inconnues = sorted(set(fiche) - CLES_REGLES)
-        if inconnues:
-            raise AppariementInvalide(f"{ou} : clé(s) inconnue(s) : {', '.join(inconnues)}")
-        genre = fiche.get("genre", "texte")
-        if genre not in GENRES:
-            raise AppariementInvalide(f"{ou} : genre {genre!r} (texte, adresse ou nombre)")
-        obligatoire = fiche.get("obligatoire", False)
-        if not isinstance(obligatoire, bool):
-            raise AppariementInvalide(f"{ou} : `obligatoire` doit être vrai ou faux")
-        try:
-            regles.append(
-                Regle(
-                    champ=fiche.get("champ", ""),
-                    genre=genre,
-                    poids=_nombre_yaml(fiche.get("poids", 1.0), f"{ou} · poids"),
-                    tolerance=_nombre_yaml(fiche.get("tolerance", 0.0), f"{ou} · tolerance"),
-                    obligatoire=obligatoire,
-                )
-            )
-        except AppariementInvalide as erreur:
-            raise AppariementInvalide(f"{ou} : {erreur}") from erreur
-    return Config(regles=tuple(regles), seuil=seuil, avance=avance, blocage=blocage.strip() if blocage else None)
 
 
 def _durree(valeur: float) -> str:

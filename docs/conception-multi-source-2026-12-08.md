@@ -68,7 +68,9 @@ une `divergence`. Une majorité doit être unique (deux valeurs à égalité = d
 première apparition), le champ `cle` lui-même n'est pas recoupé ; une ligne sans clé est ignorée (jamais appariée par devinette).
 Limite assumée : le recoupement suppose que les sources désignent la même entité par la même clé ; l'appariement d'entités
 sans clé commune (adresse, surface…) est fait à part depuis le 19/12 : `docs/appariement-entites.md`,
-`wisp.appariement`, `scripts/apparier_sources.py` (`recouper_entites` n'en dépend pas).
+`wisp.appariement`, `scripts/apparier_sources.py` (`recouper_entites` n'en dépend pas). Depuis le 19/12 (carte
+`t_b8067888`), `scripts/fusionner_sources.py --apparier` écrit une clé commune sur chaque paire retenue (puis sa propre
+clé sur chaque ligne sans paire) et passe les lignes à `recouper_entites` : le recoupement lui-même ne change pas.
 
 ## 5. Points d'intégration (partiellement faits le 09/12 ; complétés le 19/12)
 - `plan.dresser_plan` / `recettes` : une recette déclare `sources:` (`recettes.SourceDeclaree` : nom, recette, hôte,
@@ -109,6 +111,19 @@ dossier de récolte, il cherche `items.jsonl` puis `passe-*/items.jsonl`), `--cl
 source, pour les champs en divergence). Aucune valeur n'est inventée sur une divergence. `--echec-sur-divergence`
 donne le code 1 pour un pipeline qui refuse de publier une fusion douteuse. Tests : `tests/test_fusionner_sources.py`
 (7).
+
+**Appariement sans clé commune (19/12, carte `t_b8067888`)** : `--apparier REGLES.yaml` lit le même YAML que
+`scripts/apparier_sources.py` par la lecture partagée `wisp.appariement.lire_config` (seuil, avance, blocage, `regles:`)
+et exige exactement deux sources (une seule ou plus de deux : `parser.error`). `wisp.appariement.apparier` apparie les
+lignes de la 1re source à celles de la 2e (identifiants `<source>:<n>`) : chaque paire retenue reçoit une clé commune
+générée (`--prefixe`, défaut `apparie`, puis son rang : `apparie-0001`…) écrite dans le champ `--cle` des deux lignes ;
+chaque ligne sans paire (douteuse comprise) reçoit sa propre clé et reste seule (entité à source unique) ; puis toutes
+passent à `recouper_entites` / `fusionner` comme aujourd'hui (une divergence de la fusion reste dite, jamais remplie).
+Un doute n'est jamais apparié : il est dit dans `divergences.md` (`## Doutes (jamais appariés)`) et dans
+`doutes.jsonl` ; les lignes sans paire sont comptées et dites (`## Lignes sans paire (gardées seules)`).
+`--echec-sur-doute` donne le code 1 s'il existe un doute ; sans `--apparier`, rien ne change (`doutes.jsonl` n'est pas
+écrit). Mesure : `docs/essais/fusion-appariee-2026-12-19.md` ; tests : `tests/test_fusion_appariee.py`,
+`tests/test_appariement.py`.
 
 ## 7. Orchestration : ordre, budget, repli (09/12)
 
