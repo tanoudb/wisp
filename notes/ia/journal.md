@@ -5081,8 +5081,8 @@ suivante.
   fin dans un `finally` ; `budget_du_plan` à l'horloge murale `time.time`, jamais `time.monotonic`), `budget` pour
   `executer_plan` ; fichier illisible → message et code 1, aucune source essayée ; `--a-blanc` ne lit ni n'écrit rien.
   Aucun seuil changé, aucune valeur devinée.
-- **Mesure avant / après** (sonde neuve `outputs/essais/budget-persistant/sonde.py`, copie de travail sur le SSD non
-  versionnée, faux lanceur, aucun réseau ; `resultat.json`) : avant (HEAD) `recolter_sources.py … --budget` → code 2
+- **Mesure avant / après** (sonde neuve hors dépôt `ecosysteme-hermes/cache/budget-persistant-2026-12-19/sonde.py`,
+  SSD, non gardée, faux lanceur, aucun réseau ; `resultat.json`) : avant (HEAD) `recolter_sources.py … --budget` → code 2
   (`unrecognized arguments: --budget`) ; deux passes sans persistance → `a : réussi` les deux fois ; après : 1re passe
   `a, b` essayées, fichier 2 mesures (`a.test` 1, `b.test` 1) ; 2e passe `Budget relu : 2 événement(s) encore dans la
   fenêtre.`, `a : code 0 (à son seuil, laissée)`, `b : réussi`, retenue `b`, fichier 3 mesures ; fichier illisible →

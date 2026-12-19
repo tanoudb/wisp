@@ -25,9 +25,9 @@ passe, jamais retenue).
 
 ## Mesure avant / après
 
-Sonde `outputs/essais/budget-persistant/sonde.py` (copie de travail, SSD, non versionnée ; aucun réseau : la commande
+Sonde `ecosysteme-hermes/cache/budget-persistant-2026-12-19/sonde.py` (hors dépôt, SSD, non gardée ; aucun réseau : la commande
 wisp est un faux fichier Python qui écrit `items.jsonl` et `resume.json` `faites: 1`), sortie
-`outputs/essais/budget-persistant/resultat.json` :
+`ecosysteme-hermes/cache/budget-persistant-2026-12-19/resultat.json` :
 
 | Mesure | avant (HEAD) | après |
 |---|---|---|
@@ -54,7 +54,8 @@ wisp est un faux fichier Python qui écrit `items.jsonl` et `resume.json` `faite
   pas → 1.
 - Sélection multi-source (budget persistant, recolter, sources, multisource, multisource branché, fusionner,
   divergence) : **79 verts** (1,55 s) ; `ruff check`, `ruff format --check` (508 fichiers), `pyright` : 0 erreur.
-- Suite complète `-n 12` (temporaires sur le SSD) : voir `notes/ia/journal.md`.
+- Suite complète `-n 12` (temporaires sur le SSD, 14 min 41) : **4 062 passés, 0 échec** (sortie
+  `ecosysteme-hermes/cache/budget-persistant-2026-12-19/suite-complete.txt`).
 
 ## Limites
 
