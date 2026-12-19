@@ -4993,3 +4993,37 @@ rejouées pour rien (même étape en double).
   Aucun code ni seuil changé ; aucun fichier du dossier principal touché ; aucun envoi distant.
 - **Reste** : `t_6fd0e5ee` (appliquer la décision Live Nation) attend toujours `t_aa82dc0c` ; la carte de
   clic Viagogo `t_00d46e48` (bandeau de cookies) tourne dans sa copie.
+
+## 2026-12-19 03:09 — Cap produit `0.2.4` : la roue est publiée sur `pypi.internal` après les correctifs du 18–19/12 (core, carte `t_23007579`)
+
+Version `0.2.4` (`pyproject.toml`, `wisp.__version__`, `uv.lock`) : la roue publiée après `0.2.3` porte les correctifs
+mesurés du 18–19/12 que `hermes-dev` avait déjà : un `ld+json` à plusieurs objets n'est plus une liste d'enregistrements
+(un seul `@type` par liste dans `_meilleure_liste`, `ProfilePage` dans `NON_BIENS`), `ville` lue à deux niveaux sous le lieu
+(`location.address.addressLocality`), le plan M3 (API en POST) qui écrit et rejoue les en-têtes du script (`Acces.post_entetes`,
+`_Mesure.post_avec_entetes`, `fabrique._entetes_de_l_api_post`) et la réparation (étape 6) d'une recette M3 qui rejoue le
+POST avec ses en-têtes (`reparer(…, post_entetes=)`), les en-têtes de recette avec un POST avec ou sans corps, un POST gardé
+retrouvé par son corps seul et l'empreinte des en-têtes (`entetes_requete`) dans l'index et la recherche des pages gardées
+(`Rejeu.trouver(…, entetes=)`) avec le rejeu d'un POST qui rend la page de sa demande, l'adresse (`cityUrl`, `venueUrl`) qui
+n'est pas un texte et `venueName` à égalité, le POST sans corps `post: {}` (M3, recette à 20 événements), le sélecteur du bloc
+sans les jetons de classe hachés, le titre sans `<title>` d'icônes SVG, la classe écrite deux fois, `identifiant`
+(`data-listing-id`), `lecture lente` (attentes réglées `défi`, `attente`, `pose` hors seuils ; étape `indice` hors de la pose)
+et `ATTENTES_REGLEES` au contrat public (`wisp.api`, 31 noms). `docs/serveur.md` (§ « Le registre privé `pypi.internal` »)
+dit la version, ce que la roue ajoute et la mesure ; README cite `wisp-0.2.4` ; le « dit tout cela. » perdu à la fin du
+paragraphe mesuré de `0.2.2` est rétabli.
+
+- **Mesuré avant / après** (sonde hors du dépôt `ecosysteme-hermes/cache/sonde-wisp-0.2.4/sonde.py`, 17 vérifications,
+  aucun code du dépôt sous la main) : avec la roue `0.2.3` → **13 échecs sur 17** (code 1 : `ATTENTES_REGLEES` absent,
+  `wisp.api` 30 noms, `ProfilePage` hors de `NON_BIENS`, `_meilleure_liste` 12 lignes au lieu de 10, `ville` `None`,
+  `post_entetes` absent, `empreinte_des_entetes` absente…) ; avec la roue `0.2.4` → **17 verts, 0 échec** (code 0).
+- **Mesuré** : `bash scripts/publier_pypi_internal.sh --garder` 7 étapes, code 0 — `wisp-0.2.4-py3-none-any.whl`
+  (878 819 o, 858,2 Kio, 10 seuils livrés, sha256 `25e4b77d…`) et `wisp-0.2.4.tar.gz` (997 960 o) ; la page d'index la
+  liste, après `0.2.3` ; installation **hors du dépôt** : version `0.2.4`, `wisp.api` 31 noms, 10 seuils sous
+  `site-packages/wisp/seuils`, `est_installe()` vrai (racine `~/.local/state/wisp`), `wisp --version` = `wisp 0.2.4` ;
+  `--verifier` code 0.
+- **Tests** : `tests/test_pypi_internal.py tests/test_embarquement_paquet.py` **11 verts** (2,43 s ; avant la publication,
+  le test réseau de la page d'index échouait : 1 échec, 10 passés) ; `ruff check`, `ruff format --check` (504 fichiers),
+  `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD, 18 min 40) : **4 035 passés, 1 échec de temps sous
+  charge** (`tests/test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne` :
+  `_vu_le` à 1 s près après une lecture Chrome lente de 12 123 ms sous charge ; **vert seul**, 62,88 s).
+- **Docs** : `docs/serveur.md`, README, journal ; cartes `produit` créées pour monter `wisp>=0.2.4` (Stok, Veille, eWRC).
+  Aucun seuil changé, aucune valeur devinée, aucun `git push`.
