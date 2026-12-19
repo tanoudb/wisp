@@ -5127,4 +5127,5 @@ suivante.
   `docs/architecture-wisp-ultimate-2026-12-10.md` (tableau des modules), rapport
   `docs/essais/budget-persistant-2026-12-19.md`, journal, PROGRESSION.
 - **Reste** : `sources:` dans la recette, le budget par hôte dans `parcours`, une ligne de rapport par source,
-  l'appariement des entités sans clé commune. Aucune carte de suite créée (reste écrit dans les docs). Aucun `git push`.
+  l'appariement des entités sans clé commune. Carte de suite créée `t_a677a29d` (core, worktree : la recette déclare
+  `sources:` et le budget de volume par hôte dans `parcours`, suite de `t_137ccfab`). Aucun `git push`.
