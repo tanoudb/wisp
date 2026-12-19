@@ -49,8 +49,15 @@ from .comportement.souris import SimulateurSouris
 from .config import ConfigWisp
 from .defis import bandeau_cookies as defi_bandeau_cookies
 from .defis import cloudflare as defi_cloudflare
-from .defis import datadome as defi_datadome
-from .defis import hcaptcha as defi_hcaptcha
+
+try:  # module de la session hors board, pas encore suivi par git (19/12/2026) : Wisp s'importe sans lui
+    from .defis import datadome as defi_datadome
+except ImportError:
+    defi_datadome = None  # type: ignore[assignment]
+try:  # idem (`defis/hcaptcha.py`)
+    from .defis import hcaptcha as defi_hcaptcha
+except ImportError:
+    defi_hcaptcha = None  # type: ignore[assignment]
 from .defis import google_consent as defi_google_consent
 from .defis import onetrust as defi_onetrust
 from .defis import pow as defi_pow
@@ -1739,7 +1746,7 @@ class DriverWisp(Driver):
                 return
 
         # DataDome GeeTest slider
-        if defi_datadome.est_page_defi(self._page):
+        if defi_datadome is not None and defi_datadome.est_page_defi(self._page):
             log.debug("Défi DataDome détecté (url=%s)", url[:80])
             if defi_datadome.resoudre(self._page, self._souris):
                 self.mesures.details["defis_resolus"].append("datadome")
@@ -1751,7 +1758,7 @@ class DriverWisp(Driver):
             return
 
         # hCaptcha (case à cocher)
-        if defi_hcaptcha.est_page_defi(self._page):
+        if defi_hcaptcha is not None and defi_hcaptcha.est_page_defi(self._page):
             log.debug("Défi hCaptcha détecté (url=%s)", url[:80])
             if defi_hcaptcha.resoudre(self._page, self._souris):
                 self.mesures.details["defis_resolus"].append("hcaptcha")

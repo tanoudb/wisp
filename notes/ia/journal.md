@@ -6424,3 +6424,65 @@ Pièce restante de E2 `docs/architecture-souveraine-2026-12-09.md` (« `santé` 
   défaut), rapport `docs/essais/budget-veille-2026-12-19.md`, journal, PROGRESSION. Aucun `git push`.
 - **Reste** : santé (dernier cycle, dernier succès) de E2 ; un plafond par défaut par hôte (décision de
   conduite demandée) ; essai réel sur une vraie machine (E7).
+
+## 2026-12-19 15:05 — Wisp : l'import ne dépend plus des modules hors board — `datadome`, `hcaptcha`, `catalogue` (core, carte `t_d7a969b2`)
+
+Constat dans une copie propre de `hermes-dev` (`bf181ce`) : **`wisp` ne s'importait plus**.
+
+- **Avant** : `import wisp.cli` → `ImportError: cannot import name 'datadome' from 'wisp.defis'` ;
+  sur les 191 modules de `src/wisp`, **27 échecs** (une seule erreur : `moteur.py` l. 52 `datadome` ;
+  l. 53 `hcaptcha`) : `wisp.__main__`, `wisp.cli` et ses 20 sous-modules, `entetes_locaux`,
+  `escalade`, `moteur`, `moteur_stealthplex`, `navigateur` ; `pytest --collect-only -q tests` :
+  **2 665 tests collectés, 119 erreurs** (collecte interrompue). Cause : le commit `8116917`
+  (« moteur anti-WAF renforcé », Co-Authored-By Claude) et `dd8bf01` sont dans `hermes-dev`, mais
+  `src/wisp/defis/datadome.py`, `datadome_crypto.py`, `datadome_headless.py`, `datadome_signaux.py`,
+  `hcaptcha.py`, `puzzle.js`, `src/wisp/catalogue.py`, `drop.py`, `cli/drop.py`, `formes.py` restent
+  **non suivis** (`??`) du dossier principal (session hors board) ; `mission.py` l. 316 importe aussi
+  `from .catalogue import Catalogue` (appelé par `_forme_de_la_mission`). La fusion de la santé l'avait
+  noté pour `catalogue` ; il manquait `datadome` et `hcaptcha`.
+- **Changement (une chose)** : **les imports de ces modules hors board deviennent facultatifs** — les
+  fichiers de la session hors board ne sont ni commités, ni copiés, ni modifiés ; quand ils existent,
+  rien ne change. `src/wisp/moteur.py` : `try: from .defis import datadome as defi_datadome /
+  except ImportError: defi_datadome = None` (idem `hcaptcha`), garde dans `_resoudre_defis` (`if
+  defi_datadome is not None and defi_datadome.est_page_defi(self._page)`, idem `hcaptcha`) : sans le
+  module, le défi n'est pas reconnu (aucune valeur devinée, aucune exception) ; les autres défis
+  restent. `src/wisp/mission.py` : `_forme_de_la_mission` — `try: from .catalogue import Catalogue /
+  except ImportError: Catalogue = None` ; sans `Catalogue` (`if Catalogue is None: return forme`) : la
+  forme lue au journal (`essai.json`, `cle (lecture)`) reste dite ; l'état du catalogue n'est ni lu ni
+  deviné — la ligne ne dit jamais « aucune méthode au catalogue » (qui serait un mensonge). Aucun
+  seuil changé, aucune valeur devinée, aucun réseau.
+- **Mesure avant / après** (sonde `outputs/essais/imports-hors-board/sonde.py`, copie dans
+  `ecosysteme-hermes/cache/imports-hors-board-2026-12-19/`, `avant.json` / `apres.json`, aucun
+  réseau) : avant → **27 modules en échec sur 191**, collecte **2 665 / 119 erreurs**, simulation des
+  trois modules absents (`sys.modules[nom] = None`) → `wisp.cli` et `wisp.mission` en
+  `ModuleNotFoundError` ; après → **0 échec sur 191**, collecte **4 270 tests, 0 erreur** ;
+  simulation sans `datadome`/`hcaptcha`/`catalogue` → `wisp.cli` s'importe, `moteur.defi_datadome is
+  None`, `defi_hcaptcha is None`, `_resoudre_defis` sur un objet factice (page sans méthode, url
+  `https://exemple.local/`) ne lève pas, `defis_resolus == []` ; `mission.resume` sans journal →
+  aucune ligne « Forme » ; avec le journal `{"forme": {"cle": "api-json", "lecture": "auto"}}` →
+  `Forme      api-json (auto)`, aucune mention du catalogue ; avec les modules présents (faux modules
+  dans un sous-processus) → `defis_resolus == ["datadome"]` et `Forme      api-json (auto) — 1
+  méthode(s) au catalogue pour 2 site(s)` (la voie normale n'a pas changé).
+- **Tests** : `tests/test_imports_hors_board.py` **6 verts** (1,16 s) ; sur `HEAD` **4 échouent, 2
+  passent** (ceux du mode « avec modules présents ») ; 14 fichiers voisins (`test_cli.py`,
+  `test_cli_mission.py`, `test_mission.py`, `test_moteur_etapes.py`, `test_chargement_moteur.py`,
+  `test_defis.py`, `test_defis_par_defaut.py`, `test_interaction_defis.py`, `test_duree_defis.py`,
+  `test_sante_veille.py`, `test_heures_calmes.py`, `test_budget_veille.py`, `test_cli_demande.py`)
+  **244 verts** (14,26 s, `-n 8`) ; `ruff check` / `ruff format --check` sur les trois fichiers :
+  propres ; `pyright` **22 erreurs avant, 22 après** (aucune nouvelle ; dans nos fichiers : modules
+  introuvables dans une copie propre) ; suite complète `-n 12` (temporaires sur le SSD, 13 min 53) :
+  **4 259 passés, 16 échecs, 1 erreur** — **aucun échec de cette carte** : `8116917` (en-têtes de
+  recette : `test_entetes_post.py` 5, `test_entetes_post_plan.py` 1, `test_options_connexion.py` 1,
+  `test_furtivite_entetes.py` 1, `test_appels_observes.py` 1), `dd8bf01` (`test_reel_vinted.py` 3 +
+  1 erreur : `async def` sans pytest-asyncio), `test_types.py` (pyright : 22 erreurs des mêmes
+  commits, `CookieFarme` non défini dans `navigateur_stealth.py` et `sessions.py`,
+  `camoufox`/`cloakbrowser` absents, `rapide.py` `statut`), et 3 budgets de temps sous charge
+  (`test_blocage.py` `test_une_page_hostile_est_jugee_en_moins_d_une_seconde` ×3 : **13 verts seuls**
+  en 8,64 s).
+- **Docs** : rapport `docs/essais/imports-hors-board-2026-12-19.md`, journal, PROGRESSION. Carte de
+  décision humaine créée (commiter les fichiers de la session hors board ou garder la tolérance) et
+  carte de suite (les échecs restants des commits `8116917` / `dd8bf01`).
+- **Limites** : la tolérance masque un module hors board manquant sans le dire (`moteur.defi_datadome
+  is None`, `mission.Catalogue is None` le disent au code ; aucune alerte au journal) ; dans une copie
+  propre, DataDome, hCaptcha, le catalogue, `drop` et `formes` ne sont pas connus ; `pyright` et la
+  suite restent rouges pour les raisons des commits `8116917` / `dd8bf01` (hors de cette carte).
