@@ -134,7 +134,7 @@ L'ordre de résolution complet : clic furtif → solveur optionnel → pause hum
 | `src/wisp/reglage_defis.py` + `moteur.py` | à modifier | ordre de résolution (clic → solveur → humain → arrêt) ; tracé solveur/résultat/coût dans `resume.json` | `tests/test_defis_solveur.py` |
 | `src/wisp/proxies.py` | **à créer** | piscine de proxies ordonnés, santé, bascule ; un proxy par identité (Crawl4AI) | `tests/test_proxies.py` |
 | `src/wisp/identite.py` | à étendre | politique de clearance (persister dans le profil, ne jamais forger ni reprendre après un blocage frais) | `tests/test_clearance.py` |
-| `src/wisp/sources.py` + `multisource.py` + `parcours.py` | à brancher | `sources:` dans la recette + budget persistant ; une ligne de rapport par source | `tests/test_multisource_recolte.py` |
+| `src/wisp/sources.py` + `multisource.py` + `parcours.py` | partiellement branché (19/12) | le budget des sources se garde entre deux passes (`scripts/recolter_sources.py --budget`, `sauver_budget` / `charger_budget`) ; reste `sources:` dans la recette, le budget par hôte dans `parcours` et une ligne de rapport par source | `tests/test_budget_persistant.py`, `tests/test_multisource_recolte.py` |
 | `src/wisp/assistant.py` | **à créer** | NL → `Mission` via modèle local (schéma strict, validé par `demande.comprendre` + autorisations) ; boucle de repli structurée | `tests/test_assistant.py`, `test_assistant_repli.py` |
 | `src/wisp/adaptateurs/` | **à créer** | sitemap, RSS/Atom, flux partenaire comme méthodes de première classe | `tests/test_adaptateurs.py` |
 | `scripts/audit_licences.py` + `docs/licences.md` | à mettre à jour | ajouter le verdict des 7 sources (§5) | `tests/test_audit_licences.py` |

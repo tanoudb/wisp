@@ -2,15 +2,22 @@
 
 Aucun réseau, aucune lecture de page : on ne manipule ici que des descriptions de sources, des compteurs et des
 valeurs déjà lues. Conception : `docs/conception-multi-source-2026-12-08.md`. Pas encore branché dans la récolte.
+
+Le budget de volume se garde d'une passe à l'autre (`sauver_budget`, `charger_budget`, un fichier JSON dit par
+l'appelant : `scripts/recolter_sources.py --budget`) : les événements encore dans la fenêtre sont repris à
+l'horloge d'aujourd'hui, les plus vieux sont écartés ; les plafonds restent ceux du plan ou de la recette.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
+from pathlib import Path
 from typing import Any, Literal
 
 # ═══ Source candidate et sélecteur ═════════════════════════════════════════════════════════════
@@ -68,7 +75,9 @@ class BudgetVolume:
     """Compte les requêtes par hôte (et par couple hôte + adresse) dans une fenêtre glissante.
 
     `decision` rend « basculer » dès que le volume de la fenêtre, plus la demande, dépasse `plafond × marge`. Les
-    plafonds sont des réglages de l'opérateur, pas des valeurs mesurées. En mémoire seulement.
+    plafonds sont des réglages de l'opérateur, pas des valeurs mesurées. En mémoire ; `etat`, `sauver_budget` et
+    `charger_budget` le gardent d'une passe à l'autre (les instants sont alors ceux de l'horloge de l'appelant,
+    `time.time` par exemple pour des passes séparées : jamais `time.monotonic`, qui repart à chaque démarrage).
     """
 
     def __init__(
@@ -99,13 +108,16 @@ class BudgetVolume:
             file.popleft()
         return sum(n for _, n in file)
 
-    def enregistrer(self, hote: str, n: int = 1, ip: str | None = None) -> None:
-        if n <= 0:
-            raise ValueError("n doit être positif")
-        instant = self._horloge()
+    def _ajouter(self, instant: float, hote: str, n: int, ip: str | None) -> None:
+        """Range une mesure datée : par hôte, et par couple hôte + adresse si l'adresse est donnée."""
         self._par_hote.setdefault(hote, deque()).append((instant, n))
         if ip is not None:
             self._par_ip.setdefault((hote, ip), deque()).append((instant, n))
+
+    def enregistrer(self, hote: str, n: int = 1, ip: str | None = None) -> None:
+        if n <= 0:
+            raise ValueError("n doit être positif")
+        self._ajouter(self._horloge(), hote, n, ip)
 
     def _niveaux(self, hote: str, ip: str | None) -> list[tuple[int, int]]:
         """(volume, plafond) de chaque niveau qui a un plafond."""
@@ -126,6 +138,140 @@ class BudgetVolume:
             if volume + demande > plafond * self._marge:
                 return "basculer"
         return "continuer"
+
+    def etat(self) -> dict[str, Any]:
+        """L'état du budget, pour être gardé entre deux passes (JSON) : la fenêtre, la marge, les plafonds et
+        les événements encore dans la fenêtre seulement (les plus vieux sont écartés à l'horloge du budget)."""
+        limite = self._horloge() - self._fenetre
+        evenements: list[list[Any]] = []
+        for hote, file in self._par_hote.items():
+            while file and file[0][0] <= limite:
+                file.popleft()
+            evenements.extend([instant, hote, n] for instant, n in file)
+        evenements_ip: list[list[Any]] = []
+        for (hote, adresse), file in self._par_ip.items():
+            while file and file[0][0] <= limite:
+                file.popleft()
+            evenements_ip.extend([instant, hote, adresse, n] for instant, n in file)
+        return {
+            "version": BUDGET_VERSION,
+            "fenetre_s": self._fenetre,
+            "marge": self._marge,
+            "plafonds": dict(self._plafonds),
+            "plafond_par_ip": self._plafond_ip,
+            "evenements": evenements,
+            "evenements_par_ip": evenements_ip,
+        }
+
+
+# ═══ Budget gardé entre deux passes ═════════════════════════════════════════════════════════════
+
+BUDGET_VERSION = 1
+
+
+class BudgetIllisible(ValueError):
+    """Un budget gardé qui ne se relit pas (JSON invalide, forme ou valeurs mauvaises) : la raison est dite."""
+
+
+def sauver_budget(chemin: Path, budget: BudgetVolume) -> None:
+    """Écrit l'état du budget dans `chemin` (JSON) : fichier temporaire à côté puis remplacement, donc aucun
+    fichier à moitié écrit ; le dossier est créé au besoin."""
+    chemin = Path(chemin)
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    temporaire = chemin.with_name(chemin.name + ".tmp")
+    temporaire.write_text(json.dumps(budget.etat(), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    temporaire.replace(chemin)
+
+
+def _instant_du_budget(valeur: Any, ou: str) -> float:
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)) or not math.isfinite(valeur):
+        raise BudgetIllisible(f"{ou} : un instant numérique attendu")
+    return float(valeur)
+
+
+def _texte_du_budget(valeur: Any, ou: str) -> str:
+    if not isinstance(valeur, str) or not valeur.strip():
+        raise BudgetIllisible(f"{ou} : un texte non vide attendu")
+    return valeur
+
+
+def _n_du_budget(valeur: Any, ou: str) -> int:
+    if isinstance(valeur, bool) or not isinstance(valeur, int) or valeur <= 0:
+        raise BudgetIllisible(f"{ou} : n un entier positif attendu")
+    return valeur
+
+
+def _evenements_du_budget(
+    donnees: Mapping[str, Any], chemin: Path
+) -> tuple[list[tuple[float, str, int]], list[tuple[float, str, str, int]]]:
+    """(mesures par hôte, mesures par adresse) d'un état gardé, validées une à une ; `BudgetIllisible` dit la
+    première qui ne va pas."""
+    brut = donnees.get("evenements")
+    if not isinstance(brut, list):
+        raise BudgetIllisible(f"{chemin} : `evenements` une liste attendue")
+    evenements: list[tuple[float, str, int]] = []
+    for i, e in enumerate(brut, start=1):
+        if not isinstance(e, list) or len(e) != 3:
+            raise BudgetIllisible(f"{chemin} : événement {i} : [instant, hôte, n] attendu")
+        evenements.append(
+            (
+                _instant_du_budget(e[0], f"{chemin} : événement {i} : instant"),
+                _texte_du_budget(e[1], f"{chemin} : événement {i} : hôte"),
+                _n_du_budget(e[2], f"{chemin} : événement {i}"),
+            )
+        )
+    brut_ip = donnees.get("evenements_par_ip", [])
+    if not isinstance(brut_ip, list):
+        raise BudgetIllisible(f"{chemin} : `evenements_par_ip` une liste attendue")
+    par_adresse: list[tuple[float, str, str, int]] = []
+    for i, e in enumerate(brut_ip, start=1):
+        if not isinstance(e, list) or len(e) != 4:
+            raise BudgetIllisible(f"{chemin} : événement par adresse {i} : [instant, hôte, adresse, n] attendu")
+        par_adresse.append(
+            (
+                _instant_du_budget(e[0], f"{chemin} : événement par adresse {i} : instant"),
+                _texte_du_budget(e[1], f"{chemin} : événement par adresse {i} : hôte"),
+                _texte_du_budget(e[2], f"{chemin} : événement par adresse {i} : adresse"),
+                _n_du_budget(e[3], f"{chemin} : événement par adresse {i}"),
+            )
+        )
+    return evenements, par_adresse
+
+
+def charger_budget(chemin: Path, budget: BudgetVolume) -> int:
+    """Relit un budget gardé dans `budget`, qui garde ses plafonds, sa fenêtre et sa marge d'aujourd'hui (le
+    plan ou la recette) : les mesures encore dans la fenêtre, à l'horloge du budget, y sont remises ; les plus
+    vieilles sont écartées. Rend le nombre de mesures reprises (les événements d'hôte ; ceux du niveau adresse
+    suivent, à part), 0 si le fichier n'existe pas (premier passage). Lève `BudgetIllisible` si le fichier n'est
+    pas un budget lisible : jamais ignoré en silence."""
+    chemin = Path(chemin)
+    if not chemin.is_file():
+        return 0
+    try:
+        donnees = json.loads(chemin.read_text(encoding="utf-8"))
+    except OSError as erreur:
+        raise BudgetIllisible(f"{chemin} : illisible ({erreur})") from erreur
+    except json.JSONDecodeError as erreur:
+        raise BudgetIllisible(f"{chemin} : JSON invalide ({erreur})") from erreur
+    if not isinstance(donnees, dict):
+        raise BudgetIllisible(f"{chemin} : un objet JSON attendu")
+    version = donnees.get("version")
+    if isinstance(version, bool) or version != BUDGET_VERSION:
+        raise BudgetIllisible(f"{chemin} : version du budget {version!r} inconnue (attendu : {BUDGET_VERSION})")
+    evenements, par_adresse = _evenements_du_budget(donnees, chemin)
+    limite = budget._horloge() - budget._fenetre
+    repris = 0
+    for instant, hote, n in evenements:
+        if instant <= limite:  # sorti de la fenêtre d'aujourd'hui : il ne compte plus
+            continue
+        budget._par_hote.setdefault(hote, deque()).append((instant, n))
+        repris += 1
+    for instant, hote, adresse, n in par_adresse:
+        if instant <= limite:
+            continue
+        # `_par_hote` porte déjà la mesure (ci-dessus) : ici seulement le niveau de l'adresse, jamais deux fois
+        budget._par_ip.setdefault((hote, adresse), deque()).append((instant, n))
+    return repris
 
 
 # ═══ Choix : sélecteur + budget ════════════════════════════════════════════════════════════════

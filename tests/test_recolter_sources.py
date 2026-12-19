@@ -95,3 +95,112 @@ def test_a_blanc_affiche_l_ordre_sans_rien_lancer(tmp_path, capsys):
     assert len(lignes) == 2 and all("recolte lancer" in ligne for ligne in lignes)
     assert "a.yaml" in lignes[0]  # la source la moins chère d'abord
     assert not sortie.exists()
+
+
+# ── budget gardé entre deux passes (`--budget`) ────────────────────────────────────────────────
+def _plan_budget(tmp_path: Path) -> Path:
+    """a : un hôte au plafond de 2 (marge 0,8 : une requête permise, puis son seuil) ; b : plafond de 5."""
+    for nom in ("a", "b"):
+        (tmp_path / f"{nom}.yaml").write_text("recette: 1\n", encoding="utf-8")
+    chemin = tmp_path / "sources.yaml"
+    chemin.write_text(
+        yaml.safe_dump(
+            {
+                "sources": [
+                    {
+                        "nom": "a",
+                        "recette": "a.yaml",
+                        "hote": "a.test",
+                        "protection": "ouverte",
+                        "cout": 1,
+                        "plafond": 2,
+                    },
+                    {
+                        "nom": "b",
+                        "recette": "b.yaml",
+                        "hote": "b.test",
+                        "protection": "ouverte",
+                        "cout": 2,
+                        "plafond": 5,
+                    },
+                ],
+                "fenetre_s": 3600,
+                "marge": 0.8,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return chemin
+
+
+def test_le_budget_garde_entre_deux_passes(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAUX_CODE_A", "0")
+    monkeypatch.setenv("FAUX_CODE_B", "0")
+    budget = tmp_path / "budget.json"
+    plan = str(_plan_budget(tmp_path))
+    commande = _commande(tmp_path)
+    # 1re passe : les deux sources sont essayées (1 requête chacune), le fichier est écrit
+    args_1 = [plan, "--sortie", str(tmp_path / "out-1"), "--commande", commande, "--budget", str(budget)]
+    assert recolter.main(args_1) == 0
+    sortie_1 = capsys.readouterr().out
+    assert "a : code 0 (réussi)" in sortie_1 and "b : code 0 (réussi)" in sortie_1
+    etat = json.loads(budget.read_text(encoding="utf-8"))
+    assert etat["version"] == 1 and [e[1] for e in etat["evenements"]] == ["a.test", "b.test"]
+    # 2e passe : a.test est à son seuil (une requête sur un plafond de 2, marge 0,8), b.test a encore du budget
+    args_2 = [plan, "--sortie", str(tmp_path / "out-2"), "--commande", commande, "--budget", str(budget)]
+    assert recolter.main(args_2) == 0
+    sortie_2 = capsys.readouterr().out
+    assert "Budget relu : 2 événement(s) encore dans la fenêtre." in sortie_2
+    assert "a : code 0 (à son seuil, laissée)" in sortie_2
+    assert "b : code 0 (réussi)" in sortie_2
+    assert "Une seule source retenue (b) : rien à recouper." in sortie_2
+    etat = json.loads(budget.read_text(encoding="utf-8"))
+    assert [e[1] for e in etat["evenements"]] == ["a.test", "b.test", "b.test"]
+
+
+def test_sans_budget_la_deuxieme_passe_reessaie_la_source_a_son_seuil(tmp_path, monkeypatch, capsys):
+    """Sans `--budget`, le budget est oublié d'une passe à l'autre : a.test est réessayé."""
+    monkeypatch.setenv("FAUX_CODE_A", "0")
+    monkeypatch.setenv("FAUX_CODE_B", "0")
+    plan = str(_plan_budget(tmp_path))
+    commande = _commande(tmp_path)
+    assert recolter.main([plan, "--sortie", str(tmp_path / "out-1"), "--commande", commande]) == 0
+    capsys.readouterr()
+    assert recolter.main([plan, "--sortie", str(tmp_path / "out-2"), "--commande", commande]) == 0
+    sortie_2 = capsys.readouterr().out
+    assert "a : code 0 (réussi)" in sortie_2
+    assert "b : code 0 (réussi)" in sortie_2
+    assert not any(tmp_path.glob("*.json"))  # aucun fichier de budget écrit sans l'option
+
+
+def test_a_blanc_ni_ne_lit_ni_n_ecrit_le_budget(tmp_path, capsys):
+    budget = tmp_path / "budget.json"
+    budget.write_text("{pas du json", encoding="utf-8")  # même illisible, --a-blanc ne le lit pas
+    assert (
+        recolter.main(
+            [str(_plan_budget(tmp_path)), "--sortie", str(tmp_path / "out"), "--a-blanc", "--budget", str(budget)]
+        )
+        == 0
+    )
+    assert budget.read_text(encoding="utf-8") == "{pas du json"
+    assert len(capsys.readouterr().out.splitlines()) == 2
+
+
+def test_un_budget_illisible_arrete_avant_toute_source(tmp_path, capsys):
+    budget = tmp_path / "budget.json"
+    budget.write_text("{pas du json", encoding="utf-8")
+    sortie = tmp_path / "out"
+    code = recolter.main(
+        [
+            str(_plan_budget(tmp_path)),
+            "--sortie",
+            str(sortie),
+            "--commande",
+            _commande(tmp_path),
+            "--budget",
+            str(budget),
+        ]
+    )
+    assert code == 1
+    assert "Budget illisible" in capsys.readouterr().err
+    assert not sortie.exists()  # aucune source n'est essayée
