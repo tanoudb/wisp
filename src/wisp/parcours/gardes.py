@@ -135,6 +135,10 @@ class _Gardes(Socle):
             rythme_de(recette)
         except ValueError as erreur:
             raise RefusParcours(str(erreur)) from erreur
+        if self.options.budget is not None and not self.options.sources_ordre:
+            raise RefusParcours(
+                "budget de volume : l'ordre des sources (`sources_ordre`, sortie de `sources.selectionner`) est attendu"
+            )
         self.refuser_proxy_robots()
         if any(d.sitemap is not None for d in recette.depart):
             nom = str(self.moteur.description().get("nom", ""))

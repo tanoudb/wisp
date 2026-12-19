@@ -29,6 +29,7 @@ if TYPE_CHECKING:  # types seulement : ces modules importent `socle`, un import 
     from ..robots_lecteur import LecteurRobots
     from ..rythme import Cadence
     from ..sentinelle import Alerte, Sentinelle
+    from ..sources import BudgetVolume, SourceCandidate
     from ._base import Moteur, Reponse
     from .options import Bilan, Options
 
@@ -121,6 +122,11 @@ class Socle:
     _dernier_passage: str
     _rafale: tuple[str, int] | None
     _entree_par_la_liste: bool
+    # Multi-source (`Options.budget`, `Options.sources_ordre`, `Options.source_courante`) : le budget de volume par
+    # hôte (chaque page demandée y est comptée) et les sources candidates, dans l'ordre de `selectionner`.
+    _budget: BudgetVolume | None
+    _sources_ordre: tuple[SourceCandidate, ...]
+    _source_courante: str | None
 
     # ═══ Les méthodes d'un module qu'un autre appelle ═════════════════════════════════════════════
     def _a_revisiter(self, page: Page) -> bool: ...
@@ -130,6 +136,12 @@ class Socle:
     def _apres_la_page(self, page: Page, debut: float, lues: int, limite: int | None) -> tuple[Alerte | None, int]: ...
 
     def _arret(self, alerte: Alerte) -> dict[str, Any]: ...
+
+    def _arret_du_budget(self) -> dict[str, Any]: ...
+
+    def _budget_permis(self) -> bool: ...
+
+    def _compter_la_page(self, adresse: str) -> None: ...
 
     def _bilan_repassages(self) -> dict[str, Any] | None: ...
 

@@ -5209,3 +5209,52 @@ aucun `fusion.jsonl`.
 - **Reste** : brancher l'appariement dans `scripts/fusionner_sources.py` (`--apparier REGLES.yaml` : une clé commune
   écrite sur chaque paire, puis `recouper_entites`) ; `sources:` en recette, budget par hôte dans `parcours`, ligne de
   rapport par source (carte en cours `t_a677a29d`). Carte de suite à créer.
+## 2026-12-19 06:40 — La recette déclare `sources:` et le budget de volume par hôte vit dans `parcours` — une seule commande multi-source (core, carte `t_a677a29d`, suite de `t_137ccfab`)
+
+**Question** : le reste écrit du 19/12 — `sources:` dans la recette (`docs/conception-multi-source-2026-12-08.md`
+§ 5 et § 7, `docs/architecture-souveraine-2026-12-09.md` E3, `docs/objectif-wisp-2026-12-09.md` J3) et le budget
+de volume par hôte dans `parcours` : une seule commande multi-source au lieu d'une récolte par source.
+
+**Contexte mesuré** : `lire_texte` refusait `sources:` (`sources (ligne 6) : clé inconnue`) ; `parcours.Options`
+n'avait aucun budget (`TypeError` sur `budget=`) ; `scripts/recolter_sources.py --budget` gardait le budget entre
+deux passes, une récolte par source.
+
+**Fait**
+- **Changement (deux pièces)** : (1) `src/wisp/recettes.py` : `SourceDeclaree` (nom, recette, hôte exact en
+  minuscules, `protection` déclarée — ouverte/legere/moderee/forteresse ou 0 à 3, jamais devinée, absente refusée —,
+  coût ≥ 0, champs, plafond entier positif) et `Recette.sources` (défaut vide, au moins deux, noms uniques) ; une
+  recette sans `sources:` ne change pas, avec `sources:` elle reste relue et prouvée sur l'échantillon ; le même
+  fichier se lit comme un plan par `multisource.charger` (hôte normalisé en minuscules). (2) `parcours` :
+  `Options.budget` (`BudgetVolume`), `Options.sources_ordre` (les sources depuis celle de la passe, ordre de
+  `selectionner`) et `Options.source_courante` ; `_compter_la_page` (`BudgetVolume.enregistrer` à chaque page
+  demandée, dans `_traiter` et `_relire`), `_budget_permis` (`sources.choisir_source` avant la page suivante, dans
+  `_boucle_pages` et `_relire`) : la source à son seuil arrête sa passe (`statut` « budget », `arret` `signe:
+  budget`, bascule et source suivante dites), la page revient en file (`etat.rendre`) ; budget sans ordre refusé
+  avant toute page ; sans budget rien ne change. (3) `src/wisp/boucle.py` : `plan_des_sources`, `budget_des_sources`
+  (horloge murale `time.time`, `compter=False` : le budget n'est compté qu'une fois, par le parcours),
+  `ordre_des_sources`, `lancer_sources` (ordre, `executer(..., compter=False)`, une ligne par source, recoupement
+  `fusion/fusion.jsonl` + `fusion/divergences.md`, divergence `None`) ; `cli/recolte/lancer.py` : `_construire_parcours`
+  (le parcours partagé) et `_lancer_les_sources` (`wisp recolte lancer <recette>` joue toutes les sources en une
+  commande ; gardes de chaque recette conservées : hôte déclaré hors de sa recette refusé sans page, autorisation et
+  robots.txt de sa recette, source qui déclare elle-même `sources:` refusée) ; `multisource.executer(..., compter=True)`
+  (défaut inchangé). Aucun seuil changé, aucune valeur devinée.
+- **Mesure avant / après** (sonde neuve hors dépôt `ecosysteme-hermes/cache/sources-recette-2026-12-19/sonde.py`,
+  SSD, non gardée, deux faux sites locaux `a.localhost`/`b.localhost`, aucun réseau ; `avant.json`, `apres.json`) :
+  avant → recette avec `sources:` refusée (`sources (ligne 6) : clé inconnue`), `Options(budget=…)` → `TypeError`,
+  `wisp recolte lancer` multi → code 2, 0 page ; après → recette relue (2 sources), recette sans `sources:` inchangée
+  (`sources == []`), parcours sans budget inchangé (`terminee`, 10 pages, 8 enregistrements), parcours avec budget
+  (plafond 3, marge 0,8) → `budget`, **2 pages demandées** sur 10, 1 enregistrement, la 3e page jamais demandée ;
+  commande unique → code 0, `a : code 1 (page de défi (cloudflare))`, `b : code 0 (réussi)`,
+  `source(s) retenue(s) : b`, `a` 2 pages, `b` 6 pages.
+- **Tests** : `tests/test_recettes_sources.py` (neuf) **33 verts** ; `tests/test_budget_parcours.py` (neuf) **7 verts** ;
+  `tests/test_multisource_recolte.py` (neuf) **11 verts** ; sélection touchée (recettes, multisource, sources, budget
+  persistant, recolter, boucle, cli, godmode) **290 verts** (12,8 s, `-n 6`) ; parcours (état, redirections, règles,
+  gardes, godmode, hôtes, robots, concurrence, plafond de l'hôte, usure, lecture avancée, partage, qualité, essai)
+  **208 verts** (36,6 s, `-n 8`) ; `ruff check`, `ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12`
+  (temporaires sur le SSD, 15 min 02) : **4 114 passés, 0 échec**.
+- **Docs** : `docs/recettes.md` (clé `sources` + « Plusieurs sources »), `docs/plan.md` (limites),
+  `docs/conception-multi-source-2026-12-08.md` (§ 5 et § 7), `docs/architecture-souveraine-2026-12-09.md` (E3),
+  `docs/objectif-wisp-2026-12-09.md` (J3), `docs/architecture-wisp-ultimate-2026-12-10.md` (tableau, P5), rapport
+  `docs/essais/sources-recette-2026-12-19.md`, journal, PROGRESSION.
+- **Reste** : le budget gardé entre deux commandes pour la recette (en mémoire pour `wisp recolte lancer`), une ligne
+  par source dans `resume.json`, l'appariement des entités sans clé commune. Aucun `git push`.

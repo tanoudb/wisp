@@ -3,13 +3,16 @@
 `_lancer` : la recette lue (ou sa copie en godmode), `--generation` (`_appliquer_generation`), les refus avant le
 site (code 2), le moteur (`moteurs.construire_moteur`), la construction du parcours, puis la passe. `--exploration`
 est refusée hors d'un hôte d'expérience (`_verifier_exploration`) et `--identites` envoie à la récolte partagée
-(`partagee._lancer_partage`) ; `--pages-visite`, `--ecart`, `--plage`, `--renouveler` et `--seuil-usure` ne vont
-qu'avec `--identites`.
+(`partagee._lancer_partage`), sauf avec une recette qui déclare `sources:` (refusée) ; `--pages-visite`, `--ecart`,
+`--plage`, `--renouveler` et `--seuil-usure` ne vont qu'avec `--identites`. Une recette qui déclare `sources:` est
+jouée par `_lancer_les_sources` : une seule commande multi-source (`boucle.lancer_sources`, budget de volume par
+hôte partagé dans `parcours`, puis recoupement des sources retenues).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -95,8 +98,46 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
     defis = _defis_de_la_ligne(args, recette)
     _verifier_exploration(args, recette, hasard=hasard)
     if args.identites is not None:
+        if recette.sources:
+            raise RefusParcours(
+                "--identites ne va pas avec une recette qui déclare `sources:` : lancer la recette sans --identites"
+            )
         return _lancer_partage(args, reglages, chemin, recette, texte, defis, hotes_en_plus)
     _sans_identites(args)
+    if recette.sources:
+        # La recette déclare ses sources (`sources:`) : une seule commande multi-source, au lieu d'une récolte par
+        # source (`scripts/recolter_sources.py`).
+        return _lancer_les_sources(args, reglages, chemin, recette, texte, hotes_en_plus, hasard=hasard)
+    parcours = _construire_parcours(
+        args, reglages, chemin, recette, texte, defis, hotes_en_plus, moteur_prete=moteur_prete, hasard=hasard
+    )
+    parcours.verifier_avant_lancer()  # tous les refus qui n'ont pas besoin du site, avant d'ouvrir quoi que ce soit
+    parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
+    _dire_sensible(parcours.options.sensible, ecrit=parcours.options.memoire)
+    return _code(parcours.lancer())
+
+
+def _construire_parcours(
+    args: argparse.Namespace,
+    reglages: Reglages,
+    chemin: Path,
+    recette: Any,
+    texte: str,
+    defis: Any,
+    hotes_en_plus: tuple[str, ...],
+    *,
+    moteur_prete: Any | None = None,
+    hasard: bool = False,
+    budget: Any | None = None,
+    ordre_sources: tuple[Any, ...] = (),
+    source_courante: str | None = None,
+    dossier: Path | None = None,
+) -> Parcours:
+    """Le parcours d'une recette, prêt à lancer (options de la ligne, moteur) ; aucun refus avant le site n'est
+    encore appelé (`verifier_avant_lancer`, `refuser_proxy_robots` : à l'appelant). `budget`, `ordre_sources` et
+    `source_courante` : le budget de volume par hôte et les sources candidates de la commande multi-source
+    (`Options.budget` / `sources_ordre` / `source_courante`) ; `dossier` : là où écrire l'état de la passe (par
+    défaut `_dossier(args, recette.nom)`)."""
     nom_moteur = args.moteur or recette.moteur
     options = Options(
         tranche=_tranche(args.tranche),
@@ -115,8 +156,11 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         cerveau=args.cerveau,
         exploration=args.exploration,
         sans_modele=args.sans_modele,
-        godmode=godmode,
+        godmode=bool(getattr(args, "godmode", False)),
         strict=getattr(args, "strict", False),
+        budget=budget,
+        sources_ordre=ordre_sources,
+        source_courante=source_courante,
     )
     if isinstance(moteur_prete, MoteurDePagesLues) and nom_moteur == "navigateur":
         moteur = moteur_prete  # l'échantillon d'un `--essai` : les pages que Chrome a lues, rien d'autre
@@ -124,14 +168,113 @@ def _lancer(args: argparse.Namespace, reglages: Reglages, moteur_prete: Any | No
         moteur = moteurs.construire_moteur(  # ne touche pas au réseau
             nom_moteur, recette, reglages, args.identite, defis, rapide_prete=moteur_prete
         )  # `wisp "<demande>"` prête son moteur rapide : même connexion, mêmes pages lues
-    parcours = Parcours(
-        recette, texte, str(chemin.resolve()), moteur, _dossier(args, recette.nom), options,
-        options_reprise=_options_reprise(args),
+    return Parcours(
+        recette, texte, str(chemin.resolve()), moteur, _dossier(args, recette.nom) if dossier is None else dossier,
+        options, options_reprise=_options_reprise(args),
     )  # fmt: skip
-    parcours.verifier_avant_lancer()  # tous les refus qui n'ont pas besoin du site, avant d'ouvrir quoi que ce soit
-    parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
-    _dire_sensible(options.sensible, ecrit=options.memoire)
-    return _code(parcours.lancer())
+
+
+def _lignes_items(dossier: Path) -> list[dict[str, Any]]:
+    """Les lignes (objets JSON) des exports d'une passe : `items.jsonl` s'il existe (faux lanceur, banc), sinon
+    chaque `<collection>.jsonl` exporté (jamais `nouveautes.jsonl`) ; vide s'il n'y en a aucun."""
+    if (dossier / "items.jsonl").is_file():
+        fichiers = [dossier / "items.jsonl"]
+    elif dossier.is_dir():
+        fichiers = sorted(p for p in dossier.glob("*.jsonl") if p.name != "nouveautes.jsonl")
+    else:
+        fichiers = []
+    lignes: list[dict[str, Any]] = []
+    for chemin in fichiers:
+        for texte in chemin.read_text(encoding="utf-8").splitlines():
+            if not texte.strip():
+                continue
+            try:
+                ligne = json.loads(texte)
+            except ValueError:
+                continue
+            if isinstance(ligne, dict):
+                lignes.append(ligne)
+    return lignes
+
+
+def _resultat_de_source(source: Any, bilan: Any) -> Any:
+    """Ce qu'une passe de source a rendu pour `multisource` : le code (0 seulement si la passe est terminée avec des
+    données), les pages demandées, les lignes lues et la raison (le seuil, l'alerte ou « aucune donnée »). Une
+    passe arrêtée sur le seuil de volume n'est pas retenue : la source suivante est essayée."""
+    from ...multisource import ResultatSource
+
+    pages = int((bilan.resume.get("pages") or {}).get("faites", 0))
+    if bilan.statut == "budget":
+        return ResultatSource(
+            source.nom, 1, pages, None, f"à son seuil, laissée ({pages} page{'s' if pages > 1 else ''})"
+        )
+    if bilan.statut == "terminee" and bilan.code == 0:
+        lignes = _lignes_items(bilan.dossier_passe)
+        if lignes:
+            return ResultatSource(source.nom, 0, pages, lignes, "")
+        return ResultatSource(source.nom, 1, pages, None, "aucune donnée")
+    if bilan.arret:
+        raison = str(bilan.arret.get("detail") or bilan.statut)
+    else:
+        raison = bilan.statut
+    return ResultatSource(source.nom, 1, pages, None, raison[:200])
+
+
+def _lancer_les_sources(
+    args: argparse.Namespace,
+    reglages: Reglages,
+    chemin: Path,
+    recette: Any,
+    texte: str,
+    hotes_en_plus: tuple[str, ...],
+    *,
+    hasard: bool = False,
+) -> int:
+    """`sources:` dans la recette : une seule commande multi-source. Chaque source est récoltée par le même parcours
+    (même processus), dans l'ordre de `sources.selectionner`, avec un seul budget de volume par hôte (`Options.budget` :
+    chaque page demandée y est comptée ; avant la page suivante, `choisir_source` décide et la source à son seuil
+    s'arrête, la suivante étant essayée) ; les sources retenues sont recoupées (`boucle.lancer_sources`)."""
+    from ...boucle import budget_des_sources, lancer_sources, ordre_des_sources, plan_des_sources
+    from ...hotes import correspond
+    from ...multisource import PlanInvalide, ResultatSource
+    from ...recettes import RecetteInvalide
+
+    try:
+        plan = plan_des_sources(recette, chemin)
+    except PlanInvalide as erreur:
+        raise RefusParcours(f"sources de la recette : {erreur}") from erreur
+    budget = budget_des_sources(plan)
+    ordre = ordre_des_sources(plan)
+    dossier_base = _dossier(args, recette.nom)
+    godmode = getattr(args, "godmode", False)
+
+    def lancer_une(source: Any) -> Any:
+        try:
+            recette_source, texte_source = _lire_recette(Path(source.recette), sans_autorisation=godmode)
+        except RecetteInvalide as erreur:
+            return ResultatSource(source.nom, 1, 0, None, str(erreur).splitlines()[0][:200])
+        if recette_source.sources:  # une source ne déclare pas elle-même des sources : pas de commande dans la commande
+            return ResultatSource(source.nom, 1, 0, None, "sa recette déclare elle-même `sources:` : refusée")
+        if not correspond(source.hote, recette_source.hotes):
+            return ResultatSource(source.nom, 1, 0, None, f"hôte déclaré {source.hote} hors des hôtes de sa recette")
+        recette_source = recette_elargie(recette_source, hotes_en_plus)
+        defis_source = _defis_de_la_ligne(args, recette_source)
+        # Le choix avant la page suivante porte sur les sources depuis celle-ci : la bascule vise la suivante.
+        depuis = next((tuple(c for c in ordre[i:]) for i, c in enumerate(ordre) if c.nom == source.nom), ordre)
+        try:
+            parcours = _construire_parcours(
+                args, reglages, Path(source.recette), recette_source, texte_source, defis_source, hotes_en_plus,
+                hasard=hasard, budget=budget, ordre_sources=depuis, source_courante=source.nom,
+                dossier=dossier_base / source.nom,
+            )  # fmt: skip
+            parcours.verifier_avant_lancer()
+            parcours.refuser_proxy_robots([proxy_masque_de(args.identite)] if args.identite else [])
+        except RefusParcours as erreur:
+            return ResultatSource(source.nom, 1, 0, None, str(erreur)[:200])
+        bilan = parcours.lancer()
+        return _resultat_de_source(source, bilan)
+
+    return lancer_sources(plan, lancer_une, dossier_base, budget=budget, ecrire=print)
 
 
 def _verifier_exploration(args: argparse.Namespace, recette, *, hasard: bool = False) -> None:

@@ -58,3 +58,8 @@ passe si la complétude globale des champs obligatoires est **≥ 90 %** et qu'a
   est rejoué **sans corps** (`post: {}` dans la recette) ; un corps binaire ou trop long, ou un POST dont le corps
   n'est pas lisible (`corps_requete` `None`), n'est pas rejoué (pas de M3).
 - Le banc (`tests/banc_methodes.py`) simule ce que Chrome rend et relève : aucun vrai navigateur dans les tests.
+- Le plan de sources (`--essayer --multi-source`, P5 : `plan.essayer(multi_source=True)`) retient les méthodes qui
+  passent le seuil mais n'écrit pas `sources:` dans la recette fabriquée : la déclaration `sources:` (plusieurs
+  sources pour les mêmes données) est écrite par l'opérateur dans une recette (`docs/recettes.md`, « Plusieurs
+  sources »), que `wisp recolte lancer` joue en une seule commande avec le budget de volume par hôte dans `parcours`
+  (rapport `docs/essais/sources-recette-2026-12-19.md`).

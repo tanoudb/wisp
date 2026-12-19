@@ -70,14 +70,33 @@ Limite assumée : le recoupement suppose que les sources désignent la même ent
 sans clé commune (adresse, surface…) est fait à part depuis le 19/12 : `docs/appariement-entites.md`,
 `wisp.appariement`, `scripts/apparier_sources.py` (`recouper_entites` n'en dépend pas).
 
-## 5. Points d'intégration (partiellement faits le 09/12)
-- `plan.dresser_plan` / `recettes` : une recette pourrait déclarer `sources:` (nom, hôte, protection, coût, champs) ; le plan
-  appellerait `selectionner` avant d'essayer les méthodes M1 à M9 sur la première source.
-- `parcours` / `rythme` : `BudgetVolume.enregistrer` à chaque page demandée, `choisir_source` avant d'ouvrir la page suivante ;
-  la file d'adresses de la récolte passerait à la source suivante au lieu d'insister.
+## 5. Points d'intégration (partiellement faits le 09/12 ; complétés le 19/12)
+- `plan.dresser_plan` / `recettes` : une recette déclare `sources:` (`recettes.SourceDeclaree` : nom, recette, hôte,
+  protection déclarée, coût, champs, plafond ; au moins deux, noms uniques), fait le 19/12 — `boucle.plan_des_sources`
+  construit le `PlanSources` depuis la déclaration validée (recettes de source résolues et vérifiées présentes). La
+  recette reste une recette : relue (`lire_texte`) et prouvée sur l'échantillon (`extraire`) ; sans `sources:` elle ne
+  change pas. Le plan de méthodes (`plan.essayer(multi_source=True)`) n'écrit pas `sources:` : la déclaration est celle
+  de l'opérateur. Tests : `tests/test_recettes_sources.py` (33).
+- `parcours` / `rythme` : `Options.budget` (le `BudgetVolume` par hôte), `Options.sources_ordre` (les sources depuis
+  celle de la passe, dans l'ordre de `selectionner`) et `Options.source_courante` ; `BudgetVolume.enregistrer` à chaque
+  page demandée (`parcours/pages.py::_compter_la_page`, `_traiter` et `_relire`), `sources.choisir_source` avant
+  d'ouvrir la page suivante (`parcours/pages.py::_budget_permis`, `_boucle_pages`) : la source à son seuil arrête sa
+  passe (`statut` « budget », `arret["signe"] == "budget"`, la bascule et la source suivante dites) au lieu d'insister.
+  `sources_ordre` vide avec un budget : refusé avant toute page ; sans budget : rien ne change. Tests :
+  `tests/test_budget_parcours.py` (7).
+- `boucle.lancer_sources` + `cli.recolte.lancer` : la recette qui déclare `sources:` se joue en **une seule commande**
+  (`wisp recolte lancer <recette>`) : `multisource.executer` essaie les sources dans l'ordre avec le budget partagé
+  (`budget_des_sources`, horloge murale `time.time`, `compter=False` : le budget n'est compté qu'une fois, par le
+  parcours — `multisource.executer(..., compter=False)`), bascule sur la suivante à l'échec ou au seuil, puis recoupe
+  les sources retenues (`fusion/fusion.jsonl`, `fusion/divergences.md`, aucune valeur inventée). Une ligne par source
+  (`multisource.decrire`). Chaque source garde les gardes de sa recette (hôte déclaré hors de sa recette, autorisation,
+  robots.txt) ; une source qui déclare elle-même `sources:` est refusée ; `--identites` avec `sources:` est refusé.
+  Tests : `tests/test_multisource_recolte.py` (12).
 - `etat` : le budget se garde entre deux passes dans un fichier JSON (`sources.sauver_budget` / `charger_budget`,
   `scripts/recolter_sources.py --budget`, fait le 19/12 : les mesures encore dans la fenêtre sont reprises à l'horloge
-  d'aujourd'hui, les plafonds restent ceux du plan) ; en mémoire seulement quand aucun fichier n'est donné.
+  d'aujourd'hui, les plafonds restent ceux du plan) ; en mémoire seulement quand aucun fichier n'est donné. Pour la
+  commande `wisp recolte lancer <recette>`, le budget reste en mémoire : aucun fichier n'est lu ni écrit d'une commande
+  à l'autre.
 - `qualite` / export : `Fusion.divergences` → colonne ou alerte dans le bilan ; une divergence ne remplit jamais la cellule.
 - `autorisations` / `robots` : le choix de source ne dispense jamais d'une autorisation ni du `robots.txt` de chaque source.
 - Rejeu : la protection d'un hôte pourrait être relevée depuis la mémoire des sites (défis vus) plutôt que déclarée.
@@ -113,6 +132,14 @@ fichier illisible est dit (`BudgetIllisible`) et arrête la passe avant toute so
 Tests : `tests/test_budget_persistant.py` (10), `tests/test_recolter_sources.py` (4 neufs), rapport
 `docs/essais/budget-persistant-2026-12-19.md`.
 
-Reste du § 5 : la déclaration `sources:` **dans la recette** et le budget par hôte dans `parcours` (même commande,
-une seule passe multi-source). L'orchestration actuelle lance une récolte par source, ce qui est plus simple à borner
-et à auditer.
+**Une seule commande multi-source (19/12)** : la recette déclare `sources:` (nom, recette, hôte, protection déclarée,
+coût, champs, plafond ; `recettes.SourceDeclaree`), et `wisp recolte lancer <recette>` joue toutes ses sources, dans
+l'ordre de `selectionner`, avec un seul budget de volume par hôte dans `parcours` (`Options.budget` : chaque page
+demandée y est comptée, `choisir_source` avant la page suivante, la source à son seuil arrête sa passe `statut`
+« budget » et la suivante est essayée), puis recoupe les sources retenues (`fusion/fusion.jsonl`,
+`fusion/divergences.md`, une ligne par source, la divergence dite, aucune valeur inventée). Mesure avant/après et
+tests : `docs/essais/sources-recette-2026-12-19.md`, `tests/test_recettes_sources.py`,
+`tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`. `scripts/recolter_sources.py` reste le lanceur
+par sous-processus (un plan YAML hors recette) ; le même fichier de recette se lit aussi comme un plan
+(`multisource.charger`). Reste du § 5 : le budget gardé entre deux commandes pour la recette (`--budget` n'existe que
+sur `scripts/recolter_sources.py`), et une ligne de rapport par source dans le bilan de qualité (`resume.json`).
