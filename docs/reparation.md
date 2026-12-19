@@ -44,6 +44,10 @@ les lignes de chaque récolte réussie. Une récolte bloquée par la qualité ne
    là), si la clé de la recette n'est pas retrouvée, ou si plus de la moitié des champs restent introuvables :
    profil, méthodes dans l'ordre, essai, fabrique (comme à la première fois). La recette de la méthode suivante n'est
    gardée que si elle relit chaque champ connu à 90 % de sa complétude de référence.
+   Une API en POST (M3) dont la recette porte `entetes` rejoue son POST **avec** ces en-têtes : le POST seul d'abord ;
+   s'il ne rend pas le JSON, chaque en-tête relevé est relu sur sa page de départ (une lecture par page, `adresse` de
+   la recette ou premier départ de son type), puis le même corps est renvoyé avec eux. Un jeton introuvable dans la
+   page arrête la réparation et le dit (nom et source, jamais sa valeur) ; sans `post_entetes`, le POST part seul.
 4. **Relire** la recette réparée sur l'échantillon : complétude revenue à 90 % de la référence, forme des valeurs
    gardée. Sinon le champ est **retiré de la recette** (la colonne n'existe plus : le contrôle de qualité ne l'exige
    plus) et dit. Si la clé est perdue ou que rien ne tient : arrêt (code 1), l'ancienne recette est gardée, rien n'est

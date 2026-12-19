@@ -4926,3 +4926,43 @@ l'essai et la fabrique ne les essayaient pas, et la recette écrite n'avait jama
 - **Docs** : `docs/recettes.md` (§ « En-têtes de recette » : le POST M3 et ses en-têtes), rapport
   `docs/essais/entetes-post-plan-2026-12-18.md`, journal, PROGRESSION. Aucun seuil changé, aucune valeur devinée, aucun
   `git push`.
+
+## 2026-12-19 01:21 — Wisp : la réparation (étape 6) d'une recette M3 avec `entetes` rejoue le POST avec ses en-têtes (core, carte `t_23c4e597`, suite de `t_606d6a39`)
+
+Suite du « Reste » de `t_606d6a39` : la recette M3 porte `entetes` et la récolte les envoie, mais
+`reparation._echantillon` rejouait le POST nu (`post(adresse, json.dumps(corps_post))` ou `post(adresse, "")`),
+sans les en-têtes de la recette (`page.get("entetes")`, fixes ou `ReleveEntete`) : une recette M3 avec `entetes`
+dont la page change ne se relisait plus (`--reparer`, étape 6).
+
+- **Mesure hors ligne** (faux site local 127.0.0.1, aucun réseau ; `tests/test_reparation_entetes.py`, 7 tests) :
+  `/` porte le jeton dans `<script id="appData">` ; `/api/recherche` en POST ne rend le JSON (`hits`) qu'avec
+  `accept-language: fr-FR` ET `x-jeton`, sinon la page HTML ; recette M3 `post: {}` (sans corps) et `entetes` :
+  `accept-language: fr-FR`, `x-jeton: {adresse: <page>, script: appData, cle: jeton}`. **Avant** (`HEAD` `5fae993`,
+  même test) : **7 échecs** (`reparer(..., post_entetes=…)` refusé, le POST nu ne rend pas le JSON).
+- **Changement isolé** : `reparation._depart_d_un_entete` (`releve.adresse`, sinon premier départ du type
+  `releve.page`, sinon premier départ ; `_Illisible` si aucun), `_entetes_du_post` (valeur fixe telle quelle,
+  `ReleveEntete` relu par `entetes.relever` sur sa page de départ lue une fois par adresse via `_lire_ou_dire`,
+  statut 2xx sinon `_Illisible` ; valeur introuvable → `_Illisible` avec le nom, la page et `source_de(releve)`,
+  jamais la valeur), `_echantillon(..., post_entetes=)` (POST seul d'abord ; si pas de JSON, `reponse: json` et
+  `entetes` : `post_entetes` exigé sinon `_Illisible`, puis `post_entetes(adresse, corps_texte, entetes)` avec le
+  même corps ; `post: {}` → `""` ; sans `entetes`, POST seul, aucune page de départ lue), `reparer(...,
+  post_entetes=)` ; `boucle._reprendre` : `post_entetes=acces.post_entetes`.
+- **Après** : 7 verts (3,93 s) : `titre` → `intitule` (POSTs `x-jeton` `[None, JETON]`, `accept-language: fr-FR`
+  au second, corps `b""` aux deux, une lecture de `/`) ; `hits` → `resultats` (liste JSON retrouvée par la forme,
+  `elements: resultats[*]`) ; jeton absent de la page et jeton présent sous un autre script (`donnees`) →
+  `Irreparable` « en-tête « x-jeton » : introuvable sur la page de départ … (clé « jeton » du script « appData ») ;
+  la page a changé, ou la source est à refaire », **jamais la valeur du jeton** (même quand la page la porte) ; sans
+  `post_entetes` : `Irreparable` « … ne répond plus en JSON, et les en-têtes de la recette ne peuvent pas être
+  rejoués avec le POST (accès sans post_entetes) », 1 seul POST ; recette sans `entetes` : POST seul, aucun GET ;
+  boucle : recette réparée écrite (`recette.v1.yaml`, `recette.yaml` avec `intitule`, `reparations.json` version 2,
+  changement `titre`), 8 lignes relues.
+- **Tests et vérifications** : `tests/test_reparation_entetes.py` 7 verts (sur `HEAD` 7 échecs) ; sélection
+  (réparation avec en-têtes, en-têtes POST, recette, fetch, réparation, réparation banc, réparation fiches JSON,
+  réparation CLI, fabrique POST, boucle banc, sélecteur haché) **103 verts** (46,27 s, `-n 4`) ; `ruff check`,
+  `ruff format --check` (504 fichiers), `pyright` 0 erreur ; **7 mutations** rétablies une à une (SHA-256 identiques :
+  POST sans en-têtes 6 échecs, en-têtes vides au POST 3, `boucle` sans `post_entetes` 1, relevé introuvable sans
+  arrêt 2, `reparer` sans `post_entetes` 5, message qui recopie la page (jeton) 1, `releve.adresse` ignorée 5) ;
+  suite complète `-n 12` (temporaires sur le SSD, 17 min 13) : **4 034 passés, 0 échec**.
+- **Docs** : `docs/reparation.md` (§ « Le déroulé de `--reparer` »), `docs/recettes.md` (§ « En-têtes de recette »),
+  rapport `docs/essais/reparation-entetes-2026-12-19.md`, journal, PROGRESSION. Aucun seuil changé, aucune valeur
+  devinée, aucun `git push`.
