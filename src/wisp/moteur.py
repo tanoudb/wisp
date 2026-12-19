@@ -47,6 +47,7 @@ from .comportement.clavier import SimulateurClavier
 from .comportement.defilement import SimulateurDefilement
 from .comportement.souris import SimulateurSouris
 from .config import ConfigWisp
+from .defis import bandeau_cookies as defi_bandeau_cookies
 from .defis import cloudflare as defi_cloudflare
 from .defis import google_consent as defi_google_consent
 from .defis import onetrust as defi_onetrust
@@ -1307,6 +1308,11 @@ class DriverWisp(Driver):
         if defi_onetrust.est_banniere(self._page):
             defi_onetrust.refuser(self._page, self._souris)
             self._onglet.wait_for_timeout(800)
+        # Bandeau de cookies « cookie-compliance-banner » (Viagogo) : même chemin que OneTrust, refus par
+        # « Gérer les préférences » puis « Tout rejeter » (jamais « Tout autoriser »).
+        if defi_bandeau_cookies.est_banniere(self._page):
+            defi_bandeau_cookies.refuser(self._page, self._souris)
+            self._onglet.wait_for_timeout(800)
         if self._config.souris.actif and self._souris:
             try:
                 self._souris.deplacer_vers_element(selecteur)
@@ -1712,6 +1718,15 @@ class DriverWisp(Driver):
                 self.mesures.details["defis_resolus"].append("onetrust")
                 self._resoudre_defis()
             return
+
+        # Bandeau de cookies « cookie-compliance-banner » (Viagogo, 19/12/2026 ; pas un défi, mais il intercepte
+        # les clics de la page). Refus : « Gérer les préférences » puis « Tout rejeter », jamais « Tout autoriser ».
+        if defi_bandeau_cookies.est_banniere(self._page):
+            log.debug("Bandeau de cookies « cookie-compliance-banner » détecté (url=%s)", url[:80])
+            if defi_bandeau_cookies.refuser(self._page, self._souris):
+                self.mesures.details["defis_resolus"].append("bandeau_cookies")
+                self._resoudre_defis()
+                return
 
         # Défi Cloudflare (managed ou interactif) sur un site extérieur
         if defi_cloudflare.est_page_defi(self._page):
