@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from wisp.appariement import AppariementInvalide, Regle, apparier
+from wisp.appariement import AppariementInvalide, Regle, apparier, lire_config
 
 
 # ── score et comparaison des champs ─────────────────────────────────────────────────────────────
@@ -251,3 +251,32 @@ def test_une_valeur_non_numerique_est_refusee_et_le_message_dit_ou():
     regles = [Regle("surface", "nombre", tolerance=1.0)]
     with pytest.raises(AppariementInvalide, match="NC"):
         apparier({"g1": {"surface": "NC"}}, {"d1": {"surface": 45}}, regles, seuil=0.5)
+
+
+# ── lecture du YAML de l'opérateur (partagée par les deux outils) ────────────────────────────────
+def test_lire_config_lit_le_yaml_et_ses_defauts(tmp_path):
+    chemin = tmp_path / "regles.yaml"
+    chemin.write_text(
+        "seuil: 0.75\nblocage: ' code_postal '\nregles:\n  - champ: surface\n    genre: nombre\n    tolerance: 1\n",
+        encoding="utf-8",
+    )
+    config = lire_config(chemin)
+    assert config.seuil == 0.75
+    assert config.avance == 0.0
+    assert config.blocage == "code_postal"
+    assert config.regles == (Regle("surface", "nombre", poids=1.0, tolerance=1.0),)
+
+
+def test_lire_config_refuse_un_nombre_mal_type_avec_son_lieu(tmp_path):
+    chemin = tmp_path / "regles.yaml"
+    chemin.write_text("seuil: true\nregles:\n  - champ: surface\n", encoding="utf-8")
+    with pytest.raises(AppariementInvalide, match="seuil : un nombre attendu"):
+        lire_config(chemin)
+    chemin.write_text("seuil: 0.75\nregles:\n  - champ: surface\n    poids: '1'\n", encoding="utf-8")
+    with pytest.raises(AppariementInvalide, match="poids : un nombre attendu"):
+        lire_config(chemin)
+
+
+def test_lire_config_absent_est_refuse_et_dit(tmp_path):
+    with pytest.raises(AppariementInvalide, match="illisible"):
+        lire_config(tmp_path / "absent.yaml")

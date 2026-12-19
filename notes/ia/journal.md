@@ -5209,3 +5209,32 @@ aucun `fusion.jsonl`.
 - **Reste** : brancher l'appariement dans `scripts/fusionner_sources.py` (`--apparier REGLES.yaml` : une clé commune
   écrite sur chaque paire, puis `recouper_entites`) ; `sources:` en recette, budget par hôte dans `parcours`, ligne de
   rapport par source (carte en cours `t_a677a29d`). Carte de suite à créer.
+- **Fusion appariée — `scripts/fusionner_sources.py --apparier REGLES.yaml` (carte `t_b8067888`, suite de `t_86d4d390`)** :
+  avant — `fusionner_sources.py --cle lien` sur 200 + 200 logements sans clé commune → code 2, « aucune entité avec la
+  clé 'lien' dans les sources », 0 entité (sonde hors dépôt `ecosysteme-hermes/cache/fusion-appariee-2026-12-19/sonde.py`,
+  aucun réseau).
+- **Changement (une chose)** : la lecture du YAML de l'opérateur passe dans `wisp.appariement` (`Config`, `_nombre_yaml`,
+  `lire_config`, `GENRES`, `CLES_REGLES`, `CLES_CONFIG`), partagée par `scripts/apparier_sources.py` et
+  `scripts/fusionner_sources.py` (jamais recopiée). `fusionner_sources.py` accepte `--apparier REGLES.yaml` (même YAML,
+  exige exactement deux sources, sinon `parser.error`), `--prefixe` (défaut `apparie`) et `--echec-sur-doute` (code 1 ;
+  refusé sans `--apparier`) ; `apparier_les_sources` identifie les lignes `<source>:<n>`, appelle
+  `wisp.appariement.apparier`, écrit dans le champ `--cle` une clé générée `prefixe-NNNN` (commune aux deux lignes d'une
+  paire retenue, propre à chaque ligne sans paire qui reste seule), puis passe tout à `recouper_entites` / `fusionner`
+  comme aujourd'hui ; un doute n'est jamais apparié (`doutes.jsonl`, `## Doutes (jamais appariés)`), les lignes sans
+  paire sont comptées et dites (`## Lignes sans paire (gardées seules)`) ; sans `--apparier`, rien ne change.
+- **Mesure avant / après** (même jeu, aucun réseau) : après code 0, **170 paires (170 / 170 justes)**, **230 entités**
+  (170 paires à deux sources + 60 lignes seules), **277 champs en divergence** (170 entités ; `ref` 170, `adresse` 50,
+  `surface` 57), 743 accord, 560 unique, **0 doute**, `doutes.jsonl` vide, clés `apparie-0001` … `apparie-0230` ;
+  sans `--apparier` code 2 identique à avant ; doute (2 + 2) : code 1, 1 doute, 4 entités seules, dit dans les deux
+  sorties.
+- **Tests** : `tests/test_fusion_appariee.py` (neuf) **13 verts**, `tests/test_appariement.py` **25 → 28** (3 neufs),
+  sélection **61 verts** (0,26 s), **11 mutations rétablies** (SHA-256 identique `837c9ac5…` / `0a2bbb43…`, toutes
+  tuées), `ruff check src tests scripts/fusionner_sources.py scripts/apparier_sources.py`, `ruff format --check`, `pyright`
+  0 erreur ; suite complète `-n 12` (temporaires sur le SSD, 16 min 35) : **4 116 passés, 0 échec** (sortie hors dépôt
+  `ecosysteme-hermes/cache/fusion-appariee-2026-12-19/suite-complete.txt`).
+- **Docs** : `docs/appariement-entites.md` (§ « Fusion avec appariement », limites),
+  `docs/conception-multi-source-2026-12-08.md` (§ 4 et § 6), `docs/essais/fusion-appariee-2026-12-19.md`, journal,
+  PROGRESSION.
+- **Reste** : rien de cette carte ; les autres chantiers (`sources:` en recette, budget par hôte dans `parcours`, ligne de
+  rapport par source) restent dans la carte en cours `t_a677a29d` (pas touchée). Aucun seuil changé, aucune valeur
+  devinée.

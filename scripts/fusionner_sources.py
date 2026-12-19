@@ -3,15 +3,26 @@
     uv run python scripts/fusionner_sources.py --source a=sortie/a/items.jsonl --source b=sortie/b/items.jsonl
     uv run python scripts/fusionner_sources.py --source site-a=outputs/a --source site-b=outputs/b --cle lien \\
         --sortie outputs/fusion
+    uv run python scripts/fusionner_sources.py --source a=a/items.jsonl --source b=b/items.jsonl \\
+        --apparier regles.yaml --prefixe apparie --sortie outputs/fusion
 
 Chaque source est un fichier JSONL ou un dossier de récolte (il cherche `items.jsonl`, puis `passe-*/items.jsonl`).
 Le recoupement est celui de `wisp.sources.recouper_entites` : deux textes sont les mêmes à la casse et aux espaces près,
 les nombres se comparent comme des nombres, une majorité doit être unique et stricte, une divergence ne remplit
 **jamais** la valeur (elle est dite, avec les valeurs de chaque source). Aucun réseau.
 
-Sorties : `fusion.jsonl` (une ligne par entité, `_statuts` et `_sources` en métadonnées) et `divergences.md`.
-Code de sortie : 0 (même avec des divergences, qui sont un résultat), 1 avec `--echec-sur-divergence` s'il y en a,
-2 pour un usage faux.
+Avec `--apparier REGLES.yaml`, les sources n'ont pas de clé commune : il faut exactement deux sources. Le YAML est celui
+de `scripts/apparier_sources.py` (même lecture partagée, `wisp.appariement.lire_config` : seuil, avance, blocage,
+`regles:`). Les lignes de la 1re source sont appariées à celles de la 2e par `wisp.appariement.apparier` ; chaque paire
+retenue reçoit une clé commune générée (`--prefixe`, défaut `apparie`, puis son rang : `apparie-0001`…), chaque ligne
+sans paire (douteuse comprise) reçoit sa propre clé et reste seule, puis toutes passent à `recouper_entites` comme
+aujourd'hui. Un doute n'est jamais apparié : il est dit dans `divergences.md` et dans `doutes.jsonl`.
+`--echec-sur-doute` donne le code 1 s'il existe un doute. Sans `--apparier`, rien ne change.
+
+Sorties : `fusion.jsonl` (une ligne par entité, `_statuts` et `_sources` en métadonnées), `divergences.md`, et
+`doutes.jsonl` seulement avec `--apparier`.
+Code de sortie : 0 (même avec des divergences, qui sont un résultat), 1 avec `--echec-sur-divergence` s'il y en a ou
+`--echec-sur-doute` s'il existe un doute, 2 pour un usage faux.
 """
 
 from __future__ import annotations
@@ -29,6 +40,13 @@ import yaml
 RACINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE / "src"))
 
+from wisp.appariement import (  # noqa: E402
+    Appariement,
+    AppariementInvalide,
+    Config,
+    apparier,
+    lire_config,
+)
 from wisp.sources import Fusion, recouper_entites  # noqa: E402
 
 STATUTS = ("accord", "majorite", "unique", "divergence", "absent")
@@ -119,6 +137,53 @@ def fusionner(sources: list[Source], cle: str) -> list[Fusion]:
     return fusions
 
 
+def _identifiants(source: Source) -> dict[str, dict[str, Any]]:
+    """Chaque ligne nommée par sa position dans la source : `<source>:<n>` (1 à N)."""
+    return {f"{source.nom}:{rang}": ligne for rang, ligne in enumerate(source.lignes, start=1)}
+
+
+def apparier_les_sources(
+    sources: list[Source], config: Config, cle: str, prefixe: str
+) -> tuple[list[Source], Appariement]:
+    """Apparie les deux sources par leurs champs, écrit une clé générée sur chaque ligne, puis rend les sources.
+
+    Une paire retenue reçoit une clé commune ; une ligne sans paire (douteuse comprise) reçoit sa propre clé et reste
+    seule. Aucune clé n'est devinée : le préfixe et le rang la donnent (`<prefixe>-NNNN`, largeur au moins 4).
+    """
+    gauche, droite = sources
+    gauche_id = _identifiants(gauche)
+    droite_id = _identifiants(droite)
+    resultat = apparier(
+        gauche_id,
+        droite_id,
+        config.regles,
+        seuil=config.seuil,
+        avance=config.avance,
+        blocage=config.blocage,
+    )
+    total = len(resultat.paires) + len(resultat.gauche_sans_paire) + len(resultat.droite_sans_paire)
+    largeur = max(4, len(str(total)))
+    cles_g: dict[str, str] = {}
+    cles_d: dict[str, str] = {}
+    rang = 0
+    for paire in resultat.paires:
+        rang += 1
+        cle_generee = f"{prefixe}-{rang:0{largeur}d}"
+        cles_g[paire.gauche] = cle_generee
+        cles_d[paire.droite] = cle_generee
+    for ident in resultat.gauche_sans_paire:
+        rang += 1
+        cles_g[ident] = f"{prefixe}-{rang:0{largeur}d}"
+    for ident in resultat.droite_sans_paire:
+        rang += 1
+        cles_d[ident] = f"{prefixe}-{rang:0{largeur}d}"
+    nouvelles = [
+        Source(gauche.nom, gauche.chemin, tuple({**ligne, cle: cles_g[ident]} for ident, ligne in gauche_id.items())),
+        Source(droite.nom, droite.chemin, tuple({**ligne, cle: cles_d[ident]} for ident, ligne in droite_id.items())),
+    ]
+    return nouvelles, resultat
+
+
 def _statuts(fusion: Fusion) -> dict[str, str]:
     return {nom: champ.statut for nom, champ in fusion.champs.items()}
 
@@ -141,12 +206,25 @@ def _compte(fusions: list[Fusion]) -> Counter[str]:
     return compte
 
 
-def rapport(fusions: list[Fusion], sources: list[Source]) -> str:
+def _score_lisible(valeur: float) -> str:
+    return f"{valeur:.3f}".replace(".", ",")
+
+
+def rapport(fusions: list[Fusion], sources: list[Source], appariement: Appariement | None = None) -> str:
     compte = _compte(fusions)
     avec_divergence = [fusion for fusion in fusions if fusion.divergences]
     lignes = [
         "# Fusion de sources",
         "",
+    ]
+    if appariement is not None and len(sources) == 2:
+        lignes += [
+            f"{len(appariement.paires)} paire(s) appariée(s) · {len(appariement.doutes)} doute(s) · "
+            f"{len(appariement.gauche_sans_paire)} ligne(s) de {sources[0].nom} sans paire · "
+            f"{len(appariement.droite_sans_paire)} ligne(s) de {sources[1].nom} sans paire",
+            "",
+        ]
+    lignes += [
         f"{len(fusions)} entité(s) · {len(sources)} source(s) : " + ", ".join(s.nom for s in sources),
         "",
         "| statut | champs |",
@@ -165,6 +243,24 @@ def rapport(fusions: list[Fusion], sources: list[Source]) -> str:
                     for observation in champ.origines
                 )
                 lignes.append(f"- `{fusion.cle}` · **{nom}** : {valeurs}")
+    if appariement is not None and len(sources) == 2:
+        if appariement.doutes:
+            lignes += ["", "## Doutes (jamais appariés)", ""]
+            for doute in appariement.doutes:
+                lignes.append(
+                    f"- `{doute.gauche}` ↔ `{doute.droite}` (score {_score_lisible(doute.score)}) : {doute.raison}"
+                )
+        if appariement.gauche_sans_paire or appariement.droite_sans_paire:
+            lignes += ["", "## Lignes sans paire (gardées seules)", ""]
+            for source, identifiants in (
+                (sources[0], appariement.gauche_sans_paire),
+                (sources[1], appariement.droite_sans_paire),
+            ):
+                if identifiants:
+                    lignes.append(
+                        f"- {source.nom} : {len(identifiants)} ligne(s) sans paire — "
+                        + ", ".join(f"`{ident}`" for ident in identifiants)
+                    )
     return "\n".join(lignes) + "\n"
 
 
@@ -188,6 +284,19 @@ def construire_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source", action="append", default=[], metavar="NOM=CHEMIN", help="répétable, au moins deux")
     parser.add_argument("--sources", type=Path, default=None, help="YAML de sources (alternative à --source)")
     parser.add_argument("--cle", default="lien", help="champ qui identifie l'entité (défaut : lien)")
+    parser.add_argument(
+        "--apparier",
+        type=Path,
+        default=None,
+        metavar="REGLES.yaml",
+        help="apparie les lignes de deux sources sans clé commune (YAML : seuil, avance, blocage, regles)",
+    )
+    parser.add_argument(
+        "--prefixe",
+        default="apparie",
+        help="préfixe des clés générées avec --apparier (défaut : apparie ; clé = prefixe-NNNN)",
+    )
+    parser.add_argument("--echec-sur-doute", action="store_true", help="avec --apparier : code 1 s'il existe un doute")
     parser.add_argument("--sortie", type=Path, required=True, help="dossier où écrire fusion.jsonl et divergences.md")
     parser.add_argument("--echec-sur-divergence", action="store_true", help="code 1 s'il existe une divergence")
     return parser
@@ -204,21 +313,46 @@ def main(argv: list[str] | None = None) -> int:
             paires = depuis_yaml(args.sources)
         except (OSError, KeyError, TypeError, yaml.YAMLError, SourceIllisible) as erreur:
             parser.error(str(erreur))
+    if args.apparier is not None:
+        if len(paires) != 2:
+            parser.error(f"--apparier demande exactement deux sources (reçu {len(paires)})")
+        if not args.prefixe.strip():
+            parser.error("--prefixe ne peut pas être vide")
+    elif args.echec_sur_doute:
+        parser.error("--echec-sur-doute demande --apparier")
     if len(paires) < 2:
         parser.error("au moins deux sources (--source NOM=CHEMIN, ou --sources fichier.yaml)")
     try:
         sources = lire_sources(paires)
+        appariement: Appariement | None = None
+        if args.apparier is not None:
+            config = lire_config(args.apparier)
+            sources, appariement = apparier_les_sources(sources, config, args.cle, args.prefixe.strip())
         fusions = fusionner(sources, args.cle)
-    except SourceIllisible as erreur:
+    except (SourceIllisible, AppariementInvalide) as erreur:
         parser.error(str(erreur))
     args.sortie.mkdir(parents=True, exist_ok=True)
     (args.sortie / "fusion.jsonl").write_text(
         "".join(json.dumps(ligne_de(f, sources, args.cle), ensure_ascii=False) + "\n" for f in fusions),
         encoding="utf-8",
     )
-    texte = rapport(fusions, sources)
+    if appariement is not None:
+        (args.sortie / "doutes.jsonl").write_text(
+            "".join(
+                json.dumps(
+                    {"gauche": d.gauche, "droite": d.droite, "score": round(d.score, 6), "raison": d.raison},
+                    ensure_ascii=False,
+                )
+                + "\n"
+                for d in appariement.doutes
+            ),
+            encoding="utf-8",
+        )
+    texte = rapport(fusions, sources, appariement)
     (args.sortie / "divergences.md").write_text(texte, encoding="utf-8")
     print(texte, end="")
+    if args.echec_sur_doute and appariement is not None and appariement.doutes:
+        return 1
     if args.echec_sur_divergence and any(fusion.divergences for fusion in fusions):
         return 1
     return 0
