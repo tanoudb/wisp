@@ -6169,3 +6169,22 @@ d'horloge (`datetime.now()` / `time.perf_counter`) pour l'égalité — aucun co
 - **Reste** : rien de cette carte ; les autres chantiers (`sources:` en recette, budget par hôte dans `parcours`, ligne de
   rapport par source) restent dans la carte en cours `t_a677a29d` (pas touchée). Aucun seuil changé, aucune valeur
   devinée.
+
+## 2026-12-19 — Itération 47 : correction SSRF (commit 5325cb9)
+
+- **Problème** : la review de sécurité automatique a détecté deux vulnérabilités SSRF.
+  `masse.py` et `moniteur.py` suivaient les redirections HTTP automatiquement via
+  curl_cffi (`allow_redirects=True` par défaut), ce qui permettait à un serveur cible
+  ou à un WAF de rediriger vers des services internes (127.0.0.1, réseau local).
+- **Correction** :
+  - `moniteur.py:_scraper_page()` : ajout `allow_redirects=False`, boucle manuelle de
+    suivi des redirections avec validation de l'hôte destination contre `self._hote`.
+    Les redirections cross-host sont bloquées et loguées.
+  - `masse.py` (worker loop) : même approche — `allow_redirects=False`, suivi manuel
+    avec validation contre `self.config.hotes` (frozenset). Limite à 5 redirections.
+    Remplace l'ancienne détection post-hoc (ligne 799-811) qui vérifiait l'URL finale
+    *après* que la requête SSRF ait déjà été envoyée.
+- **Fichiers** : `src/wisp/masse.py`, `src/wisp/moniteur.py`.
+- **Tests** : syntaxe ast.parse() OK, imports OK.
+- **Reste** : continuer boucle autonome — prochaines cibles : nettoyage code mort
+  (`entetes_du_worker()` jamais appelé), test end-to-end du pipeline complet.
