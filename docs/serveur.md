@@ -87,7 +87,7 @@ page lourde. `--ipc=host` convient aussi.
 ## Le registre privé `pypi.internal`
 
 Le homelab publie la roue sur un registre **privé** (`pypi.internal`, un pypiserver derrière NPM) : c'est de là que
-s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.3`** : la
+s'installent les projets qui embarquent Wisp. La version (`pyproject.toml`, `wisp.__version__`) est **`0.2.4`** : la
 première version publiée (`0.1.0`) est celle que les trois projets demandent encore ; la roue `0.1.1` a ajouté au contrat
 public (`wisp.api`) la lecture des `robots.txt` (`LecteurRobots`, `LectureRobots`) et les dossiers du moteur (`racine()`,
 `outputs()`, `seuils()`, `racine_d_etat()`, `est_installe()`), que la migration des projets posera (`wisp>=0.1.1`). La
@@ -111,7 +111,7 @@ le carrousel « closet » de Vinted n'est plus pris ; lecture et fermeture sont 
 `wisp.moteur` (étape au-delà de 3 s, lecture au-delà de 12 s, fermeture annoncée à 3 s). Le registre rend le paquet
 local dès qu'il existe et ne relaie PyPI que sinon
 (mesuré : sa page ne liste plus que la roue locale une fois publiée) ; le paquet homonyme `wisp` de PyPI est en `0.0.8b0`,
-une pré-version plus basse, donc `0.2.3` passe devant même si un client lit les deux. La roue `0.2.3` ajoute les correctifs
+une pré-version plus basse, donc `0.2.4` passe devant même si un client lit les deux. La roue `0.2.3` ajoute les correctifs
 mesurés du 17–18/12 : le plafond de travaux du lot revient de 8 à 4 (`TRAVAUX_DEFAUT` ; mesures v8 et v9 sur Vinted :
 aucun gain ni perte démontrés) ; un défi Cloudflare qui passe est lu (`cf-mitigated: challenge`), et la `Reponse` est celle de
 la page relue après la vérification ; les champs imbriqués d'une API JSON se lisent dans un objet que le lexique désigne comme
@@ -125,7 +125,24 @@ pleine n'est plus un défi ; un sélecteur `attendre: <sélecteur>` est attendu 
 l'essai le prouve ; le groupe des cartes d'une page est essayé au-delà des six premiers (`GROUPES_ESSAYES` 12), un bloc sans
 contenu (squelette sous `aria-hidden`) n'est plus un élément, `date` lit les dates de billetterie (`time @datetime`, anglais,
 jour de semaine, plage) et `sans_recette.typer` les type `date_publication` ; le prix n'est plus lu dans une constante de
-configuration (`MAX_BID_AMOUNT` : `max` dans `_NEGATIFS_PRIX`).
+configuration (`MAX_BID_AMOUNT` : `max` dans `_NEGATIFS_PRIX`). La roue `0.2.4` ajoute les correctifs mesurés du 18–19/12 :
+un `ld+json` à plusieurs objets n'est plus une liste d'enregistrements (`_meilleure_liste` ne garde qu'un même `@type` par
+liste : un `MusicEvent` avec `WebSite` et `Organization` donne 1 ligne, pas 3) et la page de profil (`ProfilePage`) n'en est
+pas une (`NON_BIENS`, comme `WebPage`) ; `ville` se lit à deux niveaux sous le lieu (`location.address.addressLocality`,
+jamais au-delà) ; le plan M3 (API en POST) écrit et rejoue les en-têtes du script (`entetes` : `Acces.post_entetes`,
+`post_avec_entetes`, fabrique `_entetes_de_l_api_post`, recette M3 avec `entetes` à côté de `post`), et les en-têtes de
+recette partent aussi avec un POST, avec ou sans corps ; la réparation (étape 6) d'une recette M3 avec `entetes` rejoue le
+POST avec ses en-têtes (`reparer(…, post_entetes=)`) ; un POST gardé se retrouve par son corps seul, l'empreinte des
+en-têtes de recette (`entetes_requete`) entre dans l'index et la recherche (`Rejeu.trouver(…, entetes=)`), et le rejeu d'un
+POST rend la page de sa demande ; une adresse (`cityUrl`, `venueUrl`) n'est pas la valeur d'un champ texte, et à égalité de
+jetons un lieu lit `venueName` plutôt qu'une clé qui porte un mot proche (`formattedVenueLocation`) ; un POST sans corps
+(`post: {}`) est un relevé d'API (M3, recette à 20 événements) ; le sélecteur d'un bloc et sa signature laissent tomber les
+jetons de classe hachés quand la partie parlante désigne les mêmes blocs ; le titre de la page ne prend plus les `<title>`
+d'icônes SVG ; une classe écrite deux fois ne compte plus chaque carte deux fois et le prix d'une page de billets se lit dans
+le HTML rendu ; la clé `identifiant` (`data-listing-id`) se lit par `css` + `attribut`, et le rejeu d'une recette dit sa
+description ; `lecture lente` : les attentes dont le délai est réglé par l'appelant (`défi`, `attente`, `pose`) sortent des
+seuils, et l'étape `indice` sort de la pose (seuils 3 s / 5 s inchangés) ; `ATTENTES_REGLEES` entre dans le contrat
+public (`wisp.api`, 31 noms).
 
 ```bash
 uv build                                                              # la roue et l'archive dans dist/
@@ -185,6 +202,8 @@ dépôt** (`uv run --no-project --index http://pypi.internal/simple/ --with wisp
 `detecter_blocage` dit « statut 403, titre « Attention Required! | Cloudflare » » et `None` sur « Just a moment… »,
 les indices de suite (`rel=next` vrai, page seule faux) et les attributs du sélecteur
 (`[data-testid^="product-item-id-"]` lu, vide sans attribut). Le script `bash scripts/publier_pypi_internal.sh --verifier`
+dit tout cela.
+
 Mesuré le 18/12/2026, roue `0.2.3` : `wisp-0.2.3-py3-none-any.whl` (850,1 Kio, 10 seuils livrés) publiée
 (`sha256=4072ebfc…`) ; la page d'index la liste, après `0.1.0`, `0.1.1`, `0.2.0`, `0.2.1` et `0.2.2` ; installation
 **hors du dépôt** (`uv run --no-project --index http://pypi.internal/simple/ --with wisp`) : version `0.2.3`, `wisp.api`
@@ -196,6 +215,19 @@ porte ses 30 noms, les 10 seuils lus sous `site-packages/wisp/seuils`, `est_inst
 les indices de suite (`rel=next` vrai, page seule faux) et le sélecteur par attribut
 (`div.c[data-testid^="product-item-id-"]`). Le script `bash scripts/publier_pypi_internal.sh --garder` (7 étapes, code 0)
 et `--verifier` (code 0) disent ces chiffres.
+
+Mesuré le 19/12/2026, roue `0.2.4` : `wisp-0.2.4-py3-none-any.whl` (858,2 Kio, 10 seuils livrés) publiée
+(`sha256=25e4b77d…`) ; la page d'index la liste, après `0.1.0`, `0.1.1`, `0.2.0`, `0.2.1`, `0.2.2` et `0.2.3` ;
+installation **hors du dépôt** (`uv run --no-project --index http://pypi.internal/simple/ --with wisp`) : version
+`0.2.4`, `wisp.api` porte ses 31 noms (dont `ATTENTES_REGLEES`), les 10 seuils lus sous `site-packages/wisp/seuils`,
+`est_installe()` vrai (la racine lue est `~/.local/state/wisp`), `wisp --version` = `wisp 0.2.4` ; sonde hors du dépôt
+(17 vérifications, code 0) : `ATTENTES_REGLEES` (`défi`, `attente`, `pose`), `TRAVAUX_DEFAUT` 4, `ESSAIS_LIMITE` 2,
+`ProfilePage` dans `NON_BIENS`, `_meilleure_liste` sur un `ld+json` de 12 objets (fil, profil, 10 `MusicEvent`) rend
+10 lignes au lieu de 12, `chemin_json(VILLE, MusicEvent)` rend `location.address.addressLocality`, `Acces.post_entetes`,
+`_Mesure.peut_envoyer_des_entetes_en_post`, `_Mesure.post_avec_entetes`, `reparer(…, post_entetes=)`,
+`empreinte_des_entetes` (16 signes), `Rejeu.trouver(…, entetes=)` et `fabrique._entetes_de_l_api_post`. La **même sonde**
+lancée avec la roue `0.2.3` : **13 échecs sur 17** (code 1). Le script `bash scripts/publier_pypi_internal.sh --garder`
+(7 étapes, code 0) et `--verifier` (code 0) disent ces chiffres.
 
 ## Limites
 
