@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -222,6 +223,12 @@ def test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne(tmp_p
 
     def lues(dossier):
         fichier = sorted((dossier / "essai").glob("passe-*/annonces.jsonl"))[-1]
-        return [json.loads(ligne) for ligne in fichier.read_text(encoding="utf-8").splitlines()]
+        lignes = [json.loads(ligne) for ligne in fichier.read_text(encoding="utf-8").splitlines()]
+        for ligne in lignes:
+            # `_vu_le` est l'heure de lecture, la seule valeur qui change d'une passe à l'autre (deux passes à cheval
+            # sur une seconde donneraient deux textes : `banc_recettes.lignes_du_fichier` l'écarte aussi) ; on vérifie
+            # qu'elle est là et lisible, puis on compare le reste tel quel, dans l'ordre.
+            assert datetime.fromisoformat(ligne.pop("_vu_le"))
+        return lignes
 
     assert lues(tmp_path / "essai-2") == lues(tmp_path / "essai-1")

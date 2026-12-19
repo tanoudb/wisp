@@ -5063,3 +5063,33 @@ Suite de `docs/essais/viagogo-clic-page-2026-12-19.md` : le bandeau `div[data-te
   `_vu_le` du rejeu 1 s après la lecture ; vert seul en 65,63 s, `_vu_le` égaux même seconde `03:19:31`). Rapport
   `docs/essais/viagogo-cookies-refus-2026-12-19.md`, journal, PROGRESSION. Aucun seuil changé, aucune valeur devinée,
   aucun `git push`.
+
+## 2026-12-19 04:29 — Wisp : deux tests ne comparent plus une heure mesurée — `_vu_le` au rejeu des fiches Chrome et `secondes` de l'essai multi-source (core, carte `t_e01856e1`)
+
+Deux échecs de la suite complète sous charge (`-n 12`), verts seuls, venaient du **test** qui comparait une valeur
+d'horloge (`datetime.now()` / `time.perf_counter`) pour l'égalité — aucun code de `src/` n'est touché, aucun seuil changé.
+
+- **Test 1** — `tests/test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne` :
+  `assert lues(essai-2) == lues(essai-1)` comparait les lignes brutes de `annonces.jsonl`, `_vu_le` (heure de lecture)
+  comprise. `essai-1` finit à la seconde S, le rejeu (0,2 s) tombe à S+1 → échec (déjà vu : 02:58:49 au rejeu contre
+  02:58:48 à la lecture ; `_vu_le` 03:38:19 contre 03:38:20, 5 lignes identiques pour le reste).
+  **Mesure** (hors dépôt `ecosysteme-hermes/cache/tmp-tests/probe-e018/mesure.py`, faux site local, attente forcée de
+  1,05 s entre les deux passes) : **avant** (texte brut) : `egal = False`, clés en écart `['_vu_le']`
+  (`03:46:03` contre `03:46:05`) ; **après** (sans `_vu_le`) : `egal = True`.
+  **Changement** : `lues()` retire `_vu_le` (`assert datetime.fromisoformat(ligne.pop("_vu_le"))` → présent et lisible),
+  puis compare le reste tel quel, dans l'ordre (comme `banc_recettes.lignes_du_fichier` : « l'heure de lecture est la
+  seule valeur qui change d'une récolte à l'autre ») ; `from datetime import datetime`.
+- **Test 2** — `tests/test_multisource_branche.py::test_une_seule_source_suit_le_chemin_habituel` (échoué à la suite
+  complète du 04:08 après le correctif 1, vert seul en 2,64 s) : `multi.en_dict()["methodes"] == simple.en_dict()["methodes"]`
+  comparait les dicts entiers, `secondes` (temps mesuré, arrondi au ms) comprise : les deux essais du même plan passent
+  la borne d'une milliseconde sous charge. **Mesure** (hors dépôt `…/probe-e018/mesure2.py`, second accès ralenti de
+  3 ms) : **avant** : `egal = False`, clés en écart `['secondes']` (`0.0` contre `0.027`) ; **après** (sans `secondes`) :
+  `egal = True`. **Changement** : `secondes` retiré après `assert isinstance(ligne.pop("secondes"), float)` ; le reste
+  des dicts comparé tel quel.
+- **Tests et vérifications** : `tests/test_fiches_par_chrome_cli.py` **7 verts** (390,37 s, vrai Chrome) ;
+  `tests/test_multisource_branche.py` **9 verts** (0,15 s) ; `ruff check`, `ruff format --check` (506 fichiers),
+  `pyright` : 0 erreur ; suite complète `-n 12` (temporaires sur le SSD, 13 min 49) : **4 048 passés, 0 échec**
+  (première suite du 04:08 après le correctif 1 : 4 047 passés, 1 échec — le test 2 ci-dessus, vert seul).
+  Aucun seuil changé, aucune valeur devinée, aucun fichier de `src/` touché, aucun `git push`.
+  Carte de suite créée (`core`) : `t_e6785a56` — le clic « Afficher plus » de Viagogo
+  (`button[data-testid="restGrid-see-more"]`), jamais mesuré (variante reçue le 19/12 à 01:10 sans clic).

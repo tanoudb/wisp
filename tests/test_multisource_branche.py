@@ -74,7 +74,12 @@ def test_une_seule_source_suit_le_chemin_habituel():
     assert multi.sources == [] and multi.par_source == {}  # rien de multi-source : un seul appel
     assert multi.retenue == simple.retenue == "M1"
     assert multi.enregistrements == simple.enregistrements
-    assert multi.en_dict()["methodes"] == simple.en_dict()["methodes"]
+    methodes_multi, methodes_simple = multi.en_dict()["methodes"], simple.en_dict()["methodes"]
+    for ligne in (*methodes_multi, *methodes_simple):
+        # `secondes` est le temps mesuré par l'horloge (arrondi au ms) : la seule valeur qui peut différer d'un essai à
+        # l'autre (sous charge, les deux essais passent la borne d'une milliseconde). On vérifie qu'il est noté.
+        assert isinstance(ligne.pop("secondes"), float)
+    assert methodes_multi == methodes_simple
     assert "sources" not in multi.en_dict()
 
 
