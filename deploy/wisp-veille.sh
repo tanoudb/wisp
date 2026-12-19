@@ -5,6 +5,7 @@
 #   WISP_INTERVALLE=300          # secondes entre deux cycles (minimum 5 hors hôte local)
 #   WISP_PAGES_MAX=              # vide : pas de plafond par passe
 #   WISP_WEBHOOK=                # vide : alertes au journal seulement
+#   WISP_HEURES_CALMES=22:00-07:00  # vide : aucun répit ; plage où aucune passe n'est lancée
 #
 # `--continuer-sur-alerte` : un arrêt de site (403, défi, bannissement) met la veille en repli puis la reprend ;
 # elle n'insiste pas et ne franchit rien. `--robots` : pages interdites et Crawl-delay respectés, ce qui est la
@@ -32,6 +33,9 @@ if [ -n "${WISP_SORTIE:-}" ]; then
 fi
 if [ -n "${WISP_WEBHOOK:-}" ]; then
     set -- "$@" --webhook "$WISP_WEBHOOK"
+fi
+if [ -n "${WISP_HEURES_CALMES:-}" ]; then
+    set -- "$@" --heures-calmes "$WISP_HEURES_CALMES"
 fi
 
 if [ "${WISP_DRY_RUN:-0}" = "1" ]; then

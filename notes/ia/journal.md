@@ -5313,3 +5313,54 @@ deux passes, une récolte par source.
 - **Tests** : `tests/test_bilan_multi_source.py` (neuf) **10 verts** (7,3 s) ; tests touchés (bilan_multi_source, multisource_recolte, budget_recette, multisource, recettes_sources, budget_parcours, budget_persistant, recolter_sources, boucle, qualite, qualite_recolte, documents_decision) **177 verts** (7,5 s, `-n 6`) ; **onze mutations** rétablies une à une (`ecosysteme-hermes/cache/bilan-multi-source-2026-12-19/mutations.py`, SHA-256 de `src/wisp/boucle.py` identique avant / après : `27b50711…`) : ordre des sources inversé, `retenue` toujours vrai, `pages` toujours 0, `qualite` jamais relue, `enregistrements` `{}` au lieu de `null` sans passe, `raison` du message du lanceur au lieu de `réussi`, `fusion.divergences` = entités avec divergence (4) au lieu des champs (5), bilan non écrit sans source retenue, bilan non écrit quand aucune source ne couvre les champs, `pages` 0 au lieu des pages du lanceur sans passe, première passe au lieu de la dernière → **11 / 11 tuées**, 0 survivante ; `ruff check`, `ruff format --check` (516 fichiers), `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD, 16 min 07) : **4 186 passés, 0 échec**.
 - **Docs** : `docs/recettes.md` (« Plusieurs sources »), `docs/conception-multi-source-2026-12-08.md` (§ 5 et § 7), `docs/objectif-wisp-2026-12-09.md` (J3), `docs/architecture-souveraine-2026-12-09.md` (E3), `docs/architecture-wisp-ultimate-2026-12-10.md` (P5, tableau), rapport `docs/essais/bilan-multi-source-2026-12-19.md`, journal, PROGRESSION.
 - **Reste** : rien pour J3 (l'appariement des entités sans clé commune est fait par `t_b8067888`, `docs/appariement-entites.md`). Aucun `git push`.
+## 2026-12-19 10:05 — Wisp : les heures calmes de `wisp recolte veiller` — `--heures-calmes HH:MM-HH:MM` (core, carte `t_093b73a8`)
+
+Pièce de E2 « planificateur de service » (`docs/architecture-souveraine-2026-12-09.md`) et de la ligne « la même
+cible, indéfiniment » (`docs/objectif-wisp-2026-12-09.md`). La carte `t_2f164138` (bilan `resume.json` multi-source)
+est en cours par son worker (run 2208) : ses fichiers ne sont pas touchés.
+
+Avant : `wisp recolte veiller` relançait ses cycles jour et nuit ; aucune option ne disait une plage où ne pas lire
+— seul `systemctl stop` l'évitait, et la veille perdait alors ses cycles en mémoire.
+
+- **Changement (une chose)** : `src/wisp/veille.py` : `HeuresCalmes(debut, fin)` (`datetime.time`, heure murale ;
+  début inclus, fin exclue ; `fin < debut` traverse minuit ; `debut == fin` refusé), `analyser_heures_calmes(texte)`
+  (`HH:MM-HH:MM`, heures 0–23, minutes 0–59, chiffres seulement), `est_en_heures_calmes(instant, plage)` (heure
+  murale de l'instant), `fin_des_heures_calmes(instant, plage)` (prochain instant de `fin`, le jour même ou le
+  lendemain, secondes à zéro) ; `ConfigurationVeille.heures_calmes` et `BilanVeille.calmes` (défaut 0 : sans plage
+  rien ne change) ; `veiller()` : avant chaque cycle, si l'instant tombe dans la plage, aucune passe n'est lancée :
+  délai jusqu'à la fin de la plage, ligne `calme` au journal (`cycle`, `horodatage`, `calme: true`, `attente_s`,
+  `reprise`), `attentes_calmes += 1`, attente (`attendre_un_peu` : `arret.wait` pour le vrai sommeil, `SIGTERM`
+  réveille ; `dormir` du test reçoit le délai), puis reprise ; les cycles ne se comptent pas pendant l'attente ;
+  `SIGTERM` pendant l'attente rend `interrompue` (`calmes` 1, aucune passe). `src/wisp/cli/recolte/veiller.py` :
+  `--heures-calmes HH:MM-HH:MM` (plage invalide : `RefusParcours`, code 2, avant toute page et sans dossier de
+  sortie), transmis à `ConfigurationVeille`, ligne `, N attente(s) en heures calmes` du bilan seulement s'il y en a
+  eu. `deploy/wisp-veille.sh` : `WISP_HEURES_CALMES` (vide : rien), `deploy/wisp.env.example`, `deploy/README.md`.
+  Aucun seuil changé, aucune valeur devinée.
+- **Mesure avant / après** (sonde hors dépôt `ecosysteme-hermes/cache/veiller-calmes-2026-12-19/sonde.py`, faux
+  site local `127.0.0.1`, horloge factice, aucun réseau ; `avant.json`, `apres.json`) : avant **10 vérifications,
+  8 manquements** (code 1 : fonctions absentes, `ConfigurationVeille(heures_calmes=…)` → `TypeError`,
+  `--heures-calmes` inconnu de `wisp` code 2, lanceur sans `WISP_HEURES_CALMES`) → après **35 vérifications,
+  0 manquement** (code 0, rejoué deux fois) : `veiller` à 22:30 (plage 22:00-07:00, intervalle 60 s, 2 cycles) →
+  `BilanVeille(cycles=2, passes=2, alertes=0, arret="cycles", calmes=1)`, passes à 07:00 et 07:01 le lendemain,
+  attentes `[30600.0, 60.0]`, ligne `calme` (`reprise` `2026-12-20T07:00:00+00:00`) puis cycles 1 et 2 ; sans
+  heures calmes à 22:30 → passe immédiate, aucune attente (inchangé) ; `--heures-calmes 12:00-13:00` (hors plage,
+  faux site local) → code 0, `1 cycle(s), 1 passe(s)`, aucune mention ; plages invalides → code 2 « Refus :
+  --heures-calmes : … », aucun dossier écrit ; lanceur `WISP_HEURES_CALMES=22:00-07:00` → `--heures-calmes
+  22:00-07:00`, vide → rien.
+- **Tests** : `tests/test_heures_calmes.py` (neuf) **31 verts** (4,45 s) ; `tests/test_deploiement_linux.py`
+  `test_le_lanceur_transmet_les_heures_calmes` (1 neuf) ; fichiers touchés avec `test_veille.py`,
+  `test_veille_navigateur.py`, `test_cli.py`, `test_cli_demande.py` **117 verts** (34,18 s) ; **douze mutations**
+  rétablies une à une (`ecosysteme-hermes/cache/veiller-calmes-2026-12-19/mutations.py`, SHA-256 identique avant /
+  après, 60 s au plus par essai) : début exclu, fin incluse, pas de lendemain, minutes hors bornes, chiffres non
+  vérifiés, début == fin, plage jamais consultée, attente non comptée, journal sans marque calme, CLI sans plage
+  transmise, CLI plage invalide ignorée, lanceur à valeur fixe → **12 / 12 tuées** ; `ruff check`,
+  `ruff format --check` (516 fichiers), `pyright` 0 erreur ; `test_documents_decision.py` **11 verts** ; suite
+  complète `-n 12` (temporaires sur le SSD, 16 min 23) : **4 207 passés, 1 échec** de budget de temps sous charge
+  (`tests/test_moteur_etapes.py::test_le_moteur_sans_navigateur_ne_cache_plus_la_fermeture`, `SEUIL_ETAPE_S` 0,005
+  contre `time.sleep(0.02)` ; vert seul en 0,27 s), `src/wisp/moteur.py` non touché.
+- **Docs** : `docs/serveur.md` (§ Service systemd : heures calmes), `deploy/README.md`, `docs/objectif-wisp-2026-12-09.md`
+  (tableau « la même cible, indéfiniment »), `docs/architecture-souveraine-2026-12-09.md` (E2 : fait le 19/12,
+  reste budget par hôte entre passes et santé), rapport `docs/essais/veiller-heures-calmes-2026-12-19.md`, journal,
+  PROGRESSION. Aucun `git push`.
+- **Reste** : budget par hôte entre passes et santé (dernier cycle, dernier succès) de E2 ; une seule plage par
+  commande ; essai réel sur une vraie machine (E7).
