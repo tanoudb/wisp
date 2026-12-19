@@ -33,6 +33,7 @@ from .demande import Demande, comprendre
 from .fabrique import Fabrication, Infabricable, fabriquer
 from .hotes import normaliser
 from .multisource import (
+    BilanSources,
     PlanInvalide,
     PlanSources,
     ResultatSource,
@@ -1131,6 +1132,84 @@ def _rapport_des_divergences(fusions: Sequence[Fusion], noms_sources: Sequence[s
     return "\n".join(lignes) + "\n"
 
 
+def _derniere_passe_de_source(dossier_source: Path) -> dict[str, Any] | None:
+    """Le `resume.json` de la dernière passe écrite d'une source (`<sortie>/<nom>/passe-NNN/resume.json`), ou
+    `None` s'il n'y en a pas : source laissée à son seuil dès le début ou refusée avant le site (aucune passe
+    écrite), fichier absent ou illisible. Jamais une valeur devinée."""
+    if not dossier_source.is_dir():
+        return None
+    passes: list[tuple[int, Path]] = []
+    for chemin in dossier_source.glob("passe-*"):
+        numero = chemin.name[len("passe-") :]
+        if chemin.is_dir() and numero.isdigit():
+            passes.append((int(numero), chemin))
+    if not passes:
+        return None
+    _, derniere = max(passes)
+    fichier = derniere / "resume.json"
+    if not fichier.is_file():
+        return None
+    try:
+        resume = json.loads(fichier.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return resume if isinstance(resume, dict) else None
+
+
+def _bilan_de_la_commande(
+    sortie: Path,
+    plan: PlanSources,
+    bilan: BilanSources,
+    resultats: Mapping[str, ResultatSource],
+    fusion: dict[str, int] | None,
+) -> dict[str, Any]:
+    """Le bilan de qualité de la commande multi-source : une ligne par source, dans l'ordre de `selectionner`
+    (celui de `bilan.essais`) — `nom`, `hote`, `code`, `retenue`, `raison` (celle de `multisource.decrire`),
+    `pages` demandées, `enregistrements` et `qualite` relus dans le `resume.json` de la dernière passe de la
+    source (le verdict et les chiffres, `None` s'il n'y en a pas : aucune valeur inventée) —, et le recoupement :
+    `fusion` `{entites, divergences}` (entités recoupées, champs en divergence), ou `None` s'il n'y a rien à
+    recouper."""
+    par_nom = {source.nom: source for source in plan.sources}
+    retenues = set(bilan.retenues)
+    lignes: list[dict[str, Any]] = []
+    for essai in bilan.essais:
+        resume = _derniere_passe_de_source(sortie / essai.nom)
+        pages = 0
+        if resume is not None and isinstance(resume.get("pages"), dict):
+            faites = resume["pages"].get("faites")
+            if isinstance(faites, int) and not isinstance(faites, bool):
+                pages = faites
+        elif essai.nom in resultats:
+            pages = resultats[essai.nom].requetes  # la passe n'a pas écrit son resume.json : ses pages demandées
+        qualite = resume.get("qualite") if resume is not None else None
+        lignes.append(
+            {
+                "nom": essai.nom,
+                "hote": par_nom[essai.nom].hote,
+                "code": essai.code,
+                "retenue": essai.nom in retenues,
+                "raison": essai.raison,
+                "pages": pages,
+                "enregistrements": resume.get("enregistrements") if resume is not None else None,
+                "qualite": qualite if isinstance(qualite, dict) else None,
+            }
+        )
+    return {"sources": lignes, "fusion": fusion}
+
+
+def _ecrire_bilan_de_la_commande(
+    sortie: Path,
+    plan: PlanSources,
+    bilan: BilanSources,
+    resultats: Mapping[str, ResultatSource],
+    fusion: dict[str, int] | None,
+) -> None:
+    """Écrit `<sortie>/resume.json` : le bilan de qualité de la commande (une ligne par source, `fusion`)."""
+    contenu = _bilan_de_la_commande(sortie, plan, bilan, resultats, fusion)
+    sortie.mkdir(parents=True, exist_ok=True)
+    (sortie / "resume.json").write_text(json.dumps(contenu, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def lancer_sources(
     plan: PlanSources,
     lancer: Callable[[SourceDecl], ResultatSource],
@@ -1147,15 +1226,22 @@ def lancer_sources(
     comptée et la passe s'arrête à son seuil) et rend ce qui a été lu ; `compter=False` est passé à
     `multisource.executer` : le budget n'est compté qu'une fois (par le parcours). Une ligne par source est
     écrite (`multisource.decrire`, la source et la divergence dite) ; `fusion.jsonl` et `divergences.md` vont dans
-    `sortie / "fusion"` (aucune valeur inventée : une divergence rend `None`). Rend 0 avec au moins une source
-    retenue, 1 sinon."""
+    `sortie / "fusion"` (aucune valeur inventée : une divergence rend `None`). Le bilan de qualité de la commande
+    est écrit dans `sortie / "resume.json"` : une ligne par source (`sources`, dans l'ordre de `selectionner` :
+    `nom`, `hote`, `code`, `retenue`, `raison`, `pages` demandées, `enregistrements` et `qualite` relus dans le
+    `resume.json` de la dernière passe de la source, `None` s'il n'y en a pas) et le recoupement (`fusion`
+    `{entites, divergences}`, `None` s'il n'y a rien à recouper). Rend 0 avec au moins une source retenue, 1
+    sinon."""
     if not selectionner((source.candidate() for source in plan.sources), plan.champs):
         ecrire("Aucune source ne couvre les champs demandés.")
+        _ecrire_bilan_de_la_commande(sortie, plan, BilanSources(arret="aucune"), {}, None)
         return 1
     donnees: dict[str, Any] = {}
+    resultats: dict[str, ResultatSource] = {}
 
     def lancer_et_garder(source: SourceDecl) -> ResultatSource:
         resultat = lancer(source)
+        resultats[source.nom] = resultat
         if resultat.donnees is not None:
             donnees[source.nom] = resultat.donnees
         return resultat
@@ -1164,11 +1250,13 @@ def lancer_sources(
     for ligne in decrire(bilan):
         ecrire(ligne)
     if not bilan.retenues:
+        _ecrire_bilan_de_la_commande(sortie, plan, bilan, resultats, None)
         return 1
     retenues = sources_retenues(plan, bilan)
     ecrire(f"Sources retenues : {', '.join(source.nom for source in retenues)}")
     if len(retenues) < 2:
         ecrire(f"Une seule source retenue ({retenues[0].nom}) : rien à recouper.")
+        _ecrire_bilan_de_la_commande(sortie, plan, bilan, resultats, None)
         return 0
     par_source: dict[str, list[dict[str, Any]]] = {}
     for source in retenues:
@@ -1179,6 +1267,7 @@ def lancer_sources(
             par_source[source.nom] = [dict(ligne) for ligne in lignes]
     if len(par_source) < 2:
         ecrire("Une seule source a rendu des données : rien à recouper.")
+        _ecrire_bilan_de_la_commande(sortie, plan, bilan, resultats, None)
         return 0
     fusions = recouper_entites(par_source, plan.cle)
     dossier = sortie / "fusion"
@@ -1191,4 +1280,6 @@ def lancer_sources(
     (dossier / "divergences.md").write_text(texte, encoding="utf-8")
     avec = sum(1 for fusion in fusions if fusion.divergences)
     ecrire(f"Fusion : {len(fusions)} entité(s), {avec} avec divergence(s) — {dossier / 'divergences.md'}")
+    recoupement = {"entites": len(fusions), "divergences": sum(len(f.divergences) for f in fusions)}
+    _ecrire_bilan_de_la_commande(sortie, plan, bilan, resultats, recoupement)
     return 0

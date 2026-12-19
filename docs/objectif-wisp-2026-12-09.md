@@ -115,8 +115,12 @@ sources en une seule commande, `boucle.lancer_sources`, recoupement `fusion.json
 `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`, rapport
 `docs/essais/sources-recette-2026-12-19.md`). **Le budget gardé entre deux commandes pour la recette est fait le
 19/12** (`wisp recolte lancer <recette> --budget FICHIER.json`, relu avant la première source et écrit à la fin ;
-tests `tests/test_budget_recette.py`, rapport `docs/essais/budget-recette-2026-12-19.md`). Reste : l'appariement des
-entités sans clé commune, une ligne par source dans le bilan de qualité.
+tests `tests/test_budget_recette.py`, rapport `docs/essais/budget-recette-2026-12-19.md`). **Le bilan de qualité de
+la commande multi-source est fait le 19/12** (`<sortie>/resume.json` : `sources` une ligne par source dans l'ordre
+de `selectionner` — `nom`, `hote`, `code`, `retenue`, `raison`, `pages`, `enregistrements`, `qualite` relus dans
+le `resume.json` de la dernière passe de la source, `null` sans passe —, `fusion` `{entites, divergences}` ou
+`null` ; tests `tests/test_bilan_multi_source.py`, rapport `docs/essais/bilan-multi-source-2026-12-19.md`).
+L'appariement des entités sans clé commune est fait le 19/12 aussi (`docs/appariement-entites.md`).
 
 ## Ce qu'il me faut de toi pour lancer J1
 
