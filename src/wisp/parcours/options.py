@@ -26,6 +26,7 @@ from ..recettes import (
 from ..reglage_defis import ReglageDefis
 from ..rythme import STATUTS_LIMITE
 from ..sentinelle import Alerte, detecter_defi
+from ..sources import BudgetVolume, SourceCandidate
 from ._base import RefusParcours, Reponse
 
 # ═══ Parcours ══════════════════════════════════════════════════════════════════════════════════
@@ -87,6 +88,15 @@ class Options:
     # introuvable, 130 interrompu, autre = nouvel essai), et un 404 n'est pas à réessayer. Gardé dans l'état de la
     # passe : une reprise garde le même réglage.
     strict: bool = False
+    # Multi-source (`recettes.Recette.sources`, `wisp.multisource`) : le budget de volume par hôte, partagé par les
+    # sources (`sources.BudgetVolume`) — chaque page demandée y est comptée (`enregistrer`), et avant la page suivante
+    # `sources.choisir_source` décide : la source à son seuil arrête la passe (`statut` « budget ») au lieu
+    # d'insister. `sources_ordre` : les sources candidates **depuis celle de cette passe** (dans l'ordre de
+    # `sources.selectionner`, la première étant la source courante : la bascule vise la suivante), `source_courante` :
+    # le nom de la source que cette passe récolte. None et vides (défaut) : rien ne change.
+    budget: BudgetVolume | None = None
+    sources_ordre: tuple[SourceCandidate, ...] = ()
+    source_courante: str | None = None
 
     @property
     def ignorer_robots(self) -> bool:

@@ -47,6 +47,11 @@ class _Boucle(Socle):
         self._ignores = recette.parametres_ignores
         self._sans = set(self.options.sans)
         self._hotes = tuple(recette.hotes)
+        # Multi-source : le budget de volume par hôte (partagé par les sources) et les sources candidates de la
+        # commande multi-source (`Options.budget` / `sources_ordre` / `source_courante`). Sans budget : rien ne change.
+        self._budget = self.options.budget
+        self._sources_ordre = self.options.sources_ordre
+        self._source_courante = self.options.source_courante
         # Récolte incrémentale : les pages lues par les passes d'avant (depuis le dernier --tout-refaire) ne sont
         # redemandées que si la recette le dit (`revisiter`). Aucune passe d'avant, ou --tout-refaire : tout est lu.
         self._base = etat.passe_de_base()
@@ -175,6 +180,11 @@ class _Boucle(Socle):
             page = self._prendre(None if limite is None else limite - lues)
             if page is None:
                 return self._file_vide(), None
+            if not self._budget_permis():
+                # Budget de volume par hôte : la source de cette passe est à son seuil (`choisir_source` avant la
+                # page suivante) — la page revient en file, la passe s'arrête (« budget ») au lieu d'insister.
+                etat.rendre(page)
+                return "budget", self._arret_du_budget()
             self._restant = None if limite is None else limite - lues
             self._courante = page
             if self._entree_due(page, limite, lues):

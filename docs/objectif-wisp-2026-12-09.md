@@ -108,7 +108,13 @@ Chromium sous systemd, et un cycle de 24 h.
 Brancher `sources.py` (choix de la source, budget, recoupement) dans la récolte et dans le bilan : une ligne de rapport
 par source, la divergence dite, jamais une valeur inventée. **Le budget persistant entre deux passes est fait le 19/12**
 (`scripts/recolter_sources.py --budget`, `sources.sauver_budget` / `charger_budget`, `tests/test_budget_persistant.py`).
-Reste : l'appariement des entités sans clé commune, et la déclaration `sources:` dans la recette.
+**La déclaration `sources:` dans la recette et le budget par hôte dans `parcours` sont faits le 19/12**
+(`recettes.SourceDeclaree`, `Options.budget`, `parcours/pages.py` : chaque page demandée comptée, `choisir_source`
+avant la page suivante, la source à son seuil arrête sa passe ; `wisp recolte lancer <recette>` joue toutes les
+sources en une seule commande, `boucle.lancer_sources`, recoupement `fusion.jsonl` / `divergences.md` ; tests
+`tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`, rapport
+`docs/essais/sources-recette-2026-12-19.md`). Reste : l'appariement des entités sans clé commune, le budget gardé
+entre deux commandes pour la recette, une ligne par source dans le bilan de qualité.
 
 ## Ce qu'il me faut de toi pour lancer J1
 

@@ -68,6 +68,7 @@ class _Traitement(Socle):
         if page.adresse not in self._prelues and not deja_lue:
             self._ralentir_selon_les_faits(page.adresse)
             self._cadence.attendre(crawl_delay, hote=_hote(page.adresse))
+        self._compter_la_page(adresse_lue)  # une page demandée : comptée dans le budget de volume par hôte
         debut = self._horloge()
         try:
             reponse = self._lire(adresse_lue, conditionnel=conditionnel, corps_post=corps_post, entetes=entetes or None)
