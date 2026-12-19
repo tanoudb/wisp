@@ -5364,3 +5364,64 @@ Avant : `wisp recolte veiller` relançait ses cycles jour et nuit ; aucune optio
   PROGRESSION. Aucun `git push`.
 - **Reste** : budget par hôte entre passes et santé (dernier cycle, dernier succès) de E2 ; une seule plage par
   commande ; essai réel sur une vraie machine (E7).
+
+## 2026-12-19 13:47 — Le budget de volume par hôte entre deux cycles de `wisp recolte veiller` — `--budget FICHIER.json` et `--plafond HOTE=N` (core, carte `t_c0614a3b`, pièce de E2)
+
+- **Ce qui a été fait** : `wisp recolte veiller` n'avait aucun budget de volume par hôte — chaque cycle relisait
+  ses recettes quelle que soit la charge déjà envoyée (une recette à intervalle court pouvait dépasser la politesse
+  d'un site). Un cycle envoie 10 pages à la première passe (2 listes + 8 fiches), puis 2 pages par cycle (une
+  liste, fiches évitées par l'état) ; `parcours/pages.py` compte déjà chaque page demandée dans `BudgetVolume`
+  quand `Options.budget` est posé (10 pages, 10 requêtes, 10 événements mesurés ; `sources_ordre` exigé). Aucun
+  seuil changé, aucune valeur devinée, aucun réseau.
+- **Changement (une chose)** : `src/wisp/sources.py` — `BudgetVolume.plafonds` (copie des plafonds) et
+  `BudgetVolume.attente_pour(hote, ip=None, demande=1)` (secondes jusqu'à ce que `volume + demande <= plafond ×
+  marge`, l'horloge du budget et la même comparaison que `decision` ; `ValueError` si attendre n'y suffit pas,
+  `plafond × marge < demande`, ou `demande <= 0`). `src/wisp/veille.py` — `FENETRE_BUDGET_S` 3600,0 et
+  `MARGE_BUDGET` 0,8 (celles de `multisource.PlanSources`, un test les garde d'accord),
+  `attente_du_budget(budget)` (l'hôte plafonné le plus serré et son délai ; `None` si aucun n'est à son seuil),
+  `ConfigurationVeille.budget`, `BilanVeille.attentes_budget` (défaut 0), `veiller()` : avant chaque cycle, un
+  hôte à son seuil n'est pas relu — ligne `budget` au journal (`hote`, `attente_s`, `reprise`), attente
+  (`arret.wait` réveillé par `SIGTERM` comme les heures calmes), puis reprise ; les cycles ne sont pas comptés
+  pendant l'attente. `src/wisp/cli/recolte/veiller.py` — `--budget FICHIER.json` et `--plafond HOTE=N`
+  (répétable) : un seul `BudgetVolume` par commande (horloge murale `time.time`), partagé entre les cycles et
+  les recettes ; relu avant toute page par `sources.charger_budget`, écrit à la fin par `sources.sauver_budget`
+  dans un `finally` (même sur un code non nul) ; `Budget relu : N événement(s) encore dans la fenêtre.` ; un
+  fichier illisible → `RefusParcours` « budget illisible : … », code 2, fichier jamais remplacé ; `--plafond` sans
+  `--budget`, `--budget` sans plafond, plafond mal formé (`HOTE=N`, hôte exact sans joker, N entier ≥ 2), hôte
+  plafonné qu'aucune recette ne reprend → code 2 avant toute page ; la passe reçoit `Options(budget=…)` et
+  `sources_ordre` (un candidat par hôte plafonné que ses `hotes:` reprennent, dans l'ordre des plafonds) ; le bilan
+  dit `, N attente(s) au budget` ; sans `--budget`, rien ne change ; aucun plafond par défaut (question écrite
+  dans `notes/ia/questions-ouvertes.md`).
+- **Mesure avant / après** (sonde hors dépôt `ecosysteme-hermes/cache/budget-veille-2026-12-19/sonde.py`, faux
+  site local `127.0.0.1`, horloges factices, aucun réseau ; `avant.json`, `apres.json`) : avant **28 vérifications,
+  22 manquements** (code 1 : `plafonds` / `attente_pour` absents, `ConfigurationVeille(budget=…)` → `TypeError`,
+  `--budget` inconnu de `wisp` code 2) → après **42 vérifications, 0 manquement** (code 0) : `veiller` avec
+  plafond 2, 3 cycles → passes à t0, +3600 s, +7200 s (`dormis [3600, 3600]`),
+  `BilanVeille(cycles=3, passes=3, alertes=0, arret="cycles", calmes=0, attentes_budget=2)`, journal 5 lignes
+  `(cycle 1, attente, cycle 2, attente, cycle 3)`, ligne `budget` (`hote` `127.0.0.1`, `attente_s` 3600,0,
+  `reprise` `2026-12-19T13:00:00+00:00`) ; sans `--budget` → 3 cycles, 14 requêtes (10, 2, 2 pages), aucun
+  dossier budget (inchangé) ; CLI commande 1 (`--budget b.json --plafond 127.0.0.1=2`, 3 cycles) → code 0,
+  3 requêtes (1 page par cycle), `2 attente(s) au budget` ; 2e commande même fichier → `Budget relu : 1
+  événement(s) encore dans la fenêtre.`, 1 requête de plus, 1 événement à 15:00 ; deux recettes même budget
+  (plafond 3) → 2 cycles, 4 passes, 4 requêtes, 1 attente (les 4 passes en `statut` « budget », 2 pages par
+  cycle par la 1re recette, la 2e à son seuil sans page) ; `alerte_site` → code 1, budget écrit (2 événements,
+  aucun `.tmp`) ; budget illisible → code 2, « Refus : budget illisible : … JSON invalide », 0 requête, fichier
+  intact ; `--budget` sans `--plafond`, `--plafond` sans `--budget`, plafond 1, inapplicable, sans `=`, non
+  entier, joker, en double → code 2 avant toute page, aucun dossier ; `SIGTERM` pendant l'attente → `interrompue`,
+  1 attente, aucune passe, 0,3 s, geste `SIGTERM` rendu ; `--essai` inconnu de `veiller` (code 2).
+- **Tests** : `tests/test_budget_veille.py` (neuf) **25 verts** (10,68 s) ; fichiers touchés avec
+  `test_veille.py`, `test_heures_calmes.py`, `test_sources.py`, `test_budget_parcours.py`,
+  `test_budget_recette.py`, `test_budget_persistant.py`, `test_cli.py`, `test_cli_demande.py`,
+  `test_veille_navigateur.py` → **178 verts** (`-n 6`, 12,92 s) ; **vingt-trois mutations** rétablies une à une
+  (`ecosysteme-hermes/cache/budget-veille-2026-12-19/mutations.py`, SHA-256 identique avant / après) :
+  **23 / 23 tuées**, 0 survivante ; `ruff check`, `ruff format --check` (518 fichiers), `pyright` 0 erreur ;
+  suite complète `-n 12` (temporaires sur le SSD, 12 min 37) : **4 241 passés, 1 échec** de navigateur sous
+  charge (`tests/test_blocage_etude_reelle.py::test_un_defi_dont_le_rechargement_passe_par_une_redirection_rend_le_statut_et_le_dom_de_la_page_finale`,
+  `Page.content: Unable to retrieve content because the page is navigating and changing the content` ; vert seul en
+  5,48 s), `src/wisp/navigateur.py` et `moteur.py` non touchés.
+- **Docs** : `docs/serveur.md` (§ Service systemd : budget de volume), `docs/objectif-wisp-2026-12-09.md` (tableau
+  « la même cible, indéfiniment », J3), `docs/architecture-souveraine-2026-12-09.md` (E2 : fait le 19/12, reste
+  santé), `docs/conception-multi-source-2026-12-08.md` (§ 7), `notes/ia/questions-ouvertes.md` (plafond par
+  défaut), rapport `docs/essais/budget-veille-2026-12-19.md`, journal, PROGRESSION. Aucun `git push`.
+- **Reste** : santé (dernier cycle, dernier succès) de E2 ; un plafond par défaut par hôte (décision de
+  conduite demandée) ; essai réel sur une vraie machine (E7).

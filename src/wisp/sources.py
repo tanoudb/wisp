@@ -74,7 +74,8 @@ Decision = Literal["continuer", "basculer"]
 class BudgetVolume:
     """Compte les requêtes par hôte (et par couple hôte + adresse) dans une fenêtre glissante.
 
-    `decision` rend « basculer » dès que le volume de la fenêtre, plus la demande, dépasse `plafond × marge`. Les
+    `decision` rend « basculer » dès que le volume de la fenêtre, plus la demande, dépasse `plafond × marge` ;
+    `attente_pour` donne alors les secondes à attendre avant que la fenêtre laisse une page de plus. Les
     plafonds sont des réglages de l'opérateur, pas des valeurs mesurées. En mémoire ; `etat`, `sauver_budget` et
     `charger_budget` le gardent d'une passe à l'autre (les instants sont alors ceux de l'horloge de l'appelant,
     `time.time` par exemple pour des passes séparées : jamais `time.monotonic`, qui repart à chaque démarrage).
@@ -128,6 +129,11 @@ class BudgetVolume:
             niveaux.append((self._volume(self._par_ip.setdefault((hote, ip), deque())), self._plafond_ip))
         return niveaux
 
+    @property
+    def plafonds(self) -> dict[str, int]:
+        """Les plafonds par hôte (réglages de l'opérateur), en copie : le budget ne se change pas par eux."""
+        return dict(self._plafonds)
+
     def restant(self, hote: str, ip: str | None = None) -> int | None:
         """Requêtes encore permises avant le plafond (le plus serré des niveaux) ; `None` si aucun plafond."""
         niveaux = self._niveaux(hote, ip)
@@ -138,6 +144,44 @@ class BudgetVolume:
             if volume + demande > plafond * self._marge:
                 return "basculer"
         return "continuer"
+
+    def _attente(self, file: deque[tuple[float, int]], plafond: int, demande: int) -> float:
+        """Secondes avant que ce niveau laisse `demande` de plus : 0 s'il les laisse maintenant, sinon le temps
+        jusqu'à ce que les plus vieilles mesures de la fenêtre expirent assez (même comparaison que `decision`).
+        Lève `ValueError` si attendre n'y suffit pas (`plafond × marge < demande`)."""
+        maintenant = self._horloge()
+        limite = maintenant - self._fenetre
+        while file and file[0][0] <= limite:  # sorties de la fenêtre : elles ne comptent plus
+            file.popleft()
+        volume = sum(n for _, n in file)
+        if demande > plafond * self._marge:
+            raise ValueError(
+                f"plafond {plafond} × marge {self._marge:g} = {plafond * self._marge:g} < demande {demande} : "
+                "attendre n'y suffit pas (aucune page ne serait jamais permise)"
+            )
+        if volume + demande <= plafond * self._marge:
+            return 0.0
+        for instant, n in file:
+            volume -= n
+            if volume + demande <= plafond * self._marge:
+                # la mesure expire quand l'horloge atteint `instant + fenetre` (même borne que `_volume`)
+                return max(0.0, instant + self._fenetre - maintenant)
+        return 0.0  # ne reste rien dans la fenêtre : les prochaines mesures n'attendent plus personne
+
+    def attente_pour(self, hote: str, ip: str | None = None, demande: int = 1) -> float:
+        """Combien de secondes attendre pour que le budget laisse `demande` page(s) de plus à cet hôte (et à
+        cette adresse) : 0 s'il les laisse maintenant ; sinon le temps jusqu'à ce que les plus vieilles mesures
+        de la fenêtre expirent assez pour que `volume + demande <= plafond × marge` (l'horloge du budget, la même
+        comparaison que `decision`). Le plus long des niveaux qui refusent (le plus serré). Lève `ValueError` si
+        attendre n'y suffit pas (plafond × marge < demande : un plafond trop bas n'a jamais de place)."""
+        if demande <= 0:
+            raise ValueError("demande doit être positive")
+        attentes: list[float] = []
+        if hote in self._plafonds:
+            attentes.append(self._attente(self._par_hote.setdefault(hote, deque()), self._plafonds[hote], demande))
+        if ip is not None and self._plafond_ip is not None:
+            attentes.append(self._attente(self._par_ip.setdefault((hote, ip), deque()), self._plafond_ip, demande))
+        return max(attentes, default=0.0)
 
     def etat(self) -> dict[str, Any]:
         """L'état du budget, pour être gardé entre deux passes (JSON) : la fenêtre, la marge, les plafonds et
