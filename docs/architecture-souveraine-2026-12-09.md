@@ -124,8 +124,13 @@ lanceur du service) : aucune passe dans la plage, la veille attend la fin de la 
 (atomique) / `SanteIllisible`, `ConfigurationVeille.sante`, relue au départ et continuée après un redémarrage,
 `wisp recolte etat <nom> --sante [FICHIER.json]` la relit sans la modifier (`--json` : clé `sante`), fichier absent
 ou illisible refusé (code 2) ; `tests/test_sante_veille.py` (23), rapport
-`docs/essais/sante-veille-2026-12-19.md`. Reste : budget par hôte entre passes, et la validation sur une vraie
-machine (E7).
+`docs/essais/sante-veille-2026-12-19.md`. **Fait le 19/12 aussi** : le budget de volume par hôte
+entre cycles (`--budget FICHIER.json` + `--plafond HOTE=N` sur `wisp recolte veiller` : un seul
+`sources.BudgetVolume` par commande, relu avant toute page et écrit dans un `finally` ; avant chaque cycle,
+un hôte à son seuil n'est pas relu, la veille attend sa fenêtre — `veille.attente_du_budget`,
+`BudgetVolume.attente_pour`, ligne `budget` au journal, `BilanVeille.attentes_budget`, `SIGTERM` réveille —,
+aucun plafond par défaut) ; `tests/test_budget_veille.py` (25), rapport
+`docs/essais/budget-veille-2026-12-19.md`. Reste : la validation sur une vraie machine (E7).
 *Acceptation* : horloge factice, 3 cycles dont un blocage simulé, reprise, arrêt propre ; tests sans réseau.
 
 **E3 — Multi-source (fait le 09/12, en deux pièces).**

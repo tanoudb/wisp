@@ -172,3 +172,15 @@ dans l'ordre de `selectionner` (`nom`, `hote`, `code`, `retenue`, `raison` de `m
 demandées, `enregistrements` et `qualite` relus dans le `resume.json` de la dernière passe de la source, `None`
 s'il n'y en a pas) et `fusion` `{entites, divergences}` (champs en divergence) ou `None` ; sans `sources:`, rien
 ne change ; `tests/test_bilan_multi_source.py` (10), `docs/essais/bilan-multi-source-2026-12-19.md`.
+
+**Budget par hôte entre cycles de la veille (19/12)** : `wisp recolte veiller --budget FICHIER.json
+--plafond HOTE=N` (répétable) tient le même `sources.BudgetVolume` pour toute la commande, partagé entre
+les cycles et les recettes ; la passe reçoit `Options(budget=…)` et `sources_ordre` (un candidat par hôte
+plafonné que ses `hotes:` reprennent), donc `parcours/pages.py` compte chaque page demandée. Le fichier est
+relu avant toute page (`sources.charger_budget`) et écrit dans un `finally` (`sources.sauver_budget`), même
+sur un code non nul ; un fichier illisible est refusé avant toute page (code 2, jamais remplacé) comme
+`--budget` sans plafond ou un plafond qui ne laisse aucune page. Avant chaque cycle,
+`veille.attente_du_budget` / `BudgetVolume.attente_pour` : un hôte à son seuil n'est pas relu, la veille
+**attend** sa fenêtre (ligne `budget` au journal, `hote`, `attente_s`, `reprise`, `SIGTERM` la réveille) —
+plus prudent que la commande multi-source, qui essaie la source suivante. Aucun plafond par défaut n'est
+deviné. Tests `tests/test_budget_veille.py` (25), rapport `docs/essais/budget-veille-2026-12-19.md`.

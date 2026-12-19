@@ -7,15 +7,24 @@ alerte suit `--continuer-sur-alerte`. `_recette_de_veille` force `revisiter: tou
 (`veille.est_en_heures_calmes`, `fin_des_heures_calmes`), réveillée par SIGTERM ; une ligne `calme` au journal.
 La santé (`sante.json`, à côté du journal) est écrite par `veiller()` à chaque passe ; un fichier existant et
 illisible est refusé avant toute page (`RefusParcours` code 2) ; relue par `wisp recolte etat <nom> --sante`.
+`--budget FICHIER.json` avec `--plafond HOTE=N` (répétable) : un seul budget de volume par hôte par commande
+(`sources.BudgetVolume`), partagé entre les cycles et les recettes ; relu avant toute page (fichier illisible :
+refus, code 2, jamais remplacé), écrit à la fin dans un `finally` (même sur un code non nul) ; avant chaque cycle,
+un hôte à son seuil n'est pas relu : la veille attend que sa fenêtre le laisse lire (`veille.attente_du_budget`),
+ligne `budget` au journal ; sans `--budget`, rien ne change.
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ... import veille as _veille
+from ...hotes import controler_motif, correspond, est_joker, normaliser
 from ...parcours import (
     Options,
     Parcours,
@@ -23,10 +32,20 @@ from ...parcours import (
 )
 from ...recettes import Recette, _est_local
 from ...reglages import Reglages, outputs
+from ...sources import (
+    BudgetIllisible,
+    BudgetVolume,
+    Protection,
+    SourceCandidate,
+    charger_budget,
+    sauver_budget,
+)
 from ...veille import (
+    FENETRE_BUDGET_S,
     FICHIER_SANTE,
     INTERVALLE_DEFAUT_S,
     INTERVALLE_MIN_S,
+    MARGE_BUDGET,
     Alerte,
     ConfigurationVeille,
     FenetrePic,
@@ -79,6 +98,48 @@ def _recette_de_veille(recette: Recette) -> Recette:
     return recette.model_copy(update={"pages": pages}) if modifie else recette
 
 
+def _analyser_plafonds(textes: list[str]) -> dict[str, int]:
+    """`--plafond HOTE=N` (répétable) : l'hôte exact (normalisé) et son plafond de pages par fenêtre. Refuse
+    (code 2, avant toute page) un texte qui n'est pas `HOTE=N`, un hôte vide, un joker ou un nom d'hôte à
+    schéma, un N qui n'est pas un entier positif, un plafond qui ne laisse aucune page (`plafond × marge < 1`,
+    marge 0,8 : 2 au moins) et un hôte donné deux fois. Aucune valeur n'est devinée."""
+    plafonds: dict[str, int] = {}
+    for texte in textes:
+        hote_brut, sep, valeur = texte.partition("=")
+        hote = normaliser(hote_brut)
+        motif = controler_motif(hote) if hote else "hôte vide"
+        if not sep or not hote or motif is not None or est_joker(hote):
+            raise RefusParcours(
+                f"--plafond : HOTE=N attendu (un hôte exact, sans joker, et un entier positif), reçu {texte!r}"
+            )
+        chiffres = valeur.strip()
+        if not chiffres.isdigit() or int(chiffres) < 1:
+            raise RefusParcours(f"--plafond : N un entier positif attendu pour {hote}, reçu {valeur!r}")
+        n = int(chiffres)
+        if n * MARGE_BUDGET < 1:
+            raise RefusParcours(
+                f"--plafond : plafond {n} pour {hote} ne laisse aucune page (plafond × marge {MARGE_BUDGET:g} < 1 : "
+                "plafond ≥ 2 attendu)"
+            )
+        if hote in plafonds:
+            raise RefusParcours(f"--plafond : {hote} déjà donné")
+        plafonds[hote] = n
+    return plafonds
+
+
+def _ordre_du_budget(recette: Recette, plafonds: Mapping[str, int]) -> tuple[SourceCandidate, ...]:
+    """Les sources candidates du budget pour la passe de cette recette : un candidat par hôte plafonné que ses
+    `hotes:` reprennent, dans l'ordre des plafonds (`--plafond`). Une recette de veille n'a pas `sources:` à
+    classer : `Protection.OUVERTE` n'est jamais lue par `sources.choisir_source` (l'ordre donné est celui des
+    plafonds, la protection ne sert pas) ; le nom du candidat est celui de la recette, son hôte l'hôte exact que
+    le budget compte."""
+    return tuple(
+        SourceCandidate(nom=recette.nom, hote=hote, protection=Protection.OUVERTE)
+        for hote in plafonds
+        if correspond(hote, recette.hotes)
+    )
+
+
 def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
     chemins = [Path(c) for c in args.recettes]
     charges: list[tuple[Path, Recette, str]] = []
@@ -108,6 +169,29 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
             heures_calmes = analyser_heures_calmes(args.heures_calmes)
         except ValueError as erreur:
             raise RefusParcours(f"--heures-calmes : {erreur}") from erreur
+
+    plafonds = _analyser_plafonds(args.plafond)
+    budget_volume: BudgetVolume | None = None
+    fichier_budget = Path(args.budget) if args.budget is not None else None
+    if fichier_budget is None and plafonds:
+        raise RefusParcours("--plafond ne va qu'avec --budget : le budget de volume par hôte vit dans ce fichier JSON")
+    if fichier_budget is not None:
+        if not plafonds:
+            raise RefusParcours(
+                "--budget : au moins un plafond par hôte attendu (`--plafond HOTE=N`) : aucune valeur n'est devinée"
+            )
+        for _, recette, _ in charges:
+            if not any(correspond(hote, recette.hotes) for hote in plafonds):
+                raise RefusParcours(
+                    f"--budget : {recette.nom} : aucun plafond applicable (ses hôtes : {', '.join(recette.hotes)})"
+                )
+        budget_volume = BudgetVolume(plafonds, FENETRE_BUDGET_S, MARGE_BUDGET, horloge=_veille._horloge_murale)
+        try:
+            repris = charger_budget(fichier_budget, budget_volume)
+        except BudgetIllisible as erreur:
+            raise RefusParcours(f"budget illisible : {erreur}") from erreur
+        if repris:
+            print(f"Budget relu : {repris} événement(s) encore dans la fenêtre.")
 
     pic: FenetrePic | None = None
     if args.debut_pic is not None:
@@ -145,6 +229,8 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
             pages_max=args.pages_max,
             respecter_robots=args.robots,
             sans_cache=args.sans_cache,
+            budget=budget_volume,
+            sources_ordre=_ordre_du_budget(recette, plafonds) if budget_volume is not None else (),
         )
         parcours_test = Parcours(recette, texte, str(chemin.resolve()), moteur_test, dossier_de(recette), options_test)
         parcours_test.verifier_avant_lancer()
@@ -173,6 +259,10 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
             sans_cache=args.sans_cache,
             # Chaque cycle est une passe neuve : une passe d'avant `limitee` (plafond atteint) ne bloque pas le suivant.
             nouvelle_passe=True,
+            # Un seul budget de volume par hôte pour toute la commande (partagé entre les cycles et les recettes) :
+            # chaque page demandée y est comptée, et la passe s'arrête à son seuil (`statut` « budget »).
+            budget=budget_volume,
+            sources_ordre=_ordre_du_budget(recette, plafonds) if budget_volume is not None else (),
         )
         parcours = Parcours(recette, texte, str(chemin.resolve()), moteur, dossier_de(recette), options)
         bilan = parcours.lancer(fermer_moteur=partage is None)
@@ -211,21 +301,31 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         journal=journal,
         heures_calmes=heures_calmes,
         sante=sante,
+        budget=budget_volume,
     )
+    non_ecrit = False
     try:
         bilan_veille = veiller(chemins, executer_passe, config, sur_alerte=sur_alerte)
     except SanteIllisible as erreur:  # santé illisible : refus avant toute page (aucune requête)
         raise RefusParcours(f"santé illisible : {erreur}") from erreur
     finally:
         fermer_les_partages()
+        if fichier_budget is not None and budget_volume is not None:
+            try:
+                sauver_budget(fichier_budget, budget_volume)
+            except OSError as erreur:
+                print(f"Budget non écrit : {erreur}", file=sys.stderr)
+                non_ecrit = True
     print(
         f"Veille terminée ({bilan_veille.arret}) : {bilan_veille.cycles} cycle(s), "
         f"{bilan_veille.passes} passe(s), {bilan_veille.alertes} alerte(s)"
         + (f", {bilan_veille.calmes} attente(s) en heures calmes" if bilan_veille.calmes else "")
+        + (f", {bilan_veille.attentes_budget} attente(s) au budget" if bilan_veille.attentes_budget else "")
         + f". Journal : {journal}",
         flush=True,
     )
-    return ALERTE if bilan_veille.arret == "alerte_site" else OK
+    code = ALERTE if bilan_veille.arret == "alerte_site" else OK
+    return 1 if non_ecrit and code == OK else code
 
 
 def _ajouter_veiller(actions: Any) -> None:  # `add_subparsers()` : un sous-parser par action
@@ -273,6 +373,21 @@ def _ajouter_veiller(actions: Any) -> None:  # `add_subparsers()` : un sous-pars
         metavar="HH:MM-HH:MM",
         help="plage calme, à l'heure murale (début inclus, fin exclue ; une fin plus petite traverse minuit) : "
         "aucune passe n'y est lancée, la veille attend la fin de la plage (SIGTERM la réveille)",
+    )
+    veille.add_argument(
+        "--budget",
+        metavar="FICHIER.json",
+        help="garder le budget de volume par hôte d'une commande à l'autre dans ce fichier JSON (relu au début, "
+        "écrit à la fin ; demande au moins un `--plafond HOTE=N` applicable aux recettes) : un seul budget par "
+        "commande, partagé entre les cycles et les recettes ; un hôte à son seuil attend sa fenêtre",
+    )
+    veille.add_argument(
+        "--plafond",
+        action="append",
+        default=[],
+        metavar="HOTE=N",
+        help="plafond de volume d'un hôte exact (pages par fenêtre de 3600 s, marge 0,8 : au moins 2) ; répétable, "
+        "ne va qu'avec `--budget`",
     )
     veille.add_argument(
         "--alerter-au-depart", action="store_true", help="alerter aussi dès le premier cycle de référence"
