@@ -5137,3 +5137,38 @@ Mesures publiques **une page par passe** (Chrome M7, robots.txt 200 permis 13 59
   décision ouverte modifiée** (`t_f29de83c`, `t_5599f546`, `t_3a50cc96`, `t_aa82dc0c`, `t_ff0c05fa` ; commentaire de
   mesure sur `t_5599f546` et `t_f29de83c`), aucun `git push`.
 - **Rapport** : `docs/essais/viagogo-clic-afficher-plus-2026-12-19.md`.
+## 2026-12-19 05:02 — Le budget de volume des sources se garde entre deux passes — `--budget` (core, carte `t_137ccfab`)
+
+Suite des restes écrits de `docs/conception-multi-source-2026-12-08.md` (§ 5, § 7) et de `docs/objectif-wisp-2026-12-09.md`
+(J3 : « le budget persistant entre deux passes ») : `wisp.sources.BudgetVolume` vivait en mémoire seulement et
+`scripts/recolter_sources.py` en créait un neuf à chaque passe ; une source à son seuil était donc réessayée à la passe
+suivante.
+
+- **Changement (une chose)** : `sources.BudgetVolume.etat()` (fenêtre, marge, plafonds et les mesures encore dans la
+  fenêtre à l'horloge du budget), `_ajouter` (mesure datée), `sauver_budget(chemin, budget)` (JSON, fichier `.tmp` puis
+  remplacement, dossier créé) et `charger_budget(chemin, budget)` (les mesures encore dans la fenêtre remises à
+  l'horloge du budget, les plus vieilles écartées, 0 si absent, `BudgetIllisible` avec la raison si JSON, version ou
+  forme mauvaises ; les plafonds, la fenêtre et la marge restent ceux du plan d'aujourd'hui ; `_par_hote` et `_par_ip`
+  restaurés à part, sans doubler) ; `scripts/recolter_sources.py` : `--budget FICHIER.json` (relu au début, écrit à la
+  fin dans un `finally` ; `budget_du_plan` à l'horloge murale `time.time`, jamais `time.monotonic`), `budget` pour
+  `executer_plan` ; fichier illisible → message et code 1, aucune source essayée ; `--a-blanc` ne lit ni n'écrit rien.
+  Aucun seuil changé, aucune valeur devinée.
+- **Mesure avant / après** (sonde neuve hors dépôt `ecosysteme-hermes/cache/budget-persistant-2026-12-19/sonde.py`,
+  SSD, non gardée, faux lanceur, aucun réseau ; `resultat.json`) : avant (HEAD) `recolter_sources.py … --budget` → code 2
+  (`unrecognized arguments: --budget`) ; deux passes sans persistance → `a : réussi` les deux fois ; après : 1re passe
+  `a, b` essayées, fichier 2 mesures (`a.test` 1, `b.test` 1) ; 2e passe `Budget relu : 2 événement(s) encore dans la
+  fenêtre.`, `a : code 0 (à son seuil, laissée)`, `b : réussi`, retenue `b`, fichier 3 mesures ; fichier illisible →
+  code 1, « Budget illisible : … JSON invalide ».
+- **Tests** : `tests/test_budget_persistant.py` (neuf) **10 verts** ; `tests/test_recolter_sources.py` **4 → 8** (4 neufs) ;
+  sélection multi-source (budget persistant, recolter, sources, multisource, multisource branché, fusionner, divergence)
+  **79 verts** (1,55 s) ; cinq mutations rétablies une à la fois (plus de reprise → 4 `failed`, plus de filtre de
+  fenêtre → 2, niveau adresse perdu → 1, script qui ignore le budget relu → 1, script qui n'écrit pas → 1 ; SHA-256
+  identique) ; `ruff check`, `ruff format --check` (508 fichiers), `pyright` 0 erreur ; `tests/test_documents_decision.py`
+  11 verts ; suite complète `-n 12` (temporaires sur le SSD, 14 min 41) : **4 062 passés, 0 échec**.
+- **Docs** : `docs/conception-multi-source-2026-12-08.md` (§ 5 `etat`, § 7 « Budget gardé entre deux passes »),
+  `docs/architecture-souveraine-2026-12-09.md` (E3), `docs/objectif-wisp-2026-12-09.md` (J3),
+  `docs/architecture-wisp-ultimate-2026-12-10.md` (tableau des modules), rapport
+  `docs/essais/budget-persistant-2026-12-19.md`, journal, PROGRESSION.
+- **Reste** : `sources:` dans la recette, le budget par hôte dans `parcours`, une ligne de rapport par source,
+  l'appariement des entités sans clé commune. Carte de suite créée `t_a677a29d` (core, worktree : la recette déclare
+  `sources:` et le budget de volume par hôte dans `parcours`, suite de `t_137ccfab`). Aucun `git push`.

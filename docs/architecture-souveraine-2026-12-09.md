@@ -119,8 +119,10 @@ Boucle au-dessus de `veille` : intervalle, backoff, budget par hôte entre passe
 Fait : `src/wisp/multisource.py` (ordre `selectionner`, budget `BudgetVolume`, repli sur échec, `toutes`/`premiere`) ;
 `scripts/recolter_sources.py` (lance `wisp recolte lancer` par source, passe séparée, puis recoupe) ;
 `scripts/fusionner_sources.py` (`fusion.jsonl`, `divergences.md`, aucune valeur inventée). Tests : 15 + 4 + 7.
-Reste : `sources:` **dans la recette** et budget persistant dans `parcours`, pour une seule commande multi-source ;
-aujourd'hui c'est une récolte par source, plus simple à borner et à auditer.
+Reste : `sources:` **dans la recette** et le budget par hôte dans `parcours`, pour une seule commande multi-source ;
+le budget des sources se garde déjà entre deux passes par `scripts/recolter_sources.py --budget` (fait le 19/12,
+`tests/test_budget_persistant.py`, rapport `docs/essais/budget-persistant-2026-12-19.md`) ; aujourd'hui c'est une récolte
+par source, plus simple à borner et à auditer.
 *Acceptation* : deux faux sites, l'un bloqué, l'autre ouvert ; la récolte bascule, le rapport nomme la source et la
 divergence ; aucune valeur inventée (tenu par les tests du lanceur).
 

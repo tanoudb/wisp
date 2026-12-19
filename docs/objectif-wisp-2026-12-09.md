@@ -106,8 +106,9 @@ Chromium sous systemd, et un cycle de 24 h.
 ### J3 — Plusieurs sources pour la même donnée
 
 Brancher `sources.py` (choix de la source, budget, recoupement) dans la récolte et dans le bilan : une ligne de rapport
-par source, la divergence dite, jamais une valeur inventée. Reste : l'appariement des entités sans clé commune et le
-budget persistant entre deux passes.
+par source, la divergence dite, jamais une valeur inventée. **Le budget persistant entre deux passes est fait le 19/12**
+(`scripts/recolter_sources.py --budget`, `sources.sauver_budget` / `charger_budget`, `tests/test_budget_persistant.py`).
+Reste : l'appariement des entités sans clé commune, et la déclaration `sources:` dans la recette.
 
 ## Ce qu'il me faut de toi pour lancer J1
 

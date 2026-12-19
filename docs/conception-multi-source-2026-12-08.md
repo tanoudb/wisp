@@ -74,7 +74,9 @@ sans clé commune (adresse, surface…) est un autre chantier.
   appellerait `selectionner` avant d'essayer les méthodes M1 à M9 sur la première source.
 - `parcours` / `rythme` : `BudgetVolume.enregistrer` à chaque page demandée, `choisir_source` avant d'ouvrir la page suivante ;
   la file d'adresses de la récolte passerait à la source suivante au lieu d'insister.
-- `etat` : le budget devrait être persistant (SQLite) pour survivre à une reprise ; ici il est en mémoire.
+- `etat` : le budget se garde entre deux passes dans un fichier JSON (`sources.sauver_budget` / `charger_budget`,
+  `scripts/recolter_sources.py --budget`, fait le 19/12 : les mesures encore dans la fenêtre sont reprises à l'horloge
+  d'aujourd'hui, les plafonds restent ceux du plan) ; en mémoire seulement quand aucun fichier n'est donné.
 - `qualite` / export : `Fusion.divergences` → colonne ou alerte dans le bilan ; une divergence ne remplit jamais la cellule.
 - `autorisations` / `robots` : le choix de source ne dispense jamais d'une autorisation ni du `robots.txt` de chaque source.
 - Rejeu : la protection d'un hôte pourrait être relevée depuis la mémoire des sites (défis vus) plutôt que déclarée.
@@ -99,8 +101,17 @@ un essai rend un code non nul ou aucune donnée. `toutes=True` essaie toutes les
 `scripts/recolter_sources.py` est le lanceur réel : il exécute `wisp recolte lancer <recette>` par source (sous-processus,
 sortie séparée), lit la passe **de ce lancement** (jamais une passe restée d'avant), puis recoupe les sources retenues
 avec `fusionner_sources`. `--a-blanc` affiche l'ordre et les commandes sans rien lancer, `--premiere` s'arrête à la
-première réussie. Tests : `tests/test_multisource.py` (15), `tests/test_recolter_sources.py` (4).
+première réussie. Tests : `tests/test_multisource.py` (15), `tests/test_recolter_sources.py` (8).
 
-Reste du § 5 : la déclaration `sources:` **dans la recette** et le budget persistant dans `parcours` (même commande,
+**Budget gardé entre deux passes (19/12)** : `--budget CHEMIN.json` écrit le budget de volume à la fin de la passe et
+le relit au début de la suivante (`sources.BudgetVolume.etat`, `sauver_budget` — écriture atomique par fichier
+temporaire puis remplacement — et `charger_budget`, qui remet les mesures encore dans la fenêtre à l'horloge murale
+`time.time`, jamais `time.monotonic`). Les plafonds, la fenêtre et la marge restent ceux du plan d'aujourd'hui ; un
+fichier illisible est dit (`BudgetIllisible`) et arrête la passe avant toute source, jamais ignoré en silence ;
+`--a-blanc` ne lit ni n'écrit le budget. Sans l'option, rien ne change (budget en mémoire pour cette passe seule).
+Tests : `tests/test_budget_persistant.py` (10), `tests/test_recolter_sources.py` (4 neufs), rapport
+`docs/essais/budget-persistant-2026-12-19.md`.
+
+Reste du § 5 : la déclaration `sources:` **dans la recette** et le budget par hôte dans `parcours` (même commande,
 une seule passe multi-source). L'orchestration actuelle lance une récolte par source, ce qui est plus simple à borner
 et à auditer.
