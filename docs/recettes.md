@@ -480,6 +480,11 @@ dont l'API se passe, origine de chaque valeur dans la page de départ. La recett
 avec chaque POST (mesuré le 18/12 : Viagogo n'acceptait le POST qu'avec les en-têtes du script). Un en-tête dont la valeur ne
 se retrouve pas dans la page n'est jamais écrit : la méthode n'est pas fabriquée, et la raison est dite. Un type de page
 écrit **à la main** avec `post` et `entetes` envoie ses en-têtes avec chaque POST, avec ou sans corps.
+**Réparation (`--reparer`, étape 6).** L'échantillon relu avant la récolte rejoue lui aussi le POST : le POST seul
+d'abord ; s'il ne rend pas le JSON (`reponse: json`), les en-têtes de recette sont relus sur leur page de départ
+(`adresse`, sinon le premier départ du type `page`, sinon le premier départ) et le POST est rejoué avec eux, même corps.
+Un jeton introuvable dans la page arrête la réparation et le dit (nom, source, jamais la valeur) ; un accès sans
+`post_entetes` ne rejoue aucun en-tête, il n'en invente pas.
 
 **Pages gardées et rejeu (`--garder-pages`, `--rejouer-pages`).** Une page gardée porte l'empreinte de son corps de
 POST (`corps_requete`) et celle des en-têtes de recette envoyés (`entetes_requete`, noms en minuscules et triés comme

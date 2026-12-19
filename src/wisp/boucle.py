@@ -752,6 +752,7 @@ def _reprendre(
                     refaire=refaire,
                     raison=raison,
                     post=acces.post,
+                    post_entetes=acces.post_entetes,
                 )
             except reparation.SansCasse:
                 return None

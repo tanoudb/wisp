@@ -36,6 +36,7 @@ from urllib.parse import urldefrag, urljoin
 import yaml
 from parsel import Selector
 
+from .entetes import relever, source_de
 from .fabrique import (
     Fabrication,
     Infabricable,
@@ -51,7 +52,7 @@ from .liste_fiches import adresses_de_fiches, blocs_et_lien, motif_de_fiches
 from .parcours import Reponse
 from .plan import _json_de, _meme_hote, _racine
 from .qualite import SpecChamp
-from .recettes import RecetteInvalide, extraire, lire_texte
+from .recettes import RecetteInvalide, ReleveEntete, extraire, lire_texte
 from .reperage import (
     _DATE,
     _budget_de,
@@ -732,13 +733,66 @@ def _lire_ou_dire(lire: Lecteur, adresse: str, compte: list[int]) -> Reponse:
     return lire(adresse)
 
 
+def _depart_d_un_entete(releve: ReleveEntete, brute: Mapping[str, Any]) -> str:
+    """L'adresse de la page où relever un en-tête : celle que la recette donne (`adresse`), sinon le premier départ
+    du type `page`, sinon le premier départ. Lève `_Illisible` si aucun départ ne correspond."""
+    if releve.adresse is not None:
+        return releve.adresse
+    departs = [d for d in brute.get("depart") or [] if isinstance(d, Mapping) and d.get("url")]
+    voulus = [d for d in departs if releve.page is None or d.get("type") == releve.page]
+    if not voulus:
+        if releve.page is None:
+            raise _Illisible("en-tête à relever : aucun départ dans la recette")
+        raise _Illisible(f"en-tête à relever : aucun départ de type « {releve.page} » dans la recette")
+    return str(voulus[0]["url"])
+
+
+def _entetes_du_post(
+    page: Mapping[str, Any],
+    brute: Mapping[str, Any],
+    lire: Lecteur,
+    compte: list[int],
+) -> dict[str, str]:
+    """Les en-têtes de recette du POST, prêts à partir : une valeur fixe telle qu'écrite, un relevé relu sur sa page de
+    départ (`ReleveEntete.adresse`, sinon le premier départ de son type), une lecture par page de départ. Un relevé
+    introuvable dans la page lève `_Illisible` avec la raison (jamais une valeur dans le message)."""
+    entetes: dict[str, str] = {}
+    pages: dict[str, str] = {}
+    for nom, contenu in (page.get("entetes") or {}).items():
+        if isinstance(contenu, str):
+            entetes[nom] = contenu
+            continue
+        try:
+            releve = ReleveEntete.model_validate(contenu)
+        except ValueError as erreur:  # la recette a été contrôlée à la fabrique : source illisible
+            raise _Illisible(f"en-tête « {nom} » : sa source dans la recette n'est pas lisible") from erreur
+        depart = _depart_d_un_entete(releve, brute)
+        if depart not in pages:
+            reponse = _lire_ou_dire(lire, depart, compte)
+            if reponse.statut is None or not 200 <= reponse.statut < 300:
+                raise _Illisible(f"en-tête « {nom} » : la page de départ {depart} répond « {reponse.statut} »")
+            pages[depart] = reponse.html
+        valeur = relever(releve, pages[depart], ())
+        if valeur is None:
+            raise _Illisible(
+                f"en-tête « {nom} » : introuvable sur la page de départ {depart} ({source_de(releve)}) ; "
+                "la page a changé, ou la source est à refaire"
+            )
+        entetes[nom] = valeur
+    return entetes
+
+
 def _echantillon(
     brute: Mapping[str, Any],
     lire: Lecteur,
     compte: list[int],
     post: Callable[[str, str], Reponse] | None = None,
+    post_entetes: Callable[[str, str, dict[str, str]], Reponse] | None = None,
 ) -> dict[str, list[tuple[str, str]]]:
-    """Les pages d'aujourd'hui, par type : le départ, ses pages suivantes (lien trouvé sans la recette), les fiches."""
+    """Les pages d'aujourd'hui, par type : le départ, ses pages suivantes (lien trouvé sans la recette), les fiches.
+    Un départ en POST (`post: {corps: …}` ou `post: {}`) : le corps est rejoué ; si le POST seul ne rend pas le JSON
+    attendu et que la recette porte `entetes`, ils sont relevés sur leur page de départ et le POST est rejoué avec
+    eux."""
     depart = brute["depart"][0]
     type_depart = depart["type"]
     page = brute["pages"][type_depart]
@@ -767,9 +821,21 @@ def _echantillon(
     post_ecrit = page.get("post")
     if post_ecrit is not None and post is not None:
         # une API en POST (M3) : le corps relevé est rejoué tel quel ; `post: {}` (sans corps) : POST sans corps
-        compte[0] += 1
         corps_post = post_ecrit.get("corps")
-        reponse = post(adresse, json.dumps(corps_post)) if corps_post is not None else post(adresse, "")
+        corps_texte = json.dumps(corps_post) if corps_post is not None else ""
+        compte[0] += 1
+        reponse = post(adresse, corps_texte)
+        if _json_de(reponse) is None and page.get("reponse") == "json" and page.get("entetes"):
+            # le POST seul ne rend pas le JSON : les en-têtes de la recette sont relevés sur leur page de départ
+            # et rejoués avec le même corps (jamais un en-tête inventé, jamais une valeur écrite)
+            if post_entetes is None:
+                raise _Illisible(
+                    f"{adresse} ne répond plus en JSON, et les en-têtes de la recette ne peuvent pas être "
+                    "rejoués avec le POST (accès sans post_entetes)"
+                )
+            entetes = _entetes_du_post(page, brute, lire, compte)
+            compte[0] += 1
+            reponse = post_entetes(adresse, corps_texte, entetes)
     else:
         reponse = _lire_ou_dire(lire, adresse, compte)
     if reponse.statut is None or not 200 <= reponse.statut < 300:
@@ -1198,11 +1264,14 @@ def reparer(
     refaire: Callable[[], Fabrication] | None = None,
     raison: str | None = None,
     post: Callable[[str, str], Reponse] | None = None,
+    post_entetes: Callable[[str, str, dict[str, str]], Reponse] | None = None,
 ) -> Reparation:
     """La recette réparée, relue sur l'échantillon. Lève `Irreparable` (avec la raison) si rien de sûr ne se fait ;
     l'ancienne recette n'est alors pas touchée.
 
     `lire` : lecture HTTP d'une adresse ; `rendu` : lecture par Chrome (recette de moteur `navigateur`) ;
+    `post` : lecture d'une API en POST (corps seul) ; `post_entetes` : le même POST avec les en-têtes de recette
+    (relevés sur leur page de départ quand le POST seul ne rend pas le JSON) ;
     `refaire` : l'essai du plan refait de zéro (profil, méthodes, fabrique) pour la méthode suivante."""
     brute = yaml.safe_load(texte)
     lecteur = rendu if brute.get("moteur") == "navigateur" and rendu is not None else lire
@@ -1211,7 +1280,7 @@ def reparer(
     pages: dict[str, list[tuple[str, str]]] = {}
     illisible: str | None = None
     try:
-        pages = _echantillon(brute, lecteur, compte, post)
+        pages = _echantillon(brute, lecteur, compte, post, post_entetes)
         for nom_page, page in brute["pages"].items():
             for regle in page.get("enregistrements") or []:
                 if nom_page not in pages:
