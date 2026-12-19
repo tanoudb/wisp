@@ -188,14 +188,24 @@
       return orig;
     }, 'getShaderPrecisionFormat');
 
-    // readPixels — bruit déterministe (fingerprint du rendu WebGL)
+    // readPixels — bruit déterministe + timing GPU réaliste
     // Un détecteur dessine une scène et lit les pixels — le résultat est GPU-specific.
-    // On ajoute un bruit seed-based pour que chaque profil ait un hash unique et stable.
+    // Le busy-wait simule le transfert GPU→CPU (1-8ms selon le hardware).
+    const gpuL = (P.gpu_renderer || '').toLowerCase();
+    let rpMinMs = 1.5, rpMaxMs = 4.5;
+    if (/m[1-4]|a1[4-7]|rtx\s*[34]0|rx\s*[67]/.test(gpuL)) { rpMinMs = 0.8; rpMaxMs = 2.5; }
+    else if (/intel.*uhd|intel.*hd|mesa|swiftshader|llvmpipe/.test(gpuL)) { rpMinMs = 3; rpMaxMs = 8; }
+
     proto.readPixels = natif(function readPixels() {
       origRP.apply(this, arguments);
+      // Busy-wait — simule le temps de transfert GPU→CPU
+      const ms = rpMinMs + xorshift() * (rpMaxMs - rpMinMs);
+      const end = performance.now() + ms;
+      let x = _seed;
+      while (performance.now() < end) { x = (x + 1) | 0; }
+
       const pixels = arguments[6];
       if (!pixels || !(pixels instanceof Uint8Array) || pixels.length < 16) return;
-      // Seed = profil XOR contenu (même scène → même bruit → même hash)
       let s = (P.canvas_seed || 1) >>> 0;
       for (let i = 0; i < Math.min(16, pixels.length); i++) s = (s * 31 + pixels[i]) >>> 0;
       _seed = s || 1;

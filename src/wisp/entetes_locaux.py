@@ -127,6 +127,27 @@ def _accept_language(langue: str | None) -> str | None:
     return f"{base}-{region},{base};q=0.9,en-US;q=0.8,en;q=0.7"
 
 
+def _version_os(systeme: str) -> str:
+    """Version de l'OS pour `Sec-CH-UA-Platform-Version`, telle que Chrome la rapporte."""
+    if systeme == "Darwin":
+        try:
+            v = platform.mac_ver()[0]
+            parts = v.split(".")
+            return ".".join(parts[:3]) if len(parts) >= 3 else v + ".0" * (3 - len(parts))
+        except Exception:
+            return "15.0.0"
+    if systeme == "Windows":
+        try:
+            v = platform.version()
+            return v.split(".")[-1] if "." in v else "0"
+        except Exception:
+            return "0"
+    try:
+        return platform.release()
+    except Exception:
+        return "6.1.0"
+
+
 def entetes_du_chrome_local(
     systeme: str | None = None, sortie_version: str | None = None, langue: str | None = None
 ) -> dict[str, str] | None:
@@ -144,6 +165,8 @@ def entetes_du_chrome_local(
         return None
     majeure = version[0]
     jeton, plateforme = _PLATEFORMES[systeme]
+    version_complete = version[1]
+    arch = "arm" if systeme == "Darwin" else "x86"
     entetes = {
         "User-Agent": (
             f"Mozilla/5.0 ({jeton}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{majeure}.0.0.0 Safari/537.36"
@@ -151,6 +174,13 @@ def entetes_du_chrome_local(
         "Sec-CH-UA": f'"Chromium";v="{majeure}", "Google Chrome";v="{majeure}", "Not-A.Brand";v="24"',
         "Sec-CH-UA-Mobile": "?0",
         "Sec-CH-UA-Platform": f'"{plateforme}"',
+        "Sec-CH-UA-Full-Version-List": (
+            f'"Chromium";v="{version_complete}", "Google Chrome";v="{version_complete}", "Not-A.Brand";v="24.0.0.0"'
+        ),
+        "Sec-CH-UA-Platform-Version": f'"{_version_os(systeme)}"',
+        "Sec-CH-UA-Arch": f'"{arch}"',
+        "Sec-CH-UA-Bitness": '"64"',
+        "Sec-CH-UA-Model": '""',
     }
     accept = _accept_language(langue if langue is not None else _langue_de_la_machine(systeme))
     if accept is not None:

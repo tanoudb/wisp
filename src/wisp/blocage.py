@@ -140,6 +140,9 @@ SIGNATURES: tuple[_Signature, ...] = (
         False,
     ),
     ("kasada", "defi", "défi Kasada (KPSDK)", _re(r"KPSDK\.scriptStart\s*=\s*KPSDK\.now\(\)", 0), False),
+    ("shape", "defi", "script Shape Security / F5 (rst.js)", _re(r"\brst\.js\b"), False),
+    ("shape", "defi", "cookie Shape Security (_imp_apg_r_)", _re(r"_imp_apg_r_"), False),
+    ("reblaze", "bloque", "cookie Reblaze (rbzid)", _re(r"\brbzid\b"), False),
     (
         "",
         "bloque",
@@ -190,6 +193,8 @@ MARQUEURS_DEFI = TableMarqueurs(
         ("perimeterx", "amorce PerimeterX (_pxAppId)", _re(r"_pxAppId", 0)),
         ("imperva", "cookie de session Imperva (incap_ses)", _re(r"incap_ses")),
         ("imperva", "ressource Incapsula (_Incapsula_Resource)", _re(r"_Incapsula_Resource")),
+        ("shape", "amorce Shape Security (rst.js)", _re(r"rst\.js")),
+        ("reblaze", "cookie Reblaze (rbzid)", _re(r"rbzid")),
     ),
 )
 STATUTS_PAGE_ABSENTE = frozenset({404, 410})

@@ -247,6 +247,8 @@ CHROME_VERSIONS = [
     ("130", "130.0.6723.116"),
     ("131", "131.0.6778.85"),
     ("132", "132.0.6834.57"),
+    ("133", "133.0.6943.53"),
+    ("134", "134.0.6998.35"),
 ]
 
 LOCALES: list[tuple[str, str, str]] = [
@@ -409,6 +411,8 @@ class ProfilNavigateur:
     platform_name: str = ""
     sec_ch_ua: str = ""
     sec_ch_ua_platform: str = ""
+    webgpu_mode: str = "spoofie"
+    webgpu_gpu: dict | None = None
 
     def __post_init__(self) -> None:
         if not self.user_agent:
@@ -490,11 +494,41 @@ class ProfilNavigateur:
             "platform_name": self.platform_name,
             "sec_ch_ua": self.sec_ch_ua,
             "sec_ch_ua_platform": self.sec_ch_ua_platform,
+            "webgpu_mode": self.webgpu_mode,
+            "webgpu_gpu": self.webgpu_gpu,
         }
 
     @classmethod
     def de_dict(cls, d: dict) -> ProfilNavigateur:
         return cls(**d)
+
+
+def _webgpu_depuis_renderer(gpu_renderer: str) -> dict:
+    """Déduit les champs GPUAdapterInfo du renderer WebGL ANGLE.
+
+    Chrome expose le même GPU dans WebGL (via ANGLE) et dans WebGPU. Les champs WebGPU
+    (vendor, architecture, device, description) sont déduits du renderer pour cohérence.
+    """
+    r = gpu_renderer
+    if "Apple" in r:
+        nom = r.split("ANGLE Metal Renderer: ")[-1].rstrip(", Unspecified Version)")
+        return {"vendor": "apple", "architecture": "common-3", "device": "", "description": nom}
+    if "NVIDIA" in r:
+        nom = r.split("NVIDIA, ")[-1].split(" Direct3D11")[0].split(" OpenGL")[0].split("/PCIe")[0]
+        return {"vendor": "nvidia", "architecture": "", "device": "", "description": nom}
+    if "AMD" in r:
+        if "Mesa" in r:
+            nom = r.split("Mesa ")[-1].split(" (")[0]
+        else:
+            nom = r.split("AMD, ")[-1].split(" Direct3D11")[0]
+        return {"vendor": "amd", "architecture": "", "device": "", "description": nom}
+    if "Intel" in r:
+        if "Mesa" in r:
+            nom = r.split("Mesa ")[-1].split(" (")[0]
+        else:
+            nom = r.split("Intel, ")[-1].split(" Direct3D11")[0]
+        return {"vendor": "intel", "architecture": "", "device": "", "description": nom}
+    return {"vendor": "", "architecture": "", "device": "", "description": ""}
 
 
 def _gpu_hote() -> str | None:
@@ -571,4 +605,6 @@ def generer_profil(nom: str | None = None, os: str | None = None, rng: random.Ra
         device_memory=machine.device_memory,
         canvas_seed=canvas_seed,
         audio_seed=audio_seed,
+        webgpu_mode="spoofie",
+        webgpu_gpu=_webgpu_depuis_renderer(machine.gpu_renderer),
     )

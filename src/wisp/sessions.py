@@ -221,6 +221,95 @@ class Session:
 _OUVERTES: dict[str, Session] = {}
 
 
+def extraire_cookies_http(session: Session, hote: str | None = None) -> dict[str, str]:
+    """Extrait les cookies du navigateur pour un hôte donné, au format {nom: valeur}.
+
+    Si `hote` est None, utilise le site de la session.
+    Les cookies sont ceux de Chrome (profil persistant) : session authentifiée incluse.
+    """
+    if session.contexte is None:
+        raise SessionRefusee(f"session {session.nom!r} : navigateur fermé")
+    cible = hote or session.site
+    if not cible:
+        raise SessionRefusee(f"session {session.nom!r} : aucun hôte cible")
+    tous = session.contexte.cookies()
+    cible_n = cible.lower().rstrip(".")
+    resultat: dict[str, str] = {}
+    for c in tous:
+        domaine = c.get("domain", "")
+        if not domaine:
+            continue
+        d = domaine.lstrip(".").lower().rstrip(".")
+        if cible_n == d or cible_n.endswith("." + d):
+            resultat[c["name"]] = c["value"]
+    return resultat
+
+
+_NOMS_COOKIES_SESSION = frozenset({
+    "session", "sessionid", "session_id", "sid", "connect.sid",
+    "phpsessid", "jsessionid", "asp.net_sessionid", "csrf_token",
+    "_csrf", "token", "access_token", "auth", "auth_token",
+})
+
+_MOTIFS_REDIRECT_LOGIN = re.compile(
+    r"login|signin|sign-in|sign_in|connexion|authentification|auth/|oauth|sso",
+    re.IGNORECASE,
+)
+
+
+def session_expiree(session: Session, hote: str | None = None) -> bool:
+    """Vérifie si la session authentifiée semble expirée.
+
+    Heuristique : si les cookies de session connus (sessionid, token, auth…)
+    ont disparu alors qu'ils étaient présents, la session est probablement expirée.
+    Retourne True si aucun cookie de session n'est trouvé pour l'hôte.
+    """
+    cookies = extraire_cookies_http(session, hote)
+    if not cookies:
+        return True
+    noms = {n.lower() for n in cookies}
+    return not noms.intersection(_NOMS_COOKIES_SESSION)
+
+
+def detecter_redirect_login(url_finale: str) -> bool:
+    """Détecte si une URL finale est une page de login (redirection post-expiration)."""
+    return bool(_MOTIFS_REDIRECT_LOGIN.search(url_finale))
+
+
+def cookies_pour_masse(session: Session, hote: str | None = None) -> "CookieFarme":
+    """Extrait les cookies d'une session authentifiée au format CookieFarme pour masse.py.
+
+    Retourne un CookieFarme avec TTL=3600s (les cookies de session durent longtemps).
+    Le User-Agent du navigateur est capturé pour que masse.py l'utilise — un cookie
+    posé par Chrome 131 envoyé avec un UA Firefox est un signal de fraude trivial.
+    """
+    from .ferme_cookies import CookieFarme
+
+    cible = hote or session.site
+    if not cible:
+        raise SessionRefusee(f"session {session.nom!r} : aucun hôte cible")
+    cookies = extraire_cookies_http(session, cible)
+    if not cookies:
+        raise SessionRefusee(f"session {session.nom!r} : aucun cookie pour {cible}")
+
+    # Capturer le User-Agent du navigateur de session pour cohérence cookie/UA
+    ua = ""
+    if session.contexte is not None:
+        try:
+            pages = session.contexte.pages
+            if pages:
+                ua = pages[0].evaluate("navigator.userAgent")
+        except Exception:
+            pass
+    return CookieFarme(
+        hote=cible,
+        cookies=cookies,
+        empreinte="session",
+        user_agent=ua,
+        ttl_s=3600.0,
+    )
+
+
 def options_proxy(proxy: str | None) -> dict[str, str] | None:
     return {"server": proxy} if proxy else None
 

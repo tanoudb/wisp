@@ -299,4 +299,38 @@ def resume(mission: Mission) -> str:
     lignes.append(f"Créée le    {mission.creee_le or '—'}")
     if mission.derniere_execution:
         lignes.append(f"Dernière    {mission.derniere_execution}")
+    forme = _forme_de_la_mission(mission)
+    if forme:
+        lignes.append(f"Forme      {forme}")
     return "\n".join(lignes) + "\n"
+
+
+def _forme_de_la_mission(mission: Mission) -> str:
+    """La forme du site de la mission (celle que le catalogue range) et l'état du catalogue pour elle.
+
+    La mission écrit son journal (`essai.json`) : la forme y est. Le catalogue est partagé par toutes les
+    missions : une méthode apprise sur un site sert à une mission sur un site de la même forme.
+    """
+    import json
+
+    from .catalogue import Catalogue
+
+    journal = dossier() / mission.nom / "recolte" / "essai.json"
+    forme = ""
+    if journal.is_file():
+        try:
+            donnees = json.loads(journal.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            donnees = {}
+        lu = donnees.get("forme") or {}
+        cle = str(lu.get("cle") or "")
+        if cle:
+            lecture = lu.get("lecture") or "?"
+            forme = f"{cle} ({lecture})"
+    entrees = [e for e in Catalogue().lister() if not forme or e.cle.forme == forme.split(" ")[0]]
+    if entrees:
+        sites = sum(len(e.sites) for e in entrees)
+        forme += f" — {len(entrees)} méthode(s) au catalogue pour {sites} site(s)"
+    elif forme:
+        forme += " — aucune méthode au catalogue pour cette forme"
+    return forme

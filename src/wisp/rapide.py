@@ -31,10 +31,11 @@ from .proxy_environnement import Proxys, montages_httpx
 from .proxy_environnement import reglages as reglages_proxy
 from .reglages import charger
 from .requetes import CachePages, Compteur, HorlogeHote
+from .profils_tls import retour_requete as _retour_tls
 from .rythme import STATUTS_LIMITE, DebitHote
 from .transport import EMPREINTE, NU, TRANSPORTS, agent_du_client_nu, refus_du_client_nu
 
-IMPERSONATE_DEFAUT = "chrome"
+IMPERSONATE_DEFAUT = "chrome131"
 REDIRECTIONS_MAX = 10
 
 
@@ -54,15 +55,27 @@ def _selon_le_crawl_delay(envoi: Callable[..., Any]) -> Callable[..., Any]:
     return envoyer
 
 
-def options_de_connexion() -> dict[Any, Any]:
+def options_de_connexion(*, doh_url: str | None = None) -> dict[Any, Any]:
     """Les options libcurl de chaque session à empreinte. ECH en GREASE : avec l'empreinte de Chrome, libcurl cherche
     sinon l'enregistrement DNS HTTPS (type 65) de l'hôte à chaque nouvelle connexion, et un résolveur qui y répond
     tard retient chaque fil de 2 à 10 s (mesuré : 60 pages à 8 fils, 10 s contre 2,5 s). En GREASE la poignée TLS
     garde la même extension ECH que Chrome sans configuration (ClientHello comparé, `scripts/sonde_clienthello.py`) ;
-    seule la recherche DNS disparaît."""
+    seule la recherche DNS disparaît.
+
+    ``doh_url`` : serveur DNS-over-HTTPS (ex. ``https://dns.google/dns-query``).
+    Les requêtes DNS en clair sont visibles des ISP et des CDN WAF (Cloudflare gère
+    aussi le DNS 1.1.1.1). Ne PAS utiliser le DoH de Cloudflare pour scraper un site
+    derrière Cloudflare.
+    """
     from curl_cffi import CurlOpt
 
-    return {CurlOpt.ECH: b"grease"}
+    opts: dict[Any, Any] = {
+        CurlOpt.ECH: b"grease",
+        CurlOpt.DNS_SHUFFLE_ADDRESSES: 1,
+    }
+    if doh_url:
+        opts[CurlOpt.DOH_URL] = doh_url.encode() if isinstance(doh_url, str) else doh_url
+    return opts
 
 
 DUREE_EPINGLE_S = 300.0  # un hôte résolu est gardé 5 min (un site change rarement d'adresse en cours de commande)
@@ -189,6 +202,7 @@ class MoteurRapide:
         transport: str = EMPREINTE,
         resoudre: Callable[[str, int], list[str]] = resolution_systeme,
         proxys: Proxys | None = None,
+        doh_url: str | None = None,
     ) -> None:
         if transport not in TRANSPORTS:
             raise ValueError(f"transport inconnu : « {transport} » (disponibles : {', '.join(TRANSPORTS)})")
@@ -211,6 +225,7 @@ class MoteurRapide:
         self.hotes_autorises = tuple(hotes_autorises)
         self.hotes_recette = tuple(hotes_recette)
         self._impersonate, self._timeout = impersonate, timeout
+        self._doh_url = doh_url
         # Le magasin de CA de la vérification TLS : un chemin nommé (sinon `WISP_CAFILE`, sinon celui du venv).
         # Jamais un booléen : la vérification n'est jamais coupée, et jamais le magasin implicite de `curl_cffi`.
         self._magasin = magasin(cafile)
@@ -321,14 +336,13 @@ class MoteurRapide:
     def _lire_nu(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         client = self._client()
         debut = time.perf_counter()
-        entetes_http = {"headers": dict(conditionnel)} if conditionnel else {}
         if corps_post is not None:
             if corps_post == "":
-                reponse = client.post(adresse, **entetes_http)  # POST sans corps (aucun corps envoyé)
+                reponse = client.post(adresse)  # POST sans corps (aucun corps envoyé)
             else:
-                reponse = client.post(adresse, json=corps_post, **entetes_http)
+                reponse = client.post(adresse, json=corps_post)
         else:
-            reponse = client.get(adresse, **entetes_http)
+            reponse = client.get(adresse, **({"headers": dict(conditionnel)} if conditionnel else {}))
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
@@ -350,7 +364,7 @@ class MoteurRapide:
         self._session = requests.Session(
             impersonate=self._impersonate,
             headers=self._entetes or None,
-            curl_options=options_de_connexion(),
+            curl_options=options_de_connexion(doh_url=self._doh_url),
             trust_env=False,
         )
         self._fil_principal = threading.get_ident()
@@ -373,7 +387,7 @@ class MoteurRapide:
             session = requests.Session(
                 impersonate=self._impersonate,
                 headers=self._entetes or None,
-                curl_options=options_de_connexion(),
+                curl_options=options_de_connexion(doh_url=self._doh_url),
                 trust_env=False,
             )
             for cookie in principale.cookies.jar:
@@ -481,7 +495,6 @@ class MoteurRapide:
         session = self._session_pour(adresse)
         debut = time.perf_counter()
         proxy = self._proxy_de(adresse)
-        plus = proxy | ({"headers": dict(conditionnel)} if conditionnel else {})
         if corps_post is not None and corps_post != "":
             reponse = session.post(
                 adresse,
@@ -489,7 +502,7 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
-                **plus,
+                **proxy,
             )
         elif corps_post == "":
             reponse = session.post(  # POST sans corps : aucun `json=`, aucun corps envoyé (mesuré, Viagogo 18/12)
@@ -497,7 +510,7 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
-                **plus,
+                **proxy,
             )
         else:
             reponse = session.get(
@@ -505,33 +518,20 @@ class MoteurRapide:
                 timeout=self._timeout,
                 verify=self._magasin,
                 allow_redirects=False,
-                **plus,
+                **(proxy | ({"headers": dict(conditionnel)} if conditionnel else {})),
             )
         duree_ms = (time.perf_counter() - debut) * 1000
         entetes = {str(k).lower(): str(v) for k, v in reponse.headers.items()}
         return Reponse(reponse.status_code, adresse, reponse.text, duree_ms, entetes.get("location"), entetes)
 
-    def _rejouer(
-        self,
-        adresse: str,
-        corps_post: Any | None,
-        *,
-        borne: int | None = None,
-        entetes: Mapping[str, str] | None = None,
-    ) -> Reponse:
+    def _rejouer(self, adresse: str, corps_post: Any | None, *, borne: int | None = None) -> Reponse:
         """Rejeu hors ligne (`pages_gardees`) : la page vient du dossier gardé, jamais du réseau ; absente, elle est
         refusée (`PageAbsente`). Un POST se retrouve par l'empreinte de son corps (`""` : POST sans corps, même
-        méthode, aucune empreinte) et par celle des en-têtes de recette (`entetes`) : deux lectures du même POST avec
-        des en-têtes différents ne se confondent pas."""
+        méthode, aucune empreinte)."""
         rejeu = pages_gardees.rejeu()
         assert rejeu is not None
-        page = rejeu.trouver(
-            adresse,
-            moteur=pages_gardees.HTTP,
-            methode="POST" if corps_post is not None else "GET",
-            corps_post=corps_post,
-            entetes=entetes,
-        )
+        page = rejeu.trouver(adresse, moteur=pages_gardees.HTTP, methode="POST" if corps_post is not None else "GET",
+                             corps_post=corps_post)  # fmt: skip
         entetes = {"content-type": page.type_contenu} if page.type_contenu else {}
         if page.location:
             entetes["location"] = page.location
@@ -544,17 +544,8 @@ class MoteurRapide:
             return Reponse(page.statut, adresse, texte[:4000], 0.0, page.location, entetes, corps, tronque)
         return Reponse(page.statut, adresse, texte, 0.0, page.location, entetes)
 
-    def _noter(
-        self,
-        adresse: str,
-        rendue: Reponse,
-        corps_post: Any | None,
-        *,
-        corps: bytes | None = None,
-        entetes: Mapping[str, str] | None = None,
-    ) -> None:
-        """Garde la page lue (`--garder-pages`) ; sans garde active, ne fait rien. `entetes` : les en-têtes de recette
-        envoyés, dont l'empreinte est gardée dans l'index (jamais leurs valeurs)."""
+    def _noter(self, adresse: str, rendue: Reponse, corps_post: Any | None, *, corps: bytes | None = None) -> None:
+        """Garde la page lue (`--garder-pages`) ; sans garde active, ne fait rien."""
         pages_gardees.noter(
             adresse,
             moteur=pages_gardees.HTTP,
@@ -564,22 +555,15 @@ class MoteurRapide:
             location=rendue.location,
             methode="POST" if corps_post is not None else "GET",
             corps_post=corps_post,
-            entetes=entetes,
             tronquee_a_la_source=rendue.tronque,
         )
 
-    def _envoyer(
-        self,
-        adresse: str,
-        conditionnel: Mapping[str, str] | None,
-        corps_post: Any | None,
-        *,
-        entetes: Mapping[str, str] | None = None,
-    ) -> Reponse:
+    def _envoyer(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
         if pages_gardees.rejeu() is not None:
-            return self._rejouer(adresse, corps_post, entetes=entetes)
+            return self._rejouer(adresse, corps_post)
         rendue = self._envoyer_reseau(adresse, conditionnel, corps_post)
-        self._noter(adresse, rendue, corps_post, entetes=entetes)
+        _retour_tls(self._impersonate, urlsplit(adresse).hostname or "", rendue.statut, rendue.entetes, rendue.html)
+        self._noter(adresse, rendue, corps_post)
         return rendue
 
     def _envoyer_reseau(self, adresse: str, conditionnel: Mapping[str, str] | None, corps_post: Any | None) -> Reponse:
@@ -618,11 +602,9 @@ class MoteurRapide:
         répondre 304 (sans corps, `html` vide) : la page n'a pas changé. `corps_post` : le corps JSON, écrit dans la
         recette, d'une API en POST (`Content-Type: application/json`) ; `""` : un POST **sans corps** (aucun corps
         envoyé, jamais l'objet vide `{}` : mesuré sur Viagogo le 18/12, `{}` rend la page HTML) ; sans lui (`None`),
-        toujours un GET. `entetes` : les en-têtes de recette du type de page, envoyés avec la requête (le conditionnel
-        l'emporte) — aussi avec un POST (`corps_post`), jamais sans ; ils entrent dans la
-        clé de la mémoire des pages et dans celle des pages gardées (une empreinte, jamais leurs valeurs) : la même
-        adresse lue avec d'autres en-têtes peut répondre autrement (mesuré sur Viagogo le 18/12 : `accept-language`
-        change la date rendue par un POST), et le rejeu rend la page de SA demande."""
+        toujours un GET. `entetes` : les
+        en-têtes de recette du type de page, envoyés avec la requête (le conditionnel l'emporte) ; ils entrent dans la
+        clé de la mémoire des pages : la même adresse lue avec d'autres en-têtes peut répondre autrement."""
         verifier_url(adresse, self.hotes_autorises)
         cle = None
         supplementaires = {**(entetes or {}), **(conditionnel or {})}
@@ -635,7 +617,7 @@ class MoteurRapide:
                 if self.compteur is not None:
                     self.compteur.evitee()
                 return gardee
-        rendue = self._envoyer(adresse, supplementaires or None, corps_post, entetes=entetes)
+        rendue = self._envoyer(adresse, supplementaires or None, corps_post)
         if cle is not None and self.cache is not None:
             self.cache.garder(cle, rendue)
         return rendue

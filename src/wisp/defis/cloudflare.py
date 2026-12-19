@@ -99,25 +99,50 @@ def attendre_resolution(page, souris=None, timeout: float = TIMEOUT_S) -> bool:
     Pour un défi managed : attend que la page change (résolution automatique).
     Pour un défi interactif : clique la case Turnstile dans la frame du widget,
     puis attend le succès affiché par le widget ou la page finale.
+    Jusqu'à 3 tentatives de clic si le premier ne passe pas.
 
     Retourne True si le défi est résolu.
     """
     debut = time.monotonic()
-    clic_fait = False
+    clics = 0
+    max_clics = 3
+    dernier_clic = 0.0
 
     while time.monotonic() - debut < timeout:
         if _succes_dans_les_frames(page) or not est_page_defi(page):
             duree = time.monotonic() - debut
-            log.info("Défi Cloudflare résolu en %.1fs (clic=%s)", duree, clic_fait)
+            log.info("Défi Cloudflare résolu en %.1fs (clics=%d)", duree, clics)
             return True
 
-        if not clic_fait:
-            clic_fait = _cliquer_case(page, souris)
+        maintenant = time.monotonic()
+        if clics < max_clics and maintenant - dernier_clic > 6.0:
+            if _cliquer_case(page, souris):
+                clics += 1
+                dernier_clic = maintenant
 
         time.sleep(1.0)
 
-    log.warning("Défi Cloudflare non résolu en %.0fs", timeout)
+    log.warning("Défi Cloudflare non résolu en %.0fs (clics=%d)", timeout, clics)
     return False
+
+
+def _percer_shadow_dom(page) -> None:
+    """Force les shadow roots fermés en mode ouvert pour accéder au widget Turnstile.
+
+    Certains sites encapsulent le widget dans un shadow root fermé. On intercepte
+    ``attachShadow`` avant le rendu pour forcer ``mode: 'open'``.
+    """
+    try:
+        page.evaluate("""() => {
+            if (window.__wisp_shadow_pierced) return;
+            const orig = Element.prototype.attachShadow;
+            Element.prototype.attachShadow = function(init) {
+                return orig.call(this, {...init, mode: 'open'});
+            };
+            window.__wisp_shadow_pierced = true;
+        }""")
+    except Exception:
+        pass
 
 
 def _cliquer_case(page, souris=None) -> bool:
@@ -128,6 +153,8 @@ def _cliquer_case(page, souris=None) -> bool:
     la case. On cherche donc l'`input` (la case) dans la frame et on clique son
     centre — la souris simulée d'abord, si elle est fournie.
     """
+    _percer_shadow_dom(page)
+
     for frame in _frames_defi(page):
         for selecteur in ("input[type=checkbox]", "input", "label"):
             try:

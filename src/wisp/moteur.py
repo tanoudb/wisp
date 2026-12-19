@@ -49,6 +49,8 @@ from .comportement.souris import SimulateurSouris
 from .config import ConfigWisp
 from .defis import bandeau_cookies as defi_bandeau_cookies
 from .defis import cloudflare as defi_cloudflare
+from .defis import datadome as defi_datadome
+from .defis import hcaptcha as defi_hcaptcha
 from .defis import google_consent as defi_google_consent
 from .defis import onetrust as defi_onetrust
 from .defis import pow as defi_pow
@@ -988,6 +990,7 @@ class DriverWisp(Driver):
                     "sec-ch-ua-model": '""',
                     "sec-ch-ua-arch": '"x86"' if profil.os != "macos" else '"arm"',
                     "sec-ch-ua-bitness": '"64"',
+                    "sec-ch-ua-platform-version": f'"{profil.os_version}"',
                     "accept-language": profil.accept_language,
                 },
             )
@@ -1068,6 +1071,15 @@ class DriverWisp(Driver):
             # Les cookies viennent de `curl_cffi` (`list[dict[str, Any]]`) : même forme, pas le `TypedDict`
             # `SetCookieParam` de Playwright.
             self._contexte.add_cookies(cast("Any", cookies))
+
+    def cookies_du_contexte(self) -> list[dict[str, Any]]:
+        """Les cookies du contexte navigateur (vide si pas de contexte ouvert)."""
+        if self._contexte is None:
+            return []
+        try:
+            return self._contexte.cookies()  # type: ignore[return-value]
+        except Exception:
+            return []
 
     def close_session(self) -> None:
         if self._contexte is None:
@@ -1252,17 +1264,8 @@ class DriverWisp(Driver):
                     envoye = r.request.post_data  # le corps de la requête, tel que la page l'a envoyé
                 except Exception:  # noqa: BLE001 — corps binaire ou oublié : le POST est décrit sans corps (pas rejoué)
                     envoye = None
-                try:
-                    tampon = r.request.post_data_buffer  # les octets envoyés (un corps binaire, ou aucun)
-                except Exception:  # noqa: BLE001 — requête sans tampon : pas de corps binaire connu
-                    tampon = None
                 if isinstance(envoye, str) and envoye.strip() and len(envoye) <= CORPS_REQUETE_MAX:
                     corps_requete = envoye
-                elif (envoye is None or envoye == "") and not tampon:
-                    # Aucun corps envoyé (`post_data` et `post_data_buffer` vides : Viagogo, 18/12) : `""` marque le
-                    # POST sans corps, à distinguer de `None` (corps illisible ou trop long, jamais rejoué). Un corps
-                    # binaire ou trop long garde `None`.
-                    corps_requete = ""
             elif corps is not None:  # `--garder-pages` : l'appel observé est gardé (GET seulement, jamais un en-tête)
                 pages_gardees.noter(r.url, moteur=pages_gardees.APPEL, statut=r.status, type_contenu=genre, corps=corps)
             decrites.append(
@@ -1359,6 +1362,13 @@ class DriverWisp(Driver):
         except Exception:  # noqa: BLE001 — défi (ValueError), élément disparu entre-temps : plus de bouton
             return False
         return True
+
+    def est_visible(self, selecteur: str) -> bool:
+        """L'élément est-il visible (et non un piège : `display:none`, taille nulle) ?"""
+        try:
+            return self._est_visible(selecteur)
+        except Exception:  # noqa: BLE001 — page en changement : rien n'est visible
+            return False
 
     def attendre(self, secondes: float) -> None:
         self._onglet.wait_for_timeout(int(secondes * 1000))
@@ -1727,6 +1737,30 @@ class DriverWisp(Driver):
                 self.mesures.details["defis_resolus"].append("bandeau_cookies")
                 self._resoudre_defis()
                 return
+
+        # DataDome GeeTest slider
+        if defi_datadome.est_page_defi(self._page):
+            log.debug("Défi DataDome détecté (url=%s)", url[:80])
+            if defi_datadome.resoudre(self._page, self._souris):
+                self.mesures.details["defis_resolus"].append("datadome")
+                try:
+                    self._onglet.wait_for_load_state("load", timeout=10000)
+                except Exception:
+                    pass
+                self._resoudre_defis()
+            return
+
+        # hCaptcha (case à cocher)
+        if defi_hcaptcha.est_page_defi(self._page):
+            log.debug("Défi hCaptcha détecté (url=%s)", url[:80])
+            if defi_hcaptcha.resoudre(self._page, self._souris):
+                self.mesures.details["defis_resolus"].append("hcaptcha")
+                try:
+                    self._onglet.wait_for_load_state("load", timeout=10000)
+                except Exception:
+                    pass
+                self._resoudre_defis()
+            return
 
         # Défi Cloudflare (managed ou interactif) sur un site extérieur
         if defi_cloudflare.est_page_defi(self._page):

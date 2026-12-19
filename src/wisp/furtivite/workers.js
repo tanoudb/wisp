@@ -25,6 +25,7 @@
   var _brands = ${JSON.stringify(P.ua_brands || null)};
   var _fvl = ${JSON.stringify(P.ua_full_version_list || null)};
   var _pv = ${JSON.stringify(P.ua_platform_version || '')};
+  var _tz = ${JSON.stringify(P.timezone || '')};
   var NP = Object.getPrototypeOf(navigator);
   var _copie = function(liste) { return liste.map(function(b) { return {brand: b.brand, version: b.version}; }); };
   if (_hc !== undefined) {
@@ -90,6 +91,20 @@
       }
     }
   } catch(e) {}
+  // Timezone : Playwright pose le timezone sur le contexte (main thread) mais pas dans les Workers.
+  // Un détecteur qui lit new Date().getTimezoneOffset() dans un Worker voit le timezone réel de la machine.
+  if (_tz) {
+    try {
+      var _OrigDTF = Intl.DateTimeFormat;
+      Intl.DateTimeFormat = function(locales, options) {
+        var o = Object.assign({}, options);
+        if (!o.timeZone) o.timeZone = _tz;
+        return new _OrigDTF(locales, o);
+      };
+      Intl.DateTimeFormat.prototype = _OrigDTF.prototype;
+      Intl.DateTimeFormat.supportedLocalesOf = _OrigDTF.supportedLocalesOf;
+    } catch(e) {}
+  }
 })();
 `;
 

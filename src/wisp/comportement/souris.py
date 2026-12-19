@@ -267,6 +267,86 @@ class SimulateurSouris:
         y = max(20, min(self._vh - 20, self._y + dy))
         self.deplacer_vers(x, y, largeur_cible=200.0)
 
+    def glisser(self, x_cible: float, y_cible: float, largeur_cible: float = 20.0) -> None:
+        """Glisser-déposer réaliste : mousedown, trajectoire minimum-jerk, mouseup.
+
+        Le drag simule un humain qui maintient le bouton enfoncé et tire vers la cible
+        avec une légère oscillation verticale et un dépassement corrigé.
+        """
+        self._page.mouse.down()
+        time.sleep(random.uniform(0.04, 0.12))
+
+        dist = math.hypot(x_cible - self._x, y_cible - self._y)
+        duree = humain.log_normale(max(300, dist * 1.8), 0.25, borne_min=200, borne_max=2500) / 1000.0
+        n = max(20, int(duree * 80))
+
+        overshoot_px = random.gauss(0, max(3.0, dist * 0.03)) if random.random() < 0.4 else 0.0
+        x_final = x_cible + overshoot_px
+
+        t_prec = 0.0
+        for i in range(1, n + 1):
+            t = i / n
+            s = minimum_jerk(t)
+            px = self._x + (x_final - self._x) * s
+            py = self._y + (y_cible - self._y) * s + random.gauss(0, 0.8)
+            px = max(0, min(self._vw - 1, px))
+            py = max(0, min(self._vh - 1, py))
+            delai = (t * duree) - t_prec
+            if delai > 0.001:
+                time.sleep(delai)
+            self._page.mouse.move(px, py)
+            t_prec = t * duree
+
+        if abs(overshoot_px) > 1.5:
+            time.sleep(random.uniform(0.06, 0.15))
+            correction = trajectoire(x_final, y_cible, x_cible, y_cible, largeur_cible=largeur_cible)
+            for pt in correction:
+                if pt.t > 0.001:
+                    time.sleep(pt.t)
+                self._page.mouse.move(
+                    max(0, min(self._vw - 1, pt.x)), max(0, min(self._vh - 1, pt.y))
+                )
+
+        time.sleep(random.uniform(0.03, 0.10))
+        self._page.mouse.up()
+
+        self._x = x_cible
+        self._y = y_cible
+        self._derniere_action = time.monotonic()
+
+    def micro_derive_idle(self, duree_s: float = 1.0) -> None:
+        """Micro-mouvements involontaires pendant une période d'inactivité.
+
+        Un humain qui lit ne garde pas la souris parfaitement immobile :
+        il y a des micro-dérives (1-3 px) inconscientes, avec une fréquence
+        de ~0.5-2 Hz. Ces micro-mouvements sont un signal fort d'humanité
+        car les bots ne les produisent JAMAIS.
+        """
+        t_debut = time.monotonic()
+        while time.monotonic() - t_debut < duree_s:
+            intervalle = random.uniform(0.3, 1.5)
+            time.sleep(min(intervalle, duree_s - (time.monotonic() - t_debut)))
+            if time.monotonic() - t_debut >= duree_s:
+                break
+            dx = random.gauss(0, 1.5)
+            dy = random.gauss(0, 1.2)
+            nx = max(5, min(self._vw - 5, self._x + dx))
+            ny = max(5, min(self._vh - 5, self._y + dy))
+            self._page.mouse.move(nx, ny)
+            self._x = nx
+            self._y = ny
+
+    def simuler_lecture(self, mots_estimes: int = 200) -> None:
+        """Simule un humain qui lit une page : pause + micro-dérives souris.
+
+        Combine le temps de lecture réaliste (basé sur le nombre de mots)
+        avec des micro-mouvements involontaires de la souris pendant la lecture.
+        """
+        duree_ms = humain.pause_lecture_ms(mots_estimes)
+        duree_s = duree_ms / 1000.0
+        self.micro_derive_idle(duree_s)
+        self._derniere_action = time.monotonic()
+
     @property
     def position(self) -> tuple[float, float]:
         return self._x, self._y

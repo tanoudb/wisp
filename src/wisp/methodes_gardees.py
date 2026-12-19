@@ -307,12 +307,19 @@ def adapter(souvenir: Souvenir, adresse: str, nom: str, autorisation: str) -> st
     if ancien != nouveau and len(ancien) > 1 and "?" in ancien:
         avant_apres += [(re.escape(ancien), re.escape(nouveau)), (ancien, nouveau)]
 
+    paires = list(avant_apres)
+
     def remplacer(valeur: Any) -> Any:
         if isinstance(valeur, str):
-            for vieux, neuf in avant_apres:
+            for vieux, neuf in list(paires):
                 if vieux in valeur:
                     remplaces[0] += 1
                     valeur = valeur.replace(vieux, neuf)
+                    # Le remplacement ne doit pas être repris par une paire suivante : quand l'ancienne adresse est
+                    # un préfixe de la nouvelle (même hôte, port différent), la paire « chemin » Ampèrerait la
+                    # nouvelle adresse une seconde fois (« lhttp://…/ihttp://… »).
+                    paires[:] = [(v, n) for v, n in paires if v not in neuf and n not in vieux]
+                    break
             return valeur
         if isinstance(valeur, list):
             return [remplacer(v) for v in valeur]

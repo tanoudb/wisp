@@ -1,6 +1,8 @@
-// Canvas fingerprint noise : bruit paramétré par le seed du profil.
+// Canvas fingerprint noise + timing réaliste.
 // Chaque profil a un seed unique → un hash canvas unique et persistant.
 // Le bruit est subtil mais suffisant pour changer le hash sans casser l'image.
+// Le busy-wait simule le temps GPU réel (2-12ms selon le hardware déclaré).
+// Sans ça, toDataURL() finit en <0.5ms sur un serveur → détection WAF.
 (() => {
   const P = window.__WISP_PROFIL__;
   if (!P || !P.canvas_seed) return;
@@ -13,6 +15,19 @@
     state ^= state >>> 17;
     state ^= state << 5;
     return (state >>> 0) / 0xFFFFFFFF;
+  }
+
+  // ─── Timing GPU réaliste ───
+  const gpu = (P.gpu_renderer || '').toLowerCase();
+  let canvasMinMs = 3, canvasMaxMs = 7; // laptop moyen
+  if (/m[1-4]|a1[4-7]|rtx\s*[34]0|rx\s*[67]/.test(gpu)) { canvasMinMs = 1.5; canvasMaxMs = 3.5; }
+  else if (/intel.*uhd|intel.*hd|mesa|swiftshader|llvmpipe/.test(gpu)) { canvasMinMs = 5; canvasMaxMs = 12; }
+
+  function busyWait(minMs, maxMs) {
+    const ms = minMs + xorshift() * (maxMs - minMs);
+    const end = performance.now() + ms;
+    let x = state;
+    while (performance.now() < end) { x = (x + 1) | 0; }
   }
 
   const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
@@ -62,6 +77,8 @@
   HTMLCanvasElement.prototype.toDataURL = natif(function toDataURL() {
     try {
       const b = bruiter(this);
+      const scale = Math.min(2.0, Math.max(0.3, (this.width * this.height) / 65536));
+      busyWait(canvasMinMs * scale, canvasMaxMs * scale);
       return origToDataURL.apply(b || this, arguments);
     } catch(e) { throw _nettoyer_stack(e); }
   }, 'toDataURL');
@@ -69,6 +86,8 @@
   HTMLCanvasElement.prototype.toBlob = natif(function toBlob() {
     try {
       const b = bruiter(this);
+      const scale = Math.min(2.0, Math.max(0.3, (this.width * this.height) / 65536));
+      busyWait(canvasMinMs * scale, canvasMaxMs * scale);
       return origToBlob.apply(b || this, arguments);
     } catch(e) { throw _nettoyer_stack(e); }
   }, 'toBlob');

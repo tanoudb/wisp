@@ -273,10 +273,23 @@
     get: natif(() => 'Google Inc.', 'get vendor', Navigator), configurable: true,
   });
 
+  // ─── navigator.maxTouchPoints (desktop = 0, mobile > 0) ───
+  const touchPoints = (typeof P.max_touch_points === 'number') ? P.max_touch_points : 0;
+  Object.defineProperty(Navigator.prototype, 'maxTouchPoints', {
+    get: natif(() => touchPoints, 'get maxTouchPoints', Navigator),
+    configurable: true, enumerable: true,
+  });
+
+  // ─── navigator.pdfViewerEnabled (Chrome desktop = true) ───
+  Object.defineProperty(Navigator.prototype, 'pdfViewerEnabled', {
+    get: natif(() => true, 'get pdfViewerEnabled', Navigator),
+    configurable: true, enumerable: true,
+  });
+
   // ─── window.chrome ───
   if (!window.chrome) window.chrome = {};
 
-  // chrome.app — mock complet (absent en headless)
+  // chrome.app — mock complet (absent en headless depuis Chrome 128)
   if (!window.chrome.app) {
     const InstallState = {DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed'};
     const RunningState = {CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running'};
@@ -370,4 +383,5 @@
       };
     }, 'loadTimes');
   }
+
 })();

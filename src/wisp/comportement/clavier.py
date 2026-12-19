@@ -17,7 +17,7 @@ import time
 from . import humain
 
 # Touches adjacentes sur un clavier QWERTY pour les erreurs de frappe
-VOISINES: dict[str, str] = {
+VOISINES_QWERTY: dict[str, str] = {
     "a": "sqzw",
     "b": "vghn",
     "c": "xdfv",
@@ -46,6 +46,46 @@ VOISINES: dict[str, str] = {
     "z": "asx",
 }
 
+# Touches adjacentes sur un clavier AZERTY (profils fr_FR, fr_BE, etc.)
+VOISINES_AZERTY: dict[str, str] = {
+    "a": "qzws",
+    "b": "vghn",
+    "c": "xdfv",
+    "d": "sfcxer",
+    "e": "rdzsf",
+    "f": "dgcvrt",
+    "g": "fhbvty",
+    "h": "gjbnyu",
+    "i": "ujko",
+    "j": "hknui",
+    "k": "jlio",
+    "l": "kmp",
+    "m": "lp",
+    "n": "bhjg",
+    "o": "iklp",
+    "p": "olm",
+    "q": "wa",
+    "r": "etdf",
+    "s": "aqedxw",
+    "t": "rfgy",
+    "u": "yhji",
+    "v": "cfgb",
+    "w": "xqs",
+    "x": "wsdc",
+    "y": "tghu",
+    "z": "aes",
+}
+
+# Alias rétrocompatible
+VOISINES = VOISINES_QWERTY
+
+
+def _choisir_layout(locale: str | None) -> dict[str, str]:
+    """Retourne la map de voisins selon la locale du profil."""
+    if locale and locale.lower().startswith(("fr_", "fr-")):
+        return VOISINES_AZERTY
+    return VOISINES_QWERTY
+
 
 class SimulateurClavier:
     """Simule une frappe humaine réaliste sur une page Playwright/Patchright."""
@@ -56,6 +96,7 @@ class SimulateurClavier:
         wpm_moyen: float = 62.0,
         proba_erreur: float = 0.02,
         fatigue_par_caractere: float = 0.0003,
+        locale: str | None = None,
     ):
         self._page = page
         self._wpm = wpm_moyen
@@ -64,6 +105,7 @@ class SimulateurClavier:
         self._caracteres_tapes = 0
         self._rng = random.Random()
         self._rythme = humain.RythmeHumain(derive_sigma=0.02)
+        self._voisines = _choisir_layout(locale)
 
     def _delai_caractere(self, c: str, precedent: str | None) -> float:
         """Délai avant de taper ce caractère (ms), modèle digraphe + ex-gaussienne."""
@@ -73,10 +115,32 @@ class SimulateurClavier:
 
     def _erreur_voisine(self, c: str) -> str | None:
         """Retourne un caractère voisin pour simuler une erreur de frappe."""
-        voisins = VOISINES.get(c.lower())
+        voisins = self._voisines.get(c.lower())
         if not voisins:
             return None
         return self._rng.choice(voisins)
+
+    @staticmethod
+    def _duree_pression_ms(c: str) -> float:
+        """Durée keydown → keyup (ms). Un humain tient une touche 50-150ms.
+
+        Espace et entrée sont tenus plus longtemps (doigt plus gros, geste ample).
+        Les lettres ont une durée plus courte et plus constante.
+        """
+        if c == " ":
+            return humain.ex_gaussienne(95, 20, 25)
+        if c in ("\n", "\r"):
+            return humain.ex_gaussienne(110, 25, 30)
+        if c.isupper():
+            return humain.ex_gaussienne(85, 18, 20)
+        return humain.ex_gaussienne(72, 15, 18)
+
+    def _presser_touche(self, c: str) -> None:
+        """Simule keydown → maintien réaliste → keyup pour un caractère."""
+        hold_ms = self._duree_pression_ms(c)
+        self._page.keyboard.down(c)
+        time.sleep(hold_ms / 1000.0)
+        self._page.keyboard.up(c)
 
     def taper(self, texte: str) -> None:
         """Tape le texte caractère par caractère avec un rythme humain."""
@@ -88,16 +152,15 @@ class SimulateurClavier:
                 if erreur:
                     delai_ms = self._delai_caractere(erreur, precedent)
                     time.sleep(delai_ms / 1000.0)
-                    self._page.keyboard.type(erreur, delay=0)
+                    self._presser_touche(erreur)
                     self._caracteres_tapes += 1
-                    # Pause de réalisation (ex-gaussienne)
                     time.sleep(humain.ex_gaussienne(120, 40, 60) / 1000.0)
                     self._page.keyboard.press("Backspace")
                     time.sleep(humain.ex_gaussienne(50, 15, 20) / 1000.0)
 
             delai_ms = self._delai_caractere(c, precedent)
             time.sleep(delai_ms / 1000.0)
-            self._page.keyboard.type(c, delay=0)
+            self._presser_touche(c)
             self._caracteres_tapes += 1
             precedent = c
 

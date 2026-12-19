@@ -26,6 +26,7 @@ mécanisme : `PROVENANCE.md`.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -46,6 +47,9 @@ from .rapide import MoteurRapide
 from .recettes import Recette, contenu_json
 from .reglage_defis import ReglageDefis, defis_effectifs
 from .reglages import Reglages
+from .profils import cookies_waf
+from .profils.sante import RegistreSante
+from .profils_tls import profil_pour_hote
 from .rythme import DebitHote, Penalite
 
 CRAN_RAPIDE = "rapide"
@@ -54,16 +58,20 @@ CRAN_NAVIGATEUR = "navigateur"
 CRAN_IDENTITE = "navigateur-identite"
 
 Usine = tuple[str, Callable[[], Moteur]]
+_log = logging.getLogger(__name__)
 
 # Les cookies de clearance d'un WAF (posés quand un défi ou un refus a été servi) : jamais repris par un autre cran.
 # Les transmettre au navigateur le ferait démarrer déjà marqué « challengé » (ligne dure : pas de reprise d'un jeton).
-_NOMS_CLEARANCE = frozenset({"cf_clearance", "datadome", "_abck", "bm_sz", "ak_bmsc", "aws-waf-token"})
+_NOMS_CLEARANCE = frozenset({
+    "cf_clearance", "datadome", "_abck", "bm_sz", "ak_bmsc", "aws-waf-token",
+    "_imp_apg_r_", "rbzid",
+})
 
 
 def _est_cookie_de_clearance(nom: str) -> bool:
     """Vrai pour un cookie de clearance/anti-bot (Cloudflare, DataDome, Akamai, PerimeterX, Imperva, AWS WAF)."""
     n = nom.lower()
-    return n in _NOMS_CLEARANCE or n.startswith(("_px", "incap_ses_", "visid_incap_", "__cf"))
+    return n in _NOMS_CLEARANCE or n.startswith(("_px", "incap_ses_", "visid_incap_", "__cf", "_kpsdk"))
 
 
 class MoteurAuto:
@@ -88,6 +96,8 @@ class MoteurAuto:
         attend_l_humain: bool = False,
         identite: str | None = None,
         parametres_ignores: Sequence[str] = (),
+        nom_profil: str | None = None,
+        sante: RegistreSante | None = None,
     ) -> None:
         if not crans:
             raise ValueError("au moins un cran")
@@ -107,6 +117,8 @@ class MoteurAuto:
         # Le jeton de session que porte l'adresse : le navigateur de la montée ne le reprend pas (`sans_parametres`).
         self._parametres_ignores = tuple(parametres_ignores)
         self._identite_demandee = identite  # gardée au compte rendu : une reprise doit être le même visiteur
+        self._nom_profil = nom_profil
+        self._sante = sante
         self._ouverts: dict[str, Moteur] = {}
         # `_niveau` : le cran de la lecture en cours (ou de la dernière). Le plancher vaut pour tous les types ; un type
         # peut avoir son propre niveau au-dessus du cran léger (voir `_fixer_niveau`).
@@ -164,11 +176,10 @@ class MoteurAuto:
             if fermer_visite is not None:
                 fermer_visite()
 
-    def _lire_post(self, adresse: str, corps_post: Any, entetes: Mapping[str, str] | None = None) -> Reponse:
+    def _lire_post(self, adresse: str, corps_post: Any) -> Reponse:
         """Une API en POST JSON : le cran `rapide` seul la rappelle (un navigateur ne rejoue pas un POST), donc jamais
-        de montée ; un refus ou un défi est rendu tel quel au parcours, qui arrête la passe. Les en-têtes de recette
-        (`entetes`) partent avec le POST si le cran les sait (`accepte_entetes` : le cran `rapide`). Débit tenu comme
-        pour une page."""
+        de montée ; un refus ou un défi est rendu tel quel au parcours, qui arrête la passe. Débit tenu comme pour une
+        page."""
         nom = self._noms[0]
         cran = self._ouvert(nom)
         hote = (urlsplit(adresse).hostname or "").lower()
@@ -181,10 +192,7 @@ class MoteurAuto:
         # `corps_post` n'est pas au protocole `Moteur` (voir `_base.Moteur`) : le cran `rapide` l'a.
         complet: Any = cran
         try:
-            if entetes and getattr(cran, "accepte_entetes", False):
-                reponse = complet.lire(adresse, corps_post=corps_post, entetes=entetes)
-            else:
-                reponse = complet.lire(adresse, corps_post=corps_post)
+            reponse = complet.lire(adresse, corps_post=corps_post)
         except (DestinationRefusee, IdentiteRefusee, RefusParcours):
             raise  # aucune requête n'est partie : rien à noter
         except Exception:
@@ -236,9 +244,9 @@ class MoteurAuto:
         """`conditionnel` et `entetes` (les en-têtes de recette) ne sont envoyés que par un cran qui les sait (le cran
         `rapide`) ; un cran navigateur lit comme toujours. Un 304 n'est pas un refus : `blocage.juger` le rend `ok`, il
         ne fait jamais monter. `corps_post` : une
-        API en POST JSON (`_lire_post`) ; les en-têtes de recette partent aussi avec ce POST."""
+        API en POST JSON (`_lire_post`)."""
         if corps_post is not None:
-            return self._lire_post(adresse, corps_post, entetes)
+            return self._lire_post(adresse, corps_post)
         morceaux = urlsplit(adresse)
         hote = (morceaux.hostname or "").lower()
         try:
@@ -293,6 +301,14 @@ class MoteurAuto:
                     instant=instant, attente=attente, **en_plus,
                 )  # fmt: skip
                 instant = None  # figé pour la première tentative seulement
+            if self._sante is not None and self._sur_un_navigateur:
+                nom = self._nom_profil_actif()
+                if nom:
+                    persistees = cookies_waf.charger(nom, hote)
+                    if persistees:
+                        recevoir = getattr(cran, "recevoir_cookies", None)
+                        if recevoir is not None:
+                            recevoir([{"name": n, "value": v, "domain": f".{hote}", "path": "/"} for n, v in persistees.items()])
             try:
                 a_lire = sans_parametres(adresse, self._parametres_ignores) if self._niveau >= 1 else adresse
                 # Les en-têtes de recette et le conditionnel ne sont pas au protocole `Moteur` : un cran les annonce
@@ -335,10 +351,24 @@ class MoteurAuto:
                 self._voir_une_protection()  # avant la montée éventuelle : elle se fait alors pour tous les types
             if refus is not None and self._exploration is not None:
                 self._exploration.hote_arrete(hote)  # avant toute autre décision : plus aucune exploration ici
+            if self._sante is not None and verdict.etat in ("defi", "bloque"):
+                nom = self._nom_profil_actif()
+                if nom:
+                    if self._sante.noter(nom):
+                        _log.warning("profil %s grillé (trop d'incidents WAF)", nom)
+                        cookies_waf.purger(nom)
             if refus is None and self._doit_monter(verdict) and not trop_longue:  # attente > max : pas de montée
                 self._monter(adresse, reponse, verdict, par_type=verdict.etat == "vide" and not verdict.fournisseur)
                 politique, niveau_du_choix, decision = "regles-fixes", None, None
                 continue
+            if self._sante is not None and verdict.etat == "ok" and self._sur_un_navigateur:
+                nom = self._nom_profil_actif()
+                if nom:
+                    pilote = getattr(cran, "driver", None)
+                    lire_ctx = getattr(pilote, "cookies_du_contexte", None)
+                    if lire_ctx is not None:
+                        tous = lire_ctx()
+                        cookies_waf.sauver(nom, hote, {c["name"]: c["value"] for c in tous if "name" in c and "value" in c})
             self.dernier_verdict, self.derniere_reponse = verdict, reponse
             self._pages[self._noms[self._niveau]] += 1
             return reponse
@@ -410,6 +440,26 @@ class MoteurAuto:
         """L'identité persistante du cran actif (seul le cran `navigateur-identite` en a une), ou None."""
         return getattr(self._ouverts.get(self._noms[self._niveau]), "identite", None)
 
+    def _nom_profil_actif(self) -> str | None:
+        """Le nom du profil navigateur actif (extrait du driver ouvert), ou le nom passé à la construction."""
+        for nom in (CRAN_IDENTITE, CRAN_NAVIGATEUR):
+            cran = self._ouverts.get(nom)
+            if cran is None:
+                continue
+            pilote = getattr(cran, "driver", None)
+            profil = getattr(pilote, "_profil", None)
+            if profil is not None:
+                return profil.nom
+        return self._nom_profil
+
+    @property
+    def profil_grille(self) -> bool:
+        """Vrai si le profil courant est grillé (trop d'incidents WAF dans la fenêtre glissante)."""
+        if self._sante is None:
+            return False
+        nom = self._nom_profil_actif()
+        return nom is not None and self._sante.est_grille(nom)
+
     @property
     def fenetre_visible(self) -> bool:
         """Le cran actif a-t-il une fenêtre qu'une personne peut voir ? (faux tant que le cran HTTP est actif)"""
@@ -422,6 +472,8 @@ class MoteurAuto:
             description["identite_demandee"] = self._identite_demandee
         if actif is not None:
             description["cran_actif"] = actif.description()
+        if self.profil_grille:
+            description["profil_grille"] = True
         return description
 
     # ── Débit partagé ───────────────────────────────────────────────────
@@ -808,6 +860,11 @@ def moteur_auto_de(
             return None
         return nom, ", ".join(str(r.similaires or r.lignes) for r in regles)
 
+    # Profil TLS adapté au WAF de l'hôte principal (le WAF exact n'est pas
+    # encore connu ; le sélecteur apprend au fil des requêtes).
+    _hote_principal = recette.hotes[0] if recette.hotes else ""
+    _profil_tls = profil_pour_hote(_hote_principal)
+
     def rapide() -> MoteurRapide:
         if rapide_prete is not None:
             rapide_prete.regler_transport(recette.transport)
@@ -819,6 +876,7 @@ def moteur_auto_de(
             cafile=reglages.cafile or recette.cafile,
             entetes=entetes_du_chrome_local(),
             transport=recette.transport,
+            impersonate=_profil_tls,
         )
 
     def stealthplex() -> MoteurStealthplex:
@@ -853,4 +911,5 @@ def moteur_auto_de(
         attend_l_humain=defis.attend_l_humain,
         identite=identite,
         parametres_ignores=recette.parametres_ignores,
+        sante=RegistreSante(),
     )

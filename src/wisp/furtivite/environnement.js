@@ -53,6 +53,20 @@
     }
   }
 
+  // ─── screen.orientation (headless peut manquer le bon type/angle) ───
+  // Un vrai Chrome desktop a toujours landscape-primary / 0°.
+  if (typeof ScreenOrientation !== 'undefined' && screen.orientation) {
+    const _soType = 'landscape-primary';
+    const _soAngle = 0;
+    const SOProto = ScreenOrientation.prototype;
+    Object.defineProperty(SOProto, 'type', {
+      get: natif(() => _soType, 'get type'), configurable: true, enumerable: true,
+    });
+    Object.defineProperty(SOProto, 'angle', {
+      get: natif(() => _soAngle, 'get angle'), configurable: true, enumerable: true,
+    });
+  }
+
   // ─── WebRTC protection : empêcher la fuite d'IP via ICE candidates ───
   if (typeof RTCPeerConnection !== 'undefined') {
     const OrigRTC = RTCPeerConnection;
@@ -162,8 +176,6 @@
     const cidx = Math.floor(_cxr() * baseRttChoices.length);
     const baseRtt = baseRttChoices[cidx];
     const baseDl  = baseDlChoices[cidx];
-    const connType = baseRtt <= 100 ? '4g' : '3g';
-
     let _lastRtt = baseRtt, _lastDl = baseDl, _lastT = Date.now();
     function _connJitter() {
       const now = Date.now();
@@ -181,11 +193,18 @@
         _lastT = now;
       }
     }
+    function _effType() {
+      _connJitter();
+      if (_lastRtt >= 2000) return 'slow-2g';
+      if (_lastRtt >= 450) return '2g';
+      if (_lastRtt >= 150) return '3g';
+      return '4g';
+    }
 
     const NI = Object.getPrototypeOf(navigator.connection);
     try {
       Object.defineProperty(NI, 'effectiveType', {
-        get: natif(() => connType, 'get effectiveType'), configurable: true,
+        get: natif(() => _effType(), 'get effectiveType'), configurable: true,
       });
       Object.defineProperty(NI, 'rtt', {
         get: natif(() => { _connJitter(); return _lastRtt; }, 'get rtt'), configurable: true,
@@ -218,5 +237,23 @@
     }, 'NumberFormat', null, true);
     Intl.NumberFormat.prototype = OrigNF.prototype;
     Intl.NumberFormat.supportedLocalesOf = OrigNF.supportedLocalesOf;
+  }
+
+  // ─── StorageManager.estimate() : quotas crédibles ───
+  // Headless retourne des quotas très différents (souvent beaucoup plus faibles).
+  // Un vrai Chrome desktop avec un disque classique donne ~60 % du disque libre, typiquement ~150-300 Go.
+  // On retourne une valeur crédible dérivée du seed profil.
+  if (navigator.storage && navigator.storage.estimate) {
+    const origEstimate = navigator.storage.estimate.bind(navigator.storage);
+    navigator.storage.estimate = natif(async function estimate() {
+      const real = await origEstimate();
+      let _ss = (P.canvas_seed || 99) >>> 0;
+      function _sxr() { _ss ^= _ss << 13; _ss ^= _ss >>> 17; _ss ^= _ss << 5; return (_ss >>> 0) / 0xFFFFFFFF; }
+      // Quota : 150-300 Go (crédible pour un desktop)
+      const quota = Math.round((150 + _sxr() * 150) * 1024 * 1024 * 1024);
+      // Usage : entre 50 Ko et 2 Mo (un site visité une fois)
+      const usage = real.usage || Math.round((50 + _sxr() * 2000) * 1024);
+      return {quota, usage, usageDetails: real.usageDetails || {}};
+    }, 'estimate');
   }
 })();

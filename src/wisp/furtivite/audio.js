@@ -13,20 +13,26 @@
     return (state >>> 0) / 0xFFFFFFFF;
   }
 
+  // ─── Timing GPU réaliste pour le rendu audio ───
+  const gpu = (P.gpu_renderer || '').toLowerCase();
+  let audioMinMs = 8, audioMaxMs = 20; // laptop moyen
+  if (/m[1-4]|a1[4-7]|rtx\s*[34]0|rx\s*[67]/.test(gpu)) { audioMinMs = 4; audioMaxMs = 12; }
+  else if (/intel.*uhd|intel.*hd|mesa|swiftshader|llvmpipe/.test(gpu)) { audioMinMs = 12; audioMaxMs = 35; }
+
   if (typeof OfflineAudioContext !== 'undefined') {
     const origSR = OfflineAudioContext.prototype.startRendering;
     OfflineAudioContext.prototype.startRendering = natif(function startRendering() {
+      const delay = audioMinMs + xorshift() * (audioMaxMs - audioMinMs);
       return origSR.call(this).then(buf => {
         try {
           const d = buf.getChannelData(0);
-          // Réinitialiser au seed audio pour reproductibilité par profil
           state = P.audio_seed >>> 0;
-          // Bruit infime : ~1e-7, suffisant pour changer le hash
           for (let i = 0; i < d.length; i++) {
             d[i] += (xorshift() - 0.5) * 1e-7;
           }
         } catch(e) {}
-        return buf;
+        // Retarder la résolution pour simuler le temps de rendu réel
+        return new Promise(resolve => setTimeout(() => resolve(buf), delay));
       });
     }, 'startRendering');
   }

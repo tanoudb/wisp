@@ -148,6 +148,8 @@ def _executer_webgpu(avec_script: bool) -> dict:
     script = (Path(SCRIPTS_DIR) / "webgpu.js").read_text(encoding="utf-8")
     pilote = """
     globalThis.window = globalThis;
+    window.__WISP_PROFIL__ = {webgpu_mode: 'sans_gpu'};
+    window.__WISP_NATIF__ = (f) => f;
     class GPU { requestAdapter(options) { return Promise.resolve({info: {vendor: 'apple'}}); } }
     globalThis.GPU = GPU;
     const gpu = new GPU();
@@ -174,7 +176,7 @@ def test_webgpu_present_mais_sans_adaptateur():
     assert avec["longueur"] == 0 and avec["nom"] == "requestAdapter" and avec["own"] == []  # aucune trace sur l'objet
 
 
-def test_webgpu_injecte_seulement_sans_carte(profil):
+def test_webgpu_toujours_injecte(profil):
     class Contexte:
         def __init__(self):
             self.scripts = []
@@ -187,10 +189,7 @@ def test_webgpu_injecte_seulement_sans_carte(profil):
     sans, avec = Contexte(), Contexte()
     injecter(sans, profil)
     injecter(avec, profil, webgpu_sans_adaptateur=True)
-    assert (
-        "requestAdapter" not in sans.scripts[0].split("webgl")[-1]
-        or "GPU.prototype.requestAdapter" not in sans.scripts[0]
-    )
+    assert "GPU.prototype.requestAdapter" in sans.scripts[0]
     assert "GPU.prototype.requestAdapter" in avec.scripts[0]
 
 
