@@ -313,7 +313,10 @@ def _forme_de_la_mission(mission: Mission) -> str:
     """
     import json
 
-    from .catalogue import Catalogue
+    try:  # module de la session hors board, pas encore suivi par git (19/12/2026) : Wisp s'importe sans lui
+        from .catalogue import Catalogue
+    except ImportError:
+        Catalogue = None  # type: ignore[assignment,misc]
 
     journal = dossier() / mission.nom / "recolte" / "essai.json"
     forme = ""
@@ -327,6 +330,9 @@ def _forme_de_la_mission(mission: Mission) -> str:
         if cle:
             lecture = lu.get("lecture") or "?"
             forme = f"{cle} ({lecture})"
+    if Catalogue is None:
+        # sans catalogue, la forme lue au journal reste dite ; l'état du catalogue n'est pas deviné
+        return forme
     entrees = [e for e in Catalogue().lister() if not forme or e.cle.forme == forme.split(" ")[0]]
     if entrees:
         sites = sum(len(e.sites) for e in entrees)
