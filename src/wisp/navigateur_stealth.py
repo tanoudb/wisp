@@ -422,3 +422,125 @@ def farmer_multiple(
         ctx.fermer()
 
     return resultats
+
+
+# ── Scraping de masse via navigateur ─────────────────────────────────
+
+
+@dataclass
+class PageScrapee:
+    """Résultat du scraping d'une page via navigateur stealth."""
+
+    url: str
+    html: str
+    titre: str
+    cookies: dict[str, str]
+    duree_s: float
+    erreur: str | None = None
+
+
+def scraper_pages(
+    urls: list[str],
+    *,
+    extracteur_js: str | None = None,
+    proxy: str | None = None,
+    backend: Backend | None = None,
+    headless: bool = True,
+    timeout_defi_s: float = 60.0,
+    timeout_page_s: float = 30.0,
+    pause_entre_pages: float = 1.5,
+) -> list[PageScrapee | dict[str, Any]]:
+    """Scrape une liste d'URLs via navigateur stealth, dans un seul contexte.
+
+    Stratégie pour les sites où le cookie farming HTTP échoue (Cloudflare
+    avec binding JA3/JA4) : on reste dans le navigateur pour tout le scraping.
+
+    Le premier chargement résout le challenge WAF, puis les pages suivantes
+    bénéficient des cookies de session et passent sans nouveau challenge.
+
+    Args:
+        urls: liste d'URLs à scraper (même domaine recommandé)
+        extracteur_js: code JS optionnel exécuté sur chaque page, doit retourner
+            un objet/array sérialisable. Si fourni, le résultat remplace le HTML
+            dans la réponse (retourné comme dict au lieu de PageScrapee).
+        proxy: proxy SOCKS5 ou HTTP optionnel
+        backend: backend navigateur (CAMOUFOX recommandé)
+        headless: mode headless (défaut True)
+        timeout_defi_s: timeout pour résoudre le premier challenge WAF
+        timeout_page_s: timeout par page suivante
+        pause_entre_pages: pause humaine entre les navigations (secondes)
+
+    Returns:
+        Liste de PageScrapee (sans extracteur) ou de dicts (avec extracteur).
+        En cas d'erreur sur une page, l'entrée contient l'erreur mais la liste continue.
+    """
+    config = ConfigStealth(
+        headless=headless,
+        proxy=proxy,
+        backend=backend,
+        timeout_defi_s=timeout_defi_s,
+    )
+
+    ctx = ouvrir_stealth(config)
+    resultats: list[PageScrapee | dict[str, Any]] = []
+
+    try:
+        page = ctx.nouvelle_page()
+
+        for i, url in enumerate(urls):
+            t0 = time.monotonic()
+            timeout_ms = int(
+                (timeout_defi_s if i == 0 else timeout_page_s) * 1000
+            )
+
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+
+                if i == 0:
+                    _attendre_defi(page, timeout_defi_s)
+                else:
+                    time.sleep(2.0)
+
+                duree = time.monotonic() - t0
+
+                if extracteur_js:
+                    donnees = page.evaluate(extracteur_js)
+                    if isinstance(donnees, dict):
+                        donnees["_url"] = url
+                        donnees["_duree_s"] = round(duree, 1)
+                    resultats.append(donnees)
+                else:
+                    html = page.content()
+                    titre = page.title()
+                    from urllib.parse import urlsplit
+
+                    hote = urlsplit(url).hostname or ""
+                    cookies = ctx.cookies_pour_hote(hote)
+                    resultats.append(PageScrapee(
+                        url=url,
+                        html=html,
+                        titre=titre,
+                        cookies=cookies,
+                        duree_s=round(duree, 1),
+                    ))
+
+                log.info(
+                    "scrapé %d/%d : %s (%.1fs)",
+                    i + 1, len(urls), url[:80], duree,
+                )
+
+            except Exception as exc:
+                duree = time.monotonic() - t0
+                log.warning("erreur page %d/%d %s : %s", i + 1, len(urls), url[:60], exc)
+                resultats.append(PageScrapee(
+                    url=url, html="", titre="", cookies={},
+                    duree_s=round(duree, 1), erreur=str(exc),
+                ))
+
+            if i < len(urls) - 1 and pause_entre_pages > 0:
+                time.sleep(pause_entre_pages)
+
+    finally:
+        ctx.fermer()
+
+    return resultats

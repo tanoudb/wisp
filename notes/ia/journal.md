@@ -6188,3 +6188,43 @@ d'horloge (`datetime.now()` / `time.perf_counter`) pour l'égalité — aucun co
 - **Tests** : syntaxe ast.parse() OK, imports OK.
 - **Reste** : continuer boucle autonome — prochaines cibles : nettoyage code mort
   (`entetes_du_worker()` jamais appelé), test end-to-end du pipeline complet.
+
+## 2026-12-19 — Itération 49 : Tests réels Vinted (Cloudflare)
+
+**Premier test end-to-end validé sur site réel protégé par Cloudflare.**
+
+### Résultats
+- **HTTP brut (curl_cffi)** : 403 systématique sur toutes les empreintes TLS
+  (chrome131/150, firefox133/155), y compris page d'accueil et catalogue.
+  Cloudflare bloque sans même proposer de challenge — block direct.
+- **Cookie farming (Camoufox)** : succès en 6-9s. 13 cookies obtenus dont
+  `cf_clearance` et `__cf_bm`. Le challenge "Un instant…" se résout automatiquement.
+- **Cookies farmés + HTTP** : 403 même avec cookies + UA matching + TLS Firefox.
+  → **Cloudflare lie le cf_clearance au fingerprint TLS du navigateur** (binding JA3/JA4).
+  Les cookies ne sont pas transférables vers curl_cffi.
+- **Navigateur stealth direct** : SUCCÈS. Challenge résolu en 6s, 2 Mo de contenu par page.
+  Extraction DOM : 96 items/page avec prix, marque, taille, état.
+- **Scraping multi-pages** : 5 pages → 468 items uniques en 80s (~6 items/s, 4 pages/min).
+  97% de nouveaux items par page (peu de doublons).
+
+### Constats architecturaux
+1. Le pipeline cookie farming → HTTP est **inutile pour Cloudflare Managed Challenge**.
+   Le cf_clearance est lié au handshake TLS du navigateur.
+2. Le scraping via navigateur stealth direct fonctionne mais est lent (~6 items/s par instance).
+3. L'API interne Vinted (`/api/v2/catalog/items`) retourne 404 depuis le navigateur.
+   Les données sont rendues côté serveur dans le HTML initial (pas de SPA pur).
+4. Vinted est un cas SSR : les données sont dans le DOM, extractibles via JS evaluate.
+
+### Décisions
+- Le moteur de masse (`masse.py`) doit supporter un mode "navigateur direct" en plus du mode HTTP.
+- Le cookie farming garde son utilité pour les WAFs qui ne lient pas au TLS (DataDome, AWS WAF).
+- Pour Cloudflare : priorité au multi-instances navigateur stealth en parallèle.
+
+### Fichiers
+- `tests/test_reel_vinted.py` : script de test complet (4 niveaux).
+- Aucun fichier source modifié.
+
+### Reste
+- Implémenter le mode navigateur direct dans masse.py
+- Tester sur LeBonCoin (DataDome) et d'autres sites
+- Mesurer si les cookies farmés marchent pour DataDome (pas de binding TLS)
