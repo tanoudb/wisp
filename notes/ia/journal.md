@@ -5027,3 +5027,39 @@ paragraphe mesuré de `0.2.2` est rétabli.
   `_vu_le` à 1 s près après une lecture Chrome lente de 12 123 ms sous charge ; **vert seul**, 62,88 s).
 - **Docs** : `docs/serveur.md`, README, journal ; cartes `produit` créées pour monter `wisp>=0.2.4` (Stok, Veille, eWRC).
   Aucun seuil changé, aucune valeur devinée, aucun `git push`.
+## 2026-12-19 02:15 — Viagogo : le bandeau de cookies refusé par « Gérer les préférences » puis « Tout rejeter », et le clic « Page suivante » mesuré (core, carte `t_00d46e48`, suite de `t_e668b2cd`)
+
+Suite de `docs/essais/viagogo-clic-page-2026-12-19.md` : le bandeau `div[data-testid="cookie-compliance-banner"]`
+(Tout autoriser / Gérer les préférences, pas OneTrust) interceptait le clic sur « Page suivante » (TimeoutError 5 s).
+
+- **Mesures publiques** (Chrome M7, une page, robots.txt 200 permis, autorisation, proxy local ; hors dépôt
+  `ecosysteme-hermes/cache/viagogo-cookies-gerer-2026-12-19/`) : le bandeau est le même dans la variante « Afficher plus »
+  (19/12 01:10, 200, 149 853 o, `restGrid-see-more` 1, « Page suivante » 0) et la variante numérotée (172 285 o puis
+  188 336 o, 9 cartes, « Page suivante » active) ; il porte **deux boutons seulement**. Un clic sur « Gérer les
+  préférences » (par son libellé, dans le bandeau seulement) ouvre en 0,5 s le dialogue « **Centre de confidentialité** »
+  (`[role="dialog"][aria-modal="true"]`, `[data-dialog-title]`) : 5 catégories de cookies, **« Tout rejeter »** (sans
+  testid), « Tout autoriser » (`data-testid="cookie-banner-allow-all-button"`) et « Confirmer les choix », **aucune case à
+  cocher**. « Tout rejeter » une fois (dans le dialogue seulement) : bandeau 0, dialogue 0, page inchangée (9 cartes),
+  nouveau cookie `CookieConsent` (et `_uetmsdns`, noms seuls), pointeur sur « Page suivante » rendu au bouton (`svg`) ;
+  jamais « Tout autoriser » ni « Confirmer les choix ».
+- **Changement isolé** : `src/wisp/defis/bandeau_cookies.py` (neuf : `est_banniere`, `refuser`, « Gérer » dans le
+  bandeau, attente du dialogue (10 s, 400 ms pour l'animation), « Tout rejeter » dans le dialogue, clic borné à 5 s,
+  jamais un bouton du site hors bandeau/dialogue) ; `src/wisp/moteur.py` (`_resoudre_defis` après OneTrust →
+  `defis_resolus.append("bandeau_cookies")` ; `cliquer_une_fois` refuse le bandeau avant le clic, 800 ms) ;
+  `tests/test_bandeau_cookies.py` (9 unitaires sur page factice + 3 `integration` sur faux site local : bandeau qui
+  intercepte `#suivante` (TimeoutError), refus cliqué, clic qui passe ; `MoteurDriver.lire` refuse dès le chargement) ;
+  banc des 21 sites factices inchangé.
+- **Mesure du clic** : après le refus (par le code : `defis_resolus` = `["bandeau_cookies"]`, lecture 37,6 s), clic
+  « Page suivante » fait en 5,5 s → adresse `?restPage=2`, **9 cartes** (les 3 premières de la page 1 + 6 dates neuves
+  2027-03-14…03-29, 6 fiches `E-…` neuves), « Page précédente » active, numéros inchangés ; **une réponse** :
+  `POST …?…&pageIndex=1&primaryPage=1&restPage=2&method=GetPerformerSurface&categoryId=11881…` 200 JSON 16 866 o,
+  6 éléments `restGrid.items[*]` (en-tête `x-csrf-token`, corps 0 o). La pagination est un `<button>` (aucun `<a href>`) :
+  `sans_recette.lien_page_suivante` ne lit que `<a href>` → carte « Décision humaine » (pagination par bouton) et
+  commentaire sur `t_5599f546`.
+- **Tests et vérifications** : `tests/test_bandeau_cookies.py` 12 passés (33,22 s) ; sélection 7 fichiers 126 passés
+  (2 min 6 s) ; `ruff check`, `ruff format --check` (505 fichiers), `pyright` 0 erreur ; suite complète `-n 12`
+  (temporaires sur le SSD, 13 min 20) : **4 040 passés, 1 échec de limite de seconde sous charge**
+  (`tests/test_fiches_par_chrome_cli.py::test_les_fiches_lues_par_chrome_sont_gardees_et_se_rejouent_hors_ligne` :
+  `_vu_le` du rejeu 1 s après la lecture ; vert seul en 65,63 s, `_vu_le` égaux même seconde `03:19:31`). Rapport
+  `docs/essais/viagogo-cookies-refus-2026-12-19.md`, journal, PROGRESSION. Aucun seuil changé, aucune valeur devinée,
+  aucun `git push`.
