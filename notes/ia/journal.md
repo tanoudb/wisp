@@ -5172,3 +5172,40 @@ suivante.
 - **Reste** : `sources:` dans la recette, le budget par hôte dans `parcours`, une ligne de rapport par source,
   l'appariement des entités sans clé commune. Carte de suite créée `t_a677a29d` (core, worktree : la recette déclare
   `sources:` et le budget de volume par hôte dans `parcours`, suite de `t_137ccfab`). Aucun `git push`.
+
+## 2026-12-19 06:10 — Appariement des entités sans clé commune : `wisp.appariement` + `scripts/apparier_sources.py` (core, cycle `t_86d4d390`)
+
+Suite de `docs/conception-multi-source-2026-12-08.md` (§ 4 : « l'appariement d'entités sans clé commune (adresse,
+surface…) est un autre chantier ») et de `docs/objectif-wisp-2026-12-09.md` (J3), après le budget persistant
+(`t_137ccfab`). Avant : `recouper_entites` n'apparie que par une clé commune ; mesuré (sonde hors dépôt
+`ecosysteme-hermes/cache/appariement-entites-2026-12-19/sonde.py`, 200 + 200 logements sans clé commune, aucun
+réseau) : `fusionner_sources.py --cle lien` → code 2, « aucune entité avec la clé 'lien' dans les sources », 0 paire,
+aucun `fusion.jsonl`.
+
+- **Changement (une chose)** : `src/wisp/appariement.py` (neuf) — `Regle(champ, genre, poids, tolerance,
+  obligatoire)`, `Paire`, `Doute`, `Appariement`, `apparier(gauche, droite, regles, *, seuil, avance=0.0,
+  blocage=None)` : similitudes texte (casse/accents/espaces), adresse (Jaccard de jetons sans ponctuation), nombre
+  (tolérance ; texte numérique lu, booléen ou texte non numérique refusé) ; score = moyenne pondérée des champs
+  comparables ; champ vide jamais une concordance, obligatoire vide → paire écartée ; appariement un à un, déterministe
+  (score décroissant, identifiants), retenu si score ≥ seuil **et** aucun rival libre à moins de `avance` ; égalité →
+  `Doute` dit, entités et rivaux sans paire ; `blocage` borne les évaluations et `compares` dit le coût ;
+  `gauche_sans_paire` / `droite_sans_paire`. Aucun seuil changé, aucune valeur devinée, aucun réseau, aucun code
+  existant touché.
+- **Outil** : `scripts/apparier_sources.py` (neuf : `--gauche`/`--droite NOM=CHEMIN`, `--regles YAML`,
+  `--identifiant` défaut `lien`, `--sortie`, `--echec-sur-doute`) écrit `appariement.jsonl`, `doutes.jsonl`,
+  `rapport.md` ; code 0 / 1 (doute) / 2 (usage faux).
+- **Mesure avant / après** (même jeu) : avant code 2, 0 paire ; après : **170 paires (170 / 170 justes)**, 0 doute,
+  30 sans paire de chaque côté, **6 800 paires évaluées** avec `blocage` (4 × 40 × 40 + 10 × 40), score 1,000 sur
+  `a-0020` ↔ `b-0020`, 0,714 sur `a-0016` (`Avenue` / `Av.`, virgule du code postal). Sans blocage : **40 000**
+  évaluations, **166** paires et 4 doutes (« avance insuffisante sur `a-0180` »…) — 4 paires justes perdues ; le
+  blocage épargne **83 %** des évaluations.
+- **Tests** : `tests/test_appariement.py` (neuf) **25 verts**, `tests/test_apparier_sources.py` (neuf) **13 verts**,
+  **7 mutations rétablies** (SHA-256 identique `60434e0a…` : avance, égalité, obligatoire vide, champ vide, blocage,
+  entité appariée deux fois, ponctuation) ; sélection multi-source **104 verts** (0,59 s) ; `ruff check`,
+  `ruff format --check`, `pyright` 0 erreur ; suite complète `-n 12` (temporaires sur le SSD, 17 min 24) :
+  **4 100 passés, 0 échec** (sortie `outputs/suite-complete-appariement.txt` de la copie, hors dépôt).
+- **Docs** : `docs/appariement-entites.md`, `docs/essais/appariement-entites-2026-12-19.md`,
+  `docs/conception-multi-source-2026-12-08.md` (§ 4 pointe vers lui), journal, PROGRESSION.
+- **Reste** : brancher l'appariement dans `scripts/fusionner_sources.py` (`--apparier REGLES.yaml` : une clé commune
+  écrite sur chaque paire, puis `recouper_entites`) ; `sources:` en recette, budget par hôte dans `parcours`, ligne de
+  rapport par source (carte en cours `t_a677a29d`). Carte de suite à créer.
