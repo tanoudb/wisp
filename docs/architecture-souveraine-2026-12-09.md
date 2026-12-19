@@ -137,7 +137,12 @@ page suivante, la source à son seuil arrête sa passe en `statut` « budget »)
 `scripts/recolter_sources.py --budget` (`tests/test_budget_persistant.py`, rapport
 `docs/essais/budget-persistant-2026-12-19.md`), et le budget de la recette par `--budget FICHIER.json` sur
 `wisp recolte lancer <recette>` (`tests/test_budget_recette.py`, rapport `docs/essais/budget-recette-2026-12-19.md`).
-Reste : une ligne par source dans le bilan de qualité (`resume.json`), et l'appariement des entités sans clé commune.
+**Fait le 19/12** : le bilan de qualité de la commande multi-source (`<sortie>/resume.json` : `sources` une ligne
+par source dans l'ordre de `selectionner` — `nom`, `hote`, `code`, `retenue`, `raison`, `pages` demandées,
+`enregistrements`, `qualite` relus dans le `resume.json` de la dernière passe, `null` sans passe —, `fusion`
+`{entites, divergences}` ou `null` ; `tests/test_bilan_multi_source.py`, rapport
+`docs/essais/bilan-multi-source-2026-12-19.md`), et l'appariement des entités sans clé commune
+(`docs/appariement-entites.md`).
 *Acceptation* : deux faux sites, l'un bloqué, l'autre ouvert ; la récolte bascule, le rapport nomme la source et la
 divergence ; aucune valeur inventée (tenu par les tests du lanceur et de la commande unique).
 

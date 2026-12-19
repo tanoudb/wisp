@@ -134,7 +134,7 @@ L'ordre de résolution complet : clic furtif → solveur optionnel → pause hum
 | `src/wisp/reglage_defis.py` + `moteur.py` | à modifier | ordre de résolution (clic → solveur → humain → arrêt) ; tracé solveur/résultat/coût dans `resume.json` | `tests/test_defis_solveur.py` |
 | `src/wisp/proxies.py` | **à créer** | piscine de proxies ordonnés, santé, bascule ; un proxy par identité (Crawl4AI) | `tests/test_proxies.py` |
 | `src/wisp/identite.py` | à étendre | politique de clearance (persister dans le profil, ne jamais forger ni reprendre après un blocage frais) | `tests/test_clearance.py` |
-| `src/wisp/sources.py` + `multisource.py` + `parcours/` + `recettes.py` + `boucle.py` | **branché le 19/12** | `sources:` dans la recette (`recettes.SourceDeclaree`), budget par hôte dans `parcours` (`Options.budget`, une page demandée comptée, `choisir_source` avant la page suivante, `statut` « budget » à son seuil), une seule commande multi-source (`wisp recolte lancer <recette>`, `boucle.lancer_sources`, recoupement `fusion.jsonl` / `divergences.md`) ; le budget se garde entre deux passes par `scripts/recolter_sources.py --budget` | `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`, `tests/test_budget_persistant.py` |
+| `src/wisp/sources.py` + `multisource.py` + `parcours/` + `recettes.py` + `boucle.py` | **branché le 19/12** | `sources:` dans la recette (`recettes.SourceDeclaree`), budget par hôte dans `parcours` (`Options.budget`, une page demandée comptée, `choisir_source` avant la page suivante, `statut` « budget » à son seuil), une seule commande multi-source (`wisp recolte lancer <recette>`, `boucle.lancer_sources`, recoupement `fusion.jsonl` / `divergences.md`), le bilan de qualité de la commande (`<sortie>/resume.json`, une ligne par source) ; le budget se garde entre deux passes par `scripts/recolter_sources.py --budget` | `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`, `tests/test_budget_persistant.py`, `tests/test_bilan_multi_source.py` |
 | `src/wisp/assistant.py` | **à créer** | NL → `Mission` via modèle local (schéma strict, validé par `demande.comprendre` + autorisations) ; boucle de repli structurée | `tests/test_assistant.py`, `test_assistant_repli.py` |
 | `src/wisp/adaptateurs/` | **à créer** | sitemap, RSS/Atom, flux partenaire comme méthodes de première classe | `tests/test_adaptateurs.py` |
 | `scripts/audit_licences.py` + `docs/licences.md` | à mettre à jour | ajouter le verdict des 7 sources (§5) | `tests/test_audit_licences.py` |
@@ -228,7 +228,11 @@ la source à son seuil arrête sa passe en `statut` « budget »), une seule com
 `fusion/fusion.jsonl` + `fusion/divergences.md` (aucune valeur inventée), une ligne par source (`multisource.decrire`) ;
 rapport `docs/essais/sources-recette-2026-12-19.md`. Fait le 19/12 : `--budget FICHIER.json` sur
 `wisp recolte lancer <recette>` garde le budget entre deux commandes (`tests/test_budget_recette.py`, rapport
-`docs/essais/budget-recette-2026-12-19.md`). Reste : une ligne par source dans `resume.json`.
+`docs/essais/budget-recette-2026-12-19.md`). Fait le 19/12 : le bilan de qualité de la commande (`<sortie>/resume.json` :
+`sources` une ligne par source dans l'ordre de `selectionner` — `nom`, `hote`, `code`, `retenue`, `raison`,
+`pages`, `enregistrements`, `qualite` relus dans le `resume.json` de la dernière passe, `null` sans passe —, `fusion`
+`{entites, divergences}` ou `null` ; `tests/test_bilan_multi_source.py`, rapport
+`docs/essais/bilan-multi-source-2026-12-19.md`).
 *Acceptation* : deux faux sites, un bloqué → bascule ; le rapport nomme la source et la divergence ; aucune valeur
 inventée.
 

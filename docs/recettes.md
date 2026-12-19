@@ -112,6 +112,17 @@ pages:
   `--identites`) est refusé avant toute page. Sans l'option, le budget reste en mémoire pour la commande.
   `scripts/recolter_sources.py --budget` garde le sien dans un fichier, par source (plan YAML). Le même fichier se
   lit aussi comme un plan de sources par `wisp.multisource.charger` (plan de `scripts/recolter_sources.py`).
+- Le **bilan de qualité de la commande** est écrit dans `<sortie>/resume.json` (à côté des dossiers par source
+  `a/`, `b/` et `fusion/`) : `sources` est une ligne par source, dans l'ordre de `selectionner` — `nom`,
+  `hote` (l'hôte déclaré de la source), `code` (le code de sortie de sa passe), `retenue` (vrai/faux), `raison`
+  (celle de `multisource.decrire` : `réussi`, `à son seuil, laissée (N pages)`, `page de défi (cloudflare)`,
+  `aucune donnée`…), `pages` demandées, `enregistrements` et `qualite` relus dans le `resume.json` de la dernière
+  passe de la source (le verdict et les chiffres ; `null` s'il n'y en a pas : source laissée à son seuil dès le
+  début ou refusée avant le site — aucune valeur inventée, aucune ligne recopiée à la main) ; `fusion` donne
+  `{entites, divergences}` (entités recoupées, champs en divergence) ou `null` s'il n'y a rien à recouper. Le
+  bilan est écrit aussi sans source retenue (code 1) ou sans source qui couvre les champs (`sources: []`, `fusion:
+  null`) ; sans `sources:`, rien ne change (aucun `resume.json` à la sortie) et le `resume.json` de chaque passe
+  par source reste tel quel.
   Tests : `tests/test_recettes_sources.py`, `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`,
   `tests/test_budget_recette.py`. Rapports : `docs/essais/sources-recette-2026-12-19.md`,
   `docs/essais/budget-recette-2026-12-19.md`.
