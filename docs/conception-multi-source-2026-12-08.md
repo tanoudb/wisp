@@ -102,6 +102,12 @@ clé sur chaque ligne sans paire) et passe les lignes à `recouper_entites` : le
   refusé, code 2, avant toute page ; `--budget` sans `sources:` ou avec `--identites` refusé avant toute page ;
   `tests/test_budget_recette.py`, `docs/essais/budget-recette-2026-12-19.md`).
 - `qualite` / export : `Fusion.divergences` → colonne ou alerte dans le bilan ; une divergence ne remplit jamais la cellule.
+  **Fait le 19/12** : le bilan de qualité de la commande multi-source est écrit dans `<sortie>/resume.json`
+  (`boucle._bilan_de_la_commande`, `boucle._derniere_passe_de_source`) : `sources` est une ligne par source dans
+  l'ordre de `selectionner` (`nom`, `hote`, `code`, `retenue`, `raison`, `pages` demandées, `enregistrements` et
+  `qualite` relus dans le `resume.json` de la dernière passe de la source, `null` s'il n'y en a pas : jamais
+  inventés), et `fusion` `{entites, divergences}` (entités recoupées, champs en divergence) ou `null` s'il n'y a
+  rien à recouper. Tests : `tests/test_bilan_multi_source.py` (10), rapport `docs/essais/bilan-multi-source-2026-12-19.md`.
 - `autorisations` / `robots` : le choix de source ne dispense jamais d'une autorisation ni du `robots.txt` de chaque source.
 - Rejeu : la protection d'un hôte pourrait être relevée depuis la mémoire des sites (défis vus) plutôt que déclarée.
 
@@ -159,5 +165,10 @@ tests : `docs/essais/sources-recette-2026-12-19.md`, `tests/test_recettes_source
 `tests/test_budget_parcours.py`, `tests/test_multisource_recolte.py`. `scripts/recolter_sources.py` reste le lanceur
 par sous-processus (un plan YAML hors recette) ; le même fichier de recette se lit aussi comme un plan
 (`multisource.charger`). `--budget FICHIER.json` garde le budget de la recette d'une commande à l'autre (fait le
-19/12, `tests/test_budget_recette.py`, `docs/essais/budget-recette-2026-12-19.md`). Reste du § 5 : une ligne de
-rapport par source dans le bilan de qualité (`resume.json`).
+19/12, `tests/test_budget_recette.py`, `docs/essais/budget-recette-2026-12-19.md`). **Le bilan de qualité de la
+commande (19/12)** : `boucle.lancer_sources` écrit `<sortie>/resume.json` après le recoupement (ou avant de
+rendre 1 sans source retenue, et `sources: []` quand aucune source ne couvre les champs) : une ligne par source
+dans l'ordre de `selectionner` (`nom`, `hote`, `code`, `retenue`, `raison` de `multisource.decrire`, `pages`
+demandées, `enregistrements` et `qualite` relus dans le `resume.json` de la dernière passe de la source, `None`
+s'il n'y en a pas) et `fusion` `{entites, divergences}` (champs en divergence) ou `None` ; sans `sources:`, rien
+ne change ; `tests/test_bilan_multi_source.py` (10), `docs/essais/bilan-multi-source-2026-12-19.md`.
