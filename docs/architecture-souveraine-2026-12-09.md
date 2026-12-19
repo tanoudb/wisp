@@ -113,6 +113,13 @@ passe par la garde de wisp (aucun droit donné par la mission).
 **E2 — Planificateur de service (2 jours).**
 Boucle au-dessus de `veille` : intervalle, backoff, budget par hôte entre passes, heures calmes, `--cycles`,
 `santé` (dernier cycle, dernier succès), SIGTERM.
+**Fait le 19/12** : les heures calmes (`--heures-calmes HH:MM-HH:MM` sur `wisp recolte veiller`,
+`veille.HeuresCalmes` / `analyser_heures_calmes` / `est_en_heures_calmes` / `fin_des_heures_calmes`,
+`ConfigurationVeille.heures_calmes`, `BilanVeille.calmes`, ligne `calme` au journal, `WISP_HEURES_CALMES` au
+lanceur du service) : aucune passe dans la plage, la veille attend la fin de la plage, SIGTERM la réveille.
+`tests/test_heures_calmes.py` (31), `tests/test_deploiement_linux.py`, rapport
+`docs/essais/veiller-heures-calmes-2026-12-19.md`. Reste : budget par hôte entre passes, santé (dernier cycle,
+dernier succès), et la validation sur une vraie machine (E7).
 *Acceptation* : horloge factice, 3 cycles dont un blocage simulé, reprise, arrêt propre ; tests sans réseau.
 
 **E3 — Multi-source (fait le 09/12, en deux pièces).**

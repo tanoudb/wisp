@@ -42,7 +42,9 @@ sudo systemctl enable --now wisp-veille
 ```
 
 Le lanceur (`deploy/wisp-veille.sh`) ajoute `--continuer-sur-alerte --robots --sans-notif` et, si les variables sont
-posées, `--pages-max`, `--webhook`, `--cycles` et `--sortie`. `--robots` est le choix d'un service qui tourne des
+posées, `--pages-max`, `--webhook`, `--cycles`, `--sortie` et `--heures-calmes` (`WISP_HEURES_CALMES=22:00-07:00` :
+aucune passe dans la plage, la veille attend la fin de la plage, `SIGTERM` la réveille ; `docs/serveur.md`,
+`docs/essais/veiller-heures-calmes-2026-12-19.md`). `--robots` est le choix d'un service qui tourne des
 semaines : pages interdites et `Crawl-delay` respectés. `--continuer-sur-alerte` met la veille en repli après un 403, un
 défi ou un bannissement, puis la reprend : **elle attend, elle ne franchit rien**.
 

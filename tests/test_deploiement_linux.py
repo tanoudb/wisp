@@ -92,6 +92,15 @@ def test_le_lanceur_transmet_intervalle_plafond_webhook_et_cycles():
     assert "recettes/a.yaml" in commande and "recettes/b.yaml" in commande
 
 
+def test_le_lanceur_transmet_les_heures_calmes():
+    commande = _commande("recettes/a.yaml", WISP_HEURES_CALMES="22:00-07:00")
+    assert commande[commande.index("--heures-calmes") + 1] == "22:00-07:00"
+    sans = _commande("recettes/a.yaml", WISP_HEURES_CALMES="")
+    assert "--heures-calmes" not in sans  # vide : aucun répit, rien de changé
+    exemple = (DEPLOI / "wisp.env.example").read_text(encoding="utf-8")
+    assert "WISP_HEURES_CALMES=" in exemple
+
+
 def test_un_lanceur_sans_recette_refuse_avant_toute_requete():
     resultat = subprocess.run([str(LANCEUR)], env={**os.environ, "WISP_DRY_RUN": "1"}, capture_output=True)
     assert resultat.returncode == 2

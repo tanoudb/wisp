@@ -297,3 +297,12 @@ indéfiniment » ; il respecte `robots.txt` et le `Crawl-delay`, et un blocage m
 L'arrêt est propre : `systemctl stop` envoie `SIGTERM`, Wisp finit la passe en cours, écrit son journal, puis sort
 (`interrompue`) ; `TimeoutStopSec=900` laisse le temps à une passe lente. Un cycle suivant d'une veille ne bloque plus sur
 une passe d'avant `limitee` (plafond de pages atteint).
+
+**Heures calmes (19/12)** : `--heures-calmes HH:MM-HH:MM` (ou `WISP_HEURES_CALMES` au lanceur du service) donne la
+plage, à l'heure murale de l'instant (`datetime.now().astimezone()` en vrai), où **aucune passe n'est lancée** :
+début inclus, fin exclue ; une fin plus petite que le début traverse minuit (`22:00-07:00`). Pendant la plage, la
+veille calcule le délai jusqu'à la fin (`veille.fin_des_heures_calmes`), écrit au journal une ligne `calme`
+(`attente_s`, `reprise`), la compte (`BilanVeille.calmes`, ligne `, N attente(s) en heures calmes` du bilan) et
+attend ; `SIGTERM` la réveille (elle sort `interrompue`, sans passe). Les cycles ne se comptent pas pendant
+l'attente (`--cycles N` compte les cycles joués). Une plage invalide est refusée avant toute page (code 2) ; sans
+l'option, rien ne change. Détail et limites : `docs/essais/veiller-heures-calmes-2026-12-19.md`.

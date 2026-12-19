@@ -3,6 +3,8 @@
 `_veiller` vérifie chaque recette avant toute requête (autorisation, verrou, état), lance une passe par cycle, filtre
 les nouveautés (`--filtre`), tient la fenêtre de pic et alerte (terminal, macOS, webhook, ouverture) ; une passe en
 alerte suit `--continuer-sur-alerte`. `_recette_de_veille` force `revisiter: toujours` sur les pages de départ.
+`--heures-calmes HH:MM-HH:MM` : la plage où aucune passe n'est lancée — la veille attend la fin de la plage
+(`veille.est_en_heures_calmes`, `fin_des_heures_calmes`), réveillée par SIGTERM ; une ligne `calme` au journal.
 """
 
 from __future__ import annotations
@@ -25,9 +27,11 @@ from ...veille import (
     Alerte,
     ConfigurationVeille,
     FenetrePic,
+    HeuresCalmes,
     ResultatPasse,
     analyser_date_iso,
     analyser_filtre,
+    analyser_heures_calmes,
     notifier_macos,
     notifier_terminal,
     notifier_webhook,
@@ -93,6 +97,13 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         filtres = tuple(analyser_filtre(texte) for texte in args.filtre)
     except ValueError as erreur:
         raise RefusParcours(f"--filtre : {erreur}") from erreur
+
+    heures_calmes: HeuresCalmes | None = None
+    if args.heures_calmes is not None:
+        try:
+            heures_calmes = analyser_heures_calmes(args.heures_calmes)
+        except ValueError as erreur:
+            raise RefusParcours(f"--heures-calmes : {erreur}") from erreur
 
     pic: FenetrePic | None = None
     if args.debut_pic is not None:
@@ -193,6 +204,7 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         arreter_sur_alerte_site=not args.continuer_sur_alerte,
         jitter=0.0 if toutes_locales and args.intervalle == 0 else 0.15,
         journal=journal,
+        heures_calmes=heures_calmes,
     )
     try:
         bilan_veille = veiller(chemins, executer_passe, config, sur_alerte=sur_alerte)
@@ -200,7 +212,9 @@ def _veiller(args: argparse.Namespace, reglages: Reglages) -> int:
         fermer_les_partages()
     print(
         f"Veille terminée ({bilan_veille.arret}) : {bilan_veille.cycles} cycle(s), "
-        f"{bilan_veille.passes} passe(s), {bilan_veille.alertes} alerte(s). Journal : {journal}",
+        f"{bilan_veille.passes} passe(s), {bilan_veille.alertes} alerte(s)"
+        + (f", {bilan_veille.calmes} attente(s) en heures calmes" if bilan_veille.calmes else "")
+        + f". Journal : {journal}",
         flush=True,
     )
     return ALERTE if bilan_veille.arret == "alerte_site" else OK
@@ -246,6 +260,12 @@ def _ajouter_veiller(actions: Any) -> None:  # `add_subparsers()` : un sous-pars
         help="filtre sur les nouveautés (=, !=, ~=, <=, >=, <, >) ; répétable (ET logique)",
     )
     veille.add_argument("--cycles", type=int, default=None, metavar="N", help="s'arrêter après N cycles")
+    veille.add_argument(
+        "--heures-calmes",
+        metavar="HH:MM-HH:MM",
+        help="plage calme, à l'heure murale (début inclus, fin exclue ; une fin plus petite traverse minuit) : "
+        "aucune passe n'y est lancée, la veille attend la fin de la plage (SIGTERM la réveille)",
+    )
     veille.add_argument(
         "--alerter-au-depart", action="store_true", help="alerter aussi dès le premier cycle de référence"
     )
