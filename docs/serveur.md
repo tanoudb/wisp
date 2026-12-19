@@ -317,16 +317,3 @@ cycles de cette commande ; `BilanVeille` aussi) ; un fichier illisible est refus
 `wisp recolte etat <nom> --sante [FICHIER.json]` le relit sans le modifier (`--json` : clé `sante`) ; fichier absent
 ou illisible : refus (code 2). Sans `--sante`, `wisp recolte etat` ne change pas. Détail et limites :
 `docs/essais/sante-veille-2026-12-19.md`.
-**Budget de volume par hôte entre cycles (19/12)** : `--budget FICHIER.json` avec `--plafond HOTE=N`
-(répétable ; l'hôte exact, `127.0.0.1=50`, N pages par fenêtre de 3600 s, marge 0,8 : au moins 2) tiennent
-un seul `sources.BudgetVolume` pour toute la commande, partagé entre les cycles et les recettes. Le fichier est
-relu avant toute page (les mesures encore dans la fenêtre), écrit à la fin dans un `finally` (même sur un code
-non nul) ; un fichier illisible est refusé avant toute page (code 2, jamais remplacé), comme `--budget`
-sans plafond ou un plafond qui ne laisse aucune page. Avant chaque cycle, un hôte plafonné à son seuil n'est pas
-relu : la veille **attend** que sa fenêtre le laisse lire, ligne `budget` au journal (`hote`, `attente_s`,
-`reprise`), réveillée par `SIGTERM` (comme les heures calmes) ; le bilan dit `, N attente(s) au budget`.
-Aucun plafond par défaut : un chiffre est un choix de l'opérateur (`--plafond`). Le lanceur du service passe ses
-arguments tels quels : `ExecStart=/opt/wisp/deploy/wisp-veille.sh /opt/wisp/recettes/veille.yaml --budget
-/var/lib/wisp/budget.json --plafond exemple.fr=50` (un fichier de réglages hors du dépôt, lisible par
-l'utilisateur `wisp`, `/var/lib/wisp` est déjà inscriptible) ; sans `--budget`, rien ne change. Détail et limites :
-`docs/essais/budget-veille-2026-12-19.md`.

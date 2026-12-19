@@ -118,13 +118,3 @@ seuils de verdict fixés avant la mesure). Ce qui est tranché et ce qui bloque 
    (`_suivre_le_document`, la `Reponse` est celle de la page relue) ; le plafond 2 se mesure avec le protocole v9
    écrit d'avance (`docs/ia/objectifs-et-metriques-v9.md`, liste page 1 relue en navigateur une fois avant les
    bras) ; `TRAVAUX_DEFAUT` reste 4 en attendant la mesure v9 (gardé → 8, sinon reste 4).
-
-## Veille : plafond de volume par hôte (2026-12-19, carte `t_c0614a3b`)
-
-1. **Quel plafond de volume par hôte donner par défaut à `wisp recolte veiller`, et sur quelle fenêtre ?** Aujourd'hui
-   `--budget FICHIER.json` demande au moins un `--plafond HOTE=N` (réglage de l'opérateur, fenêtre 3600 s, marge 0,8 :
-   un plafond de N laisse `plafond × marge` pages permises, donc 2 au moins) ; aucun chiffre n'est deviné. Une recette
-   de veille ne déclare pas `sources:` : un plafond par défaut par hôte (par exemple « le rythme `intervalle_s` × une
-   marge » ou un nombre de pages par heure fixé par l'opérateur) est une décision de conduite, pas une mesure. Décision
-   demandée : un plafond par défaut dans la recette (clé `plafond:` sous `sources:` ou un réglage `WISP_PLAFOND`), ou
-   aucun (le `--plafond` reste obligatoire avec `--budget`). Détail : `docs/essais/budget-veille-2026-12-19.md`.

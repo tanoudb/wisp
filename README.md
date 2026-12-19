@@ -254,7 +254,7 @@ wisp "<demande>" <adresse> --reparer   reprendre la recette écrite ; si le site
 wisp "<demande>" <adresse> --sans-memoire   ne pas repartir de la méthode gardée, ne pas la garder (docs/memoire.md)
 wisp recolte lancer <recette.yaml>     lancer une passe neuve
 wisp recolte reprendre <nom>           continuer la dernière passe (coupée, arrêtée ou limitée)
-wisp recolte etat <nom> [--json] [--sante [FICHIER.json]]   décrire la récolte : pages, enregistrements, alertes, arrêt,
+wisp recolte etat <nom> [--json]       décrire la récolte : pages, enregistrements, alertes, arrêt, escalade, défis
 wisp recolte essayer <recette> <url>   lire une page et montrer ce que la recette y trouve (n'écrit rien)
 wisp recolte noter <nom> --verite F    comparer la récolte à un fichier de vérité (JSON Lines)
 wisp recolte veiller <recette.yaml> [...] surveiller une ou plusieurs recettes, filtrer et alerter sur nouveauté

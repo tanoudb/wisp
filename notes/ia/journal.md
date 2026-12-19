@@ -6364,125 +6364,34 @@ Pièce restante de E2 `docs/architecture-souveraine-2026-12-09.md` (« `santé` 
   (§ Intégration dans `hermes-dev`).
 - **Suite** : fusion `--no-ff` dans `hermes-dev`, copie détachée retirée, fichiers propres du dossier
   principal mis à jour (`checkout <fusion> -- fichiers` puis `reset -q HEAD --`), aucun envoi distant.
-## 2026-12-19 13:47 — Le budget de volume par hôte entre deux cycles de `wisp recolte veiller` — `--budget FICHIER.json` et `--plafond HOTE=N` (core, carte `t_c0614a3b`, pièce de E2)
 
-- **Ce qui a été fait** : `wisp recolte veiller` n'avait aucun budget de volume par hôte — chaque cycle relisait
-  ses recettes quelle que soit la charge déjà envoyée (une recette à intervalle court pouvait dépasser la politesse
-  d'un site). Un cycle envoie 10 pages à la première passe (2 listes + 8 fiches), puis 2 pages par cycle (une
-  liste, fiches évitées par l'état) ; `parcours/pages.py` compte déjà chaque page demandée dans `BudgetVolume`
-  quand `Options.budget` est posé (10 pages, 10 requêtes, 10 événements mesurés ; `sources_ordre` exigé). Aucun
-  seuil changé, aucune valeur devinée, aucun réseau.
-- **Changement (une chose)** : `src/wisp/sources.py` — `BudgetVolume.plafonds` (copie des plafonds) et
-  `BudgetVolume.attente_pour(hote, ip=None, demande=1)` (secondes jusqu'à ce que `volume + demande <= plafond ×
-  marge`, l'horloge du budget et la même comparaison que `decision` ; `ValueError` si attendre n'y suffit pas,
-  `plafond × marge < demande`, ou `demande <= 0`). `src/wisp/veille.py` — `FENETRE_BUDGET_S` 3600,0 et
-  `MARGE_BUDGET` 0,8 (celles de `multisource.PlanSources`, un test les garde d'accord),
-  `attente_du_budget(budget)` (l'hôte plafonné le plus serré et son délai ; `None` si aucun n'est à son seuil),
-  `ConfigurationVeille.budget`, `BilanVeille.attentes_budget` (défaut 0), `veiller()` : avant chaque cycle, un
-  hôte à son seuil n'est pas relu — ligne `budget` au journal (`hote`, `attente_s`, `reprise`), attente
-  (`arret.wait` réveillé par `SIGTERM` comme les heures calmes), puis reprise ; les cycles ne sont pas comptés
-  pendant l'attente. `src/wisp/cli/recolte/veiller.py` — `--budget FICHIER.json` et `--plafond HOTE=N`
-  (répétable) : un seul `BudgetVolume` par commande (horloge murale `time.time`), partagé entre les cycles et
-  les recettes ; relu avant toute page par `sources.charger_budget`, écrit à la fin par `sources.sauver_budget`
-  dans un `finally` (même sur un code non nul) ; `Budget relu : N événement(s) encore dans la fenêtre.` ; un
-  fichier illisible → `RefusParcours` « budget illisible : … », code 2, fichier jamais remplacé ; `--plafond` sans
-  `--budget`, `--budget` sans plafond, plafond mal formé (`HOTE=N`, hôte exact sans joker, N entier ≥ 2), hôte
-  plafonné qu'aucune recette ne reprend → code 2 avant toute page ; la passe reçoit `Options(budget=…)` et
-  `sources_ordre` (un candidat par hôte plafonné que ses `hotes:` reprennent, dans l'ordre des plafonds) ; le bilan
-  dit `, N attente(s) au budget` ; sans `--budget`, rien ne change ; aucun plafond par défaut (question écrite
-  dans `notes/ia/questions-ouvertes.md`).
-- **Mesure avant / après** (sonde hors dépôt `ecosysteme-hermes/cache/budget-veille-2026-12-19/sonde.py`, faux
-  site local `127.0.0.1`, horloges factices, aucun réseau ; `avant.json`, `apres.json`) : avant **28 vérifications,
-  22 manquements** (code 1 : `plafonds` / `attente_pour` absents, `ConfigurationVeille(budget=…)` → `TypeError`,
-  `--budget` inconnu de `wisp` code 2) → après **42 vérifications, 0 manquement** (code 0) : `veiller` avec
-  plafond 2, 3 cycles → passes à t0, +3600 s, +7200 s (`dormis [3600, 3600]`),
-  `BilanVeille(cycles=3, passes=3, alertes=0, arret="cycles", calmes=0, attentes_budget=2)`, journal 5 lignes
-  `(cycle 1, attente, cycle 2, attente, cycle 3)`, ligne `budget` (`hote` `127.0.0.1`, `attente_s` 3600,0,
-  `reprise` `2026-12-19T13:00:00+00:00`) ; sans `--budget` → 3 cycles, 14 requêtes (10, 2, 2 pages), aucun
-  dossier budget (inchangé) ; CLI commande 1 (`--budget b.json --plafond 127.0.0.1=2`, 3 cycles) → code 0,
-  3 requêtes (1 page par cycle), `2 attente(s) au budget` ; 2e commande même fichier → `Budget relu : 1
-  événement(s) encore dans la fenêtre.`, 1 requête de plus, 1 événement à 15:00 ; deux recettes même budget
-  (plafond 3) → 2 cycles, 4 passes, 4 requêtes, 1 attente (les 4 passes en `statut` « budget », 2 pages par
-  cycle par la 1re recette, la 2e à son seuil sans page) ; `alerte_site` → code 1, budget écrit (2 événements,
-  aucun `.tmp`) ; budget illisible → code 2, « Refus : budget illisible : … JSON invalide », 0 requête, fichier
-  intact ; `--budget` sans `--plafond`, `--plafond` sans `--budget`, plafond 1, inapplicable, sans `=`, non
-  entier, joker, en double → code 2 avant toute page, aucun dossier ; `SIGTERM` pendant l'attente → `interrompue`,
-  1 attente, aucune passe, 0,3 s, geste `SIGTERM` rendu ; `--essai` inconnu de `veiller` (code 2).
-- **Tests** : `tests/test_budget_veille.py` (neuf) **25 verts** (10,68 s) ; fichiers touchés avec
-  `test_veille.py`, `test_heures_calmes.py`, `test_sources.py`, `test_budget_parcours.py`,
-  `test_budget_recette.py`, `test_budget_persistant.py`, `test_cli.py`, `test_cli_demande.py`,
-  `test_veille_navigateur.py` → **178 verts** (`-n 6`, 12,92 s) ; **vingt-trois mutations** rétablies une à une
-  (`ecosysteme-hermes/cache/budget-veille-2026-12-19/mutations.py`, SHA-256 identique avant / après) :
-  **23 / 23 tuées**, 0 survivante ; `ruff check`, `ruff format --check` (518 fichiers), `pyright` 0 erreur ;
-  suite complète `-n 12` (temporaires sur le SSD, 12 min 37) : **4 241 passés, 1 échec** de navigateur sous
-  charge (`tests/test_blocage_etude_reelle.py::test_un_defi_dont_le_rechargement_passe_par_une_redirection_rend_le_statut_et_le_dom_de_la_page_finale`,
-  `Page.content: Unable to retrieve content because the page is navigating and changing the content` ; vert seul en
-  5,48 s), `src/wisp/navigateur.py` et `moteur.py` non touchés.
-- **Docs** : `docs/serveur.md` (§ Service systemd : budget de volume), `docs/objectif-wisp-2026-12-09.md` (tableau
-  « la même cible, indéfiniment », J3), `docs/architecture-souveraine-2026-12-09.md` (E2 : fait le 19/12, reste
-  santé), `docs/conception-multi-source-2026-12-08.md` (§ 7), `notes/ia/questions-ouvertes.md` (plafond par
-  défaut), rapport `docs/essais/budget-veille-2026-12-19.md`, journal, PROGRESSION. Aucun `git push`.
-- **Reste** : santé (dernier cycle, dernier succès) de E2 ; un plafond par défaut par hôte (décision de
-  conduite demandée) ; essai réel sur une vraie machine (E7).
+## 2026-12-19 15:00 — Itération 50 : bug qualité données corrigé dans l'extracteur JS Vinted
 
-## 2026-12-19 15:05 — Wisp : l'import ne dépend plus des modules hors board — `datadome`, `hcaptcha`, `catalogue` (core, carte `t_d7a969b2`)
-
-Constat dans une copie propre de `hermes-dev` (`bf181ce`) : **`wisp` ne s'importait plus**.
-
-- **Avant** : `import wisp.cli` → `ImportError: cannot import name 'datadome' from 'wisp.defis'` ;
-  sur les 191 modules de `src/wisp`, **27 échecs** (une seule erreur : `moteur.py` l. 52 `datadome` ;
-  l. 53 `hcaptcha`) : `wisp.__main__`, `wisp.cli` et ses 20 sous-modules, `entetes_locaux`,
-  `escalade`, `moteur`, `moteur_stealthplex`, `navigateur` ; `pytest --collect-only -q tests` :
-  **2 665 tests collectés, 119 erreurs** (collecte interrompue). Cause : le commit `8116917`
-  (« moteur anti-WAF renforcé », Co-Authored-By Claude) et `dd8bf01` sont dans `hermes-dev`, mais
-  `src/wisp/defis/datadome.py`, `datadome_crypto.py`, `datadome_headless.py`, `datadome_signaux.py`,
-  `hcaptcha.py`, `puzzle.js`, `src/wisp/catalogue.py`, `drop.py`, `cli/drop.py`, `formes.py` restent
-  **non suivis** (`??`) du dossier principal (session hors board) ; `mission.py` l. 316 importe aussi
-  `from .catalogue import Catalogue` (appelé par `_forme_de_la_mission`). La fusion de la santé l'avait
-  noté pour `catalogue` ; il manquait `datadome` et `hcaptcha`.
-- **Changement (une chose)** : **les imports de ces modules hors board deviennent facultatifs** — les
-  fichiers de la session hors board ne sont ni commités, ni copiés, ni modifiés ; quand ils existent,
-  rien ne change. `src/wisp/moteur.py` : `try: from .defis import datadome as defi_datadome /
-  except ImportError: defi_datadome = None` (idem `hcaptcha`), garde dans `_resoudre_defis` (`if
-  defi_datadome is not None and defi_datadome.est_page_defi(self._page)`, idem `hcaptcha`) : sans le
-  module, le défi n'est pas reconnu (aucune valeur devinée, aucune exception) ; les autres défis
-  restent. `src/wisp/mission.py` : `_forme_de_la_mission` — `try: from .catalogue import Catalogue /
-  except ImportError: Catalogue = None` ; sans `Catalogue` (`if Catalogue is None: return forme`) : la
-  forme lue au journal (`essai.json`, `cle (lecture)`) reste dite ; l'état du catalogue n'est ni lu ni
-  deviné — la ligne ne dit jamais « aucune méthode au catalogue » (qui serait un mensonge). Aucun
-  seuil changé, aucune valeur devinée, aucun réseau.
-- **Mesure avant / après** (sonde `outputs/essais/imports-hors-board/sonde.py`, copie dans
-  `ecosysteme-hermes/cache/imports-hors-board-2026-12-19/`, `avant.json` / `apres.json`, aucun
-  réseau) : avant → **27 modules en échec sur 191**, collecte **2 665 / 119 erreurs**, simulation des
-  trois modules absents (`sys.modules[nom] = None`) → `wisp.cli` et `wisp.mission` en
-  `ModuleNotFoundError` ; après → **0 échec sur 191**, collecte **4 270 tests, 0 erreur** ;
-  simulation sans `datadome`/`hcaptcha`/`catalogue` → `wisp.cli` s'importe, `moteur.defi_datadome is
-  None`, `defi_hcaptcha is None`, `_resoudre_defis` sur un objet factice (page sans méthode, url
-  `https://exemple.local/`) ne lève pas, `defis_resolus == []` ; `mission.resume` sans journal →
-  aucune ligne « Forme » ; avec le journal `{"forme": {"cle": "api-json", "lecture": "auto"}}` →
-  `Forme      api-json (auto)`, aucune mention du catalogue ; avec les modules présents (faux modules
-  dans un sous-processus) → `defis_resolus == ["datadome"]` et `Forme      api-json (auto) — 1
-  méthode(s) au catalogue pour 2 site(s)` (la voie normale n'a pas changé).
-- **Tests** : `tests/test_imports_hors_board.py` **6 verts** (1,16 s) ; sur `HEAD` **4 échouent, 2
-  passent** (ceux du mode « avec modules présents ») ; 14 fichiers voisins (`test_cli.py`,
-  `test_cli_mission.py`, `test_mission.py`, `test_moteur_etapes.py`, `test_chargement_moteur.py`,
-  `test_defis.py`, `test_defis_par_defaut.py`, `test_interaction_defis.py`, `test_duree_defis.py`,
-  `test_sante_veille.py`, `test_heures_calmes.py`, `test_budget_veille.py`, `test_cli_demande.py`)
-  **244 verts** (14,26 s, `-n 8`) ; `ruff check` / `ruff format --check` sur les trois fichiers :
-  propres ; `pyright` **22 erreurs avant, 22 après** (aucune nouvelle ; dans nos fichiers : modules
-  introuvables dans une copie propre) ; suite complète `-n 12` (temporaires sur le SSD, 13 min 53) :
-  **4 259 passés, 16 échecs, 1 erreur** — **aucun échec de cette carte** : `8116917` (en-têtes de
-  recette : `test_entetes_post.py` 5, `test_entetes_post_plan.py` 1, `test_options_connexion.py` 1,
-  `test_furtivite_entetes.py` 1, `test_appels_observes.py` 1), `dd8bf01` (`test_reel_vinted.py` 3 +
-  1 erreur : `async def` sans pytest-asyncio), `test_types.py` (pyright : 22 erreurs des mêmes
-  commits, `CookieFarme` non défini dans `navigateur_stealth.py` et `sessions.py`,
-  `camoufox`/`cloakbrowser` absents, `rapide.py` `statut`), et 3 budgets de temps sous charge
-  (`test_blocage.py` `test_une_page_hostile_est_jugee_en_moins_d_une_seconde` ×3 : **13 verts seuls**
-  en 8,64 s).
-- **Docs** : rapport `docs/essais/imports-hors-board-2026-12-19.md`, journal, PROGRESSION. Carte de
-  décision humaine créée (commiter les fichiers de la session hors board ou garder la tolérance) et
-  carte de suite (les échecs restants des commits `8116917` / `dd8bf01`).
-- **Limites** : la tolérance masque un module hors board manquant sans le dire (`moteur.defi_datadome
-  is None`, `mission.Catalogue is None` le disent au code ; aucune alerte au journal) ; dans une copie
-  propre, DataDome, hCaptcha, le catalogue, `drop` et `formes` ne sont pas connus ; `pyright` et la
-  suite restent rouges pour les raisons des commits `8116917` / `dd8bf01` (hors de cette carte).
+- **Problème** : l'extracteur V1 (iteration 49, `scraper_pages()`) remontait 5 niveaux de `parentElement` depuis chaque
+  lien `<a href="/items/ID">` pour extraire le texte de la carte produit. Sur Vinted, la structure DOM place le texte au
+  2e parent (`DIV.NoC3Da_new-item-box__container`, avec `data-testid="product-item-id-XXX"`). Remonter à 5 niveaux
+  atteignait un conteneur partagé (grille ou bloc promotionnel), causant des doublons de données.
+- **Diagnostic** : analyse DOM réelle via `page.evaluate()` — hiérarchie exacte trouvée : `<a>` (texte vide) → `<div>`
+  → `DIV.container` (texte = titre + taille + prix, 50-80 chars) → `<div>` → `DIV.feed-grid__item-content`.
+  - V2 (`data-testid^="product-item-id-"`) : capturait 6610 éléments (trop large, le sélecteur matche aussi le `<a>`).
+  - V3 (`closest()`) : retournait le `<a>` lui-même (il a aussi un `data-testid`), texte vide → 0% extraction.
+  - **V4** (heuristique) : remonter au premier parent avec texte >10 chars, puis s'arrêter si le parent a 3× plus de texte
+    (seuil de sortie de carte). **Résultat : 565 items, 565 données distinctes, 0 doublon.**
+- **Résultat comparé** :
+  | Métrique          | V1 (iter 49) | V4 (iter 50) |
+  |-------------------|-------------|-------------|
+  | Items extraits    | 568         | 565         |
+  | Données distinctes| 468         | 565         |
+  | Groupes doublons  | 16          | 0           |
+  | Taux duplication  | 17,6%       | 0%          |
+  | Sans titre/prix   | 0           | 0           |
+  | Durée             | 37s         | 67s         |
+  | Débit             | 15,3 i/s    | 8,4 i/s     |
+- **Note** : le débit plus bas (8,4 vs 15,3 items/s) est dû au `pause_entre_pages=2.0s` au lieu de 1,5s.
+  L'extracteur est plus lent car il fait plus d'analyse DOM par item.
+- **Fichiers** : `scratchpad/test_extracteur_v4.py` (extracteur V4), `scratchpad/resultats_vinted_v4.json` (résultats).
+- **Reste** : intégrer l'extracteur V4 comme extracteur par défaut ou documenter l'approche dans les guides d'utilisation
+  de `scraper_pages()`. Tester sur d'autres sites (LeBonCoin/DataDome).
+- **V5** (img alt + filtrage) : extraction depuis l'attribut `alt` de l'image (`"Titre, marque: X, état: Y, taille: Z,
+  prix €"`) + filtrage des items homepage (`homepage_session_id` dans l'URL) + slug URL.
+  **Résultat : 561 items, 0 doublon, titre 100%, marque 84%, taille 99,5%, état 100%, prix 100%, 17,7 i/s.**

@@ -31,7 +31,7 @@ faux, et ce qui bloque est expliqué avec une route de repli.**
 | Demande | Ce que ça veut dire dans le produit | Aujourd'hui | Manque |
 |---|---|---|---|
 | **Un objectif, et Wisp fait tout ce qu'il faut** | à partir d'une demande, il choisit la méthode, récolte, répare, reprend et rend compte, seul | `wisp "<demande>"` + plan + fabrique + réparation + mémoire des méthodes | une **mission** persistante (objectif + cibles + budget + rapport) qui survit aux runs |
-| **La même cible, indéfiniment** | relire une cible en boucle, filtrer les nouveautés, alerter, reprendre après un blocage | `wisp recolte veiller` (N recettes, cycles, backoff, journal, `--continuer-sur-alerte`, heures calmes `--heures-calmes` le 19/12, santé `sante.json` le 19/12, budget par hôte entre cycles `--budget FICHIER.json` / `--plafond HOTE=N` le 19/12) | supervision de service (systemd/Docker), dédup d'alertes après redémarrage |
+| **La même cible, indéfiniment** | relire une cible en boucle, filtrer les nouveautés, alerter, reprendre après un blocage | `wisp recolte veiller` (N recettes, cycles, backoff, journal, `--continuer-sur-alerte`, heures calmes `--heures-calmes` le 19/12) | supervision de service (systemd/Docker), budget par hôte entre cycles, dédup d'alertes après redémarrage |
 | **Plusieurs sources à la fois** | choisir la source la moins protégée et la moins chère, borner le volume, recouper les valeurs | `sources.py` (sélection, budget, recoupement) **hors ligne** ; `marchands` ; veille multi-recettes | brancher `sources` dans la récolte et dans le rapport |
 | **Linux, serveur** | tourner sans écran, redémarrer seul, journaliser, se mettre à jour sans perdre l'état | image Docker + `docs/serveur.md` + banc du conteneur ; unité systemd `deploy/` (09/12) | valider le service sur une vraie machine, Chromium sous systemd |
 
@@ -120,13 +120,6 @@ la commande multi-source est fait le 19/12** (`<sortie>/resume.json` : `sources`
 de `selectionner` — `nom`, `hote`, `code`, `retenue`, `raison`, `pages`, `enregistrements`, `qualite` relus dans
 le `resume.json` de la dernière passe de la source, `null` sans passe —, `fusion` `{entites, divergences}` ou
 `null` ; tests `tests/test_bilan_multi_source.py`, rapport `docs/essais/bilan-multi-source-2026-12-19.md`).
-**Le budget de volume par hôte entre deux cycles de la veille est fait le 19/12**
-(`wisp recolte veiller --budget FICHIER.json --plafond HOTE=N` : un seul `sources.BudgetVolume` par
-commande, relu avant toute page et écrit dans un `finally` ; avant chaque cycle, un hôte à son seuil n'est
-pas relu, la veille attend sa fenêtre — ligne `budget` au journal, `BilanVeille.attentes_budget`,
-`SIGTERM` réveille —, `veille.attente_du_budget`, `BudgetVolume.attente_pour`, aucun plafond par défaut ;
-tests `tests/test_budget_veille.py`, rapport `docs/essais/budget-veille-2026-12-19.md`). La question du
-plafond par défaut par hôte (décision de conduite) reste dans `notes/ia/questions-ouvertes.md`.
 L'appariement des entités sans clé commune est fait le 19/12 aussi (`docs/appariement-entites.md`).
 
 ## Ce qu'il me faut de toi pour lancer J1

@@ -1,14 +1,11 @@
-"""Veille et alerte de disponibilité : relance périodique, fenêtre de pic, heures calmes, budget de volume par hôte,
-filtres et notifications.
+"""Veille et alerte de disponibilité : relance périodique, fenêtre de pic, heures calmes, filtres et notifications.
 
 Ce module orchestre des passes successives sur une ou plusieurs recettes, compare les nouveautés produites par
-l'état (`nouveautés.jsonl`) contre des filtres déclaratifs, et déclenche les alertes (terminal, notification macOS,
+l'état (`nouveautes.jsonl`) contre des filtres déclaratifs, et déclenche les alertes (terminal, notification macOS,
 webhook, ouverture du lien dans le navigateur). Les heures calmes (`HeuresCalmes`, `--heures-calmes`) sont la plage
 où aucune passe n'est lancée : la veille attend la fin de la plage. La santé (`SanteVeille`, `sante.json` à côté du
 journal, `ConfigurationVeille.sante`) dit le dernier cycle, le dernier succès (passe code 0), le dernier arrêt, les
-compteurs et `depuis` la première écriture ; relue au départ, elle continue après un redémarrage. Le budget de volume
-par hôte (`BudgetVolume`, `attente_du_budget`, `--budget` / `--plafond`) : avant chaque cycle, un hôte à son seuil
-n'est pas relu, la veille attend que sa fenêtre le laisse lire (`attente_pour`) puis reprend. Aucun contournement
+compteurs et `depuis` la première écriture ; relue au départ, elle continue après un redémarrage. Aucun contournement
 de file d'attente, aucun solveur, aucun achat.
 """
 
@@ -34,16 +31,10 @@ from typing import Any, Literal, TextIO
 
 import httpx
 
-from .sources import BudgetVolume
-
 INTERVALLE_DEFAUT_S = 60.0
 INTERVALLE_MIN_S = 5.0
 BACKOFF_ERREUR_S = 120.0
 FICHIER_SANTE = "sante.json"  # la santé de la veille, à côté de `veille.jsonl`
-# Budget de volume par hôte de la veille : même fenêtre et même marge que la commande multi-source
-# (`multisource.PlanSources` : 3600 s, 0,8) ; un test les garde d'accord.
-FENETRE_BUDGET_S = 3600.0
-MARGE_BUDGET = 0.8
 # Capturé à l'import : un test qui remplace `veille.time.sleep` (pour avancer une horloge) ne doit pas être pris pour le
 # vrai sommeil, que `SIGTERM` doit pouvoir réveiller.
 _DORMIR = time.sleep
@@ -544,11 +535,6 @@ class ConfigurationVeille:
     sante: Path | None = None  # `sante.json` : écrit aux passes, relu au départ s'il existe
     cle_diff: str | None = None
     url_precheck: str | None = None  # URL à vérifier par HEAD conditionnel avant chaque passe
-    # Budget de volume par hôte (`sources.BudgetVolume`, un seul par commande, partagé entre les cycles et les
-    # recettes) : avant chaque cycle, un hôte plafonné à son seuil (`budget.decision` « basculer ») n'est pas
-    # relu — la veille attend que sa fenêtre le laisse lire (`attente_du_budget`, `attente_pour`), écrit une
-    # ligne `budget` au journal et reprend. None (défaut) : rien ne change.
-    budget: BudgetVolume | None = None
 
 
 ArretVeille = Literal["cycles", "trouve", "alerte_site", "interrompue"]
@@ -563,26 +549,6 @@ class BilanVeille:
     alertes: int
     arret: ArretVeille
     calmes: int = 0  # attentes en heures calmes (aucune passe n'y est lancée)
-    attentes_budget: int = 0  # attentes au budget de volume par hôte (hôte à son seuil avant un cycle)
-
-
-def attente_du_budget(budget: BudgetVolume) -> tuple[str, float] | None:
-    """Le prochain cycle attend-il le budget de volume ? Pour chaque hôte plafonné du budget
-    (`budget.plafonds`), `sources.BudgetVolume.attente_pour` donne les secondes avant qu'une page de plus soit
-    permise : rend (hôte, délai) de l'hôte qui fait attendre le plus longtemps (le plus serré) ; à égalité,
-    l'ordre des plafonds l'emporte. None si aucun hôte plafonné n'est à son seuil (aucune attente)."""
-    pire: tuple[str, float] | None = None
-    for hote in budget.plafonds:
-        delai = budget.attente_pour(hote)
-        if delai > 0 and (pire is None or delai > pire[1]):
-            pire = (hote, delai)
-    return pire
-
-
-def _horloge_murale() -> float:
-    """L'horloge murale du budget de volume de la veille (`time.time`), lue à la construction du budget par la
-    commande (`wisp recolte veiller --budget`) : une horloge factice d'essai peut la remplacer."""
-    return time.time()
 
 
 class SanteIllisible(ValueError):
@@ -769,13 +735,7 @@ def veiller(
     heures calmes, atomiquement (`ecrire_sante`) ; un fichier existant est relu au départ (illisible :
     `SanteIllisible`, avant toute passe) et la veille continue : numérotation des cycles (`cycle` du
     journal), compteurs, `depuis` et derniers cycle, succès et arrêt. `BilanVeille` et `--cycles N` comptent
-    les cycles de cette commande. Sans `sante`, rien ne change.
-
-    `config.budget` : avant chaque cycle, un hôte plafonné à son seuil (`attente_du_budget`) n'est pas relu :
-    la veille attend que sa fenêtre le laisse lire (`sources.BudgetVolume.attente_pour`, réveillée par SIGTERM
-    comme les heures calmes), écrit une ligne au journal (`"budget": true`, `hote`, `attente_s`, `reprise`), la
-    compte dans `BilanVeille.attentes_budget` puis reprend. Les cycles ne sont pas comptés pendant l'attente.
-    Sans budget, rien ne change."""
+    les cycles de cette commande. Sans `sante`, rien ne change."""
     if not recettes:
         raise ValueError("au moins une recette est requise pour veiller")
     if config.cycles_max is not None and config.cycles_max < 1:
@@ -815,7 +775,6 @@ def veiller(
     cache_etag: str | None = None
     cache_last_modified: str | None = None
     cycles = depart_cycles
-    attentes_budget = 0
     arret = threading.Event()
     anciens_signaux = _poser_les_signaux(arret)
 
@@ -825,7 +784,6 @@ def veiller(
             passes=passes,
             alertes=total_alertes,
             calmes=attentes_calmes,
-            attentes_budget=attentes_budget,
             arret=arret_veille,
         )
 
@@ -880,26 +838,6 @@ def veiller(
                     attentes_calmes += 1
                     noter_la_sante(maintenant.isoformat(timespec="seconds"))
                     attendre_un_peu(delai_calme)  # la veille attend la fin de la plage, puis reprend
-                    continue
-            if config.budget is not None:  # budget de volume par hôte : un hôte à son seuil n'est pas relu
-                attente = attente_du_budget(config.budget)
-                if attente is not None:
-                    hote, delai_budget = attente
-                    maintenant = lire_heure()
-                    reprise = maintenant + timedelta(seconds=delai_budget)
-                    _ecrire_journal(
-                        config.journal,
-                        {
-                            "cycle": cycles,
-                            "horodatage": maintenant.isoformat(timespec="seconds"),
-                            "budget": True,
-                            "hote": hote,
-                            "attente_s": delai_budget,
-                            "reprise": reprise.isoformat(timespec="seconds"),
-                        },
-                    )
-                    attentes_budget += 1
-                    attendre_un_peu(delai_budget)  # la veille attend la fenêtre du budget, puis reprend
                     continue
             cycles += 1
             alertes_du_cycle = 0
